@@ -7,7 +7,7 @@ import sppack
 
 # argv[1]: the LDSP_UPD.DAT forge_patch.py wrote
 app = sppack.split(open(sys.argv[1], 'rb').read())[1]
-BASE, CAPTURE, SORT = 0xA000, 0x38F00, 0x38F60
+BASE, CAPTURE, SORT = 0xA000, 0x38F00, 0x38F54
 BUF, CAP = 0xA00D1300, 0xA00D3500
 DIRCTX, D = 0x10005DEC, 0x10008000
 READ, STOP = 0x1E8B0, 0x9000
@@ -134,6 +134,7 @@ def post_run(stale_magic, scan_finds):
     mu.reg_write(UC_ARM_REG_R4, 0xABCD)
     run(mu, 0x38F44)
     return seen['cap_at_call'], chain(mu), mu.reg_read(UC_ARM_REG_R0), mu.reg_read(UC_ARM_REG_R4)
-check('post: scan finds ORDER.TXT -> sorted, r0 and r4 kept', post_run(False, True), (0, WANT, 0x77, 0xABCD))
-check('post: stale record from root cleared, scan finds none -> unchanged', post_run(True, False), (0, KITS, 0x77, 0xABCD))
+check('post: KITS rescan finds ORDER.TXT -> sorted, r0 and r4 kept', post_run(False, True), (0, WANT, 0x77, 0xABCD))
+check('post: no record anywhere -> unchanged', post_run(False, False), (0, KITS, 0x77, 0xABCD))
+check('post: record from the mount scan is kept and used', post_run(True, False), (0x5244524F, WANT, 0x77, 0xABCD))
 print('ALL PASS' if ok else 'SOME FAILED')

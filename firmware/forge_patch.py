@@ -60,9 +60,6 @@ cap_known:
 
 post:
     push {{r4, lr}}
-    {mov32('r0', CAP)}
-    movs r1, #0
-    str r1, [r0]
     bl #{OPENKITS:#x}
     mov r4, r0
     bl sortkits
@@ -310,7 +307,7 @@ def fix_abs_calls(code, base, wanted):
                     code[i.address - base:i.address - base + 4] = bl(i.address, w)
     return bytes(code)
 
-def build(banner=b'FORGE0.1A '):
+def build(banner=b'FORGE0.1B '):
     code, syms = assemble()
     out = {}
     for name in ('LDSP_UPD.DAT', 'LDSP2UPD.DAT'):

@@ -7,7 +7,7 @@ import sppack
 
 # argv[1]: the LDSP_UPD.DAT forge_patch.py wrote
 app = sppack.split(open(sys.argv[1], 'rb').read())[1]
-BASE, CAPTURE, SORT = 0xA000, 0x38F00, 0x38F54
+BASE, CAPTURE, SORT = 0xA000, 0x38F00, 0x38FA6
 BUF, CAP = 0xA00D1300, 0xA00D3500
 DIRCTX, D = 0x10005DEC, 0x10008000
 READ, STOP = 0x1E8B0, 0x9000
@@ -137,4 +137,16 @@ def post_run(stale_magic, scan_finds):
 check('post: KITS rescan finds ORDER.TXT -> sorted, r0 and r4 kept', post_run(False, True), (0, WANT, 0x77, 0xABCD))
 check('post: no record anywhere -> unchanged', post_run(False, False), (0, KITS, 0x77, 0xABCD))
 check('post: record from the mount scan is kept and used', post_run(True, False), (0x5244524F, WANT, 0x77, 0xABCD))
+print('ALL PASS' if ok else 'SOME FAILED')
+
+# diagnostic marker (0.1C): no ORDER.TXT -> head name starts with '0'; read error -> '2'; success -> sorted, no mark
+mu, _ = machine(ORDER, magic=False)
+mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))), begin=0x1EE58, end=0x1EE58)
+run(mu, 0x38F44); check('marker: no ORDER.TXT -> 0IGRUSTY', chain(mu)[0], '0IGRUSTY')
+mu, _ = machine(ORDER, read_rc=1)
+mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))), begin=0x1EE58, end=0x1EE58)
+run(mu, 0x38F44); check('marker: read error -> 2IGRUSTY', chain(mu)[0], '2IGRUSTY')
+mu, _ = machine(ORDER)
+mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))), begin=0x1EE58, end=0x1EE58)
+run(mu, 0x38F44); run(mu, 0x38F44); check('marker: success, second post keeps it clean', chain(mu), WANT)
 print('ALL PASS' if ok else 'SOME FAILED')

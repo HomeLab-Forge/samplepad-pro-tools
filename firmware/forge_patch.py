@@ -60,10 +60,40 @@ cap_known:
 
 post:
     push {{r4, lr}}
+    {mov32('r0', CAP)}
+    ldrb r1, [r0, #12]
+    cmp r1, #0x39
+    beq post_go
+    movs r1, #0x30
+    strb r1, [r0, #12]
+post_go:
     bl #{OPENKITS:#x}
     mov r4, r0
     bl sortkits
+    bl mark
     mov r0, r4
+    pop {{r4, pc}}
+
+mark:
+    push {{r4, lr}}
+    {mov32('r0', CAP)}
+    ldrb r2, [r0, #12]
+    cmp r2, #0x39
+    beq m_out
+    {mov32('r0', DIRCTX)}
+    ldr.w r4, [r0, #0x218]
+    cmp r4, #0
+    beq m_out
+    ldrh.w r0, [r4, #0x108]
+    cmp r0, #0
+    beq m_out
+    ldrh.w r0, [r4, #0x10e]
+    movw r1, #0xffff
+    cmp r0, r1
+    beq m_out
+    bl entry
+    strb r2, [r0, #0xd]
+m_out:
     pop {{r4, pc}}
 
 sortkits:
@@ -76,9 +106,13 @@ sortkits:
     bne s_out
     movs r1, #0
     str r1, [r0]
+    movs r1, #0x31
+    strb r1, [r0, #12]
     ldr r6, [r0, #8]
     cmp r6, #0
     beq s_out
+    movs r1, #0x32
+    strb r1, [r0, #12]
     str r6, [sp]
     ldr r0, [r0, #4]
     movs r1, #0
@@ -87,6 +121,9 @@ sortkits:
     bl #{READ:#x}
     cmp r0, #0
     bne s_out
+    {mov32('r1', CAP)}
+    movs r2, #51
+    strb r2, [r1, #12]
     movw r1, #511
     cmp r6, r1
     it hi
@@ -103,6 +140,9 @@ sortkits:
     beq s_out
     cmp r5, #256
     bhi s_out
+    {mov32('r1', CAP)}
+    movs r2, #52
+    strb r2, [r1, #12]
     {mov32('r7', IDX)}
     {mov32('r8', PRI)}
     ldrh.w r0, [r4, #0x10e]
@@ -125,6 +165,9 @@ s_walk:
 s_walked:
     cmp r9, r5
     bne s_out
+    {mov32('r1', CAP)}
+    movs r2, #57
+    strb r2, [r1, #12]
     movw r10, #0xffff
     movs r6, #1
 s_pass:
@@ -307,7 +350,7 @@ def fix_abs_calls(code, base, wanted):
                     code[i.address - base:i.address - base + 4] = bl(i.address, w)
     return bytes(code)
 
-def build(banner=b'FORGE0.1B '):
+def build(banner=b'FORGE0.1C '):
     code, syms = assemble()
     out = {}
     for name in ('LDSP_UPD.DAT', 'LDSP2UPD.DAT'):

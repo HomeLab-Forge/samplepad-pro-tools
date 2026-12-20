@@ -539,20 +539,21 @@ where it could go wrong.
 Layout, 240 x 120 (the user's design, settled over several renders):
 
 - A strip on top, y 1..18: `Ext1` | `Ext2`; one at the bottom, y 101..118:
-  `HHat` | `Kick`. Each block is 119 px wide with two lines: the label, the
-  sample name and its pan; then `V:` and a bar of the group's last velocity.
-  The hi-hat's second line starts with `[OPN]`, `[MID]` or `[CLS]`.
+  `HHat` | `Kick`. Each block is 119 px wide with two lines: the label (the
+  hi-hat's followed by `OPN`, `MID` or `CLS`) and the sample name
+  right-aligned to x0 + 115; then `V:` and a bar of the group's last velocity.
 - Between them the 3 x 3 grid, 80 x 27 per cell (lines at y 19, 46, 73,
-  100). Pad cell: `P1 SM_CRS_A L2` (pad number, name, pan right-aligned at
-  x + 77), then `V:` and the velocity bar (61 px fill). Sensitivity and the
-  velocity number are no longer shown.
+  100). Pad cell: `P1` and the sample name right-aligned to x + 77, then `V:`
+  and the velocity bar (61 px fill). Sensitivity, pan and the velocity
+  number are not shown (pan was tried and dropped). Names are cut to what
+  fits after the label: 10 characters in a pad cell, 15 in a strip.
 - Kit cell, three lines at y + 3, 11, 19. Loaded: the number with the Left /
   Right arrows, the name, `BPM: 96` while the metronome is on. Loading:
   `12 SMDRUMS`, `Loading...` and the kit bar. Since the pads and strips each
   show their own state, the kit cell no longer says what is loading.
 - A strip block still to load reads `<label> LOADING A...` (the loader is on
   one of its inputs, `B` for layer B) or `<label> LOADING...` (not reached),
-  over one bar from x0 + 3 to x0 + 116 (110 px fill). Name, pan, hi-hat
+  over one bar from x0 + 3 to x0 + 116 (110 px fill). Name, hi-hat
   position and `V:` come back once the group is loaded.
 
 Details:
@@ -565,14 +566,12 @@ Details:
   the hit event's byte `+0x19` (0 open, 1 mid, 2 closed); chick (15) and
   splash (16) are the pedal's own events. No stored pedal position was
   looked for: the view shows the position of the last hat event, so
-  `[OPN]` for 12, 16 and before any, `[MID]` for 13, `[CLS]` for 14 and 15.
+  `OPN` for 12, 16 and before any, `MID` for 13, `CLS` for 14 and 15.
   The hi-hat block's name is that input's sample (input 12 before any hit).
-- Pan: signed byte `+3` of the input's 14-byte entry at `*kit + 0x12`,
-  -4..4. The stock edit screen (`0x11A82`) writes it from the table at
-  `0x332E1` (` L4` .. `CTR` .. ` R4`); the view uses the same table, without
-  the leading space, and `C` for the centre so the name keeps its width.
-  Names are cut to what fits before the widest pan text (11 px): 8
-  characters in a pad cell, 12 in a strip.
+- Pan, for reference (shown in an earlier 0.3K build, then dropped): signed
+  byte `+3` of the input's 14-byte entry at `*kit + 0x12`, -4..4; the stock
+  edit screen (`0x11A82`) writes it from the table at `0x332E1` (` L4` ..
+  `CTR` .. ` R4`).
 - Layer: the stock trigger `0x2B518(input, velocity)` plays a card sample's
   layer when its record (`*(kit + 4) + 0x6C + 0x88 x input + 0x44 x layer`)
   is present (`+0x1D` = 1), not failed (`+0x1E` = 0) and the velocity is
@@ -641,7 +640,7 @@ velocity routine, LCD push and screen command. It covers the log encoding,
 the busy flag, ring overflow, the dump, the rebuild hook, the ORDER.TXT
 capture, the sort with good and bad files, and the play view: the power-on
 default, toggling and swallowing, the latch over a gesture, velocity capture,
-the drawn grid (lines, bars, names, pan), the strips, the layer a hit plays, redraw only on change, the
+the drawn grid (lines, bars, right-aligned names), the strips, the layer a hit plays, redraw only on change, the
 loading cells, the level offset (messages sent, clamping, re-sending after a
 load, kit levels untouched), and the framebuffer left alone while the view is
 off. The sound engine's send routine `0x2918E` is stubbed and records the

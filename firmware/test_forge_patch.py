@@ -564,33 +564,24 @@ check('draw: new kit -> redraw', draw(m), 0x7FFF)
 m = grid(); setkit(m, card=0)
 draw(m)
 check('draw: internal kit name drawn through the kit header', any(fb(m)[240 * 3 + 80:240 * 3 + 160]), True)
-# sample names: top-left, 9 characters at most, trailing spaces cut; built-in names from the firmware's own table
-# 0.3K: 'P1 CRASH1  C' on the first line (y + 5): the pad number, 3 px, the name in the fixed 5x7 font cut
-# to what fits before the widest pan text, then the pan right-aligned at x + 78
-def nx(i): return 3 + pw(f'P{i + 1}') + 3
-def nmax(i): return (78 - B.PANW - 1 - nx(i)) // 6
-def nink(m, i): cx, cy = CELL[i]; return max([x + 1 for x in range(78 - B.PANW - 2 - nx(i)) for y in range(7) if px(m, cx + nx(i) + x, cy + 5 + y)], default=0)
+# 0.3K: 'P1' at x + 3, then the sample name in the fixed 5x7 font right-aligned so its last glyph ends at
+# x + 77, cut to what fits from 4 px after 'P1'; trailing spaces cut; built-in names from the firmware's table
+def nmin(i): return 3 + pw(f'P{i + 1}') + 4
+def nmax(i): return min(B.PNAME, (77 - nmin(i) + 2) // 6)
+def nstart(i, n): return 77 - 6 * n + 2
+def nleft(m, i): cx, cy = CELL[i]; xs = [x - cx for x in range(cx + nmin(i), cx + 79) if any(px(m, x, cy + 5 + y) for y in range(7))]; return min(xs) if xs else None
+def nright(m, i): cx, cy = CELL[i]; xs = [x - cx for x in range(cx + nmin(i), cx + 79) if any(px(m, x, cy + 5 + y) for y in range(7))]; return max(xs) if xs else None
 m = grid(); draw(m)
-check('name: PANW is the widest pan text', B.PANW, max(pw(f'{s}{d}') for s in 'LR' for d in '1234'))
-check('name: 8 characters fit for every pad', [nmax(i) for i in range(8)], [8] * 8)
-check('name: pad 1 CRASH1 (card) is 6 characters (the 1 has a blank last column)', nink(m, 0), 6 * 6 - 2)
-check('name: pad 7 SNARE12345 cut to 8', nink(m, 6), 8 * 6 - 1)
-check('name: pad 5 "TOM2    " trailing spaces cut', nink(m, 4), 4 * 6 - 1)
-check('name: pad 8 empty name draws nothing', nink(m, 7), 0)
-check('name: pad 4 built-in 89 (shown as 090-Splash by the firmware) is Splash', nink(m, 3), 6 * 6 - 1)
-check('name: P1..P8 before the names', [any(px(m, CELL[i][0] + 3 + x, CELL[i][1] + 5 + y) for x in range(5) for y in range(7)) for i in range(8)], [True] * 8)
+check('name: at least 9 characters fit in every pad', [nmax(i) >= 9 for i in range(8)], [True] * 8)
+check('name: pad 1 CRASH1 (card), 6 characters right-aligned (the 1 leaves its last column blank)', (nleft(m, 0), nright(m, 0)), (nstart(0, 6), 76))
+check('name: pad 7 SNARE12345 cut to what fits', nleft(m, 6), nstart(6, min(10, nmax(6))))
+check('name: pad 5 "TOM2    " trailing spaces cut', (nleft(m, 4), nright(m, 4)), (nstart(4, 4), 77))
+check('name: pad 8 empty name draws nothing', nleft(m, 7), None)
+check('name: pad 4 built-in 89 (shown as 090-Splash by the firmware) is Splash', nleft(m, 3), nstart(3, 6))
+check('name: P1..P8 at the left', [any(px(m, CELL[i][0] + 3 + x, CELL[i][1] + 5 + y) for x in range(5) for y in range(7)) for i in range(8)], [True] * 8)
 check('name: the rows between the two lines stay clear', [(cx, x, y) for cx, cy in CELL for x in range(1, 79) for y in (12, 13, 14) if px(m, cx + x, cy + y)], [])
 m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3, struct.pack('<H', 300))
-check('name: built-in number past the table draws nothing', (draw(m), nink(m, 3)), (0x7FFF, 0))
-# pan: signed byte +3 of the input's 14-byte entry, -4..4, written as the stock edit screen does (table 0x332E1:
-# L4..L1, R1..R4) but 'C' for the centre; right-aligned so the last inked column is x + 77
-def pancol(m, i): cx, cy = CELL[i]; return [x for x in range(cx + 64, cx + 79) if any(px(m, x, cy + 5 + y) for y in range(7))]
-m = grid()
-for i, pan in enumerate([-4, 2, 0, 1, -1, 3, 4, -2]): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 3, struct.pack('<b', pan))
-draw(m)
-check('pan: L4, R2, C right-aligned at x + 77', [(min(pancol(m, i)) - CELL[i][0], max(pancol(m, i)) - CELL[i][0]) for i in (0, 1, 2)],
-      [(78 - pw('L4'), 77), (78 - pw('R2'), 77), (78 - pw('C'), 77)])
-check('pan: a pan change redraws', (m.mu.mem_write(KIT + 0x100 + 0x12 + 3, b'\0'), draw(m))[1], 0x7FFF)
+check('name: built-in number past the table draws nothing', (draw(m), nleft(m, 3)), (0x7FFF, None))
 m.mu.mem_write(KIT + 0x1000 + 0x70, b'CRASH2')
 check('name: a changed card name redraws', draw(m), 0x7FFF)
 
@@ -882,26 +873,27 @@ check('kit bar: progress redraws', (draw(m), kitbar(m)), (0x7FFF, 10 * KB // 16)
 m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.METRO, b'\1'); draw(m)
 check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, KX + 24, GY + 6)), len(tink(m)) > 0, ink(m, GY + 10, GY + 11) == [], ink(m, GY + 11, GY + 18) != []), (1, True, True, True))
 
-# 0.3K strips: Ext1 | Ext2 on top, HHat | Kick at the bottom. Line 1: label, sample name, pan; line 2:
-# (hi-hat: [OPN] / [MID] / [CLS]) 'V:' and the bar of the group's last velocity, or its load progress
-STRIP = {'Ext1': (0, 0, 13), 'Ext2': (120, 0, 13), 'Kick': (120, GY + 3 * CH, 13), 'HHat': (0, GY + 3 * CH, 44)}
+# 0.3K strips: Ext1 | Ext2 on top, HHat | Kick at the bottom. Line 1: label (hi-hat: then OPN / MID / CLS) and the
+# sample name right-aligned; line 2: 'V:' and the bar of the group's last velocity, or its load progress
+STRIP = {'Ext1': (0, 0, 13), 'Ext2': (120, 0, 13), 'Kick': (120, GY + 3 * CH, 13), 'HHat': (0, GY + 3 * CH, 13)}
 def sbar(m, k): x0, y0, bx = STRIP[k]; return sum(px(m, x0 + bx + 2 + i, y0 + 14) for i in range(113 - bx))
 m = grid(); m.mu.mem_write(B.VS + 40, bytes([127, 0, 64, 127])); draw(m)
-check('strips: bars Ext1 127 full, Ext2 0 empty, Kick 64, HHat 127 full', [sbar(m, k) for k in ('Ext1', 'Ext2', 'Kick', 'HHat')], [100, 0, 64 * 100 // 127, 69])
+check('strips: bars Ext1 127 full, Ext2 0 empty, Kick 64, HHat 127 full', [sbar(m, k) for k in ('Ext1', 'Ext2', 'Kick', 'HHat')], [100, 0, 64 * 100 // 127, 100])
 check('strips: bar outlines end at x0 + 116, 7 rows', [px(m, x0 + 116, y0 + 14) for x0, y0, _ in STRIP.values()], [1] * 4)
 check('strips: labels at x0 + 3, y0 + 3', [any(px(m, x0 + 3 + x, y0 + 3 + y) for x in range(5) for y in range(7)) for x0, y0, _ in STRIP.values()], [True] * 4)
-check('strips: pan right-aligned at x0 + 115 (C)', [max(x for x in range(x0 + 100, x0 + 117) if any(px(m, x, y0 + 3 + y) for y in range(7))) - x0 for x0, y0, _ in STRIP.values()], [115] * 4)
+check('strips: names right-aligned to x0 + 115 (built-in 0 ends in a 1, blank last column)', [max(x for x in range(x0 + 60, x0 + 117) if any(px(m, x, y0 + 3 + y) for y in range(7))) - x0 for x0, y0, _ in STRIP.values()], [114] * 4)
 def hat(v):
     m = grid(); m.mu.mem_write(B.VS + 44, bytes([v])); draw(m)
-    return bytes(px(m, x, y) for x in range(3, 31) for y in range(GY + 3 * CH + 11, GY + 3 * CH + 18))
+    x0 = 3 + pw('HHat') + 4                                  # OPN / MID / CLS after the label on line 1
+    return bytes(px(m, x, y) for x in range(x0, x0 + 20) for y in range(GY + 3 * CH + 3, GY + 3 * CH + 10))
 o, mid, c = hat(12), hat(13), hat(14)
 check('strips: hat position: open, mid and closed differ', (o != mid, o != c, mid != c), (True, True, True))
-check('strips: chick (15) reads [CLS], splash (16) and none read [OPN]', (hat(15) == c, hat(16) == o, hat(0) == o), (True, True, True))
+check('strips: chick (15) reads CLS, splash (16) and none read OPN', (hat(15) == c, hat(16) == o, hat(0) == o), (True, True, True))
 m = grid(); loading(m, 9, 0, 5, 10)
 for i in range(8, 17): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')
 m.mu.mem_write(B.VS + 40, bytes([127] * 4)); draw(m)
 # while a group is still to load: '<label> LOADING A...' (the loader on one of its inputs, B for layer B) or
-# 'LOADING...' (not reached), no name, pan, position or V:, and one bar x0 + 3..116 of the group's progress
+# 'LOADING...' (not reached), no name, position or V:, and one bar x0 + 3..116 of the group's progress
 def lbar(m, k): x0, y0, _ = STRIP[k]; return sum(px(m, x0 + 5 + i, y0 + 14) for i in range(B.SLBAR))
 def l1(m, k): x0, y0, _ = STRIP[k]; xs = [x - x0 for x in range(x0 + 1, x0 + 119) if any(px(m, x, y0 + 3 + y) for y in range(7))]; return max(xs)
 LAB = {'Ext1': 'Ext1', 'Ext2': 'Ext2', 'Kick': 'Kick', 'HHat': 'HHat'}
@@ -928,16 +920,16 @@ def layered(m, i, a=(0, 63), b=(64, 127)):
     rec = KIT + 0x1000 + 0x6C + 0x88 * i
     m.mu.mem_write(rec + 0x1D, b'\1\0'); m.mu.mem_write(rec + 0x44 + 0x1D, b'\1\0')
     m.mu.mem_write(KIT + 0x1000 + 0x26 + 4 * i, bytes([*a, *b]))
-    m.mu.mem_write(rec + 4 + 0x44, b'LAYERB\0')
+    m.mu.mem_write(rec + 4 + 0x44, b'LAYERB78\0')
     m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')          # a card sample
 def hit(m, i, v):
     m.mu.mem_write(B.PADP, struct.pack('<I', PADS)); m.mu.mem_write(PADS + 0x20C, bytes([i]))
     m.vel_ret = v; m.run(ENT['vel'])
 m = grid(); layered(m, 0)
 hit(m, 0, 100)
-check('layer: a hit above the split plays B alone -> bit set, the B name drawn', (VS(m, 45) & 1, draw(m), nink(m, 0)), (1, 0x7FFF, 6 * 6 - 1))
+check('layer: a hit above the split plays B alone -> bit set, the B name drawn', (VS(m, 45) & 1, draw(m), nleft(m, 0)), (1, 0x7FFF, nstart(0, 8)))
 hit(m, 0, 30)
-check('layer: a hit below the split plays A -> bit clear, the A name (CRASH1) back', (VS(m, 45) & 1, draw(m), nink(m, 0)), (0, 0x7FFF, 6 * 6 - 2))
+check('layer: a hit below the split plays A -> bit clear, the A name (CRASH1) back', (VS(m, 45) & 1, draw(m), nleft(m, 0)), (0, 0x7FFF, nstart(0, 6)))
 m = grid(); layered(m, 0, a=(0, 127), b=(64, 127)); hit(m, 0, 100)
 check('layer: both layers play -> A', VS(m, 45) & 1, 0)
 m = grid(); layered(m, 0); m.mu.mem_write(KIT + 0x1000 + 0x6C + 0x44 + 0x1D, b'\0'); hit(m, 0, 100)

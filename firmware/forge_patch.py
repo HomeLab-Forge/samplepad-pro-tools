@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2B changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2C changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,14 +13,16 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.2B adds (details in docs/firmware.md):
+What 0.2C adds (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.2B".
+- Start-up screen: "LDSP V1.1.00 FORGE0.2C".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
-and logs the ORDER.TXT read result as an E message.
+and logs the ORDER.TXT read result as an E message. 0.2C retries the read
+on later passes while the card layer is busy (result 10), as 0.2B's log
+showed it was.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -37,8 +39,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0202
-BANNER = b'FORGE0.2B '
+VER = 0x0203
+BANNER = b'FORGE0.2C '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -46,7 +48,9 @@ SENDBUF = LS + 0x20       # 64 bytes
 RING = 0x1000FE80         # N packets of 4 bytes, to 0x10010000
 N = 96
 BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used only inside one flush)
-LOADER = 0x10002AA0       # kit loader state; +4 is its step byte, logged with the read result
+LOADER = 0x10002AA0       # kit loader state (+4 step byte)
+BUSY_RC = 10              # file command refused: card layer busy (0x248f2 / 0x22738)
+MAX_TRIES = 60000         # main-loop passes to wait for the card layer
 IDX = BUF + 0x400
 PRI = BUF + 0x600
 MAGIC = 0x5244524F        # 'ORDR'
@@ -96,6 +100,8 @@ cap_loop:
     str r2, [r0, #8]
     movs r3, #0x30
     strb r3, [r0, #12]
+    movs r3, #0
+    strh r3, [r0, #0x0e]
     movs r0, #0x43
     bl log
 cap_done:
@@ -174,9 +180,12 @@ fl_booted:
     ldrb r0, [r7, #10]
     tst r0, #2
     beq fl_out
+    bl sortkits
+    cmp r0, #0
+    bne fl_out
+    ldrb r0, [r7, #10]
     bic r0, r0, #2
     strb r0, [r7, #10]
-    bl sortkits
     bl dump
     ldrh r5, [r7, #4]
     cmp r4, r5
@@ -275,6 +284,7 @@ ls_init:
     str r1, [r0, #4]
     str r1, [r0, #8]
     str r1, [r0, #0x0c]
+    strh r1, [r0, #0x1a]
     movs r1, #2
     strb r1, [r0, #10]
     bx lr
@@ -428,15 +438,15 @@ sortkits:
     {mov32('r2', MAGIC)}
     cmp r1, r2
     bne s_out
-    movs r1, #0
-    str r1, [r0]
     movs r1, #0x31
     strb r1, [r0, #12]
     ldr r6, [r0, #8]
     cmp r6, #0
-    beq s_out
-    movs r1, #0x32
-    strb r1, [r0, #12]
+    bne s_have
+    movs r1, #0
+    str r1, [r0]
+    b s_out
+s_have:
     str r6, [sp]
     ldr r0, [r0, #4]
     movs r1, #0
@@ -444,8 +454,21 @@ sortkits:
     mov.w r3, #512
     bl #{READ:#x}
     mov r9, r0
-    {mov32('r2', LOADER)}
-    ldrb r2, [r2, #4]
+    bl lsget
+    ldrh r2, [r0, #0x1a]
+    cmp r9, #{BUSY_RC}
+    bne s_tried
+    adds r2, #1
+    strh r2, [r0, #0x1a]
+    movw r1, #{MAX_TRIES}
+    cmp r2, r1
+    blo s_pend
+s_tried:
+    movs r1, #0
+    str r1, [r0, #0x0c]
+    strh r1, [r0, #0x1a]
+    movs r1, #0x32
+    strb r1, [r0, #0x18]
     mov r1, r9
     movs r0, #0x45
     bl log
@@ -536,8 +559,13 @@ s_next_p:
     strh.w r1, [r0, #0x2a]
     strh.w r10, [r4, #0x114]
 s_out:
+    movs r0, #0
+s_ret:
     add sp, #12
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+s_pend:
+    movs r0, #1
+    b s_ret
 
 entry:
     add.w r1, r0, r0, lsl #1

@@ -1,4 +1,4 @@
-"""Emulate the 0.2A patch with unicorn: log channel, hooks, sort.
+"""Emulate the 0.2B patch with unicorn: log channel, hooks, sort.
 
 Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
 (the file forge_patch.py wrote). Stubs stand in for the firmware's own card
@@ -154,7 +154,7 @@ m = M()
 m.flush_all()
 ev = decode(m.sent)
 check('boot: B then D + 10 names', tags(ev), ['B', 'D'] + ['N'] * 10)
-check('boot: version and drop count', ev[0][2:], (0x0201, 0))
+check('boot: version and drop count', ev[0][2:], (B.VER, 0))
 check('dump: count and head', ev[1][2:], (10, SLOTS[0]))
 check('dump: names in list order', [e[3] for e in ev[2:]], KITS)
 check('dump: indices', [e[2] for e in ev[2:]], list(range(10)))
@@ -211,34 +211,55 @@ def cap_ret(name, r5):
 check('capture: other file types skip on', cap_ret(b'README  TXT', 3), True)
 check('capture: WAV/KIT entries continue normally', cap_ret(b'ORDER   TXT', 2), False)
 
-# 5. post: sorts with the record in SRAM, logs P and S, keeps r0 from the scan
-m = M()
-m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
+# 5. post no longer sorts: it logs P and S, keeps r0 and flags a dump. The next
+#    flush sorts the (by then complete) list, logs E with the read result, dumps.
+def armed(**kw):
+    m = M(**kw)
+    m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+    m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
+    m.mu.mem_write(B.LOADER + 4, bytes([5]))
+    return m
+m = armed()
 regs = m.run(ENT['post'])
-check('post: kit order', m.chain(), WANT)
 check('post: returns scan result', regs[0], 0x77)
-check('post: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x1234, 0, 512, len(ORDER))])
+check('post: does not read or sort', ([c for c in m.calls if c[0] == 'read'], m.chain()), ([], KITS))
 m.flush_all()
 ev = decode(m.sent)
-check('post: P(cap 0, 10) then S(sorted 9, 10)', [e[1:] for e in ev[:2]], [('P', 0x30, 10), ('S', 0x39, 10)])
-check('post: dump shows the sorted order', [e[3] for e in ev if e[1] == 'N'], WANT)
+check('flush: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x1234, 0, 512, len(ORDER))])
+check('flush: kit order', m.chain(), WANT)
+check('flush: P, S, then E(rc 0, loader step 5), then the dump',
+      [e[1:] for e in ev[:3]], [('P', 0x30, 10), ('S', 0x30, 10), ('E', 0, 5)])
+check('flush: dump shows the sorted order', [e[3] for e in ev if e[1] == 'N'], WANT)
+check('flush: record consumed, status sorted', bytes(m.mu.mem_read(B.LS + 0x0C, 4)) + bytes(m.mu.mem_read(B.LS + 0x18, 1)), b'\0\0\0\0' + bytes([0x39]))
 
-# 6. post with no capture: no read, order unchanged, S status 0
-m = M()
+# 5b. the unit's real sequence: post on an empty list, then the scan builds it
+m = armed()
+m.set_list(KITS[:0] or ['X'], [0]); m.mu.mem_write(D + 0x108, struct.pack('<H', 0))
 m.run(ENT['post'])
-check('post without ORDER.TXT: order unchanged', m.chain(), KITS)
-check('post without ORDER.TXT: no read', [c for c in m.calls if c[0] == 'read'], [])
+m.set_list(KITS, SLOTS)
+m.insert_count = 1
+m.run(ENT['inshook'], regs={0: 2, 1: D})
+m.set_list(KITS, SLOTS)
+m.flush_all()
+ev = decode(m.sent)
+check('real order: sorted after the build', m.chain(), WANT)
+check('real order: one read, one dump', (len([c for c in m.calls if c[0] == 'read']), tags(ev).count('D')), (1, 1))
 
-# 7. read error: unchanged, S shows status 2
-m = M(read_rc=1)
-m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
+# 6. no capture: no read, no E, order unchanged
+m = M()
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 2))
+m.flush_all()
+check('no ORDER.TXT: order unchanged', m.chain(), KITS)
+check('no ORDER.TXT: no read, no E', ([c for c in m.calls if c[0] == 'read'], 'E' in tags(decode(m.sent))), ([], False))
+
+# 7. read error: order unchanged, E shows the code, status 0x32
+m = armed(read_rc=3)
 m.run(ENT['post'])
 m.flush_all()
 ev = decode(m.sent)
 check('read error: order unchanged', m.chain(), KITS)
-check('read error: S status 0x32', [e[1:] for e in ev if e[1] == 'S'], [('S', 0x32, 10)])
+check('read error: E rc 3', [e[1:] for e in ev if e[1] == 'E'], [('E', 3, 5)])
+check('read error: dump still sent', tags(ev).count('D'), 1)
 
 # 8. inshook: list 2, count 1 -> R and a dump; other lists or counts -> nothing; r0 preserved
 m = M()

@@ -14,6 +14,7 @@ card moved between the unit and a USB card reader.
 | Dec 19 | Kits written in samplepad-editor's format (version `0x18`, its sensitivity encoding) | Kits loaded and played. Sensitivity 8 showed as 0, so the kick went to 7; on a later rebuild the cymbals' 2 showed as 1 |
 | Dec 19 | Set one kit's sensitivities on the unit, saved it, and compared the file with ours | The Pro writes version `0x11` and sensitivity 1..8 as `0x0f`..`0x16`. Kits rebuilt with that, kick back at 8; not yet re-checked on the unit |
 | Dec 19 | Copied factory kit 20 ("Acoustic") to the card and aligned our kits with it: built-in fallback sounds per location, factory settings for the unused trigger inputs, title-case kit names | Loaded. One open question: pad 1 of one kit showed a built-in sound on screen (`LOC INT`) while its file points at a card sample |
+| Dec 20 | Level 6 on every pad; tails no longer capped, ending 60 dB down with a raised-cosine fade from 40 dB down (at least 150 ms); soft takes set 6 dB under the hard ones | Earlier the tails were cut at a fixed length with a 20 ms fade, which sounded abrupt, and in 25 pads the soft take came out louder than the hard one. Not yet heard on the unit |
 
 Kits are smaller and load faster as 44.1 kHz mono with trimmed tails, and two
 velocity layers (soft and hard takes) per pad.

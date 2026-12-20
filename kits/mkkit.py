@@ -15,9 +15,11 @@ it, unused locations are left empty.
 
 Audio: each sample is mixed to mono (unless "mono": false), resampled to
 44.1 kHz (needs scipy when the source rate differs), cut where it has fallen
-"floor_db" below its peak or at "max_seconds", faded out over "fade_ms", and
-written as 16-bit WAV. The two layers of a pad share one gain, set so the
-louder layer peaks at "peak_db"; the soft take stays softer than the hard one.
+"floor_db" below its peak (or at "max_seconds"), and written as 16-bit WAV.
+The tail is faded out with a raised cosine from the point where the sound has
+fallen "fade_from_db" below its peak, over at least "min_fade_ms". The hard take
+(layer b) peaks at "peak_db"; the soft take (layer a) is set "soft_db" below the
+hard one, compared over the first 100 ms of each hit, and never above "peak_db".
 
 See example-kit.json for the format.
 """
@@ -26,7 +28,8 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kitfile
 
-AUDIO = {"mono": True, "rate": 44100, "floor_db": -50.0, "fade_ms": 20.0}
+AUDIO = {"mono": True, "rate": 44100, "floor_db": -60.0, "fade_from_db": -40.0,
+         "min_fade_ms": 150.0, "soft_db": -6.0}
 PAD_AUDIO = ("peak_db", "max_seconds")
 KIT_LIMIT_MB = 48
 
@@ -63,16 +66,29 @@ def prepare(path, audio, max_seconds):
         rate = audio["rate"]
     m = np.abs(x).max(axis=1)
     if m.max() > 0:
-        above = np.nonzero(m > m.max() * 10 ** (audio["floor_db"] / 20))[0]
-        fade = int(audio["fade_ms"] / 1000 * rate)
-        end = above[-1] + 1 + fade
+        # envelope: the loudest point from here to the end, so it only falls
+        envelope = np.maximum.accumulate(m[::-1])[::-1]
+        end = int(np.nonzero(envelope > m.max() * 10 ** (audio["floor_db"] / 20))[0][-1]) + 1
         if max_seconds:
             end = min(end, int(max_seconds * rate))
-        x = x[:min(len(x), end)].copy()
-        fade = min(fade, len(x))
-        if fade:
-            x[len(x) - fade:] *= np.linspace(1, 0, fade)[:, None]
+        start = int(np.nonzero(envelope > m.max() * 10 ** (audio["fade_from_db"] / 20))[0][-1])
+        start = min(start, end - int(audio["min_fade_ms"] / 1000 * rate))
+        start = max(start, 0)
+        x = x[:end].copy()
+        n = end - start
+        if n > 0:
+            x[start:] *= (0.5 + 0.5 * np.cos(np.linspace(0, np.pi, n)))[:, None]
     return x, rate
+
+
+def hit_rms(x, rate):
+    """RMS over the first 100 ms from the onset (where it first reaches 10% of peak)."""
+    m = np.abs(x).max(axis=1)
+    if m.max() == 0:
+        return 0.0
+    on = int(np.argmax(m > m.max() * 0.1))
+    seg = x[on:on + int(0.1 * rate)]
+    return float(np.sqrt((seg ** 2).mean()))
 
 
 def write_wav(path, x, rate, gain):
@@ -111,9 +127,16 @@ def main():
                     sys.exit(f"sample name {name} is used for two different files")
                 takes[l] = (name, src, *prepare(src, audio, p.get("max_seconds")))
         if takes:
-            loudest = max(np.abs(t[2]).max() for t in takes.values())
-            gain = 10 ** (p.get("peak_db", -1.0) / 20) / loudest if loudest > 0 else 1.0
-            for name, src, x, rate in takes.values():
+            target = 10 ** (p.get("peak_db", -1.0) / 20)
+            gains = {l: target / max(np.abs(t[2]).max(), 1e-9) for l, t in takes.items()}
+            if "a" in takes and "b" in takes:
+                (_, _, xa, ra), (_, _, xb, rb) = takes["a"], takes["b"]
+                ha, hb = hit_rms(xa, ra), hit_rms(xb, rb)
+                if ha > 0:
+                    soft = gains["b"] * hb / ha * 10 ** (audio["soft_db"] / 20)
+                    gains["a"] = min(soft, gains["a"])
+            for l, (name, src, x, rate) in takes.items():
+                gain = gains[l]
                 if name not in written:
                     write_wav(os.path.join(args.card_dir, name + ".WAV"), x, rate, gain)
                     written[name] = src

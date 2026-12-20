@@ -7,8 +7,10 @@
   "audio": {
     "mono": true,
     "rate": 44100,
-    "floor_db": -50,
-    "fade_ms": 20
+    "floor_db": -60,
+    "fade_from_db": -40,
+    "min_fade_ms": 150,
+    "soft_db": -6
   },
   "pads": {
     "pad_01": {
@@ -26,8 +28,7 @@
       "mode": "poly",
       "reverb": 1,
       "mute_group": 0,
-      "peak_db": -4,
-      "max_seconds": 4.0
+      "peak_db": -4
     },
     "pad_02": {
       "a": {
@@ -44,8 +45,7 @@
       "mode": "poly",
       "reverb": 1,
       "mute_group": 0,
-      "peak_db": -6,
-      "max_seconds": 5.0
+      "peak_db": -6
     },
     "pad_03": {
       "a": {
@@ -62,8 +62,7 @@
       "mode": "poly",
       "reverb": 2,
       "mute_group": 0,
-      "peak_db": -2,
-      "max_seconds": 2.0
+      "peak_db": -2
     },
     "pad_04": {
       "a": {
@@ -80,8 +79,7 @@
       "mode": "poly",
       "reverb": 2,
       "mute_group": 0,
-      "peak_db": -2,
-      "max_seconds": 2.5
+      "peak_db": -2
     },
     "pad_05": {
       "a": {
@@ -98,8 +96,7 @@
       "mode": "mono",
       "reverb": 1,
       "mute_group": 1,
-      "peak_db": -4,
-      "max_seconds": 3.0
+      "peak_db": -4
     },
     "pad_06": {
       "a": {
@@ -116,8 +113,7 @@
       "mode": "mono",
       "reverb": 1,
       "mute_group": 0,
-      "peak_db": -1,
-      "max_seconds": 1.5
+      "peak_db": -1
     },
     "pad_07": {
       "a": {
@@ -134,8 +130,7 @@
       "mode": "poly",
       "reverb": 3,
       "mute_group": 0,
-      "peak_db": -1,
-      "max_seconds": 1.2
+      "peak_db": -1
     },
     "pad_08": {
       "a": {
@@ -152,8 +147,7 @@
       "mode": "poly",
       "reverb": 0,
       "mute_group": 1,
-      "peak_db": -3,
-      "max_seconds": 0.6
+      "peak_db": -3
     },
     "kick": {
       "a": {

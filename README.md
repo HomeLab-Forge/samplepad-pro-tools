@@ -51,8 +51,8 @@ The 0.3K patch:
   metronome on, the kit cell shows `BPM: n` and Up and Down change the
   tempo (the stock Up+Right still toggles the metronome, held opens its menu);
   arrows beside the kit number show where Left and Right can switch; while a
-  kit loads, the kit cell says what is loading (`Loading Pads`, `Loading Kick`,
-  ...) over one bar for the whole kit, the strips show their progress, and pads show `LOADING A...`,
+  kit loads, the kit cell shows `Loading...` over one bar for the whole kit, the
+  strips show `LOADING A...` / `LOADING...` with their own bars, and pads show `LOADING A...`,
   `LOADING B...` or `LOADING...` with their own bars;
 - sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
 - shows `Base: LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3K` and `Src: HomeLab-Forge/samplepad-pro-tools` at start-up.

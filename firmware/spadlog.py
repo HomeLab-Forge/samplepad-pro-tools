@@ -18,6 +18,8 @@ TAGS = {
     'E': 'ORDER.TXT   read rc=%d busy-passes=%d',
     'G': 'card busy   drive-state=%d fs-state=%d',
     'K': 'kit read    rc=%d states=%#06x (drive<<8|fs)',
+    'I': 'event       b0,b1=%#06x b2,b3=%#06x (little-endian pairs)',
+    'J': 'event+      b12,b19=%#06x b4,b5=%#06x',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

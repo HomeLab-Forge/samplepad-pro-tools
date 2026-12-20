@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2F changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2G changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,10 +13,10 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.2F adds (details in docs/firmware.md):
+What 0.2G adds (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.2F".
+- Start-up screen: "LDSP V1.1.00 FORGE0.2G".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -29,6 +29,9 @@ read is refused (G) and around every kit file read the firmware makes (K).
 total of 512, as the kit loader passes 0x2300 for an 0x2280-byte file.
 0.2F is 0.2E without the K hooks on the firmware's own kit reads (the
 kread routine stays in the code, unused).
+0.2G is diagnostic: the home screen's input handler (0x2B9DA, registered
+through the pointer at 0x28054) is wrapped to log the first bytes of every
+input event (I, J), to learn the button codes for a view-switch combo.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -45,8 +48,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0206
-BANNER = b'FORGE0.2F '
+VER = 0x0207
+BANNER = b'FORGE0.2G '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -71,6 +74,8 @@ PKTICK = 0x2DA96
 IRQOFF, IRQON = 0x2DE6A, 0x2DE54
 EPWRITE = 0xF2F4
 BUSY = 0x10000B38
+EVHANDLER = 0x2B9DA       # home-screen input handler
+EVPTR = 0x28054           # literal holding EVHANDLER|1, passed to the handler registration 0x27D64
 ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE)
 
 def mov32(reg, v):
@@ -82,6 +87,7 @@ ASM = f"""
     b.w inshook
     b.w flush
     b.w kread
+    b.w evlog
 
 capture:
     cmp r5, #3
@@ -603,6 +609,30 @@ kread:
     add sp, #4
     pop {{r4, r5, pc}}
 
+evlog:
+    push {{r4, lr}}
+    mov r4, r0
+    ldrb r1, [r4]
+    ldrb r2, [r4, #1]
+    orr r1, r1, r2, lsl #8
+    ldrb r2, [r4, #2]
+    ldrb r3, [r4, #3]
+    orr r2, r2, r3, lsl #8
+    movs r0, #0x49
+    bl log
+    ldrb r1, [r4, #0x12]
+    ldrb r2, [r4, #0x19]
+    orr r1, r1, r2, lsl #8
+    ldrb r2, [r4, #4]
+    ldrb r3, [r4, #5]
+    orr r2, r2, r3, lsl #8
+    movs r0, #0x4a
+    bl log
+    mov r0, r4
+    pop.w {{r4, lr}}
+    {mov32('ip', EVHANDLER | 1)}
+    bx ip
+
 states:
     {mov32('r2', DRVSTATE)}
     ldrb r1, [r2]
@@ -734,7 +764,7 @@ def fix_abs_calls(code, base):
                     code[i.address - base:i.address - base + 4] = bl(i.address, w)
     return bytes(code)
 
-ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16}
+ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -751,7 +781,7 @@ def assemble():
         assert i.mnemonic == 'b.w', (name, i.mnemonic)
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
-    for n in ('post', 'inshook', 'flush', 'kread'):
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -808,6 +838,9 @@ def build(official):
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
             assert i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
+        s = EVPTR - BASE
+        assert bytes(app[s:s + 4]) == struct.pack('<I', EVHANDLER | 1), ('evptr', app[s:s + 4].hex())
+        app[s:s + 4] = struct.pack('<I', ENTRY['evlog'] | 1)
         old = b'LDSP V1.1.00 2025-02-27'
         assert app.count(old) == 2 and len(BANNER) == 10
         app = bytearray(bytes(app).replace(old, b'LDSP V1.1.00 ' + BANNER))

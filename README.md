@@ -52,7 +52,7 @@ The 0.3I patch:
   one bar under the kit name shows the whole kit's progress; while a kit loads, pads still
   loading show `LOADING...` and a progress bar;
 - sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
-- shows `Base: LDSP V1.1.00 2025-02-27` and `Patch: HomeLab Forge 0.3I` at start-up.
+- shows `Base: LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3I` and `Src: HomeLab-Forge/samplepad-pro-tools` at start-up.
 
 To install, copy `out/LDSP_UPD.DAT` and `out/LDSP2UPD.DAT` to the SD card's
 root, hold Up + Left while switching the unit on, and press an arrow key when

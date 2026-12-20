@@ -778,7 +778,7 @@ for site in (0x28A80, 0x292BC):
     h1, h2 = struct.unpack('<HH', app[site - B.BASE:site - B.BASE + 4])
     check(f'patched site {site:#x} is a bl', (h1 & 0xF800, h2 & 0xD000), (0xF000, 0xD000))
 check('base version string kept in both places (the updater screen shows it unchanged)', app.count(b'LDSP V1.1.00 2025-02-27\0'), 2)
-check('patch name', B.PATCHNAME, 'HomeLab Forge 0.3I')
+check('patch name', B.PATCHNAME, 'HomeLab Forge V0.3I')
 # start-up screen: the stock routine 0x14206 runs for real (clear, font 2, "Firmware" centred), and its version
 # line is drawn by the hook as two left-aligned lines: labels at x 2, values at x 54, y 0x30 and 0x44
 def startup():
@@ -791,7 +791,11 @@ check('start-up: both lines start at the label column (x 2..3)', (min(l1) in (2,
 check('start-up: values start at x 54 on both lines', (min(x for x in l1 if x >= 50), min(x for x in l2 if x >= 50)), (min(x for x in l1 if x >= 50), min(x for x in l1 if x >= 50)))
 check('start-up: value column aligned (first value pixel within x 54..57)', 54 <= min(x for x in l2 if x >= 50) <= 57, True)
 check('start-up: base line not wrapped (ends before x 240, nothing on the next text row)', (max(l1) < 240, rowink(m, 0x40, 4) == []), (True, True))
-check('start-up: patch line ends where 18 characters end (x < 54 + 144)', max(l2) < 54 + 144, True)
+check('start-up: patch line ends where 19 characters end (x < 54 + 152)', max(l2) < 54 + 152, True)
+l3 = rowink(m, 0x58)
+check('start-up: Src label in the label column', min(l3) in (2, 3), True)
+check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x62', (min(x for x in l3 if x >= 40), max(l3) <= 238, rowink(m, 0x5C, 7)[-1] == max(l3), [y for y in range(0x58, 0x68) if px(m, 200, y) or px(m, 230, y)] and min(y for y in range(0x58, 0x68) for x in range(150, 239) if px(m, x, y)) >= 0x5C), (42, True, True, True))
+check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
 check('version string from VER', B.VERSION, '0.3I')

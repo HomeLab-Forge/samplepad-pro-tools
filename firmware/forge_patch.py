@@ -19,7 +19,7 @@ What 0.3I does (details in docs/firmware.md):
   3x3 grid. On once the home screen first draws; Left held then Down toggles it;
   with it on, Up/Down move a level offset for all pads (VOL in the kit cell).
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge 0.3I" (from VER).
+- Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.3I" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -67,7 +67,10 @@ CODE = 0x38F00
 VER = 0x0350
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
-PATCHNAME = f'HomeLab Forge {VERSION}'   # start-up screen: 'Base:  LDSP V1.1.00 2025-02-27' / 'Patch: HomeLab Forge 0.3I'
+SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
+SRCX = 2 + 4 * 8 + 8                          # 'Src:' in the stock font, then one stock space
+assert SRCX + 6 * len(SRC) - 2 <= 239
+PATCHNAME = f'HomeLab Forge V{VERSION}'   # start-up screen: 'Base:  LDSP V1.1.00 2025-02-27' / 'Patch: HomeLab Forge V0.3I'
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -152,7 +155,14 @@ FONT = bytes.fromhex(
     '7f0808087f' '00417f4100' '2040413f01' '7f08142241' '7f40404040' '7f021c027f' '7f0408107f' '3e4141413e'
     '7f09090906' '3e4151215e' '7f09192946' '2649494932' '03017f0103' '3f4040403f' '1f2040201f' '3f4038403f'
     '6314081463' '0304780403' '61594d4543' '007f414141' '0204081020' '004141417f' '0402010204' '4040404040')
-assert len(FONT) == 64 * 5
+# 0x60..0x7F, for the start-up screen's Src line (the grid folds lowercase to capitals);
+# g j p q y use row 7 as a descender
+FONT += bytes.fromhex(
+    '0001020400' '2054545478' '7f48444438' '3844444420' '384444487f' '3854545418' '087e090102' '18a4a4a47c'
+    '7f08040478' '00447d4000' '4080847d00' '7f10284400' '00417f4000' '7c04180478' '7c08040478' '3844444438'
+    'fc24242418' '18242424fc' '7c08040408' '4854545420' '043f444020' '3c4040207c' '1c2040201c' '3c4030403c'
+    '4428102844' '1ca0a0a07c' '4464544c44' '0008364100' '00007f0000' '0041360800' '1008081008' '0000000000')
+assert len(FONT) == 96 * 5
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
 
 ASM = f"""
@@ -1680,6 +1690,18 @@ banner:
     movs r1, #0xef
     movs r0, #54
     bl #{TEXT:#x}
+    adr r3, bn_src
+    movs r2, #0x58
+    movs r1, #0xef
+    movs r0, #2
+    bl #{TEXT:#x}
+    @ the route is 33 characters: in the 5x7 font (6 px) from one stock space after 'Src:'
+    @ (x 42, ends at x 238), centred on the 16 px line
+    movs r0, #{SRCX}
+    movs r1, #0x58 + 4
+    adr r2, bn_route
+    movs r3, #{len(SRC)}
+    bl textl
     {mov32('r0', FONTST)}
     movs r1, #1
     strb r1, [r0, #5]
@@ -1695,6 +1717,14 @@ bn_patch:
     .align 2
 bn_name:
     .ascii "{PATCHNAME}"
+    .byte 0
+    .align 2
+bn_src:
+    .ascii "Src:"
+    .byte 0
+    .align 2
+bn_route:
+    .ascii "{SRC}"
     .byte 0
     .align 2
 
@@ -1951,7 +1981,15 @@ c_out:
     pop {{r4, r5, pc}}
 
 text:
-    push {{r4, r5, r6, r7, lr}}
+    @ (x, y, string, length), capitals only
+    push {{r4, r5, r6, r7, r8, lr}}
+    mov.w r8, #1
+    b t_go
+textl:
+    @ the same with lowercase kept
+    push {{r4, r5, r6, r7, r8, lr}}
+    mov.w r8, #0x11
+t_go:
     mov r4, r0
     mov r5, r1
     mov r6, r2
@@ -1962,25 +2000,28 @@ t_loop:
     ldrb r2, [r6], #1
     mov r0, r4
     mov r1, r5
-    movs r3, #1
+    mov r3, r8
     bl glyph
     adds r4, #6
     subs r7, #1
     b t_loop
 t_out:
-    pop {{r4, r5, r6, r7, pc}}
+    pop {{r4, r5, r6, r7, r8, pc}}
 
 glyph:
     push {{r4, r5, r6, r7, r8, r9, lr}}
     mov r4, r0
     mov r5, r1
-    mov r8, r3
+    and r8, r3, #0xf
+    tst r3, #0x10
+    bne g_case
     sub.w r6, r2, #0x61
     cmp r6, #25
     it ls
     subls r2, #0x20
+g_case:
     subs r2, #0x20
-    cmp r2, #0x40
+    cmp r2, #0x60
     it hs
     movhs r2, #0
     add.w r2, r2, r2, lsl #2
@@ -2078,10 +2119,14 @@ def assemble():
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
     # adr reaches only so far: check that every adr lands on the data it names
+    fo = code.find(FONT)
+    assert fo > 0
     for i in ins:
+        if fo <= i.address - CODE < fo + len(FONT):
+            continue                       # font bytes that happen to decode as instructions
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], b'Base:', b'Patch', b'HomeL'), ('adr', hex(i.address), hex(t))
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0'), ('adr', hex(i.address), hex(t))
     for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'lvl6', 'lvl0', 'banner'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start

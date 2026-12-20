@@ -39,7 +39,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.3G patch:
+The 0.3H patch:
 
 - sorts card kits by `KITS/ORDER.TXT` (`NAME=PRIORITY` lines), then by name;
 - adds a play view: a 3x3 grid with the kit number and name, and per pad its
@@ -47,10 +47,11 @@ The 0.3G patch:
   (battery). It is on after power-on and stays as the user leaves it: Left
   held then Down toggles it; Left and Right switch kits with it on; Up and
   Down make all pads louder or quieter together (an offset of -10..+10 on
-  the kit's levels, not saved to the kit); while a kit loads, pads still
+  the kit's levels, not saved to the kit, shown as `VOL: n`); arrows beside
+  the kit number show where Left and Right can switch; while a kit loads, pads still
   loading show `LOADING...` and a progress bar;
 - sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
-- shows `LDSP V1.1.00 FORGE0.3G` at start-up.
+- shows `LDSP V1.1.00 FORGE0.3H` at start-up.
 
 To install, copy `out/LDSP_UPD.DAT` and `out/LDSP2UPD.DAT` to the SD card's
 root, hold Up + Left while switching the unit on, and press an arrow key when
@@ -60,7 +61,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.3G is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
+0.3H is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
 
 Run the emulator tests with `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. How the firmware and

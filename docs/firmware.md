@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3G)
+# Firmware notes and the patch (0.3H)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3G uses `0x38F00`..`0x3A0AC`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3H uses `0x38F00`..`0x3A198`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -355,6 +355,72 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
 - A kit switch (kit number or card/built-in flag changes) sets the eight
   velocities to 0, so the bars start empty for the new kit.
 - Log tag `O`: the new offset (as a byte) on each change.
+
+### 0.3H
+
+- Kit order without a recorder. On 0.3G the kits came up in the stock
+  alphabetical order (kit 11 BIGRUSTY). The flush hook sorted only once the
+  log ring was empty and the USB-MIDI IN busy flag (`0x10000B38`) was clear.
+  The firmware clears that flag only when the host takes a packet (`0xFB4C`)
+  or on a USB reset (`0x307F0`), so with nothing reading the port the first
+  log packet left it set for good and the sort never ran. 0.2E..0.3E sorted
+  on the unit because a recorder was reading the log every time. Since 0.3H
+  the sort runs first on every flush pass, and only the log send waits for
+  the flag. The test `no host` (busy flag held at 1) fails on the 0.3G image
+  with the alphabetical order and passes on 0.3H.
+- Offset display: 0.3G drew any negative offset as `+10`. A `movs` that set
+  the flags sat between the `cmp` and the `itt lt` that should negate it, so
+  the value was never negated and an unsigned compare took the `10` branch.
+  The levels sent were right (that path compares signed).
+- Kit cell: the number with arrows beside it where Left and Right can switch.
+  Left shows while the kit number is above 1: the Left handler `0x15672`
+  steps down from any kit above 1, from card kit 11 into built-in kit 10.
+  Right shows below kit 10, and from kit 10 on while a card kit follows: the
+  Right handler `0x1580E` moves into the card's kits only when `0x10005D88`
+  is set, and only up to number 99. The card kit count is at
+  `*(0x10005DEC + 0x218) + 0x108`, and card kits are numbered 11 onwards in
+  list order. Under the name: `VOL: 0`, `VOL: +2`, `VOL: -3`, with an up
+  arrow unless at +10 and a down arrow unless at -10.
+
+#### Card kits before the built-in ones (study, not implemented)
+
+The kit number byte (`*0x100001E0 + 0x7EC4`, 0-based) is read or written in
+about 30 routines, and most of them branch on "below 10 = built-in":
+
+- Left/Right (`0x15672`, `0x1580E`): built-in steps, then `0x216CE` (first
+  card kit), `0x217D8` (next) and `0x21990` (previous), after `0x21E28`
+  walks the list to entry number - 10.
+- Select by number (`0x15968`, called from the Program Change path in
+  `0x1A7B6`, which also tests `< 9` and `< 10`).
+- Built-in kit data: `0x34688 + number x 256`. Per-kit edit arrays with a
+  17-byte stride indexed by the number (`0x17A64`, `0x17D92`, `0x18A0C`,
+  `0x28640`). The save path `0x2B2C2` puts built-in kits in 4 KB flash
+  sectors by number (`number << 12`).
+- The current kit is saved in the global settings at `0x10002BB3`
+  (`0x225C2`) and restored at start-up (`0x1EC68`, `0x1EA82`, `0x1ECCC`).
+- The home screen and the kit page draw number + 1 (`0x10EBE`, `0x13666`).
+
+A real renumbering would touch all of these, including the flash layout and
+the saved settings: too big and too risky. A contained alternative changes
+only the order Left and Right walk and the number shown, and leaves the
+internal numbers alone:
+
+1. Hook the two handlers. Right from the last card kit goes to built-in 1;
+   Left from built-in 1 goes to the last card kit; Left from the first card
+   kit and Right from built-in 10 do nothing.
+2. Show the number shifted: card kits as 1..N, built-in kits as N+1..N+10,
+   at the two stock number draws and in the grid.
+3. Start-up: the saved kit stays as it is. Optionally the patch's start-up
+   kit could be the first card kit.
+
+Estimate: about 200-300 bytes and four hook sites. The one unknown is going
+to "the last card kit" from a built-in kit. The stock has only first, next
+and previous, so it means either the first card kit plus N-1 nexts, which
+loads N kits, or finding the by-index loader used at start-up (`0x1EA82`).
+Program Change, save and copy menus would still use the internal numbers
+(PC 1-10 = built-in), so the numbers the unit shows and the PC numbers
+would differ. Risk: medium. Kit loading outside its usual entry points is
+where it could go wrong.
 
 ### Velocity
 

@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3N)
+# Firmware notes and the patch (0.3O)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,9 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3N uses `0x38F00`..`0x3AE90`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3O uses `0x38F00`..`0x3B0CC`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -162,7 +162,7 @@ Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
 
 A dump follows the first pass, every rebuild and every sort. Events queue in an
-84-packet ring, so they are kept from before USB is up. When the ring is full,
+68-packet ring (84 before 0.3O), so they are kept from before USB is up. When the ring is full,
 new events are dropped and counted. The first batch is lost if the host has
 not set up the USB connection yet.
 
@@ -683,6 +683,30 @@ letters go, and velocity bars fade.
 - No layer letter anywhere: a pad or Ext block shows the role of the layer
   the last hit played (the layer tracking stays, for the role); the kick
   block shows nothing after its label, as its role would repeat it.
+
+### 0.3O
+
+- Pad cells and the Ext and Kick blocks show the drum role left-aligned at
+  x + 3 in place of `P<n>` and the label (Ext1: the role of whichever of
+  inputs 8 and 9 was hit last, `VS2 + 55`). With no role (empty name, or a
+  built-in number past the table) the cell shows `P<n>`, the block its
+  label. While loading, the blocks keep `<label> LOADING...`.
+- Right of line 1: the hit tempo, from the group's last two hits (groups:
+  pads 1..8, Ext1, Ext2, Kick; the hi-hat has none). The hit hook reads the
+  time as `0x10006030 x 2000 + 0x1000602C` ticks (the tick is about 0.5 ms;
+  the 0.3E log put one `0x10006030` step at about 1.04 s, so the figure may
+  read about 4 % high) and keeps it modulo 65536. A second hit within
+  `HITWIN` (6000 ticks, about 3 s) gives 120000 / ticks BPM, shown when
+  30..300, blank otherwise (a flam reads as blank). The fade step forgets a
+  hit 6000 ticks old, which also clears the number; the redraw signature
+  carries the shown values.
+- RAM: `VS2` at `0x1000FEB0`, 64 bytes (11 hit times, 11 values, 11 flags,
+  the Ext1 input). The initial SP is `0x1000FE20`, so nothing below that is
+  free; the log ring gave up 16 packets (84 -> 68, from `0x1000FEF0`). The
+  magics changed (`LOG3`, `VIW3`) so a warm reset from an older build
+  starts both clean.
+- The emulator faulted on an `itt lo` block holding a `strb` (unicorn); that
+  branch is written with a plain branch instead.
 
 ### Velocity
 

@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3D)
+# Firmware notes and the patch (0.3E)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3D uses `0x38F00`..`0x39DBC`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3E uses `0x38F00`..`0x39E1C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 32 bytes), log ring (`0x1000FEA0`, 88 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -139,7 +139,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 
 | Tag | Meaning | a | b |
 |---|---|---|---|
-| `B` | first pass of the main loop | version (`0x0310`) | events dropped so far |
+| `B` | first pass of the main loop | version (`0x0311`) | events dropped so far |
 | `C` | ORDER.TXT seen in a scan | first cluster | size |
 | `P` | sort step starting | status | card kits |
 | `S` | sort step done | status | card kits |
@@ -154,6 +154,8 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `V` | the play view toggled by a key | 1 on, 0 off | type \| key << 8 |
 | `W` | once per `0x10006030` tick while the view is on (0.3D) | grids drawn since the last `W` | view checks since the last `W` |
 | `X` | follows `W` | dirty mask as the last check found it | first framebuffer byte \| latch << 8 |
+| `L` | the kit's load flag (`*kit + 8`: 2 loading, 3 done) changed (0.3E) | old \| new << 8 | kit number |
+| `M` | the sample loader moved on while the flag is 2 (0.3E) | input \| layer << 8 | chunks in the file now loading (`0x10000354`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
@@ -264,6 +266,36 @@ The power-on default now turns on after `0x10006030` has counted three times
 ticks each pass). `W` and `X` are logged at the same rate while the view is
 on, to show on the unit whether the grid is drawn, whether the push runs, and
 what the stock code marks dirty. Not yet run on the unit.
+
+### Keys and loading (0.3E)
+
+What the keys do, from the handler tables (`0x100029C4 + 0x20..0x40`, see
+**Keys**):
+
+- Home: `0x157F6` installs Left and Right clicks (`+0x24`, `+0x20`) by mode
+  (`0x157C0`), and the no-op `0x153E2` (`bx lr`) for the Up and Down clicks
+  and all three combinations (`+0x30`..`+0x40`).
+- While a kit's samples load: `0x15E44` installs the no-op for every key and
+  `0x1F960` for `+0x40`, Right with Left held (type 2). That routine cancels
+  the load (`0x10000371 = 6`, `SAMPLE LOAD CANCELLED`).
+- No page handles Down with Left held (type 2): the dispatcher's Down case
+  acts only on type 1, and on type 4 with Right held. Left's own press is
+  type 0, which no page handles, and after a combination the firmware queues
+  no click on release (`0x100001A5`). So Left then Down cannot change the kit
+  or cancel a load; it stays the toggle.
+
+0.3B's log (`spadlog/raw-0.3.txt`) shows the toggles and, while the view was
+off, Left and Right clicks reaching the page. Each kit change rescans
+`KITS` and loads the new kit's samples, and switching back to a kit loads
+it again: that is the stock behaviour. Nothing in the log or the code shows
+the view stopping a load. `0x14576(0, 0, 0)`, which the view sends when it
+closes, is what every pad hit sends (`0x2C274`, `0x2C288`), so it cannot
+start a load either.
+
+0.3E makes the view more passive: while it is on, only types 0 and 1
+(press, click) close it and are swallowed; types 2, 3 and 4 (combinations,
+long holds) pass to the page untouched, so Right with Left held still cancels
+a load. It also logs `L` and `M` so the next log shows each load's progress.
 
 ### Velocity
 

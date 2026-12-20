@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3D changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3E changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,13 +13,13 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3D does (details in docs/firmware.md):
+What 0.3E does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
   3x3 grid. On once the home screen first draws; any key leaves it, Left
   held then Down brings it back.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.3D".
+- Start-up screen: "LDSP V1.1.00 FORGE0.3E".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -39,7 +39,9 @@ input event (I, J), to learn the button codes for a view-switch combo.
 0.3 adds the play view on top of 0.2H. 0.3B shows each pad's sample name
 instead of its number and a narrower 4-segment battery. On the unit 0.3B
 never drew: the screen manager only pushes when it has work. 0.3D draws
-from the main loop after the manager and logs W/X diagnostics.
+from the main loop after the manager and logs W/X diagnostics. 0.3E lets
+combinations and long holds through while the view is on and logs the kit
+load flag (L) and the loader's position (M).
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -56,8 +58,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0310
-BANNER = b'FORGE0.3D '
+VER = 0x0311
+BANNER = b'FORGE0.3E '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -96,6 +98,7 @@ PADP = 0x100009A8         # pad state; byte +0x20C = pad being handled
 SENS = 0x10002BA2         # sensitivity per pad, raw 0x0F..0x16 = 1..8
 INTNAMES = 0x35088        # built-in samples: 12-byte records, +0 = name pointer (as 0x1129A shows them)
 NINT = 209                # records in that table
+LDTOTAL = 0x10000354      # chunks in the sample file being loaded (0x20E12..0x211E0)
 SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE
 SECS = 0x10006030         # counts up each time 0x15208's 2000-tick counter (0x10006028 + 4) wraps
 EVERY = 8                 # main-loop passes between two checks of the view
@@ -875,8 +878,8 @@ vk_other:
 vk_ison:
     cmp r6, #1
     bne vk_out
-    cmp r1, #3
-    bhs vk_swallow
+    cmp r1, #2
+    bhs vk_out
 vk_off:
     movs r6, #0
     strb r6, [r5, #4]
@@ -946,6 +949,40 @@ vl_diag:
     strh r0, [r4, #24]
     strh r0, [r4, #26]
 vl_nosec:
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq vl_noload
+    ldrb r5, [r0, #8]
+    ldrb r1, [r4, #31]
+    cmp r1, r5
+    beq vl_flag
+    strb r5, [r4, #31]
+    movw r3, #0xffff
+    strh r3, [r4, #22]
+    orr r1, r1, r5, lsl #8
+    add.w r0, r0, #0x7000
+    ldrb.w r2, [r0, #0xec4]
+    adds r2, #1
+    movs r0, #0x4c
+    bl log
+vl_flag:
+    cmp r5, #2
+    bne vl_noload
+    {mov32('r0', PADP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq vl_noload
+    ldrh.w r1, [r0, #0x20c]
+    ldrh r2, [r4, #22]
+    cmp r1, r2
+    beq vl_noload
+    strh r1, [r4, #22]
+    {mov32('r2', LDTOTAL)}
+    ldr r2, [r2]
+    movs r0, #0x4d
+    bl log
+vl_noload:
     ldrb r0, [r4, #29]
     adds r0, #1
     cmp r0, #{EVERY}

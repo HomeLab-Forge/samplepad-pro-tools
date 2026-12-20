@@ -767,16 +767,16 @@ def pw(t):
         x += cols[-1] - cols[0] + 2
     return x - 1
 def ink(m, y0, y1): return [x for x in range(81, 160) if any(not px(m, x, y) for y in range(y0, y1))]
-# 0.3J: with the metronome on (0x1000E378 == 1) the kit cell shows "TEMPO: n BPM" (tempo halfword 0x10002A20,
+# 0.3J: with the metronome on (0x1000E378 == 1) the kit cell shows "BPM: n" (tempo halfword 0x10002A20,
 # 30..280) under the name, centred with 2-row arrows 2 px after it; the up arrow goes at 280, the down at 30
 def tink(m): return ink(m, 30, 37)
 def metro(bpm, on=1):
     m = grid(); m.mu.mem_write(B.METRO, bytes([on])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm)); draw(m); return m
 def tline(bpm):
-    w = pw(f'TEMPO: {bpm} BPM'); x0 = 81 + (79 - (w + 5)) // 2; return x0, x0 + w + 3
+    w = pw(f'BPM: {bpm}'); x0 = 81 + (79 - (w + 5)) // 2; return x0, x0 + w + 3
 def updown(m, bpm): cx = tline(bpm)[1]; return (int(not px(m, cx, 31)), int(not px(m, cx, 35)))
 m = metro(96)
-check('tempo: "TEMPO: 96 BPM" centred, arrows after it', (min(tink(m)), max(tink(m))), (tline(96)[0], tline(96)[1] + 1))
+check('tempo: "BPM: 96" centred, arrows after it', (min(tink(m)), max(tink(m))), (tline(96)[0], tline(96)[1] + 1))
 check('tempo: at 96 both arrows', updown(m, 96), (1, 1))
 m = metro(280)
 check('tempo: 280 still fits the cell (ink within x 81..159)', (min(tink(m)) >= 81, max(tink(m)) <= 159), (True, True))

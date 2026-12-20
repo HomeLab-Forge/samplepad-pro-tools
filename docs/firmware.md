@@ -470,7 +470,7 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   (`0x10934(2, 0, 0)`). With the view on and the metronome on, Up and Down
   clicks and repeats call those two handlers and are swallowed. Presses, and
   both keys while the metronome is off, are swallowed with nothing done. The
-  kit cell then shows `TEMPO: 96 BPM` in proportional 5x7 (the space after
+  kit cell then shows `BPM: 96` in proportional 5x7 (the space after
   each glyph dropped, 1 px between glyphs, 3 px per space), with a 2-row up
   arrow below 280 and down arrow above 30. The tempo is not part of the kit.
   It is kept in the global settings record (`0x2F854` copies it to offset 2

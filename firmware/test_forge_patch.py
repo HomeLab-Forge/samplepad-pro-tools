@@ -47,6 +47,7 @@ class M:
         s.mgr = []                 # screen manager calls; s.mgr_draw = (offset, byte) to scribble on the framebuffer
         s.mgr_draw = None
         s.tempo = []               # stock tempo +1 / -1 handler calls
+        s.metro = []               # stock metronome start / stop / page calls
         def ret(uc): uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
         def hook(uc, addr, sz, _):
             r = [uc.reg_read(x) for x in REGS[:4]]
@@ -84,13 +85,15 @@ class M:
                 t = min(B.TMAX, t + 1) if addr == B.TEMPOUP else max(B.TMIN, t - 1)
                 uc.mem_write(B.TEMPO, struct.pack('<H', t))
                 s.tempo.append('+' if addr == B.TEMPOUP else '-'); ret(uc)
+            elif addr in (B.METROSTART, B.METROSTOP, B.METROPAGE):
+                s.metro.append({B.METROSTART: 'start', B.METROSTOP: 'stop', B.METROPAGE: 'page'}[addr]); ret(uc)
             elif addr == B.SCRREQ:
                 s.scrreq.append(tuple(r[:3])); ret(uc)
             elif addr == B.EPWRITE:
                 assert r[1] % 4 == 0
                 s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
                 s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
-        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR, B.TEMPOUP, B.TEMPODN):
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR, B.TEMPOUP, B.TEMPODN, B.METROSTART, B.METROSTOP, B.METROPAGE):
             mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
         def wr(uc, acc, addr, size, val, _):
             if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
@@ -787,7 +790,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -832,16 +835,55 @@ m = grid(); m.mu.mem_write(B.METRO, b'\0')
 check('tempo keys: metronome off -> Up click swallowed, nothing called', (key(m, 1, UP, 5), m.tempo), (bytes([1, 0xFF]), []))
 m = grid(); m.mu.mem_write(B.VS + 4, b'\0'); m.mu.mem_write(B.METRO, b'\1')
 check('tempo keys: view off -> Up click passes to the page', (key(m, 1, UP, 5), m.tempo), (bytes([1, UP]), []))
-# Up+Right (stock: metronome on/off; held: the metronome menu) passes with the view on; the grid is cleared
+# other combinations (Up+Left: held, the stock Options menu) pass with the view on; the grid is cleared
 # first so a page the stock opens starts on a clean screen, and redrawn on the next check if home stays
 m = grid(); draw(m); m.mu.mem_write(B.METRO, b'\1')
 check('combo: Up press (type 0) swallowed', key(m, 0, UP, UP), bytes([0, 0xFF]))
-check('combo: Right with Up held (type 2) passes to the stock', (key(m, 2, RIGHT, UP), m.tempo), (bytes([2, RIGHT]), []))
+check('combo: Left with Up held (type 2) passes to the stock', (key(m, 2, LEFT, UP), m.tempo), (bytes([2, LEFT]), []))
 check('combo: grid cleared before the stock acts, redraw forced', (fb(m) == bytes(3600), VS(m, 7)), (True, 1))
-check('combo: the two-key long hold (type 4) passes too', key(m, 4, RIGHT, UP), bytes([4, RIGHT]))
+check('combo: the two-key long hold (type 4) passes too', key(m, 4, LEFT, UP), bytes([4, LEFT]))
 m.mu.mem_write(B.HELD, b'\5')
 check('combo: no Up click after it, so no tempo step', m.tempo, [])
 check('combo: grid back at the next draw on home', (draw(m), px(m, 0, 0)), (0x7FFF, 1))
+# 0.3M: Up+Right, our own shortcut (the stock has none: it arrives as type 2, the second key while the other is
+# held). Short: armed, swallowed; once both keys are up the main loop calls the metronome page's SWITCH routines
+# (start 0x166A0 when off, stop 0x15E1C when on) and logs U. Held (type 4): the stock metronome page.
+def ur(m, *evs):
+    out = [key(m, t, k, h) for t, k, h in evs]
+    return out
+for view in (1, 0):
+    m = grid(); m.mu.mem_write(B.VS + 4, bytes([view])); m.mu.mem_write(B.METRO, b'\0')
+    m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+    got = ur(m, (2, RIGHT, UP))
+    loop(m, 1)
+    held = list(m.metro)
+    m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+    check(f'up+right (view {view}): Right with Up held swallowed, nothing until both keys are up, then start',
+          (got, held, m.metro), ([bytes([2, 0xFF])], [], ['start']))
+    m.mu.mem_write(B.METRO, b'\1')
+    got = ur(m, (2, UP, RIGHT)); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+    check(f'up+right (view {view}): Up with Right held, metronome on -> stop', (got, m.metro), ([bytes([2, 0xFF])], ['start', 'stop']))
+    m.flush_all()
+    check(f'up+right (view {view}): U(1) then U(0) logged', [e[1:] for e in decode(m.sent) if e[1] == 'U'], [('U', 1, 0), ('U', 0, 0)])
+m = grid(); m.mu.mem_write(B.METRO, b'\0'); draw(m)
+got = ur(m, (2, RIGHT, UP), (4, RIGHT, UP)); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+check('up+right held: type 4 opens the stock metronome page, no switch, grid cleared', (got, m.metro, fb(m) == bytes(3600), VS(m, 7)),
+      ([bytes([2, 0xFF]), bytes([4, 0xFF])], ['page'], True, 1))
+m = grid(); m.mu.mem_write(0x10002AA4, b'\1')
+check('up+right held while 0x10002AA4 is set (the Options entry refuses then): swallowed, no page', (key(m, 4, RIGHT, UP), m.metro), (bytes([4, 0xFF]), []))
+m = grid(); m.mu.mem_write(B.PAGE, b'\5')
+check('up+right on another page: passes, nothing called', (key(m, 2, RIGHT, UP), m.metro), (bytes([2, RIGHT]), []))
+m = grid(); m.mu.mem_write(B.METRO, b'\0'); key(m, 2, RIGHT, UP); m.mu.mem_write(B.PAGE, b'\5'); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+check('up+right: no switch if the page changed before the keys came up', m.metro, [])
+m = grid()
+check('other combos still pass (Left+Up, Down+Right)', (key(m, 2, UP, LEFT), key(m, 2, RIGHT, DOWN), m.metro), (bytes([2, UP]), bytes([2, RIGHT]), []))
+m = grid(); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
+ur(m, (0, UP, UP), (2, RIGHT, UP)); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+check('up+right: no tempo step around the combo (Up press, then Right)', (m.tempo, rd(m.mu, B.TEMPO), m.metro), ([], 120, ['stop']))
+m = grid(); m.mu.mem_write(B.METRO, b'\0'); draw(m)
+m.mu.mem_write(B.METRO, b'\1')
+check('up+right: the engine setting 0x1000E378 redraws with the BPM line', (draw(m), len(tink(m)) > 0), (0x7FFF, True))
+
 # another page (0x100029C5 != 0, e.g. the metronome menu): no drawing, every key passes; home again -> full redraw
 m = grid(); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); cycle(m)
 m.mu.mem_write(B.PAGE, b'\5'); m.mu.mem_write(B.FB, b'\x33' * 3600)

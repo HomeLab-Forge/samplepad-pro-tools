@@ -27,6 +27,7 @@ TAGS = {
     'M': 'loader      input|layer<<8=%#06x chunks=%d',
     'O': 'level ofs   offset byte=%d (255 = -1, 246 = -10) pad=%d (0.3G..0.3I)',
     'T': 'tempo       bpm=%d %d',
+    'U': 'up+right    %d %d (1 start, 0 stop: short press; 2 metronome page: held) 0.3M',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

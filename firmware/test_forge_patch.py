@@ -1,4 +1,4 @@
-"""Emulate the 0.2B patch with unicorn: log channel, hooks, sort.
+"""Emulate the 0.2C patch with unicorn: log channel, hooks, sort.
 
 Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
 (the file forge_patch.py wrote). Stubs stand in for the firmware's own card
@@ -47,7 +47,8 @@ class M:
                 n = r[3]
                 uc.mem_write(r[2], s.text[:n].ljust(n, b'\xee'))
                 s.calls.append(('read', r[0], r[1], n, rd(uc, uc.reg_read(UC_ARM_REG_SP), '<I')))
-                uc.reg_write(UC_ARM_REG_R0, s.read_rc); ret(uc)
+                rc = s.read_rc.pop(0) if isinstance(s.read_rc, list) and s.read_rc else (0 if isinstance(s.read_rc, list) else s.read_rc)
+                uc.reg_write(UC_ARM_REG_R0, rc); ret(uc)
             elif addr == B.OPENKITS:
                 s.calls.append(('openkits',)); uc.reg_write(UC_ARM_REG_R0, 0x77); ret(uc)
             elif addr == B.INSERT:
@@ -200,6 +201,7 @@ check('capture: sp balanced', regs[13] if False else m.mu.reg_read(UC_ARM_REG_SP
 check('capture: r0-r3 preserved', regs[:4], [0x11, 0x22, 0x33, 0x44])
 cap = struct.unpack('<IIIB', m.mu.mem_read(B.LS + 0x0C, 13))
 check('capture: record in SRAM', cap, (0x5244524F, 0x11234, len(ORDER), 0x30))
+check('capture: retry count cleared', m.mu.mem_read(B.LS + 0x1A, 2), bytearray(2))
 # capture returns to SKIP_TO (emulation ran until PC=SKIP_TO), so check via lr hook:
 def cap_ret(name, r5):
     m = M()
@@ -217,7 +219,7 @@ def armed(**kw):
     m = M(**kw)
     m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
     m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
-    m.mu.mem_write(B.LOADER + 4, bytes([5]))
+    m.mu.mem_write(B.LS + 0x1A, b'\0\0')     # the capture hook clears the retry count
     return m
 m = armed()
 regs = m.run(ENT['post'])
@@ -227,8 +229,8 @@ m.flush_all()
 ev = decode(m.sent)
 check('flush: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x1234, 0, 512, len(ORDER))])
 check('flush: kit order', m.chain(), WANT)
-check('flush: P, S, then E(rc 0, loader step 5), then the dump',
-      [e[1:] for e in ev[:3]], [('P', 0x30, 10), ('S', 0x30, 10), ('E', 0, 5)])
+check('flush: P, S, then E(rc 0, 0 busy passes), then the dump',
+      [e[1:] for e in ev[:3]], [('P', 0x30, 10), ('S', 0x30, 10), ('E', 0, 0)])
 check('flush: dump shows the sorted order', [e[3] for e in ev if e[1] == 'N'], WANT)
 check('flush: record consumed, status sorted', bytes(m.mu.mem_read(B.LS + 0x0C, 4)) + bytes(m.mu.mem_read(B.LS + 0x18, 1)), b'\0\0\0\0' + bytes([0x39]))
 
@@ -258,8 +260,25 @@ m.run(ENT['post'])
 m.flush_all()
 ev = decode(m.sent)
 check('read error: order unchanged', m.chain(), KITS)
-check('read error: E rc 3', [e[1:] for e in ev if e[1] == 'E'], [('E', 3, 5)])
+check('read error: E rc 3', [e[1:] for e in ev if e[1] == 'E'], [('E', 3, 0)])
 check('read error: dump still sent', tags(ev).count('D'), 1)
+
+# 7b. card busy (rc 10) for a few passes: keep the record, retry, then sort
+m = armed(read_rc=[10, 10, 10])
+m.run(ENT['post'])
+m.flush_all(30)
+ev = decode(m.sent)
+check('busy: sorted once the card is free', m.chain(), WANT)
+check('busy: 4 reads, E(0, 3), one dump', (len([c for c in m.calls if c[0] == 'read']), [e[1:] for e in ev if e[1] == 'E'], tags(ev).count('D')), (4, [('E', 0, 3)], 1))
+
+# 7c. card busy for too long: give up after MAX_TRIES passes, dump the stock order
+m = armed(read_rc=[10, 10])
+m.mu.mem_write(B.LS + 0x1A, struct.pack('<H', B.MAX_TRIES - 1))
+m.run(ENT['post'])
+m.flush_all(10)
+ev = decode(m.sent)
+check('give up: order unchanged', m.chain(), KITS)
+check('give up: E(10, MAX_TRIES), one dump, record consumed', ([e[1:] for e in ev if e[1] == 'E'], tags(ev).count('D'), bytes(m.mu.mem_read(B.LS + 0x0C, 4))), ([('E', 10, B.MAX_TRIES)], 1, b'\0\0\0\0'))
 
 # 8. inshook: list 2, count 1 -> R and a dump; other lists or counts -> nothing; r0 preserved
 m = M()

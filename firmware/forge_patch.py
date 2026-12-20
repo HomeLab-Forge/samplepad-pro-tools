@@ -19,7 +19,7 @@ What 0.3I does (details in docs/firmware.md):
   3x3 grid. On once the home screen first draws; Left held then Down toggles it;
   with it on, Up/Down move a level offset for all pads (VOL in the kit cell).
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1 HomeLab 0.3I" (built from VER).
+- Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge 0.3I" (from VER).
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -47,7 +47,7 @@ idle on the home page, load bars for pads still loading. 0.3G: no auto-return,
 level offset on Up/Down, LOADING... cells. 0.3H: the sort no longer waits for
 the USB log, negative offsets shown right, switch arrows and VOL in the kit cell.
 0.3I: the stock level senders add the offset, the toggle latch clears in the main
-loop, one kit-wide load bar in the kit cell, HomeLab banner.
+loop, one kit-wide load bar in the kit cell, Base/Patch lines on the start-up screen.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -67,7 +67,7 @@ CODE = 0x38F00
 VER = 0x0350
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
-BANNER = f'LDSP V1.1 HomeLab {VERSION}'.encode()   # replaces 'LDSP V1.1.00 2025-02-27' (23 bytes + NUL)
+PATCHNAME = f'HomeLab Forge {VERSION}'   # start-up screen: 'Base:  LDSP V1.1.00 2025-02-27' / 'Patch: HomeLab Forge 0.3I'
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -117,11 +117,13 @@ CARDIN = 0x10005D88       # card kits available (the kit handlers test it before
 MAXKIT = 0x62             # Right stops at kit number 99 (0x158C0)
 OFSMAX = 10               # level offset range -10..+10
 REAPPLY = 64              # main-loop passes after a kit finishes loading before the offset is sent again
+TEXT = 0x10D0A            # draw a string (x, right edge, y, string); alignment at FONTST + 5
+FONTST = 0x1000233C       # text state: +0 font, +1 advance (8 px in every font), +5 alignment 0 left / 1 centre / 2 right
 SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE
 SECS = 0x10006030         # counts up each time 0x15208's 2000-tick counter (0x10006028 + 4) wraps
 EVERY = 8                 # main-loop passes between two checks of the view
 K_DOWN, K_LEFT, NOKEY = 1, 3, 5
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, LVSEND)
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, LVSEND, TEXT)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
@@ -166,6 +168,7 @@ ASM = f"""
     b.w vloop
     b.w lvl6
     b.w lvl0
+    b.w banner
 
 capture:
     cmp r5, #3
@@ -1649,6 +1652,52 @@ kp_none:
     mov.w r0, #-1
     pop {{r4, pc}}
 
+banner:
+    @ replaces the start-up screen's 'bl 0x10D0A' for the version line (0x142B2, string in r3):
+    @ two left-aligned lines, labels at x 2 and values at x 54 (8 px per character)
+    push {{r4, lr}}
+    mov r4, r3
+    {mov32('r0', FONTST)}
+    movs r1, #0
+    strb r1, [r0, #5]
+    adr r3, bn_base
+    movs r2, #0x30
+    movs r1, #0xef
+    movs r0, #2
+    bl #{TEXT:#x}
+    mov r3, r4
+    movs r2, #0x30
+    movs r1, #0xef
+    movs r0, #54
+    bl #{TEXT:#x}
+    adr r3, bn_patch
+    movs r2, #0x44
+    movs r1, #0xef
+    movs r0, #2
+    bl #{TEXT:#x}
+    adr r3, bn_name
+    movs r2, #0x44
+    movs r1, #0xef
+    movs r0, #54
+    bl #{TEXT:#x}
+    {mov32('r0', FONTST)}
+    movs r1, #1
+    strb r1, [r0, #5]
+    pop {{r4, pc}}
+    .align 2
+bn_base:
+    .ascii "Base:"
+    .byte 0
+    .align 2
+bn_patch:
+    .ascii "Patch:"
+    .byte 0
+    .align 2
+bn_name:
+    .ascii "{PATCHNAME}"
+    .byte 0
+    .align 2
+
 lvl6:
     @ replaces 'ldrb r0, [r6, #2]; ldr r1, =GAIN' in the kit sender 0x2895C (0x28A80):
     @ r0 = the input's level plus the view's offset, clamped to 0..10, r1 = the gain table
@@ -2011,7 +2060,7 @@ def fix_abs_calls(code, base):
 
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
          'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
-         'lvl6': CODE + 40, 'lvl0': CODE + 44}
+         'lvl6': CODE + 40, 'lvl0': CODE + 44, 'banner': CODE + 48}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -2032,8 +2081,8 @@ def assemble():
     for i in ins:
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5]), ('adr', hex(i.address), hex(t))
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'lvl6', 'lvl0'):
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], b'Base:', b'Patch', b'HomeL'), ('adr', hex(i.address), hex(t))
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'lvl6', 'lvl0', 'banner'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -2059,6 +2108,7 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x14516, PUSH, 'vdraw'),     # screen manager: end-of-tick push
     (0xDDDE, SCRMGR, 'vloop'),    # main loop: the screen manager, then the view every EVERY passes
     (0x143D4, PUSH, 'vstage'),       # staged home-screen redraw push
+    (0x142B2, TEXT, 'banner'),       # start-up screen: the version line
 ]
 
 PATCHES = [  # site, original 4 bytes, our entry (a bl replaces two 16-bit instructions)
@@ -2114,9 +2164,7 @@ def build(official):
             assert struct.unpack('<I', app[lit - BASE:lit - BASE + 4])[0] == GAIN
             assert (ins[2].mnemonic, ins[2].op_str) == ('ldrb', 'r0, [r1, r0]')
             app[s:s + 4] = bl(site, ENTRY[ent])
-        old = b'LDSP V1.1.00 2025-02-27'
-        assert app.count(old) == 2 and len(BANNER) <= len(old) and BANNER[:5] == old[:5]
-        app = bytearray(bytes(app).replace(old + b'\0', BANNER.ljust(len(old) + 1, b'\0')))
+        assert bytes(app).count(b'LDSP V1.1.00 2025-02-27\0') == 2   # the base version stays as it is
         b = sppack.pack(hdr, bytes(app), data, tail)
         assert sppack.pack(*sppack.split(b)) == b
         out[name] = b

@@ -424,13 +424,20 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   levels and for the click's level and CC7 (`0x2C788`, `0x2D796`). So the
   knob is most likely an analogue volume control after the sound engine.
   VOL stays a per-input offset.
-- Banner: `LDSP V1.1 HomeLab 0.3I`. It is built from VER, so later builds
-  change it without editing the string. The patch replaces the whole
-  23-byte `LDSP V1.1.00 2025-02-27` (NUL-padded) at both places it is drawn.
-  Start-up `0x142AA` draws it through `0x10D0A`, which measures the string
-  up to its NUL (`0x10CF2`). The updater screen `0x2E3A8` draws it from
-  byte 5 on, which shows `V1.1 HomeLab 0.3I`. Nothing else reads the string.
-  The stock font has lowercase (`090-Splash`).
+- Start-up screen: two lines, values in one column:
+  `Base:  LDSP V1.1.00 2025-02-27` and `Patch: HomeLab Forge 0.3I`. The base
+  string is the stock one, left as it is, so the updater screen still shows
+  it unchanged. The start-up routine `0x14206` clears the screen, selects
+  font 2 (8 px per character, 16 px high), draws `Firmware` centred at y
+  0x12, then the version through `0x10D0A` at `0x142B2`. That call is hooked
+  (`banner`). The hook sets left alignment (`0x1000233C + 5`), draws the
+  labels at x 2 and the values at x 54 on y 0x30 and 0x44, then puts the
+  alignment back. `0x10D0A` moves to a new line once the next character
+  would pass x 239, so 29 characters is the most that fits on one line. That
+  is why the labels and values are drawn separately: the base value ends at
+  x 238. The patch name is built from VER. The stock font has lowercase.
+- The stock home screen was not changed: the grid covers it by default, and
+  its layout was not studied for free space.
 
 #### Card kits before the built-in ones (study, not implemented)
 

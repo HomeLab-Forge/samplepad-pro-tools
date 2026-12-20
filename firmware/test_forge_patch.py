@@ -777,7 +777,23 @@ check('kit send hook: clamped at 0 and 10', (lvl6(-10, 4)[0], lvl6(8, 5)[0], lvl
 for site in (0x28A80, 0x292BC):
     h1, h2 = struct.unpack('<HH', app[site - B.BASE:site - B.BASE + 4])
     check(f'patched site {site:#x} is a bl', (h1 & 0xF800, h2 & 0xD000), (0xF000, 0xD000))
-check('banner: "LDSP V1.1 HomeLab 0.3I" in both places, NUL-padded', app.count(b'LDSP V1.1 HomeLab ' + B.VERSION.encode() + b'\0\0'), 2)
+check('base version string kept in both places (the updater screen shows it unchanged)', app.count(b'LDSP V1.1.00 2025-02-27\0'), 2)
+check('patch name', B.PATCHNAME, 'HomeLab Forge 0.3I')
+# start-up screen: the stock routine 0x14206 runs for real (clear, font 2, "Firmware" centred), and its version
+# line is drawn by the hook as two left-aligned lines: labels at x 2, values at x 54, y 0x30 and 0x44
+def startup():
+    m = M(); m.run(0x14206); return m
+def rowink(m, y0, h=16): return [x for x in range(240) if any(px(m, x, y) for y in range(y0, y0 + h))]
+m = startup()
+l1, l2 = rowink(m, 0x30), rowink(m, 0x44)
+check('start-up: one push with everything dirty', m.pushes, [0xFFFF])
+check('start-up: both lines start at the label column (x 2..3)', (min(l1) in (2, 3), min(l2) in (2, 3)), (True, True))
+check('start-up: values start at x 54 on both lines', (min(x for x in l1 if x >= 50), min(x for x in l2 if x >= 50)), (min(x for x in l1 if x >= 50), min(x for x in l1 if x >= 50)))
+check('start-up: value column aligned (first value pixel within x 54..57)', 54 <= min(x for x in l2 if x >= 50) <= 57, True)
+check('start-up: base line not wrapped (ends before x 240, nothing on the next text row)', (max(l1) < 240, rowink(m, 0x40, 4) == []), (True, True))
+check('start-up: patch line ends where 18 characters end (x < 54 + 144)', max(l2) < 54 + 144, True)
+check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
+check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
 check('version string from VER', B.VERSION, '0.3I')
 
 # kit switch: velocities back to 0, the offset kept
@@ -846,7 +862,18 @@ m.mu.mem_write(B.FB, pattern); m.mu.mem_write(B.DIRTY, struct.pack('<H', 0x0123)
 mask = draw(m)
 check('view off: framebuffer untouched, mask as the stock left it', (fb(m) == pattern, mask, m.scrreq), (True, 0x0123, []))
 
+def writepng(m, path):
+    import zlib
+    S = 4
+    rows = []
+    for y in range(120):
+        line = bytes((0 if px(m, x, y) else 255) for x in range(240) for _ in range(S))
+        rows += [b'\0' + line] * S
+    def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 240 * S, 120 * S, 8, 0, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b''))
+    print('rendered', path)
 def render(path):
+    writepng(startup(), os.path.join(os.path.dirname(path), 'start.png'))
     import zlib
     m = grid()
     loading(m, 4, 0, 9, 10)          # pads 1-4 loaded, pad 5 loading (45%), pads 6-8 waiting; kit bar 4.45/17

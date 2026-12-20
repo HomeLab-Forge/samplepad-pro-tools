@@ -35,7 +35,8 @@ is faster and safer.
 | Dec 19 | 0.1C | Diagnostic: write a status digit over the first letter of the first card kit's name | No digit shown, not sorted |
 | Dec 20 | 0.2A | Debug log over USB MIDI; the ORDER.TXT record moved to free SRAM | Boots `FORGE0.2A`, log arrives. Not sorted: the sort ran while the list was empty, and the ORDER.TXT read failed |
 | Dec 20 | 0.2B | Sort from the main loop after the list is built; log the read result | Boots `FORGE0.2B`. Sort runs after the build, but the read returns 10 (card busy) every time, so not sorted |
-| Dec 20 | 0.2C | Keep ORDER.TXT pending and retry the read each main-loop pass while the card is busy | Built, 48 emulator tests pass, not yet flashed |
+| Dec 20 | 0.2C | Keep ORDER.TXT pending and retry the read each main-loop pass while the card is busy | Boots `FORGE0.2C`. Refused for all 60000 passes, gave up, not sorted |
+| Dec 20 | 0.2D | Diagnostic: log the card state bytes when the read is refused, and around every kit file read the firmware makes | Built, 54 emulator tests pass, not yet flashed |
 
 Two bugs were caught in the emulator before they reached the unit. Both came
 from the assembler (keystone): it encodes some calls to absolute addresses 2
@@ -62,7 +63,7 @@ the first seconds after power-on.
 
 ## Planned
 
-- Confirm 0.2C's sort on the unit.
+- Find the card state that lets a read through (0.2D), then make the sort read in it.
 - Read memory over SysEx, through the MIDI input parser.
 - Mix card kits in among the built-in kits by priority, open the first kit at
   power-on, and a silent MIDI-only kit while USB is connected.

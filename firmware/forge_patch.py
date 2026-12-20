@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2C changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2D changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,16 +13,17 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.2C adds (details in docs/firmware.md):
+What 0.2D adds (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.2C".
+- Start-up screen: "LDSP V1.1.00 FORGE0.2D".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
 and logs the ORDER.TXT read result as an E message. 0.2C retries the read
 on later passes while the card layer is busy (result 10), as 0.2B's log
-showed it was.
+showed it was. 0.2D is diagnostic: it logs the two card state bytes when a
+read is refused (G) and around every kit file read the firmware makes (K).
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -39,8 +40,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0203
-BANNER = b'FORGE0.2C '
+VER = 0x0204
+BANNER = b'FORGE0.2D '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -51,6 +52,8 @@ BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used o
 LOADER = 0x10002AA0       # kit loader state (+4 step byte)
 BUSY_RC = 10              # file command refused: card layer busy (0x248f2 / 0x22738)
 MAX_TRIES = 60000         # main-loop passes to wait for the card layer
+DRVSTATE = 0x100070FD     # card drive state byte: 0x248F2 lets a read through only at 2
+FSSTATE = 0x100070E9      # file system state byte (0x10006C58+0x491): 0x22738 refuses at 2, 3, 6, 8
 IDX = BUF + 0x400
 PRI = BUF + 0x600
 MAGIC = 0x5244524F        # 'ORDR'
@@ -73,6 +76,7 @@ ASM = f"""
     b.w post
     b.w inshook
     b.w flush
+    b.w kread
 
 capture:
     cmp r5, #3
@@ -460,6 +464,14 @@ s_have:
     bne s_tried
     adds r2, #1
     strh r2, [r0, #0x1a]
+    cmp r2, #1
+    bne s_nog
+    push {{r0, r2}}
+    bl states
+    movs r0, #0x47
+    bl log
+    pop {{r0, r2}}
+s_nog:
     movw r1, #{MAX_TRIES}
     cmp r2, r1
     blo s_pend
@@ -566,6 +578,32 @@ s_ret:
 s_pend:
     movs r0, #1
     b s_ret
+
+kread:
+    push {{r4, r5, lr}}
+    sub sp, #4
+    ldr r4, [sp, #16]
+    str r4, [sp]
+    bl #{READ:#x}
+    mov r4, r0
+    bl states
+    mov r2, r1
+    lsl r2, r2, #8
+    orr r2, r2, r0
+    mov r1, r4
+    movs r0, #0x4b
+    bl log
+    mov r0, r4
+    add sp, #4
+    pop {{r4, r5, pc}}
+
+states:
+    {mov32('r2', DRVSTATE)}
+    ldrb r1, [r2]
+    {mov32('r2', FSSTATE)}
+    ldrb r2, [r2]
+    mov r0, r2
+    bx lr
 
 entry:
     add.w r1, r0, r0, lsl #1
@@ -690,7 +728,7 @@ def fix_abs_calls(code, base):
                     code[i.address - base:i.address - base + 4] = bl(i.address, w)
     return bytes(code)
 
-ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12}
+ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -707,7 +745,7 @@ def assemble():
         assert i.mnemonic == 'b.w', (name, i.mnemonic)
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
-    for n in ('post', 'inshook', 'flush'):
+    for n in ('post', 'inshook', 'flush', 'kread'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -725,6 +763,10 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x21662, OPENKITS, 'post'),
     (0x22C54, INSERT, 'inshook'),
     (0xDDCE, PKTICK, 'flush'),
+    (0x18AE0, READ, 'kread'),
+    (0x1EBA8, READ, 'kread'),
+    (0x1ED6E, READ, 'kread'),
+    (0x21CE6, READ, 'kread'),
 ]
 
 def load_official(path):

@@ -1,4 +1,4 @@
-"""Emulate the 0.2C patch with unicorn: log channel, hooks, sort.
+"""Emulate the 0.2D patch with unicorn: log channel, hooks, sort.
 
 Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
 (the file forge_patch.py wrote). Stubs stand in for the firmware's own card
@@ -279,6 +279,28 @@ m.flush_all(10)
 ev = decode(m.sent)
 check('give up: order unchanged', m.chain(), KITS)
 check('give up: E(10, MAX_TRIES), one dump, record consumed', ([e[1:] for e in ev if e[1] == 'E'], tags(ev).count('D'), bytes(m.mu.mem_read(B.LS + 0x0C, 4))), ([('E', 10, B.MAX_TRIES)], 1, b'\0\0\0\0'))
+
+# 7d. first refused try logs G with the two state bytes
+m = armed(read_rc=[10, 0])
+m.mu.mem_write(B.DRVSTATE, bytes([1])); m.mu.mem_write(B.FSSTATE, bytes([8]))
+m.run(ENT['post'])
+m.flush_all(10)
+ev = decode(m.sent)
+check('G once with drive 1, fs 8', [e[1:] for e in ev if e[1] == 'G'], [('G', 1, 8)])
+check('G: still sorted after', m.chain(), WANT)
+
+# 7e. kread: wraps the firmware's own read, forwards all five arguments and the result, logs K
+m = M(read_rc=7)
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.mu.mem_write(B.DRVSTATE, bytes([2])); m.mu.mem_write(B.FSSTATE, bytes([5]))
+sp = 0x1000F800
+m.mu.mem_write(sp, struct.pack('<I', 0x2280))
+regs = m.run(ENT['kread'], regs={0: 0xABCD, 1: 0x200, 2: 0xA00D1500, 3: 512, 4: 0x44, 5: 0x55, 6: 0x66, 7: 0x77}, sp=sp)
+check('kread: args forwarded', [c for c in m.calls if c[0] == 'read'], [('read', 0xABCD, 0x200, 512, 0x2280)])
+check('kread: result returned, r4-r7 kept', [regs[0]] + regs[4:8], [7, 0x44, 0x55, 0x66, 0x77])
+check('kread: sp balanced', m.mu.reg_read(UC_ARM_REG_SP), sp)
+m.flush_all()
+check('kread: K(rc 7, drive 2 fs 5)', [e[1:] for e in decode(m.sent) if e[1] == 'K'], [('K', 7, 0x205)])
 
 # 8. inshook: list 2, count 1 -> R and a dump; other lists or counts -> nothing; r0 preserved
 m = M()

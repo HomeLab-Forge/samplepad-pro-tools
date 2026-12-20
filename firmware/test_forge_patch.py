@@ -1,4 +1,4 @@
-"""Emulate the 0.2E patch with unicorn: log channel, hooks, sort.
+"""Emulate the 0.2F patch with unicorn: log channel, hooks, sort.
 
 Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
 (the file forge_patch.py wrote). Stubs stand in for the firmware's own card

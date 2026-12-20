@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2E changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2F changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,10 +13,10 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.2E adds (details in docs/firmware.md):
+What 0.2F adds (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.2E".
+- Start-up screen: "LDSP V1.1.00 FORGE0.2F".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -27,6 +27,8 @@ read is refused (G) and around every kit file read the firmware makes (K).
 0.2D's log showed the card was not busy at all: the read refused a chunk
 (512) larger than the total it was given (the file size, 97). 0.2E passes a
 total of 512, as the kit loader passes 0x2300 for an 0x2280-byte file.
+0.2F is 0.2E without the K hooks on the firmware's own kit reads (the
+kread routine stays in the code, unused).
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -43,8 +45,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0205
-BANNER = b'FORGE0.2E '
+VER = 0x0206
+BANNER = b'FORGE0.2F '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -767,10 +769,6 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x21662, OPENKITS, 'post'),
     (0x22C54, INSERT, 'inshook'),
     (0xDDCE, PKTICK, 'flush'),
-    (0x18AE0, READ, 'kread'),
-    (0x1EBA8, READ, 'kread'),
-    (0x1ED6E, READ, 'kread'),
-    (0x21CE6, READ, 'kread'),
 ]
 
 def load_official(path):

@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3H)
+# Firmware notes and the patch (0.3I)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3H uses `0x38F00`..`0x3A198`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3I uses `0x38F00`..`0x3A28C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -381,6 +381,56 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   `*(0x10005DEC + 0x218) + 0x108`, and card kits are numbered 11 onwards in
   list order. Under the name: `VOL: 0`, `VOL: +2`, `VOL: -3`, with an up
   arrow unless at +10 and a down arrow unless at -10.
+
+### 0.3I
+
+- Offset on every kit load. The stock sends the levels in two places. The
+  level edit `0x2928A` sends one input. `0x2895C` sends all 17 inputs'
+  parameters (`[voice, gain[level], pan, ...]` in one F4 block). It is
+  reached through `0x28AC8` from `0x28B8A` and `0x29350` (the kit load and
+  kit edit paths). Both read the level as `ldrb r0, [entry, #2]` and then
+  load the gain table into r1 (`0x292BC` and `0x28A80`). 0.3I replaces those
+  two instructions with a `bl` to `lvl0` or `lvl6`. Each returns the level
+  plus the view's offset, clamped to 0..10, and the gain table, so whatever
+  the stock sends carries the offset. The kit bytes stay untouched. 0.3G and
+  0.3H resent the levels 64 main-loop passes after the load flag went 2 to
+  3. A stock send after that put the kit's own levels back, which is the
+  likeliest reason the offset was lost on a new kit. That resend is kept as
+  a backstop. Unverified: exactly when `0x2895C` runs during a load.
+- Toggle after a load (Left then Down on the stock screen). After a toggle
+  the latch (view state +5) swallows events while a key is still held, so
+  that Left's long hold after the combination doesn't reach the page. Only
+  the draw hook cleared it, and the draw hook stops running once the view
+  is off. When the view was turned off and the exit was drawn before Left
+  was released, the latch stayed set. The next Left press and the Down after
+  it were then swallowed, so the grid could not be brought back. The draw
+  runs every 8 main-loop passes. While a kit loads a pass is slow, so the
+  user usually released Left first and the toggle worked. When idle, passes
+  are fast and the latch stuck. That fits the report "works while loading,
+  not after". The main loop now clears the latch as soon as no key is held,
+  and the "swallow one click after release" step is gone: the firmware
+  queues no click after a combination (`0x100001A5`). The regression test
+  fails on the 0.3H image.
+- Kit cell while a kit loads: the arrows and VOL give way to one bar under
+  the name. Its width is (inputs done x 68 + the current input's progress,
+  0..68) / (17 x 68) of 60 px, from the loader's cursor
+  (`*(0x100009A8) + 0x20C`, 0..17) and the per-pad progress the pad cells
+  use.
+- Master volume (studied). The volume knob does not go through the
+  firmware. The image has no string for volume or master. The only text
+  about level is the pad edit's `LEVEL:`. The ADC code (`0xE3DC`) samples
+  multiplexed channels for the trigger inputs. No message to the sound
+  engine carries a global gain: the gain table is used only for per-input
+  levels and for the click's level and CC7 (`0x2C788`, `0x2D796`). So the
+  knob is most likely an analogue volume control after the sound engine.
+  VOL stays a per-input offset.
+- Banner: `LDSP V1.1 HomeLab 0.3I`. It is built from VER, so later builds
+  change it without editing the string. The patch replaces the whole
+  23-byte `LDSP V1.1.00 2025-02-27` (NUL-padded) at both places it is drawn.
+  Start-up `0x142AA` draws it through `0x10D0A`, which measures the string
+  up to its NUL (`0x10CF2`). The updater screen `0x2E3A8` draws it from
+  byte 5 on, which shows `V1.1 HomeLab 0.3I`. Nothing else reads the string.
+  The stock font has lowercase (`090-Splash`).
 
 #### Card kits before the built-in ones (study, not implemented)
 

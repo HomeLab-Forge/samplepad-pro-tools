@@ -451,7 +451,7 @@ check('Left+Down: view on, redraw forced, gesture latched', (VS(m, 4), VS(m, 7),
 check('gesture: further events while held are swallowed', key(m, 3, LEFT, LEFT), bytes([3, 0xFF]))
 check('gesture: view still on', VS(m, 4), 1)
 m.mu.mem_write(B.HELD, bytes([5])); draw(m)
-check('gesture: release seen by the draw hook', VS(m, 5), 2)
+check('gesture: latch over once no key is held', VS(m, 5), 0)
 check('view on: long-hold types pass untouched, view stays', (key(m, 3, RIGHT, RIGHT), VS(m, 4)), (bytes([3, RIGHT]), 1))
 check('view on: Right with Left held (type 2: the stock load cancel) passes, view stays', (key(m, 2, RIGHT, LEFT), VS(m, 4)), (bytes([2, RIGHT]), 1))
 check('view on: combination long hold (type 4) passes, view stays', (key(m, 4, DOWN, RIGHT), VS(m, 4)), (bytes([4, DOWN]), 1))
@@ -461,7 +461,7 @@ check('view on: Up press is swallowed, the view stays (0.3G: only Left+Down clos
 key(m, 0, LEFT, LEFT)
 check('view on: Left then Down turns it off and is swallowed', key(m, 2, DOWN, LEFT), bytes([2, 0xFF]))
 check('off: exit requested, latched while Left is held', (VS(m, 4), VS(m, 6), VS(m, 5)), (0, 1, 1))
-check('off: the click on release is swallowed too', key(m, 1, LEFT, 5), bytes([1, 0xFF]))
+check('off: once released the next event passes (no click follows a combination)', key(m, 1, LEFT, 5), bytes([1, LEFT]))
 check('off: latch cleared by the release', VS(m, 5), 0)
 m.mu.mem_write(B.FB, b'\xAA' * 3600)
 mask = draw(m)
@@ -627,6 +627,19 @@ before = fb(m)
 m.mu.mem_write(KIT + 0x7EC4, bytes([4])); m.mu.mem_write(KIT + 0x7EC6, b'TR808\0')
 check('kit switch: redrawn', (draw(m), fb(m) != before), (0x7FFF, True))
 
+# 0.3H bug: view turned off with Left still held when the exit was drawn -> the latch stayed set (only the
+# draw hook cleared it, and it stops running once the view is off) and the next Left+Down was swallowed
+m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1')
+key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT)
+cycle(m)                                       # exit drawn while Left is still held
+check('latch: view off, latched while Left is held', (VS(m, 4), VS(m, 5)), (0, 1))
+m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+check('latch: released -> cleared by the main loop', VS(m, 5), 0)
+check('latch: the next Left press passes', key(m, 0, LEFT, LEFT), bytes([0, LEFT]))
+check('latch: ...and Left+Down turns the view on again', (key(m, 2, DOWN, LEFT), VS(m, 4)), (bytes([2, 0xFF]), 1))
+m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+check('latch: on, released -> cleared too, the next Up click moves the offset', (key(m, 1, UP, 5), VS(m, 33)), (bytes([1, 0xFF]), 1))
+
 # no auto-return (0.3G): the view the user chose stays, on or off
 def tick(m, n=1):
     for _ in range(n):
@@ -744,6 +757,29 @@ loop(m, 200)
 check('reapply: only once', len(m.lv), 17)
 m = grid(); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 2); m.mu.mem_write(KIT + 8, b'\3'); loop(m, 200)
 check('reapply: offset 0 sends nothing', m.lv, [])
+# 0.3I: the stock senders carry the offset. 0x2928A (level edit) runs here for real with its read of the
+# level at 0x292BC replaced by lvl0; 0x2895C (the kit send at every load) reads it through lvl6 at 0x28A80
+P2 = 0x10009800
+m = grid(); m.mu.mem_write(B.PADP, struct.pack('<I', P2)); m.mu.mem_write(P2 + 0x20C, bytes([1]))
+m.mu.mem_write(B.VS + 33, bytes([0xFD]))
+m.run(0x2928A)
+check('stock level edit: pad 2 (level 10) sent at 7 with offset -3', m.lv, [(6, bytes([0x20, VMAP[1], 0, GAINS[7]]))])
+check('stock level edit: the kit byte stays 10', levels(m)[1], 10)
+m.lv = []; m.mu.mem_write(B.VS + 33, bytes([5])); m.mu.mem_write(P2 + 0x20C, bytes([3])); m.run(0x2928A)
+check('stock level edit: pad 4 (level 3) +5 -> 8', m.lv[0][1][3], GAINS[8])
+def lvl6(ofs, lv):
+    m = on(M()); m.mu.mem_write(B.VS + 33, bytes([ofs & 0xFF])); m.mu.mem_write(0x10009A00 + 2, bytes([lv]))
+    r = m.run(ENT['lvl6'], regs={2: 0x22, 3: 0x33, 4: 0x44, 5: 0x55, 6: 0x10009A00, 7: 0x77, 8: 0x88})
+    return r
+r = lvl6(-3, 10)
+check('kit send hook: level 10 - 3 = 7, r1 = gain table, r2-r8 kept', (r[0], r[1], r[2:9]), (7, B.GAIN, [0x22, 0x33, 0x44, 0x55, 0x10009A00, 0x77, 0x88]))
+check('kit send hook: clamped at 0 and 10', (lvl6(-10, 4)[0], lvl6(8, 5)[0], lvl6(0, 6)[0]), (0, 10, 6))
+for site in (0x28A80, 0x292BC):
+    h1, h2 = struct.unpack('<HH', app[site - B.BASE:site - B.BASE + 4])
+    check(f'patched site {site:#x} is a bl', (h1 & 0xF800, h2 & 0xD000), (0xF000, 0xD000))
+check('banner: "LDSP V1.1 HomeLab 0.3I" in both places, NUL-padded', app.count(b'LDSP V1.1 HomeLab ' + B.VERSION.encode() + b'\0\0'), 2)
+check('version string from VER', B.VERSION, '0.3I')
+
 # kit switch: velocities back to 0, the offset kept
 m = grid(); m.mu.mem_write(B.VS + 33, b'\2'); loop(m, 1)
 m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); loop(m, 3)
@@ -785,6 +821,24 @@ check('kit arrows: arrow shape (5 columns, tip 1 px, base 9 px)', [sum(1 - px(gr
 m = grid(); draw(m); m.mu.mem_write(B.VS + 33, b'\1')
 check('kit cell: an offset change redraws', draw(m), 0x7FFF)
 
+# 0.3I: while the kit loads the kit cell shows one bar for the whole kit under the name (outline x 88..151,
+# y 30..36; fill from x 90, y 32..34, (inputs done x 68 + current 0..68) x 60 / (17 x 68)) instead of the
+# arrows and VOL
+def kitbar(m): return sum(1 - px(m, 90 + i, 33) for i in range(60))
+m = grid(); loading(m, 3, 0, 5, 10); m.mu.mem_write(B.CARDIN, b'\1'); draw(m)
+check('kit bar: input 4 a quarter in -> (3 x 68 + 17) x 60 / 1156 = 11', kitbar(m), (3 * 68 + 17) * 60 // 1156)
+check('kit bar: outline drawn', (px(m, 88, 31), px(m, 151, 35), px(m, 120, 30), px(m, 120, 36)), (0, 0, 0, 0))
+check('kit bar: no arrows, no VOL text left of the bar', (px(m, 90, 9), px(m, 149, 9), all(px(m, x, 33) for x in range(81, 88))), (1, 1, True))
+m = grid(); loading(m, 16, 0, 0, 10); draw(m)
+check('kit bar: last input starting', kitbar(m), 16 * 68 * 60 // 1156)
+m = grid(); loading(m, 17, 0, 0, 10); draw(m)
+check('kit bar: past the last input: full', kitbar(m), 60)
+m = grid(); loading(m, 10, 0, 0, 10); draw(m); before = fb(m)
+m.mu.mem_write(PADS + 0x20C, bytes([12, 0]))
+check('kit bar: progress on inputs past the pads redraws', (draw(m), kitbar(m)), (0x7FFF, 12 * 68 * 60 // 1156))
+m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.CARDIN, b'\1'); draw(m)
+check('kit bar: loaded -> arrows and VOL back', (kitbar(m) == 60 or kitbar(m) < 60, int(not px(m, 90, 9)), len(ofsink(m)) > 0), (True, 1, True))
+
 # view off: framebuffer untouched, mask untouched, push still once
 m = on(M()); sample(m)
 pattern = bytes(random.getrandbits(8) for _ in range(3600))
@@ -795,9 +849,9 @@ check('view off: framebuffer untouched, mask as the stock left it', (fb(m) == pa
 def render(path):
     import zlib
     m = grid()
-    loading(m, 4, 0, 9, 10)          # pads 1-4 loaded, pad 5 loading (45%), pads 6-8 waiting
-    m.mu.mem_write(B.VS + 33, bytes([0xFD]))  # level offset -3
-    m.mu.mem_write(B.CARDIN, b'\1')            # card kits in: kit 16 of 20, both kit arrows
+    loading(m, 4, 0, 9, 10)          # pads 1-4 loaded, pad 5 loading (45%), pads 6-8 waiting; kit bar 4.45/17
+    m.mu.mem_write(B.VS + 33, bytes([0xFD]))  # level offset -3 (hidden while loading)
+    m.mu.mem_write(B.CARDIN, b'\1')
     draw(m)
     S = 4
     rows = []

@@ -21,6 +21,8 @@ TAGS = {
     'I': 'key event   type|key<<8=%#06x b2,b3=%#06x',
     'J': 'key event+  b4,b5=%#06x b6,b7=%#06x',
     'V': 'play view   on=%d event type|key<<8=%#06x',
+    'W': 'view diag   draws=%d checks=%d',
+    'X': 'view diag+  dirty=%#06x fb0|latch<<8=%#06x',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

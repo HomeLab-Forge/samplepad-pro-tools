@@ -39,7 +39,8 @@ is faster and safer.
 | Dec 20 | 0.2D | Diagnostic: log the card state bytes when the read is refused, and around every kit file read the firmware makes | Boots `FORGE0.2D`. Refused in the same state (drive 2, fs 0) in which 18 kit reads succeeded: the card was never busy |
 | Dec 20 | 0.2E | Read total 512 instead of the file size, as the kit loader does | **Works.** Boots `FORGE0.2E`, ORDER.TXT read on the first try, kit 11 is SALAMNDR, kit 12 SMDRUMS, unlisted USER_001 last; kits load normally |
 | Dec 20 | 0.3 | Play view: kit and per-pad velocity and sensitivity in a 3x3 grid, on by default, left with any key, back with Left then Down | Flashed. The user asked for a narrower battery and the sample name instead of the pad number |
-| Dec 20 | 0.3B | Pad cells show layer A's sample name instead of the pad number; battery 4 segments, 20 px wide | Built, not yet on the unit |
+| Dec 20 | 0.3B | Pad cells show layer A's sample name instead of the pad number; battery 4 segments, 20 px wide | Boots `FORGE0.3B`, log shows `B 0x0301` and `V` on each toggle, but the grid never appears, not even after power-on: only the stock home screen |
+| Dec 20 | 0.3D | Draw the view from the main loop after the screen manager (every 8th pass), not only from pushes the manager makes when it has work; power-on default after three counter ticks; `W`/`X` diagnostics once per tick | Built, not yet on the unit |
 
 Two bugs were caught in the emulator before they reached the unit. Both came
 from the assembler (keystone): it encodes some calls to absolute addresses 2

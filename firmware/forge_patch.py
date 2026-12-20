@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3B changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3D changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,13 +13,13 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3B does (details in docs/firmware.md):
+What 0.3D does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
   3x3 grid. On once the home screen first draws; any key leaves it, Left
   held then Down brings it back.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.3B".
+- Start-up screen: "LDSP V1.1.00 FORGE0.3D".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -37,7 +37,9 @@ through the pointer at 0x28054) is wrapped to log the first bytes of every
 input event (I, J), to learn the button codes for a view-switch combo.
 0.2H logs key events at the main-loop key dispatcher instead (0x14D54).
 0.3 adds the play view on top of 0.2H. 0.3B shows each pad's sample name
-instead of its number and a narrower 4-segment battery.
+instead of its number and a narrower 4-segment battery. On the unit 0.3B
+never drew: the screen manager only pushes when it has work. 0.3D draws
+from the main loop after the manager and logs W/X diagnostics.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -54,8 +56,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0301
-BANNER = b'FORGE0.3B '
+VER = 0x0310
+BANNER = b'FORGE0.3D '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -94,8 +96,11 @@ PADP = 0x100009A8         # pad state; byte +0x20C = pad being handled
 SENS = 0x10002BA2         # sensitivity per pad, raw 0x0F..0x16 = 1..8
 INTNAMES = 0x35088        # built-in samples: 12-byte records, +0 = name pointer (as 0x1129A shows them)
 NINT = 209                # records in that table
+SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE
+SECS = 0x10006030         # counts up each time 0x15208's 2000-tick counter (0x10006028 + 4) wraps
+EVERY = 8                 # main-loop passes between two checks of the view
 K_DOWN, K_LEFT, NOKEY = 1, 3, 5
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ)
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
@@ -137,6 +142,7 @@ ASM = f"""
     b.w velhook
     b.w vdraw
     b.w vstage
+    b.w vloop
 
 capture:
     cmp r5, #3
@@ -894,6 +900,70 @@ vk_swallow:
 vk_out:
     pop {{r4, r5, r6, pc}}
 
+vloop:
+    @ replaces bl SCRMGR in the main loop: the stock screen manager first, then the view,
+    @ so the view is drawn after anything the manager drew, on every EVERY-th pass
+    push {{r4, r5, lr}}
+    bl #{SCRMGR:#x}
+    bl vsget
+    mov r4, r0
+    {mov32('r0', SECS)}
+    ldr r5, [r0]
+    uxtb r5, r5
+    ldrb r1, [r4, #28]
+    cmp r1, r5
+    beq vl_nosec
+    strb r5, [r4, #28]
+    ldrb r1, [r4, #30]
+    cmp r1, #255
+    it lo
+    addlo r1, #1
+    strb r1, [r4, #30]
+    ldrb r0, [r4, #4]
+    cmp r0, #2
+    bne vl_diag
+    cmp r1, #3
+    blo vl_nosec
+    movs r0, #1
+    strb r0, [r4, #4]
+    strb r0, [r4, #7]
+vl_diag:
+    ldrb r0, [r4, #4]
+    cmp r0, #1
+    bne vl_nosec
+    ldrh r1, [r4, #24]
+    ldrh r2, [r4, #26]
+    movs r0, #0x57
+    bl log
+    ldrh r1, [r4, #20]
+    {mov32('r2', FB)}
+    ldrb r2, [r2]
+    ldrb r0, [r4, #5]
+    orr r2, r2, r0, lsl #8
+    movs r0, #0x58
+    bl log
+    movs r0, #0
+    strh r0, [r4, #24]
+    strh r0, [r4, #26]
+vl_nosec:
+    ldrb r0, [r4, #29]
+    adds r0, #1
+    cmp r0, #{EVERY}
+    it hs
+    movhs r0, #0
+    strb r0, [r4, #29]
+    bne vl_out
+    ldrb r0, [r4, #4]
+    cmp r0, #1
+    beq vl_go
+    ldrb r0, [r4, #6]
+    cmp r0, #0
+    beq vl_out
+vl_go:
+    bl vdraw
+vl_out:
+    pop {{r4, r5, pc}}
+
 vstage:
     push {{r4, lr}}
     bl vsget
@@ -936,6 +1006,12 @@ vd_noexit:
     ldrb r1, [r11, #4]
     cmp r1, #1
     bne vd_push
+    ldrh r1, [r11, #26]
+    adds r1, #1
+    strh r1, [r11, #26]
+    {mov32('r1', DIRTY)}
+    ldrh r1, [r1]
+    strh r1, [r11, #20]
     mov r0, r11
     bl vsig
     ldrb r1, [r11, #7]
@@ -945,6 +1021,9 @@ vd_noexit:
     cmp r0, r1
     beq vd_push
 vd_draw:
+    ldrh r1, [r11, #24]
+    adds r1, #1
+    strh r1, [r11, #24]
     movs r1, #0
     strb r1, [r11, #7]
     bl fbclear
@@ -1418,7 +1497,7 @@ def fix_abs_calls(code, base):
     return bytes(code)
 
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
-         'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32}
+         'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -1435,7 +1514,7 @@ def assemble():
         assert i.mnemonic == 'b.w', (name, i.mnemonic)
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage'):
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -1459,6 +1538,7 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x2BFA0, VEL, 'vel'),
     (0x2C168, VEL, 'vel'),        # pads 1..8 (index = event byte 0)
     (0x14516, PUSH, 'vdraw'),     # screen manager: end-of-tick push
+    (0xDDDE, SCRMGR, 'vloop'),    # main loop: the screen manager, then the view every EVERY passes
     (0x143D4, PUSH, 'vstage'),       # staged home-screen redraw push
 ]
 

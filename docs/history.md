@@ -1,0 +1,62 @@
+# History
+
+Every attempt, in order, with what it changed and what the unit did. The git
+history has the source of each firmware build, and every build in it
+reproduces, byte for byte, the files that were flashed. Dates are 2026.
+
+The unit is a SamplePad Pro connected to a Linux box over USB, with the SD
+card moved between the unit and a USB card reader.
+
+## Kits
+
+| When | Attempt | Result |
+|---|---|---|
+| Dec 19 | Kits written in samplepad-editor's format (version `0x18`, its sensitivity encoding) | Kits loaded and played. Sensitivity 8 showed as 0, so the kick went to 7; on a later rebuild the cymbals' 2 showed as 1 |
+| Dec 19 | Set one kit's sensitivities on the unit, saved it, and compared the file with ours | The Pro writes version `0x11` and sensitivity 1..8 as `0x0f`..`0x16`. Kits rebuilt with that, kick back at 8; not yet re-checked on the unit |
+| Dec 19 | Copied factory kit 20 ("Acoustic") to the card and aligned our kits with it: built-in fallback sounds per location, factory settings for the unused trigger inputs, title-case kit names | Loaded. One open question: pad 1 of one kit showed a built-in sound on screen (`LOC INT`) while its file points at a card sample |
+
+Kits are smaller and load faster as 44.1 kHz mono with trimmed tails, and two
+velocity layers (soft and hard takes) per pad.
+
+A copy over the unit's own USB storage mode was cut off when the unit left
+that mode mid-copy, and the card needed a FAT repair. Copying in a card reader
+is faster and safer.
+
+## Firmware
+
+| When | Build | What changed | Result on the unit |
+|---|---|---|---|
+| Dec 19 | — | Took the update files apart; `sppack.py` rebuilds the official ones byte for byte | — |
+| Dec 19 | official v1.1.00 | The unit had a 2025-02-25 build | "Update success", boots `LDSP V1.1.00 2025-02-27` |
+| Dec 19 | FORGE-T2 | Start-up text only, checksums recomputed | Accepted, boots `FORGE-T2`. The unit runs modified firmware |
+| Dec 19 | 0.1A | Sort card kits by `KITS/ORDER.TXT`: note where ORDER.TXT is during the folder scan, sort the list after the KITS scan | Boots `FORGE0.1A`. Kits not sorted |
+| Dec 19 | 0.1B | 0.1A cleared the ORDER.TXT record before the KITS scan, so the record from the card mount was lost. Keep it | Same: not sorted |
+| Dec 19 | 0.1C | Diagnostic: write a status digit over the first letter of the first card kit's name | No digit shown, not sorted |
+| Dec 20 | 0.2A | Debug log over USB MIDI; the ORDER.TXT record moved to free SRAM | Built and emulator-tested, not yet flashed |
+
+Two bugs were caught in the emulator before they reached the unit. Both came
+from the assembler (keystone): it encodes some calls to absolute addresses 2
+or 6 bytes off. The build now re-encodes those calls itself and checks every
+call target. With 0.1A as first assembled, an ORDER.TXT on the card would have
+crashed the unit at start-up.
+
+### Why 0.1A to 0.1C did not sort
+
+After 0.1C, the conclusion was that the firmware rebuilds the card kit list
+after the sort. Its main loop re-checks the card on every pass, which fits.
+
+Reading the firmware more closely turned up a simpler cause. The ORDER.TXT
+record was kept at `0xA00D3500`, inside the buffer every kit file is read into
+(`0xA00D1300`..`0xA00D3580`). The kit loads that follow the card mount
+overwrote it before the sort could use it. 0.2A keeps it in SRAM that the
+firmware never uses.
+
+Whether the list is also rebuilt after the sort is what 0.2A's log is meant to
+show: it dumps the kit order after every sort and every rebuild.
+
+## Planned
+
+- Show what the log says on the unit, and fix the sort from that.
+- Read memory over SysEx, through the MIDI input parser.
+- Mix card kits in among the built-in kits by priority, open the first kit at
+  power-on, and a silent MIDI-only kit while USB is connected.

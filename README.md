@@ -1,0 +1,72 @@
+# samplepad-pro-tools
+
+Tools for the Alesis SamplePad Pro: build card kits from your own samples,
+and an experimental patch for the official firmware.
+
+Unofficial. Not affiliated with or endorsed by Alesis or inMusic. "Alesis"
+and "SamplePad" are their trademarks and are used here only to say which
+device these tools are for.
+
+## Kits
+
+`kits/mkkit.py` builds a card kit from a JSON description and WAV files. It
+prepares the samples (mono, 44.1 kHz, trimmed, levelled, 16-bit), writes the
+`.KIT` file and reads it back to check it.
+
+```
+pip install numpy scipy
+python3 kits/mkkit.py kits/example-kit.json /media/SDCARD
+```
+
+`kits/example-kit.json` shows every setting: two velocity layers per pad and
+where they split, pan, sensitivity, mode, reverb, mute groups, level and
+tail length. For the built-in fallback sounds and the external trigger inputs
+to match a factory kit, copy a factory kit to the card on the unit and pass
+its file with `--fallback`.
+
+`kits/kitfile.py` reads and writes `.KIT` files.
+`python3 kits/kitfile.py KITS/SOME.KIT` prints what a kit holds. The format
+is in [docs/kit-format.md](docs/kit-format.md).
+
+## Firmware patch (experimental)
+
+`firmware/forge_patch.py` patches the official v1.1.00 update. It checks the
+official files' SHA-256 sums first. No Alesis files are in this repository:
+download the zip from Alesis yourself.
+
+```
+pip install keystone-engine capstone
+python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
+```
+
+The 0.2A patch:
+
+- sorts card kits by `KITS/ORDER.TXT` (`NAME=PRIORITY` lines), then by name;
+- sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
+- shows `LDSP V1.1.00 FORGE0.2A` at start-up.
+
+To install, copy `out/LDSP_UPD.DAT` and `out/LDSP2UPD.DAT` to the SD card's
+root, hold Up + Left while switching the unit on, and press an arrow key when
+asked. To undo it, flash the official files the same way.
+
+Status: the build, the packaging and the emulator tests pass, and earlier
+test builds booted on a real unit. Kit sorting is not yet confirmed on
+hardware, and 0.2A is there to find out why it didn't work before. Flash at
+your own risk.
+
+Run the emulator tests with `pip install unicorn`, then
+`python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. How the firmware and
+the patch work is in [docs/firmware.md](docs/firmware.md). Every attempt so
+far, and what the unit did with it, is in [docs/history.md](docs/history.md);
+the git history holds the source of each build.
+
+## Credits and licence
+
+The `.KIT` layout and the block templates in `kits/kitfile.py` come from
+[samplepad-editor](https://github.com/LesserChance/samplepad-editor) by Ryan
+Bateman, licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The format
+version and sensitivity encoding were changed to match what a SamplePad Pro on
+firmware 1.1.00 writes.
+
+Everything else is under the MIT licence in [LICENSE](LICENSE).

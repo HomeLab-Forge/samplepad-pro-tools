@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3F)
+# Firmware notes and the patch (0.3G)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3F uses `0x38F00`..`0x39FCC`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3G uses `0x38F00`..`0x3A0AC`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -320,6 +320,42 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   `capture` so its `adr` stays in range. The new matching rebuilds 0.3E byte
   for byte.
 
+### 0.3G
+
+- No auto-return: the view the user chose stays, on or off. With the view
+  on, only Left then Down closes it; Left and Right pass (kit switch), long
+  holds and combinations pass.
+- Level offset. With the view on, Up and Down presses (type 0) are swallowed,
+  and their clicks and auto-repeats (type 1) move a kit-wide offset by 1,
+  between -10 and +10, held at `0x1000FE80 + 33` (RAM only; kept across kit
+  switches, zero after power-on). The kit cell shows it under the name
+  (`+2`, `-3`; nothing at 0).
+- Where the level lives: byte `+2` of each input's 14-byte settings entry at
+  `*kit + 0x12`, 0..10 (the level edit handlers `0x177F0` and `0x17856` step
+  it down while above 0 and up while below 10). Writing the byte does not
+  change the sound: after an edit the firmware calls `0x2928A`, which sends
+  `[0x20, voice, 0, gain]` through `0x2918E(6, buf, 4)` (F4, the bytes, F7 to
+  the sound engine), voice from the table at `0x34663` (17 inputs), gain from
+  `0x34642` (`0, 12, 25, ... 115, 127` for levels 0..10).
+- The patch does the same for all 17 inputs with its own buffer, the level
+  being the kit's level plus the offset, clamped to 0..10 (so going past the
+  ends keeps the offset, as asked, but cannot be louder than 10). It never
+  writes the kit's level bytes, so a stock Save stores the kit's own levels,
+  not the offset ones. Sent on each offset change, and again 64 main-loop
+  passes after a kit finishes loading (`*kit + 8` going 2 to 3) when the
+  offset is not 0; nothing is sent while a kit loads.
+- Not verified on the unit: that the sound engine applies such a message to
+  the next hit, and when the stock sends a kit's levels during a load
+  (the bulk sender near `0x2A29C` has no direct caller in the image). A stock
+  level edit, or any later stock resend, sets that input back to the kit's
+  level until the offset next changes.
+- Loading cell: `LOADING...` in the middle of the pad cell and under it the
+  bar, a solid fill to the pad's progress; pads the loader has not reached
+  show the same with an empty bar.
+- A kit switch (kit number or card/built-in flag changes) sets the eight
+  velocities to 0, so the bars start empty for the new kit.
+- Log tag `O`: the new offset (as a byte) on each change.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called
@@ -360,8 +396,8 @@ The view state (`0x1000FE80`) starts with the magic `VIEW`. When it does not
 match (power-on: SRAM holds garbage), the first hook to run writes the magic,
 zeroes the rest and sets the view to pending (2). The first staged home-screen
 push (`vstage`) turns pending into on, so the start-up banner stays readable.
-A key that arrives while it is pending cancels it and goes through to the
-page as usual.
+A key that arrives while it is pending goes through to the page as usual
+(since 0.3G it no longer cancels the default: only Left then Down switches).
 
 ### Tests
 
@@ -371,6 +407,9 @@ velocity routine, LCD push and screen command. It covers the log encoding,
 the busy flag, ring overflow, the dump, the rebuild hook, the ORDER.TXT
 capture, the sort with good and bad files, and the play view: the power-on
 default, toggling and swallowing, the latch over a gesture, velocity capture,
-the drawn grid (borders, bars, batteries), redraw only on change, and the
-framebuffer left alone while the view is off. With a second argument it
+the drawn grid (borders, bars, batteries), redraw only on change, the
+loading cells, the level offset (messages sent, clamping, re-sending after a
+load, kit levels untouched), and the framebuffer left alone while the view is
+off. The sound engine's send routine `0x2918E` is stubbed and records the
+messages. With a second argument it
 renders the view with sample data to a PNG.

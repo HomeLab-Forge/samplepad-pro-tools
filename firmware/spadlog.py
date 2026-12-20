@@ -25,6 +25,7 @@ TAGS = {
     'X': 'view diag+  dirty=%#06x fb0|latch<<8=%#06x',
     'L': 'kit load    old|new<<8=%#06x kit=%d (2 loading, 3 done)',
     'M': 'loader      input|layer<<8=%#06x chunks=%d',
+    'O': 'level ofs   offset byte=%d (255 = -1, 246 = -10) pad=%d',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

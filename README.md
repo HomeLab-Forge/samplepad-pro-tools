@@ -51,8 +51,8 @@ asked. To undo it, flash the official files the same way.
 
 Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
-earlier builds never sorted; 0.2E is the fix for the read the
-logs pointed at, not yet confirmed on hardware. Flash at
+earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
+real unit (confirmed 2026-12-20). Flash at
 your own risk.
 
 Run the emulator tests with `pip install unicorn`, then

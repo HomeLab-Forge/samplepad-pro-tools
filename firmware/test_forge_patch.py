@@ -688,10 +688,14 @@ m = grid(); loading(m, 3, 0, 5, 10)
 draw(m)
 check('load: earlier pads keep their cells', ([barw(m, *CELL[i]) for i in range(3)], [top(m, *CELL[i]) for i in range(3)]), ([87 * 68 // 127, 31 * 68 // 127, 0], [True] * 3))
 check('load: pad 4, layer A half in, B to come: 25% of the bar', barw(m, *CELL[3]), 68 * 25 // 100)
-check('load: pad 4 text LOADING... centred (10 characters, from x+10)', txt(m, *CELL[3]), 10)
+check('load: pad 4 (the loader is on it) reads LOADING A... (12 characters, from x+4)', txt(m, *CELL[3]), 4)
 check('load: pads not loaded show no name and no battery', [top(m, *CELL[i]) for i in range(3, 8)], [False] * 5)
 check('load: later pads wait with an empty bar', [barw(m, *CELL[i]) for i in range(4, 8)], [0] * 4)
-check('load: later pads read LOADING... too', [txt(m, *CELL[i]) for i in range(4, 8)], [10] * 4)
+check('load: later pads read LOADING... (waiting, from x+10)', [txt(m, *CELL[i]) for i in range(4, 8)], [10] * 4)
+def glyphat(m, x0, y0): return [sum(px(m, x0 + c, y0 + r) << r for r in range(8)) for c in range(5)]
+check('load: the 9th character of pad 4 is A', glyphat(m, CELL[3][0] + 4 + 8 * 6, CELL[3][1] + 16), list(B.FONT[(0x41 - 0x20) * 5:(0x41 - 0x20) * 5 + 5]))
+m2 = grid(); loading(m2, 3, 1, 5, 10); draw(m2)
+check('load: layer B -> LOADING B..., bar past half (A done)', (glyphat(m2, CELL[3][0] + 4 + 8 * 6, CELL[3][1] + 16), barw(m2, *CELL[3])), (list(B.FONT[(0x42 - 0x20) * 5:(0x42 - 0x20) * 5 + 5]), 68 * 75 // 100))
 check('load: the bar is a solid fill from the left', bar(m, *CELL[3]), [1] * 17 + [0] * 51)
 m.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
 check('load: progress past a 4-pixel step redraws', draw(m), 0x7FFF)
@@ -723,7 +727,10 @@ check('load: a velocity while the kit loads is returned but not stored', (regs[0
 # with the offset added and clamped to 0..10. The kit's own level bytes are never written.
 VMAP = list(app[B.VMAP - B.BASE:B.VMAP - B.BASE + 17])
 GAINS = list(app[B.GAIN - B.BASE:B.GAIN - B.BASE + 11])
-def lvmsgs(ofs): return [(6, bytes([0x20, VMAP[i], 0, GAINS[max(0, min(10, LEVELS[i] + ofs))]])) for i in range(17)]
+def eg(level, ofs):                     # 0.3J: gain[level] x (+2 dB per + step, -1 dB per - step), capped at 127
+    return min(127, (GAINS[min(level, 10)] * B.GMUL[ofs + 10] + 128) >> 8)
+def lvmsgs(ofs): return [(6, bytes([0x20, VMAP[i], 0, eg(LEVELS[i], ofs)])) for i in range(17)]
+check('gain curve: +1 step ~ +2 dB, -1 step ~ -1 dB, 0 = x1', (B.GMUL[10], B.GMUL[11], B.GMUL[9], B.GMUL[20], B.GMUL[0]), (256, 322, 228, 2560, 81))
 def levels(m): return [m.mu.mem_read(KIT + 0x100 + 0x12 + 14 * i + 2, 1)[0] for i in range(17)]
 check('level: voice map and gain table as read', (VMAP[:3], GAINS), ([58, 41, 45], [0, 12, 25, 38, 51, 64, 77, 90, 103, 115, 127]))
 m = grid(); m.mu.mem_write(KIT + 8, b'\3')
@@ -742,7 +749,7 @@ check('level: capped at +10', VS(m, 33, '<b'), 10)
 m.lv = []; key(m, 1, UP, 5)
 check('level: past the cap nothing is sent', m.lv, [])
 for _ in range(25): key(m, 1, DOWN, 5)
-check('level: capped at -10, every input at 0', (VS(m, 33, '<b'), m.lv[-17:]), (-10, lvmsgs(-10)))
+check('level: capped at -10, levels at -10 dB', (VS(m, 33, '<b'), m.lv[-17:]), (-10, lvmsgs(-10)))
 m = grid(); m.mu.mem_write(B.VS + 4, b'\0')
 check('level: view off -> Up click passes, offset unchanged', (key(m, 1, UP, 5), VS(m, 33), m.lv), (bytes([1, UP]), 0, []))
 m = grid(); m.mu.mem_write(KIT + 8, b'\2')
@@ -763,22 +770,27 @@ P2 = 0x10009800
 m = grid(); m.mu.mem_write(B.PADP, struct.pack('<I', P2)); m.mu.mem_write(P2 + 0x20C, bytes([1]))
 m.mu.mem_write(B.VS + 33, bytes([0xFD]))
 m.run(0x2928A)
-check('stock level edit: pad 2 (level 10) sent at 7 with offset -3', m.lv, [(6, bytes([0x20, VMAP[1], 0, GAINS[7]]))])
+check('stock level edit: pad 2 (level 10, gain 127) at -3 = -3 dB -> 90', m.lv, [(6, bytes([0x20, VMAP[1], 0, eg(10, -3)]))])
+check('stock level edit: -3 dB of 127 is 90', eg(10, -3), 90)
 check('stock level edit: the kit byte stays 10', levels(m)[1], 10)
 m.lv = []; m.mu.mem_write(B.VS + 33, bytes([5])); m.mu.mem_write(P2 + 0x20C, bytes([3])); m.run(0x2928A)
-check('stock level edit: pad 4 (level 3) +5 -> 8', m.lv[0][1][3], GAINS[8])
+check('stock level edit: pad 4 (level 3, gain 38) +5 = +10 dB -> 120', (m.lv[0][1][3], eg(3, 5)), (120, 120))
+M_last = [None]
 def lvl6(ofs, lv):
-    m = on(M()); m.mu.mem_write(B.VS + 33, bytes([ofs & 0xFF])); m.mu.mem_write(0x10009A00 + 2, bytes([lv]))
+    m = on(M()); M_last[0] = m; m.mu.mem_write(B.VS + 33, bytes([ofs & 0xFF])); m.mu.mem_write(0x10009A00 + 2, bytes([lv]))
     r = m.run(ENT['lvl6'], regs={2: 0x22, 3: 0x33, 4: 0x44, 5: 0x55, 6: 0x10009A00, 7: 0x77, 8: 0x88})
     return r
+def lvl6g(ofs, lv):
+    r = lvl6(ofs, lv); return r, rd(M_last[0].mu, B.GSCR, '<B')
 r = lvl6(-3, 10)
-check('kit send hook: level 10 - 3 = 7, r1 = gain table, r2-r8 kept', (r[0], r[1], r[2:9]), (7, B.GAIN, [0x22, 0x33, 0x44, 0x55, 0x10009A00, 0x77, 0x88]))
-check('kit send hook: clamped at 0 and 10', (lvl6(-10, 4)[0], lvl6(8, 5)[0], lvl6(0, 6)[0]), (0, 10, 6))
+check('kit send hook: r0 = 0, r1 -> the gain byte, r2-r8 kept', (r[0], r[1], r[2:9]), (0, B.GSCR, [0x22, 0x33, 0x44, 0x55, 0x10009A00, 0x77, 0x88]))
+check('kit send hook: gain = curve (level 10 -3, level 4 -10, level 5 +8 capped, level 6 at 0)',
+      [lvl6g(o, l)[1] for o, l in ((-3, 10), (-10, 4), (8, 5), (0, 6))], [eg(10, -3), eg(4, -10), 127, GAINS[6]])
 for site in (0x28A80, 0x292BC):
     h1, h2 = struct.unpack('<HH', app[site - B.BASE:site - B.BASE + 4])
     check(f'patched site {site:#x} is a bl', (h1 & 0xF800, h2 & 0xD000), (0xF000, 0xD000))
 check('base version string kept in both places (the updater screen shows it unchanged)', app.count(b'LDSP V1.1.00 2025-02-27\0'), 2)
-check('patch name', B.PATCHNAME, 'HomeLab Forge V0.3I')
+check('patch name', B.PATCHNAME, 'HomeLab Forge V' + B.VERSION)
 # start-up screen: the stock routine 0x14206 runs for real (clear, font 2, "Firmware" centred), and its version
 # line is drawn by the hook as two left-aligned lines: labels at x 2, values at x 54, y 0x30 and 0x44
 def startup():
@@ -798,7 +810,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, '0.3I')
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J'}[B.VER])
 
 # kit switch: velocities back to 0, the offset kept
 m = grid(); m.mu.mem_write(B.VS + 33, b'\2'); loop(m, 1)
@@ -880,7 +892,7 @@ def render(path):
     writepng(startup(), os.path.join(os.path.dirname(path), 'start.png'))
     import zlib
     m = grid()
-    loading(m, 4, 0, 9, 10)          # pads 1-4 loaded, pad 5 loading (45%), pads 6-8 waiting; kit bar 4.45/17
+    loading(m, 0, 1, 6, 10)          # pad 1 on layer B (80%), pads 2-8 waiting
     m.mu.mem_write(B.VS + 33, bytes([0xFD]))  # level offset -3 (hidden while loading)
     m.mu.mem_write(B.CARDIN, b'\1')
     draw(m)

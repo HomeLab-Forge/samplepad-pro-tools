@@ -45,14 +45,15 @@ The 0.3J patch:
 - adds a play view: a 3x3 grid with the kit number and name, and per pad its
   sample's name, its last hit velocity (number and bar) and its sensitivity
   (battery). It is on after power-on and stays as the user leaves it: Left
-  held then Down toggles it; Left and Right switch kits with it on; Up and
-  Down make all pads louder or quieter together (an offset of -10..+10 on
-  about +2 dB per + step and -1 dB per - step on the sent gain, not saved to the kit, shown as `VOL: n`); arrows beside
-  the kit number show where Left and Right can switch; while a kit loads,
-  one bar under the kit name shows the whole kit's progress; while a kit loads, pads still
-  loading show `LOADING...` and a progress bar;
+  held then Down toggles it; Left and Right switch kits with it on; with the
+  metronome on, the kit cell shows `TEMPO: n BPM` and Up and Down change the
+  tempo (the stock Up+Right still toggles the metronome, held opens its menu);
+  arrows beside the kit number show where Left and Right can switch; while a
+  kit loads, the kit cell says what is loading (Main Pads, Kick, Hi-Hat,
+  Ext 1/2) over one bar for the whole kit, and pads show `LOADING A...`,
+  `LOADING B...` or `LOADING...` with their own bars;
 - sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
-- shows `Base: LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3I` and `Src: HomeLab-Forge/samplepad-pro-tools` at start-up.
+- shows `Base: LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3J` and `Src: HomeLab-Forge/samplepad-pro-tools` at start-up.
 
 To install, copy `out/LDSP_UPD.DAT` and `out/LDSP2UPD.DAT` to the SD card's
 root, hold Up + Left while switching the unit on, and press an arrow key when

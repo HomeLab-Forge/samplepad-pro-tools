@@ -459,20 +459,40 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   is on reads `LOADING A...` or `LOADING B...` (layer from `+0x20D`). Its
   bar covers both layers, half each when B is present. Pads not reached read
   `LOADING...` with an empty bar.
-- Offset curve. The offset now works on the gain sent, not on the level:
-  gain = min(127, gain[level] x GMUL[offset + 10] / 256), with + steps of
-  about +2 dB and - steps of about -1 dB (GMUL from 81 at -10 to 2560 at
-  +10). The hooked stock senders read the result from a byte at
-  `0x1000FEA6` (view state +38): the hook returns r0 = 0 and r1 = that
-  address in place of the level and the gain table. `lvapply` uses the same
-  routine (`egain`). A level-0 pad stays silent. Examples, gain sent:
-  level 9 (115): +1 127, +5 127, +10 127, -1 102, -5 65, -10 36; level 5
-  (64): +1 81, +5 127, +10 127, -1 57, -5 36, -10 20. Whether the engine's
-  gain is linear in loudness is not known.
-- Metronome shortcut: not built. The 0.3I log has only arrow key events
-  (keys 0-3). The page buttons do not come through the queue at `0x14D40`,
-  or were not pressed while recording, so the stock route to the metronome
-  page (page draw `0x120BA`) is still unknown.
+- Volume offset dropped (the user's call: it only corrected pads). The two
+  level-read patches (`0x28A80`, `0x292BC`), the resend after a load and the
+  VOL line are gone, so the stock levels are sent as they are.
+- Metronome. The switch is the byte `0x1000E378` (1 = on: the metronome
+  page's SWITCH: field, `0x1212C`). The tempo is the halfword `0x10002A20`
+  (`0x100029C4 + 0x5C`), 30..280 BPM; 120 is the default (`0x1A718`). The
+  stock tempo edits `0x165AC` (-1) and `0x165E0` (+1) clamp, apply the tempo
+  through `[*0x10000A4C + 0x10](tempo)` and queue a field redraw
+  (`0x10934(2, 0, 0)`). With the view on and the metronome on, Up and Down
+  clicks and repeats call those two handlers and are swallowed. Presses, and
+  both keys while the metronome is off, are swallowed with nothing done. The
+  kit cell then shows `TEMPO: 96 BPM` in proportional 5x7 (the space after
+  each glyph dropped, 1 px between glyphs, 3 px per space), with a 2-row up
+  arrow below 280 and down arrow above 30. The tempo is not part of the kit.
+  It is kept in the global settings record (`0x2F854` copies it to offset 2
+  of the block at `0x1000F9AC`, written to internal flash at `0xB000`) when
+  the stock writes those settings. A kit Save does not store it.
+- Up+Right is the stock metronome key: click toggles it, a held two-key long
+  hold opens its menu. Both pass through with the view on (types 2 and 4).
+  Up's own press (type 0) is swallowed. No Up click follows a combination,
+  so the tempo does not move. Before any combination or long hold reaches
+  the stock, the grid is cleared, so a page it opens starts on a clean
+  screen. The grid is redrawn on the next check if home stays.
+- Other pages. While `0x100029C5` is not 0 the view draws nothing (neither
+  the main-loop check nor the tick-push hook) and every key passes. When it
+  is back to 0 the grid is redrawn in full. The view stays on throughout.
+- Kit cell while loading: the number moves up to y 1. `Loading` and what
+  (Main Pads for inputs 0-7, Ext 1 for 8-9, Ext 2 for 10, Kick for 11 BASS,
+  Hi-Hat for 12-16: the stock input names at `0x33196`) take the name's
+  place in proportional 5x7. The bar below counts only layers whose record
+  has the present byte (`+0x1D`) set: (layers done x chunks total + chunks
+  done) x 60 / (layers present x chunks total). Empty trigger inputs no
+  longer hold it back.
+- Log tag `T`: the tempo after each Up/Down step.
 
 #### Card kits before the built-in ones (study, not implemented)
 

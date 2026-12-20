@@ -46,7 +46,7 @@ is faster and safer.
 | Dec 20 | 0.3G | No auto-return, only Left then Down switches; Up/Down with the grid on move a kit-wide level offset (-10..+10, sent to the sound engine, kit levels untouched); `LOADING...` with a solid bar in loading pads; velocities to 0 on a kit switch | Works on the unit; offset display bug below 0; kit order regressed |
 | Dec 20 | 0.3H | Sort no longer waits for the USB log (with nothing reading the port it never ran: the 0.3G "regression"); negative offset shown right; kit cell with switch arrows beside the number and `VOL: n` with up/down arrows | Works on the unit: kit order and arrows OK |
 | Dec 20 | 0.3I | Level offset added inside the stock level senders (kept on every kit load); toggle latch cleared by the main loop (Left then Down works after a load); one kit-wide load bar instead of arrows and VOL while loading; start-up screen shows `Base:  LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3I` and `Src: HomeLab-Forge/samplepad-pro-tools` | Works on the unit |
-| Dec 20 | 0.3J | Pad being loaded reads `LOADING A...`/`LOADING B...`; offset in the gain domain, +2 dB per + step, -1 dB per - step | Built, not yet on the unit |
+| Dec 20 | 0.3J | Volume offset removed; with the metronome on the kit cell shows `TEMPO: n BPM` and Up/Down step it (stock handlers); Up+Right passes to the stock (metronome on/off, held: menu); grid paused on other pages; pad being loaded reads `LOADING A...`/`LOADING B...`; kit cell says what loads, kit bar counts only present layers | Built, not yet on the unit |
 
 Two bugs were caught in the emulator before they reached the unit. Both came
 from the assembler (keystone): it encodes some calls to absolute addresses 2

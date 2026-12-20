@@ -17,7 +17,7 @@ What 0.3J does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
   3x3 grid. On once the home screen first draws; Left held then Down toggles it;
-  with it on, Up/Down move a level offset for all pads (VOL in the kit cell).
+  with it on and the metronome on, Up/Down step the tempo (TEMPO line in the kit cell).
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
 - Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.3I" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
 
@@ -48,7 +48,8 @@ level offset on Up/Down, LOADING... cells. 0.3H: the sort no longer waits for
 the USB log, negative offsets shown right, switch arrows and VOL in the kit cell.
 0.3I: the stock level senders add the offset, the toggle latch clears in the main
 loop, one kit-wide load bar in the kit cell, Base/Patch lines on the start-up screen.
-0.3J: LOADING A/B on the pad being loaded, offset as +2 dB / -1 dB steps on the gain.
+0.3J: volume offset removed; TEMPO line and Up/Down tempo while the metronome is on;
+the grid pauses on other pages; LOADING A/B on pads, what is loading in the kit cell.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -113,26 +114,22 @@ NINT = 209                # records in that table
 LDTOTAL = 0x10000354      # chunks in the sample file being loaded (0x20E12..0x211E0)
 LDSTATE = 0x10000370      # card sample stream state, 4 = reading chunks
 LDDONE = 0x10000350       # chunks of the current file read (0x1A5D2 shows DONE*100/TOTAL)
-LVSEND = 0x2918E          # (6, buf, 4): F4, the bytes, F7 to the sound engine; 0x2928A sends a level this way
-VMAP = 0x34663            # voice number per input, 17 inputs (0x2928A, 0x2A332)
-GAIN = 0x34642            # level 0..10 -> gain 0..127 (0x2928A)
-NIN = 17                  # inputs with a 14-byte settings entry at *kit + 0x12; level byte at +2, 0..10 (0x177F0 / 0x17856)
+PAGE = 0x100029C5         # current page, 0 = home
+NIN = 17                  # inputs: 8 pads, then the trigger inputs (the loader runs 0..16)
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
 MAXKIT = 0x62             # Right stops at kit number 99 (0x158C0)
-# level offset curve in the gain domain: each + step about +2 dB, each - step about -1 dB,
-# gain = min(127, gain[level] x GMUL[offset + 10] / 256)
-GMUL = [round(256 * 10 ** ((2 if o > 0 else 1) * o / 20)) for o in range(-10, 11)]
-GMUL_ASM = '    .short ' + ', '.join(str(v) for v in GMUL)
-GSCR = 0x1000FE80 + 38    # view state +38: the gain the hooked stock senders read
-OFSMAX = 10               # level offset range -10..+10
-REAPPLY = 64              # main-loop passes after a kit finishes loading before the offset is sent again
 TEXT = 0x10D0A            # draw a string (x, right edge, y, string); alignment at FONTST + 5
 FONTST = 0x1000233C       # text state: +0 font, +1 advance (8 px in every font), +5 alignment 0 left / 1 centre / 2 right
+METRO = 0x1000E378        # metronome switch, 1 = on (the metronome page's SWITCH: field, 0x1212C)
+TEMPO = 0x10002A20        # metronome tempo, halfword, 30..280 BPM (0x100029C4 + 0x5C)
+TMIN, TMAX = 30, 280
+TEMPODN = 0x165AC         # stock tempo -1: clamps at 30, applies it ([*0x10000A4C + 0x10](tempo)), queues a field redraw
+TEMPOUP = 0x165E0         # stock tempo +1, up to 280
 SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE
 SECS = 0x10006030         # counts up each time 0x15208's 2000-tick counter (0x10006028 + 4) wraps
 EVERY = 8                 # main-loop passes between two checks of the view
 K_DOWN, K_LEFT, NOKEY = 1, 3, 5
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, LVSEND, TEXT)
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
@@ -169,6 +166,10 @@ FONT += bytes.fromhex(
     'fc24242418' '18242424fc' '7c08040408' '4854545420' '043f444020' '3c4040207c' '1c2040201c' '3c4030403c'
     '4428102844' '1ca0a0a07c' '4464544c44' '0008364100' '00007f0000' '0041360800' '1008081008' '0000000000')
 assert len(FONT) == 96 * 5
+# kit cell while a kit loads: 'Loading', then what, by the loader's input (0-7 pads, 8-9 EXT 1A/1B,
+# 10 EXT 2, 11 BASS, 12-16 the hi-hat positions: the stock names at 0x33196), 10 bytes each
+LDNAMES = [b'Loading', b'Main Pads', b'Ext 1', b'Ext 2', b'Kick', b'Hi-Hat']
+LDNAMES_ASM = '    .byte ' + ', '.join(str(c) for n in LDNAMES for c in n.ljust(10, b'\0'))
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
 
 ASM = f"""
@@ -182,8 +183,6 @@ ASM = f"""
     b.w vdraw
     b.w vstage
     b.w vloop
-    b.w lvl6
-    b.w lvl0
     b.w banner
 
 capture:
@@ -918,38 +917,48 @@ vk_main:
     strb r6, [r5, #7]
     b vk_latch
 vk_other:
-    @ with the view on only the combo closes it; Left/Right and the long holds pass,
-    @ Up/Down presses are swallowed and their clicks (and repeats) move the level offset
+    @ with the view on only the combo closes it. On a page other than home everything passes.
+    @ Combinations and long holds pass (Up+Right: metronome on/off, held: its menu); the grid is
+    @ cleared first so a page the stock opens draws on a clean screen (the grid comes back
+    @ on the next check if it stays on home). Left/Right pass; Up/Down presses are swallowed and
+    @ their clicks and repeats step the metronome tempo through the stock handlers while it is on.
     ldrb r6, [r5, #4]
     cmp r6, #1
     bne vk_out
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne vk_out
     cmp r1, #2
-    bhs vk_out
+    blo vk_one
+    push {{r1, r2, r3}}
+    bl fbclear
+    pop {{r1, r2, r3}}
+    movs r0, #1
+    strb r0, [r5, #7]
+    b vk_out
+vk_one:
     cmp r2, #2
     bhs vk_out
     cmp r1, #0
     beq vk_swallow
-    ldrsb.w r6, [r5, #33]
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    bne vk_swallow
     cmp r2, #0
-    ite eq
-    addeq r6, #1
-    subne r6, #1
-    cmp r6, #{OFSMAX}
-    it gt
-    movgt r6, #{OFSMAX}
-    cmn r6, #{OFSMAX}
-    it lt
-    mvnlt r6, #{OFSMAX - 1}
-    ldrsb.w r0, [r5, #33]
-    cmp r0, r6
-    beq vk_swallow
-    strb r6, [r5, #33]
+    bne vk_dn
+    bl #{TEMPOUP:#x}
+    b vk_tlog
+vk_dn:
+    bl #{TEMPODN:#x}
+vk_tlog:
     movs r0, #1
     strb r0, [r5, #7]
-    bl lvapply
-    uxtb r1, r6
+    {mov32('r1', TEMPO)}
+    ldrh r1, [r1]
     movs r2, #0
-    movs r0, #0x4f
+    movs r0, #0x54
     bl log
     b vk_swallow
 vk_off:
@@ -1043,13 +1052,6 @@ vl_nosec:
     strb r5, [r4, #31]
     movw r3, #0xffff
     strh r3, [r4, #22]
-    cmp r1, #2
-    bne vl_nodone
-    cmp r5, #3
-    bne vl_nodone
-    movs r3, #{REAPPLY}
-    strb r3, [r4, #34]
-vl_nodone:
     orr r1, r1, r5, lsl #8
     add.w r0, r0, #0x7000
     ldrb.w r2, [r0, #0xec4]
@@ -1073,15 +1075,6 @@ vl_flag:
     movs r1, #1
     strb r1, [r4, #7]
 vl_samekit:
-    ldrb r1, [r4, #34]
-    cbz r1, vl_noapply
-    subs r1, #1
-    strb r1, [r4, #34]
-    bne vl_noapply
-    ldrsb.w r1, [r4, #33]
-    cbz r1, vl_noapply
-    bl lvapply
-vl_noapply:
     cmp r5, #2
     bne vl_noload
     {mov32('r0', PADP)}
@@ -1105,9 +1098,23 @@ vl_noload:
     movhs r0, #0
     strb r0, [r4, #29]
     bne vl_out
+    @ the view waits while the stock shows another page (0x100029C5 != 0) and is drawn
+    @ in full when home comes back
+    {mov32('r1', PAGE)}
+    ldrb r1, [r1]
+    ldrb r2, [r4, #39]
+    strb r1, [r4, #39]
     ldrb r0, [r4, #4]
     cmp r0, #1
+    bne vl_chkexit
+    cmp r1, #0
+    bne vl_out
+    cmp r2, #0
     beq vl_go
+    movs r0, #1
+    strb r0, [r4, #7]
+    b vl_go
+vl_chkexit:
     ldrb r0, [r4, #6]
     cmp r0, #0
     beq vl_out
@@ -1158,6 +1165,10 @@ vd_noexit:
     ldrb r1, [r11, #4]
     cmp r1, #1
     bne vd_push
+    {mov32('r1', PAGE)}
+    ldrb r1, [r1]
+    cmp r1, #0
+    bne vd_push
     ldrh r1, [r11, #26]
     adds r1, #1
     strh r1, [r11, #26]
@@ -1195,7 +1206,11 @@ vsig:
     ldr r4, [r0, #8]
     ldr r1, [r0, #12]
     eor.w r4, r4, r1, ror #11
-    ldrb r1, [r0, #33]
+    {mov32('r1', TEMPO)}
+    ldrh r1, [r1]
+    add.w r4, r1, r4, ror #27
+    {mov32('r1', METRO)}
+    ldrb r1, [r1]
     add.w r4, r1, r4, ror #27
     {mov32('r2', SENS)}
     movs r3, #0
@@ -1248,49 +1263,6 @@ vs_loop:
     subs r3, #1
     bne vs_loop
     mov r0, r4
-    pop {{r4, r5, r6, pc}}
-
-lvapply:
-    @ sends every input's level to the sound engine as the stock level edit does (0x2928A),
-    @ with the view's offset applied (egain); the levels in the kit stay as they are,
-    @ so a stock Save writes the kit's own levels. Nothing while the kit loads.
-    push {{r4, r5, r6, lr}}
-    sub sp, #8
-    bl vsget
-    ldrsb.w r6, [r0, #33]
-    {mov32('r0', KITP)}
-    ldr r0, [r0]
-    cmp r0, #0
-    beq lv_out
-    ldrb r1, [r0, #8]
-    cmp r1, #2
-    beq lv_out
-    ldr r5, [r0]
-    cmp r5, #0
-    beq lv_out
-    adds r5, #0x12
-    movs r4, #0
-lv_loop:
-    ldrb r0, [r5, #2]
-    bl egain
-    strb.w r0, [sp, #3]
-    {mov32('r1', VMAP)}
-    ldrb r0, [r1, r4]
-    strb.w r0, [sp, #1]
-    movs r0, #0x20
-    strb.w r0, [sp]
-    movs r0, #0
-    strb.w r0, [sp, #2]
-    movs r0, #6
-    mov r1, sp
-    movs r2, #4
-    bl #{LVSEND:#x}
-    adds r5, #14
-    adds r4, #1
-    cmp r4, #{NIN}
-    blo lv_loop
-lv_out:
-    add sp, #8
     pop {{r4, r5, r6, pc}}
 
 fbclear:
@@ -1473,70 +1445,81 @@ vg_kit:
     mov r10, r0
     cmp r0, #0
     blt vg_vol
-    @ the kit is loading: one bar for the whole kit instead of the arrows and VOL
-    {FA(88, 30, 64, 1)}{FA(88, 36, 64, 1)}{FA(88, 30, 1, 7)}{FA(151, 30, 1, 7)}
+    @ the kit is loading: "Loading" and what (Main Pads, Ext 1, Ext 2, Kick, Hi-Hat) in place of
+    @ the name, then one bar for the whole kit, instead of the arrows and the tempo
+    {FA(88, 33, 64, 1)}{FA(88, 38, 64, 1)}{FA(88, 33, 1, 6)}{FA(151, 33, 1, 6)}
     mov r2, r10
     cmp r2, #0
     beq vg_nofs
     movs r0, #90
-    movs r1, #32
-    movs r3, #3
+    movs r1, #35
+    movs r3, #2
     bl fill
     b vg_nofs
 vg_vol:
-    @ "VOL: +2" under the name, with an up arrow unless at +10 and a down arrow unless at -10
-    {mov32('r0', 0x3A4C4F56)}
+    @ metronome on: "TEMPO: 120" under the name, an up arrow below 280 and a down arrow above 30
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    bne vg_nofs
+    {mov32('r0', 0x504D4554)}
     str r0, [sp]
-    movs r0, #0x20
-    strb.w r0, [sp, #4]
-    ldrsb.w r7, [r11, #33]
-    movs r3, #5
-    cmp r7, #0
-    beq vg_v0
-    mov.w r0, #0x2b
-    itt lt
-    movlt r0, #0x2d
-    rsblt r7, r7, #0
-    strb.w r0, [sp, #5]
-    movs r3, #6
-vg_v0:
+    {mov32('r0', 0x00203A4F)}
+    str r0, [sp, #4]
+    {mov32('r0', TEMPO)}
+    ldrh r7, [r0]
+    movs r3, #7
     mov r1, sp
-    cmp r7, #10
-    blo vg_v1
-    movs r0, #0x31
-    strb r0, [r1, r3]
+    movs r2, #10
+    cmp r7, #100
+    blo vg_t2
+    movs r0, #100
+    {udiv('r6', 'r7', 'r0')}
+    mls r7, r6, r0, r7
+    adds r6, #0x30
+    strb r6, [r1, r3]
     adds r3, #1
-    movs r7, #0
-vg_v1:
+    {udiv('r6', 'r7', 'r2')}
+    b vg_t1
+vg_t2:
+    {udiv('r6', 'r7', 'r2')}
+    cmp r6, #0
+    beq vg_t0
+vg_t1:
+    mls r7, r6, r2, r7
+    adds r6, #0x30
+    strb r6, [r1, r3]
+    adds r3, #1
+vg_t0:
     adds r0, r7, #0x30
     strb r0, [r1, r3]
     adds r3, #1
-    mov r9, r3
-    movs r0, #3
-    mul r0, r3, r0
-    rsb r8, r0, #{116}
-    mov r0, r8
+    add r1, r3
+    {mov32('r0', 0x4D504220)}
+    str r0, [r1]
+    movs r0, #0
+    strb r0, [r1, #4]
+    @ "TEMPO: 120 BPM" in proportional 5x7, centred with room for the arrows (2 px gap, 3 px)
+    mov r0, sp
     movs r1, #30
-    mov r2, sp
-    bl text
-    movs r0, #6
-    mul r0, r9, r0
-    add r8, r0
-    add.w r8, r8, #5
-    ldrsb.w r7, [r11, #33]
-    cmp r7, #{OFSMAX}
-    bge vg_noup
+    movs r2, #5
+    bl pcentre
+    add.w r8, r0, #3
+    {mov32('r0', TEMPO)}
+    ldrh r7, [r0]
+    cmp r7, #{TMAX}
+    bhs vg_noup
     mov r0, r8
-    movs r1, #30
-    movs r2, #3
+    movs r1, #31
+    movs r2, #2
     movs r3, #2
     bl arrow
 vg_noup:
-    cmn r7, #{OFSMAX}
-    ble vg_nodn
+    cmp r7, #{TMIN}
+    bls vg_nodn
     mov r0, r8
-    movs r1, #36
-    movs r2, #3
+    movs r1, #35
+    movs r2, #2
     movs r3, #3
     bl arrow
 vg_nodn:
@@ -1555,12 +1538,18 @@ vg_nofs:
     mls r2, r3, r1, r2
     adds r2, #0x30
     movs r0, #109
-    movs r1, #3
+    cmp r10, #0
+    ite ge
+    movge r1, #1
+    movlt r1, #3
     movs r3, #2
     bl glyph
     add.w r2, r9, #0x30
     movs r0, #121
-    movs r1, #3
+    cmp r10, #0
+    ite ge
+    movge r1, #1
+    movlt r1, #3
     movs r3, #2
     bl glyph
     @ arrows where Left / Right can switch: Left while the number is above 1, Right while
@@ -1600,6 +1589,8 @@ vg_r:
     movs r3, #1
     bl arrow
 vg_nor:
+    cmp r10, #0
+    bge vg_st
     add.w r0, r7, #0x7000
     ldrb.w r1, [r0, #0xec3]
     cmp r1, #0
@@ -1635,6 +1626,37 @@ vg_lend:
     mov r2, r6
     mov r3, r5
     bl text
+    b vg_out
+vg_st:
+    adr r6, ldnames
+    mov r0, r6
+    movs r1, #16
+    bl pcentre
+    {mov32('r0', PADP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq vg_out
+    ldrb.w r1, [r0, #0x20c]
+    movs r0, #1
+    cmp r1, #8
+    blo vg_stn
+    movs r0, #2
+    cmp r1, #10
+    blo vg_stn
+    mov.w r0, #3
+    beq vg_stn
+    movs r0, #4
+    cmp r1, #11
+    beq vg_stn
+    movs r0, #5
+    cmp r1, #{NIN}
+    bhs vg_out
+vg_stn:
+    movs r1, #10
+    mla r0, r0, r1, r6
+    movs r1, #25
+    bl pcentre
+    b vg_out
 vg_out:
     movs r0, #81
     movs r1, #1
@@ -1645,41 +1667,92 @@ vg_out:
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 
 kitprog:
-    @ r0 = width (0..60) of the kit-wide load bar while the kit loads, else -1:
-    @ (inputs done x 68 + the current input's 0..68) / 17 inputs, scaled to 60
-    push {{r4, lr}}
+    @ r0 = width (0..60) of the kit-wide load bar while the kit loads, else -1. Only layers that
+    @ exist count (present byte +0x1D of each input's layer record at *(kit + 4) + 0x6C + 0x88 x input
+    @ + 0x44 x layer): (layers done + the current layer's chunks done / total) / layers present
+    push {{r4, r5, r6, r7, r8, r9, lr}}
     {mov32('r0', KITP)}
-    ldr r0, [r0]
-    cmp r0, #0
+    ldr r5, [r0]
+    cmp r5, #0
     beq kp_none
-    ldrb r1, [r0, #8]
-    cmp r1, #2
+    ldrb r0, [r5, #8]
+    cmp r0, #2
     bne kp_none
     {mov32('r0', PADP)}
     ldr r0, [r0]
     cmp r0, #0
     beq kp_none
     ldrb.w r4, [r0, #0x20c]
+    ldrb.w r6, [r0, #0x20d]
     cmp r4, #{NIN}
     bhs kp_full
-    mov r0, r4
-    bl lstate
-    cmp r0, #0
-    it lt
-    movlt r0, #0
-    movs r1, #68
-    mla r0, r4, r1, r0
-    movs r1, #60
-    mul r0, r0, r1
-    movw r1, #{NIN * 68}
+    ldr r5, [r5, #4]
+    cmp r5, #0
+    beq kp_full
+    adds r5, #0x6c
+    movs r7, #0                 @ layers present
+    mov.w r8, #0                @ layers done
+    movs r0, #0                 @ input
+kp_in:
+    movs r1, #0                 @ layer
+kp_ly:
+    movs r2, #0x44
+    mul r2, r1, r2
+    movs r3, #0x88
+    mla r2, r0, r3, r2
+    add r2, r5
+    ldrb r2, [r2, #0x1d]
+    cmp r2, #0
+    beq kp_next
+    adds r7, #1
+    cmp r0, r4
+    blo kp_done
+    bhi kp_next
+    cmp r1, r6
+    bhs kp_next
+kp_done:
+    add.w r8, r8, #1
+kp_next:
+    adds r1, #1
+    cmp r1, #2
+    blo kp_ly
+    adds r0, #1
+    cmp r0, #{NIN}
+    blo kp_in
+    cmp r7, #0
+    beq kp_full
+    @ the current layer's part: chunks done / total while the file streams
+    {mov32('r0', LDTOTAL)}
+    ldr r2, [r0]
+    {mov32('r0', LDDONE)}
+    ldr r1, [r0]
+    {mov32('r0', LDSTATE)}
+    ldrb r0, [r0]
+    cmp r0, #4
+    it ne
+    movne r1, #0
+    cmp r2, #0
+    itt eq
+    moveq r2, #1
+    moveq r1, #0
+    cmp r1, r2
+    it hi
+    movhi r1, r2
+    mla r0, r8, r2, r1          @ (done x total + chunks) x 60 / (present x total)
+    movs r3, #60
+    mul r0, r0, r3
+    mul r1, r7, r2
     {udiv('r0', 'r0', 'r1')}
-    pop {{r4, pc}}
+    cmp r0, #60
+    it hi
+    movhi r0, #60
+    pop {{r4, r5, r6, r7, r8, r9, pc}}
 kp_full:
     movs r0, #60
-    pop {{r4, pc}}
+    pop {{r4, r5, r6, r7, r8, r9, pc}}
 kp_none:
     mov.w r0, #-1
-    pop {{r4, pc}}
+    pop {{r4, r5, r6, r7, r8, r9, pc}}
 
 banner:
     @ replaces the start-up screen's 'bl 0x10D0A' for the version line (0x142B2, string in r3):
@@ -1747,57 +1820,84 @@ bn_route:
     .byte 0
     .align 2
 
-lvl6:
-    @ replaces 'ldrb r0, [r6, #2]; ldr r1, =GAIN' in the kit sender 0x2895C (0x28A80):
-    @ r0 = the input's level plus the view's offset, clamped to 0..10, r1 = the gain table
-    push {{r4, lr}}
-    ldrb r4, [r6, #2]
-    b lvl_go
-lvl0:
-    @ the same for the level edit sender 0x2928A (0x292BC), entry pointer in r0
-    push {{r4, lr}}
-    ldrb r4, [r0, #2]
-lvl_go:
-    @ the stock code then does 'ldrb r0, [r1, r0]': r0 = 0 and r1 = a byte holding the gain
-    push {{r2, r3}}
-    mov r0, r4
-    bl egain
-    {mov32('r1', GSCR)}
-    strb r0, [r1]
-    movs r0, #0
-    pop {{r2, r3}}
-    pop {{r4, pc}}
-
-egain:
-    @ level byte r0 -> gain 0..127 with the view's offset: gain[level] x GMUL[offset + 10] / 256
-    push {{r4, lr}}
+ptext:
+    @ proportional text: (x, y, NUL-terminated string) -> r0 = x after the last inked column;
+    @ blank columns around each glyph dropped, 1 px between glyphs, 3 px for a space; y >= 120 measures only
+    push {{r4, r5, r6, r7, r8, r9, r10, lr}}
     mov r4, r0
-    bl vsget
-    ldrsb.w r1, [r0, #33]
-    cmp r4, #10
-    it hi
-    movhi r4, #10
-    {mov32('r0', GAIN)}
-    ldrb r4, [r0, r4]
-    cmn r1, #{OFSMAX}
-    it lt
-    mvnlt r1, #{OFSMAX - 1}
-    cmp r1, #{OFSMAX}
-    it gt
-    movgt r1, #{OFSMAX}
-    adds r1, #{OFSMAX}
-    adr r0, gmul
-    ldrh.w r0, [r0, r1, lsl #1]
-    mul r0, r4, r0
-    adds r0, #128
-    lsrs r0, r0, #8
-    cmp r0, #127
-    it hi
-    movhi r0, #127
-    pop {{r4, pc}}
+    mov r5, r1
+    mov r6, r2
+    mov r9, r0
+pt_ch:
+    ldrb r0, [r6], #1
+    cmp r0, #0
+    beq pt_out
+    cmp r0, #0x20
+    bne pt_g
+    adds r4, #3
+    b pt_ch
+pt_g:
+    subs r0, #0x20
+    cmp r0, #0x60
+    it hs
+    movhs r0, #0x1f
+    add.w r0, r0, r0, lsl #2
+    adr r7, font
+    add r7, r0
+    mov.w r8, #0
+    mov.w r10, #0
+pt_col:
+    cmp r8, #5
+    bhs pt_gend
+    ldrb.w r2, [r7, r8]
+    add.w r8, r8, #1
+    cmp r2, #0
+    bne pt_ink
+    cmp r10, #0
+    beq pt_col
+    adds r4, #1
+    b pt_col
+pt_ink:
+    mov.w r10, #1
+    cmp r5, #120
+    bhs pt_nodraw
+    mov r0, r4
+    mov r1, r5
+    bl col
+pt_nodraw:
+    adds r4, #1
+    mov r9, r4
+    b pt_col
+pt_gend:
+    adds r4, r9, #1
+    b pt_ch
+pt_out:
+    mov r0, r9
+    pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
+
+pcentre:
+    @ (NUL-terminated string, y, extra width on the right) centred in the kit cell (x 81..159)
+    @ -> r0 = x after the text
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    mov r5, r1
+    mov r6, r2
+    mov r2, r4
+    movs r0, #0
+    movs r1, #200
+    bl ptext
+    add r0, r6
+    rsb r0, r0, #79
+    asrs r0, r0, #1
+    adds r0, #81
+    mov r1, r5
+    mov r2, r4
+    bl ptext
+    pop {{r4, r5, r6, pc}}
+
     .align 2
-gmul:
-{GMUL_ASM}
+ldnames:
+{LDNAMES_ASM}
     .align 2
 
 arrow:
@@ -2146,7 +2246,7 @@ def fix_abs_calls(code, base):
 
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
          'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
-         'lvl6': CODE + 40, 'lvl0': CODE + 44, 'banner': CODE + 48}
+         'banner': CODE + 40}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -2164,16 +2264,15 @@ def assemble():
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
     # adr reaches only so far: check that every adr lands on the data it names
-    gm = struct.pack('<21H', *GMUL)
-    data = [(code.find(FONT), len(FONT)), (code.find(gm), len(gm))]
+    data = [(code.find(FONT), len(FONT))]
     assert all(o > 0 for o, _ in data)
     for i in ins:
         if any(o <= i.address - CODE < o + n for o, n in data):
             continue                       # table bytes that happen to decode as instructions
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', struct.pack('<21H', *GMUL)[:5]), ('adr', hex(i.address), hex(t))
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'lvl6', 'lvl0', 'banner'):
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi'), ('adr', hex(i.address), hex(t))
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -2200,11 +2299,6 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0xDDDE, SCRMGR, 'vloop'),    # main loop: the screen manager, then the view every EVERY passes
     (0x143D4, PUSH, 'vstage'),       # staged home-screen redraw push
     (0x142B2, TEXT, 'banner'),       # start-up screen: the version line
-]
-
-PATCHES = [  # site, original 4 bytes, our entry (a bl replaces two 16-bit instructions)
-    (0x28A80, None, 'lvl6'),      # kit sender 0x2895C: ldrb r0, [r6, #2]; ldr r1, =GAIN
-    (0x292BC, None, 'lvl0'),      # level edit 0x2928A: ldrb r0, [r0, #2]; ldr r1, =GAIN
 ]
 
 def load_official(path):
@@ -2244,17 +2338,6 @@ def build(official):
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
             assert i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
-        md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
-        for site, _, ent in PATCHES:
-            s = site - BASE
-            ins = list(md.disasm(bytes(app[s:s + 6]), site))
-            reg = 'r6' if ent == 'lvl6' else 'r0'
-            assert (ins[0].mnemonic, ins[0].op_str) == ('ldrb', f'r0, [{reg}, #2]'), (hex(site), ins[0].op_str)
-            assert ins[1].mnemonic == 'ldr' and ins[1].op_str.startswith('r1, [pc')
-            lit = ((site + 2 + 4) & ~3) + int(ins[1].op_str.split('#')[1].rstrip(']'), 0)
-            assert struct.unpack('<I', app[lit - BASE:lit - BASE + 4])[0] == GAIN
-            assert (ins[2].mnemonic, ins[2].op_str) == ('ldrb', 'r0, [r1, r0]')
-            app[s:s + 4] = bl(site, ENTRY[ent])
         assert bytes(app).count(b'LDSP V1.1.00 2025-02-27\0') == 2   # the base version stays as it is
         b = sppack.pack(hdr, bytes(app), data, tail)
         assert sppack.pack(*sppack.split(b)) == b

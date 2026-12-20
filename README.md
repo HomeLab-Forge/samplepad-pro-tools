@@ -39,11 +39,11 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.2D patch:
+The 0.2E patch:
 
 - sorts card kits by `KITS/ORDER.TXT` (`NAME=PRIORITY` lines), then by name;
 - sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
-- shows `LDSP V1.1.00 FORGE0.2D` at start-up.
+- shows `LDSP V1.1.00 FORGE0.2E` at start-up.
 
 To install, copy `out/LDSP_UPD.DAT` and `out/LDSP2UPD.DAT` to the SD card's
 root, hold Up + Left while switching the unit on, and press an arrow key when
@@ -51,8 +51,8 @@ asked. To undo it, flash the official files the same way.
 
 Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
-earlier builds never sorted; the sort is not yet working on hardware,
-and 0.2D is a diagnostic build to find out why. Flash at
+earlier builds never sorted; 0.2E is the fix for the read the
+logs pointed at, not yet confirmed on hardware. Flash at
 your own risk.
 
 Run the emulator tests with `pip install unicorn`, then

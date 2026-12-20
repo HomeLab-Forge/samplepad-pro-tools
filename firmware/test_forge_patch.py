@@ -1,4 +1,4 @@
-"""Emulate the 0.2D patch with unicorn: log channel, hooks, sort.
+"""Emulate the 0.2E patch with unicorn: log channel, hooks, sort.
 
 Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
 (the file forge_patch.py wrote). Stubs stand in for the firmware's own card
@@ -227,7 +227,7 @@ check('post: returns scan result', regs[0], 0x77)
 check('post: does not read or sort', ([c for c in m.calls if c[0] == 'read'], m.chain()), ([], KITS))
 m.flush_all()
 ev = decode(m.sent)
-check('flush: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x1234, 0, 512, len(ORDER))])
+check('flush: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x1234, 0, 512, 512)])
 check('flush: kit order', m.chain(), WANT)
 check('flush: P, S, then E(rc 0, 0 busy passes), then the dump',
       [e[1:] for e in ev[:3]], [('P', 0x30, 10), ('S', 0x30, 10), ('E', 0, 0)])

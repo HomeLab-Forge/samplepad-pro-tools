@@ -39,7 +39,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.3D patch:
+The 0.3E patch:
 
 - sorts card kits by `KITS/ORDER.TXT` (`NAME=PRIORITY` lines), then by name;
 - adds a play view: a 3x3 grid with the kit number and name, and per pad its
@@ -48,7 +48,7 @@ The 0.3D patch:
   once the home screen first draws after power-on; any key leaves it (that
   press does nothing else), and Left held, then Down, brings it back;
 - sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
-- shows `LDSP V1.1.00 FORGE0.3D` at start-up.
+- shows `LDSP V1.1.00 FORGE0.3E` at start-up.
 
 To install, copy `out/LDSP_UPD.DAT` and `out/LDSP2UPD.DAT` to the SD card's
 root, hold Up + Left while switching the unit on, and press an arrow key when
@@ -58,7 +58,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view does not show on the unit yet:
-0.3B logs the toggles but never draws (see docs/history.md); 0.3D, which
+0.3B logs the toggles but never draws (see docs/history.md); 0.3E, which
 draws from the main loop, is built and passes the emulator tests but has not
 run on the unit yet. Flash at your own risk.
 

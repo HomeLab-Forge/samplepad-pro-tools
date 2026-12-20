@@ -435,7 +435,10 @@ check('gesture: further events while held are swallowed', key(m, 3, LEFT, LEFT),
 check('gesture: view still on', VS(m, 4), 1)
 m.mu.mem_write(B.HELD, bytes([5])); draw(m)
 check('gesture: release seen by the draw hook', VS(m, 5), 2)
-check('view on: long-hold types are swallowed, view stays', (key(m, 3, RIGHT, RIGHT), VS(m, 4)), (bytes([3, 0xFF]), 1))
+check('view on: long-hold types pass untouched, view stays', (key(m, 3, RIGHT, RIGHT), VS(m, 4)), (bytes([3, RIGHT]), 1))
+check('view on: Right with Left held (type 2: the stock load cancel) passes, view stays', (key(m, 2, RIGHT, LEFT), VS(m, 4)), (bytes([2, RIGHT]), 1))
+check('view on: combination long hold (type 4) passes, view stays', (key(m, 4, DOWN, RIGHT), VS(m, 4)), (bytes([4, DOWN]), 1))
+m.mu.mem_write(B.HELD, b'\5')
 m.mu.mem_write(B.VS + 5, b'\0')
 check('view on: Up press turns it off and is swallowed', key(m, 0, UP, UP), bytes([0, 0xFF]))
 check('off: exit requested, latched while Up is held', (VS(m, 4), VS(m, 6), VS(m, 5)), (0, 1, 1))
@@ -585,6 +588,24 @@ m.mu.mem_write(B.SECS, struct.pack('<I', 1)); loop(m, 1)
 m.flush_all()
 check('diag: W(1 draw, 3 view calls), X(mask 5 seen, fb[0] 0xFF)', [e[1:] for e in decode(m.sent) if e[1] in 'WX'], [('W', 1, 3), ('X', 5, 0xFF)])
 check('diag: counters reset', (VS(m, 24, '<H'), VS(m, 26, '<H')), (0, 0))
+
+# load logging: L(old | new << 8, kit number) when *kit + 8 changes, M(cursor | layer << 8, chunk total)
+# when the loader moves on while it is 2 (loading)
+PADS = 0x10009800
+m = on(M()); sample(m)
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.mu.mem_write(B.PADP, struct.pack('<I', PADS))
+m.mu.mem_write(PADS + 0x20C, bytes([5, 0]))
+m.mu.mem_write(KIT + 8, b'\3'); loop(m, 2)
+m.mu.mem_write(PADS + 0x20C, bytes([6, 0])); loop(m, 1)
+m.mu.mem_write(KIT + 8, b'\2'); m.mu.mem_write(PADS + 0x20C, bytes([0, 0])); m.mu.mem_write(B.LDTOTAL, struct.pack('<I', 40)); loop(m, 2)
+m.mu.mem_write(PADS + 0x20C, bytes([0, 1])); loop(m, 1)
+m.mu.mem_write(PADS + 0x20C, bytes([1, 0])); m.mu.mem_write(B.LDTOTAL, struct.pack('<I', 7)); loop(m, 1)
+m.mu.mem_write(KIT + 8, b'\3'); loop(m, 1)
+m.flush_all()
+check('load log: L on each flag change, M on each cursor move while loading, nothing for pad index changes otherwise',
+      [e[1:] for e in decode(m.sent) if e[1] in 'LM'],
+      [('L', 3 << 8, 16), ('L', 3 | 2 << 8, 16), ('M', 0, 40), ('M', 1 << 8, 40), ('M', 1, 7), ('L', 2 | 3 << 8, 16)])
 
 # view off: framebuffer untouched, mask untouched, push still once
 m = on(M()); sample(m)

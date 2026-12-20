@@ -23,6 +23,8 @@ TAGS = {
     'V': 'play view   on=%d event type|key<<8=%#06x',
     'W': 'view diag   draws=%d checks=%d',
     'X': 'view diag+  dirty=%#06x fb0|latch<<8=%#06x',
+    'L': 'kit load    old|new<<8=%#06x kit=%d (2 loading, 3 done)',
+    'M': 'loader      input|layer<<8=%#06x chunks=%d',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

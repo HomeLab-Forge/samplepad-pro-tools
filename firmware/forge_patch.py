@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3I changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3J changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3I does (details in docs/firmware.md):
+What 0.3J does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
   3x3 grid. On once the home screen first draws; Left held then Down toggles it;
@@ -48,6 +48,7 @@ level offset on Up/Down, LOADING... cells. 0.3H: the sort no longer waits for
 the USB log, negative offsets shown right, switch arrows and VOL in the kit cell.
 0.3I: the stock level senders add the offset, the toggle latch clears in the main
 loop, one kit-wide load bar in the kit cell, Base/Patch lines on the start-up screen.
+0.3J: LOADING A/B on the pad being loaded, offset as +2 dB / -1 dB steps on the gain.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -64,7 +65,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0350
+VER = 0x0360
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -118,6 +119,11 @@ GAIN = 0x34642            # level 0..10 -> gain 0..127 (0x2928A)
 NIN = 17                  # inputs with a 14-byte settings entry at *kit + 0x12; level byte at +2, 0..10 (0x177F0 / 0x17856)
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
 MAXKIT = 0x62             # Right stops at kit number 99 (0x158C0)
+# level offset curve in the gain domain: each + step about +2 dB, each - step about -1 dB,
+# gain = min(127, gain[level] x GMUL[offset + 10] / 256)
+GMUL = [round(256 * 10 ** ((2 if o > 0 else 1) * o / 20)) for o in range(-10, 11)]
+GMUL_ASM = '    .short ' + ', '.join(str(v) for v in GMUL)
+GSCR = 0x1000FE80 + 38    # view state +38: the gain the hooked stock senders read
 OFSMAX = 10               # level offset range -10..+10
 REAPPLY = 64              # main-loop passes after a kit finishes loading before the offset is sent again
 TEXT = 0x10D0A            # draw a string (x, right edge, y, string); alignment at FONTST + 5
@@ -1246,7 +1252,7 @@ vs_loop:
 
 lvapply:
     @ sends every input's level to the sound engine as the stock level edit does (0x2928A),
-    @ with the view's offset added and clamped to 0..10; the levels in the kit stay as they are,
+    @ with the view's offset applied (egain); the levels in the kit stay as they are,
     @ so a stock Save writes the kit's own levels. Nothing while the kit loads.
     push {{r4, r5, r6, lr}}
     sub sp, #8
@@ -1266,17 +1272,7 @@ lvapply:
     movs r4, #0
 lv_loop:
     ldrb r0, [r5, #2]
-    cmp r0, #10
-    it hi
-    movhi r0, #10
-    adds r0, r0, r6
-    it mi
-    movmi r0, #0
-    cmp r0, #10
-    it gt
-    movgt r0, #10
-    {mov32('r1', GAIN)}
-    ldrb r0, [r1, r0]
+    bl egain
     strb.w r0, [sp, #3]
     {mov32('r1', VMAP)}
     ldrb r0, [r1, r4]
@@ -1339,6 +1335,29 @@ vg_pad:
     adds r3, r0, #1
     beq vg_norm
     mov r7, r0
+    cmp r1, #0
+    beq vg_ldw
+    @ the pad the loader is on: 'LOADING A...' or 'LOADING B...' (layer at *(0x100009A8) + 0x20D)
+    {mov32('r0', 0x44414F4C)}
+    str r0, [sp]
+    {mov32('r0', 0x20474E49)}
+    str r0, [sp, #4]
+    {mov32('r0', PADP)}
+    ldr r0, [r0]
+    ldrb.w r0, [r0, #0x20d]
+    cmp r0, #1
+    ite ls
+    addls r0, #0x41
+    movhi r0, #0x3f
+    strb.w r0, [sp, #8]
+    movs r0, #0x2e
+    strb.w r0, [sp, #9]
+    strb.w r0, [sp, #10]
+    strb.w r0, [sp, #11]
+    add.w r0, r5, #4
+    movs r3, #12
+    b vg_txt
+vg_ldw:
     {mov32('r0', 0x44414F4C)}
     str r0, [sp]
     {mov32('r0', 0x2E474E49)}
@@ -1739,21 +1758,47 @@ lvl0:
     push {{r4, lr}}
     ldrb r4, [r0, #2]
 lvl_go:
+    @ the stock code then does 'ldrb r0, [r1, r0]': r0 = 0 and r1 = a byte holding the gain
     push {{r2, r3}}
+    mov r0, r4
+    bl egain
+    {mov32('r1', GSCR)}
+    strb r0, [r1]
+    movs r0, #0
+    pop {{r2, r3}}
+    pop {{r4, pc}}
+
+egain:
+    @ level byte r0 -> gain 0..127 with the view's offset: gain[level] x GMUL[offset + 10] / 256
+    push {{r4, lr}}
+    mov r4, r0
     bl vsget
-    ldrsb.w r0, [r0, #33]
+    ldrsb.w r1, [r0, #33]
     cmp r4, #10
     it hi
     movhi r4, #10
-    adds r0, r0, r4
-    it mi
-    movmi r0, #0
-    cmp r0, #10
+    {mov32('r0', GAIN)}
+    ldrb r4, [r0, r4]
+    cmn r1, #{OFSMAX}
+    it lt
+    mvnlt r1, #{OFSMAX - 1}
+    cmp r1, #{OFSMAX}
     it gt
-    movgt r0, #10
-    {mov32('r1', GAIN)}
-    pop {{r2, r3}}
+    movgt r1, #{OFSMAX}
+    adds r1, #{OFSMAX}
+    adr r0, gmul
+    ldrh.w r0, [r0, r1, lsl #1]
+    mul r0, r4, r0
+    adds r0, #128
+    lsrs r0, r0, #8
+    cmp r0, #127
+    it hi
+    movhi r0, #127
     pop {{r4, pc}}
+    .align 2
+gmul:
+{GMUL_ASM}
+    .align 2
 
 arrow:
     @ triangle of r2 rows from its tip at (r0, r1); r3: 0 points left, 1 right, 2 up, 3 down
@@ -2119,14 +2164,15 @@ def assemble():
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
     # adr reaches only so far: check that every adr lands on the data it names
-    fo = code.find(FONT)
-    assert fo > 0
+    gm = struct.pack('<21H', *GMUL)
+    data = [(code.find(FONT), len(FONT)), (code.find(gm), len(gm))]
+    assert all(o > 0 for o, _ in data)
     for i in ins:
-        if fo <= i.address - CODE < fo + len(FONT):
-            continue                       # font bytes that happen to decode as instructions
+        if any(o <= i.address - CODE < o + n for o, n in data):
+            continue                       # table bytes that happen to decode as instructions
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0'), ('adr', hex(i.address), hex(t))
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', struct.pack('<21H', *GMUL)[:5]), ('adr', hex(i.address), hex(t))
     for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'lvl6', 'lvl0', 'banner'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start

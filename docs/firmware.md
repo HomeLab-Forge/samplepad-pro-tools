@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3I)
+# Firmware notes and the patch (0.3J)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3I uses `0x38F00`..`0x3A28C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3J uses `0x38F00`..`0x3A490`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -445,6 +445,34 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   x 238. The patch name is built from VER. The stock font has lowercase.
 - The stock home screen was not changed: the grid covers it by default, and
   its layout was not studied for free space.
+
+### 0.3J
+
+- Loading order. The 0.3I log (`spadlog/raw-0.3I.txt`, M tags) shows the
+  loader going input by input, layer A then layer B of each:
+  `+0x20C` / `+0x20D` read 0/0, 0/1, 1/0, 1/1 ... 16/0, 16/1. So
+  `+0x20C` is the input and `+0x20D` the layer, as the pad cells assumed.
+  Pads 1-8 are inputs 0-7 and finish first. Inputs 8-16 are the trigger
+  inputs and follow: some have 57-76 chunks against 4-12 for most pads. The
+  kit bar counts all 17, so it stood near 80% while every pad cell was
+  already complete. The pad cells were right. Since 0.3J the pad the loader
+  is on reads `LOADING A...` or `LOADING B...` (layer from `+0x20D`). Its
+  bar covers both layers, half each when B is present. Pads not reached read
+  `LOADING...` with an empty bar.
+- Offset curve. The offset now works on the gain sent, not on the level:
+  gain = min(127, gain[level] x GMUL[offset + 10] / 256), with + steps of
+  about +2 dB and - steps of about -1 dB (GMUL from 81 at -10 to 2560 at
+  +10). The hooked stock senders read the result from a byte at
+  `0x1000FEA6` (view state +38): the hook returns r0 = 0 and r1 = that
+  address in place of the level and the gain table. `lvapply` uses the same
+  routine (`egain`). A level-0 pad stays silent. Examples, gain sent:
+  level 9 (115): +1 127, +5 127, +10 127, -1 102, -5 65, -10 36; level 5
+  (64): +1 81, +5 127, +10 127, -1 57, -5 36, -10 20. Whether the engine's
+  gain is linear in loudness is not known.
+- Metronome shortcut: not built. The 0.3I log has only arrow key events
+  (keys 0-3). The page buttons do not come through the queue at `0x14D40`,
+  or were not pressed while recording, so the stock route to the metronome
+  page (page draw `0x120BA`) is still unknown.
 
 #### Card kits before the built-in ones (study, not implemented)
 

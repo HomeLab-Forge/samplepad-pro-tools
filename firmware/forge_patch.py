@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2D changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2E changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,10 +13,10 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.2D adds (details in docs/firmware.md):
+What 0.2E adds (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.2D".
+- Start-up screen: "LDSP V1.1.00 FORGE0.2E".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -24,6 +24,9 @@ and logs the ORDER.TXT read result as an E message. 0.2C retries the read
 on later passes while the card layer is busy (result 10), as 0.2B's log
 showed it was. 0.2D is diagnostic: it logs the two card state bytes when a
 read is refused (G) and around every kit file read the firmware makes (K).
+0.2D's log showed the card was not busy at all: the read refused a chunk
+(512) larger than the total it was given (the file size, 97). 0.2E passes a
+total of 512, as the kit loader passes 0x2300 for an 0x2280-byte file.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -40,8 +43,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0204
-BANNER = b'FORGE0.2D '
+VER = 0x0205
+BANNER = b'FORGE0.2E '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -451,7 +454,8 @@ sortkits:
     str r1, [r0]
     b s_out
 s_have:
-    str r6, [sp]
+    mov.w r1, #512
+    str r1, [sp]
     ldr r0, [r0, #4]
     movs r1, #0
     {mov32('r2', BUF)}

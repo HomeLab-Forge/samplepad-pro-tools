@@ -1,4 +1,4 @@
-# Firmware notes and the 0.2D patch
+# Firmware notes and the 0.2E patch
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,9 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.2D uses `0x38F00`..`0x39508`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.2E uses `0x38F00`..`0x3950C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware; 0.2D keeps its log and state here |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware; 0.2E keeps its log and state here |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
 Don't keep anything in the kit buffer: the next kit load overwrites it. Builds
@@ -63,7 +63,7 @@ The normal main loop (`0xDDBA`..`0xDE12`) calls the card check (`0x26ED6`) on
 every pass. USB storage mode runs its own loop (`0x2F768`), so code called
 from the main loop never runs during a card transfer.
 
-## What 0.2D changes
+## What 0.2E changes
 
 Five hook sites, each checked against the official bytes before patching:
 
@@ -74,7 +74,7 @@ Five hook sites, each checked against the official bytes before patching:
 | `0x22C54` | `bl 0x227D6` | `inshook`: insert, and log when list 2 starts a rebuild |
 | `0xDDCE` | `bl 0x2DA96` | `flush`: stock tick; after a rebuild, sort list 2 by ORDER.TXT and dump it; send queued log packets |
 
-The start-up text reads `LDSP V1.1.00 FORGE0.2D`.
+The start-up text reads `LDSP V1.1.00 FORGE0.2E`.
 
 0.2A sorted inside `post`. Its log on the unit showed why that never worked:
 `post` runs while the card kit list is still empty (the mount clears it and
@@ -96,6 +96,13 @@ refused at 2, 3, 6, 8) as `G`. It also wraps the firmware's own four kit
 file reads (`0x18AE0`, `0x1EBA8`, `0x1ED6E`, `0x21CE6`) and logs each one's
 result and the same two states as `K`, to show which state lets a read
 through.
+
+0.2D's log: the ORDER.TXT read was refused with drive state 2 and file system
+state 0, exactly the state in which all 18 kit file reads of a kit change
+succeeded. Result 10 was not "busy". The read was given the file size (97) as
+its total and asked for a 512-byte chunk; the kit loader always passes a
+total at least as large as its chunks (`0x2300` for an `0x2280`-byte file).
+0.2E passes a total of 512 and cuts the text at the file size.
 
 ### ORDER.TXT
 
@@ -131,7 +138,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 
 | Tag | Meaning | a | b |
 |---|---|---|---|
-| `B` | first pass of the main loop | version (`0x0204`) | events dropped so far |
+| `B` | first pass of the main loop | version (`0x0205`) | events dropped so far |
 | `C` | ORDER.TXT seen in a scan | first cluster | size |
 | `P` | sort step starting | status | card kits |
 | `S` | sort step done | status | card kits |

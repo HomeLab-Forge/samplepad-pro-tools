@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2G changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3 changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,10 +13,13 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.2G adds (details in docs/firmware.md):
+What 0.3 does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
+- A play view: kit, and per pad the last velocity and the sensitivity, in a
+  3x3 grid. On once the home screen first draws; any key leaves it, Left
+  held then Down brings it back.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.2G".
+- Start-up screen: "LDSP V1.1.00 FORGE0.3".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -32,6 +35,8 @@ kread routine stays in the code, unused).
 0.2G is diagnostic: the home screen's input handler (0x2B9DA, registered
 through the pointer at 0x28054) is wrapped to log the first bytes of every
 input event (I, J), to learn the button codes for a view-switch combo.
+0.2H logs key events at the main-loop key dispatcher instead (0x14D54).
+0.3 adds the play view on top of 0.2H.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -48,14 +53,16 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0208
-BANNER = b'FORGE0.2H '
+VER = 0x0300
+BANNER = b'FORGE0.3  '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
 SENDBUF = LS + 0x20       # 64 bytes
-RING = 0x1000FE80         # N packets of 4 bytes, to 0x10010000
-N = 96
+VS = 0x1000FE80           # play view state, 32 bytes (see VS_* below)
+VMAGIC = 0x57454956       # 'VIEW'
+RING = 0x1000FEA0         # N packets of 4 bytes, to 0x10010000
+N = 88
 BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used only inside one flush)
 LOADER = 0x10002AA0       # kit loader state (+4 step byte)
 BUSY_RC = 10              # file command refused: card layer busy (0x248f2 / 0x22738)
@@ -75,10 +82,47 @@ IRQOFF, IRQON = 0x2DE6A, 0x2DE54
 EPWRITE = 0xF2F4
 BUSY = 0x10000B38
 KEYNEXT = 0x15EFA         # called by the key dispatcher 0x14D40 right after it dequeues an event (r4 = event)
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE)
+VEL = 0x2B9B4             # pad hit velocity (event, raw) -> 0..127
+PUSH = 0x10A7E            # sends the dirty bands of the framebuffer to the LCD
+SCRREQ = 0x14576          # screen command (0, 0, 0): staged full redraw of the home screen
+FB = 0xA0000000           # 240x120, 15 bands of 240 bytes, bit 0 = top row of the band
+DIRTY = 0x10000188        # dirty band mask, bit n = band n
+HELD = 0x100001A4         # key held first, 5 = none (key scanner 0x14856 / 0x14912)
+KITP = 0x100001E0         # current kit
+PADP = 0x100009A8         # pad state; byte +0x20C = pad being handled
+SENS = 0x10002BA2         # sensitivity per pad, raw 0x0F..0x16 = 1..8
+K_DOWN, K_LEFT, NOKEY = 1, 3, 5
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
+
+
+def udiv(rd, rn, rm):
+    """UDIV encoded by hand (keystone's Thumb mode lacks the divide feature)."""
+    d, n, m = (int(r[1:]) for r in (rd, rn, rm))
+    return f'.short {0xFBB0 | n:#06x}, {0xF0F0 | d << 8 | m:#06x}'
+
+def FA(x, y, w, h):
+    """Fill a rectangle at an absolute position."""
+    return f'movs r0, #{x}\n    movs r1, #{y}\n    movs r2, #{w}\n    movs r3, #{h}\n    bl fill\n    '
+
+def FR(dx, dy, w, h):
+    """Fill a rectangle relative to the cell origin (r5, r6)."""
+    return f'add.w r0, r5, #{dx}\n    add.w r1, r6, #{dy}\n    movs r2, #{w}\n    movs r3, #{h}\n    bl fill\n    '
+
+# 5x7 font for 0x20..0x5F, five columns per character, bit 0 = top row
+FONT = bytes.fromhex(
+    '0000000000' '00005f0000' '0007000700' '147f147f14' '242a7f2a12' '2313086462' '3649562050' '0008070300'
+    '001c224100' '0041221c00' '2a1c7f1c2a' '08083e0808' '0080703000' '0808080808' '0000606000' '2010080402'
+    '3e5149453e' '00427f4000' '7249494946' '2141494d33' '1814127f10' '2745454539' '3c4a494931' '4121110907'
+    '3649494936' '464949291e' '0000140000' '0040340000' '0008142241' '1414141414' '0041221408' '0201590906'
+    '3e415d594e' '7c1211127c' '7f49494936' '3e41414122' '7f4141413e' '7f49494941' '7f09090901' '3e41415173'
+    '7f0808087f' '00417f4100' '2040413f01' '7f08142241' '7f40404040' '7f021c027f' '7f0408107f' '3e4141413e'
+    '7f09090906' '3e4151215e' '7f09192946' '2649494932' '03017f0103' '3f4040403f' '1f2040201f' '3f4038403f'
+    '6314081463' '0304780403' '61594d4543' '007f414141' '0204081020' '004141417f' '0402010204' '4040404040')
+assert len(FONT) == 64 * 5
+FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
 
 ASM = f"""
     b.w capture
@@ -87,6 +131,9 @@ ASM = f"""
     b.w flush
     b.w kread
     b.w evlog
+    b.w velhook
+    b.w vdraw
+    b.w vstage
 
 capture:
     cmp r5, #3
@@ -626,6 +673,7 @@ evlog:
     orr r2, r2, r3, lsl #8
     movs r0, #0x4a
     bl log
+    bl vkey
     pop.w {{r4, lr}}
     {mov32('ip', KEYNEXT | 1)}
     bx ip
@@ -734,6 +782,529 @@ p_none:
     movs r0, #255
     pop {{r4, r5, r6, r7, pc}}
 
+vsget:
+    {mov32('r0', VS)}
+    ldr r1, [r0]
+    {mov32('r2', VMAGIC)}
+    cmp r1, r2
+    it eq
+    bxeq lr
+    str r2, [r0]
+    movs r1, #2
+    str r1, [r0, #4]
+    movs r1, #0
+    str r1, [r0, #8]
+    str r1, [r0, #12]
+    str r1, [r0, #16]
+    str r1, [r0, #20]
+    str r1, [r0, #24]
+    str r1, [r0, #28]
+    bx lr
+
+velhook:
+    push {{r4, lr}}
+    bl #{VEL:#x}
+    mov r4, r0
+    bl vsget
+    {mov32('r1', PADP)}
+    ldr r1, [r1]
+    ldrb.w r1, [r1, #0x20c]
+    cmp r1, #8
+    bhs vh_out
+    adds r0, #8
+    strb r4, [r0, r1]
+vh_out:
+    mov r0, r4
+    pop {{r4, pc}}
+
+vkey:
+    push {{r4, r5, r6, lr}}
+    bl vsget
+    mov r5, r0
+    ldrb r1, [r4]
+    ldrb r2, [r4, #1]
+    {mov32('r3', HELD)}
+    ldrb r3, [r3]
+    ldrb r6, [r5, #5]
+    cmp r6, #1
+    bne vk_l2
+    cmp r3, #{NOKEY}
+    bne vk_swallow
+    movs r6, #0
+    strb r6, [r5, #5]
+    b vk_swallow
+vk_l2:
+    cmp r6, #2
+    bne vk_main
+    movs r6, #0
+    strb r6, [r5, #5]
+    cmp r1, #1
+    beq vk_swallow
+vk_main:
+    cmp r2, #{K_DOWN}
+    bne vk_other
+    cmp r1, #1
+    beq vk_other
+    cmp r1, #2
+    bhi vk_other
+    cmp r3, #{K_LEFT}
+    bne vk_other
+    ldrb r6, [r5, #4]
+    cmp r6, #1
+    beq vk_off
+    movs r6, #1
+    strb r6, [r5, #4]
+    strb r6, [r5, #7]
+    b vk_latch
+vk_other:
+    ldrb r6, [r5, #4]
+    cmp r6, #2
+    bne vk_ison
+    movs r6, #0
+    strb r6, [r5, #4]
+    b vk_out
+vk_ison:
+    cmp r6, #1
+    bne vk_out
+    cmp r1, #3
+    bhs vk_swallow
+vk_off:
+    movs r6, #0
+    strb r6, [r5, #4]
+    movs r6, #1
+    strb r6, [r5, #6]
+vk_latch:
+    movs r6, #0
+    cmp r3, #{NOKEY}
+    it ne
+    movne r6, #1
+    strb r6, [r5, #5]
+    ldrb r1, [r5, #4]
+    ldrb r2, [r4]
+    ldrb r0, [r4, #1]
+    orr r2, r2, r0, lsl #8
+    movs r0, #0x56
+    bl log
+vk_swallow:
+    movs r6, #0xff
+    strb r6, [r4, #1]
+vk_out:
+    pop {{r4, r5, r6, pc}}
+
+vstage:
+    push {{r4, lr}}
+    bl vsget
+    ldrb r1, [r0, #4]
+    cmp r1, #2
+    bne vst_go
+    movs r1, #1
+    strb r1, [r0, #4]
+    strb r1, [r0, #7]
+vst_go:
+    pop.w {{r4, lr}}
+    b.w vdraw
+
+vdraw:
+    push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
+    bl vsget
+    mov r11, r0
+    ldrb r1, [r11, #5]
+    cmp r1, #1
+    bne vd_latch
+    {mov32('r2', HELD)}
+    ldrb r2, [r2]
+    cmp r2, #{NOKEY}
+    bne vd_latch
+    movs r1, #2
+    strb r1, [r11, #5]
+vd_latch:
+    ldrb r1, [r11, #6]
+    cmp r1, #0
+    beq vd_noexit
+    movs r1, #0
+    strb r1, [r11, #6]
+    bl fbclear
+    bl dirtyall
+    movs r0, #0
+    movs r1, #0
+    movs r2, #0
+    bl #{SCRREQ:#x}
+vd_noexit:
+    ldrb r1, [r11, #4]
+    cmp r1, #1
+    bne vd_push
+    mov r0, r11
+    bl vsig
+    ldrb r1, [r11, #7]
+    cmp r1, #0
+    bne vd_draw
+    ldr r1, [r11, #16]
+    cmp r0, r1
+    beq vd_push
+vd_draw:
+    movs r1, #0
+    strb r1, [r11, #7]
+    bl fbclear
+    mov r0, r11
+    bl vgrid
+    bl dirtyall
+    mov r0, r11
+    bl vsig
+    str r0, [r11, #16]
+vd_push:
+    pop.w {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
+    {mov32('ip', PUSH | 1)}
+    bx ip
+
+vsig:
+    push {{r4, r5, lr}}
+    ldr r4, [r0, #8]
+    ldr r1, [r0, #12]
+    eor.w r4, r4, r1, ror #11
+    {mov32('r2', SENS)}
+    movs r3, #0
+vs_sens:
+    ldrb r1, [r2, r3]
+    add.w r4, r1, r4, ror #27
+    adds r3, #1
+    cmp r3, #8
+    blo vs_sens
+    {mov32('r2', KITP)}
+    ldr r2, [r2]
+    eors r4, r2
+    cmp r2, #0
+    beq vs_fb
+    add.w r2, r2, #0x7000
+    ldrb.w r1, [r2, #0xec4]
+    add.w r4, r1, r4, ror #27
+    ldrb.w r1, [r2, #0xec3]
+    add.w r4, r1, r4, ror #27
+vs_fb:
+    {mov32('r2', FB)}
+    movw r3, #900
+vs_loop:
+    ldr r1, [r2], #4
+    eor.w r4, r1, r4, ror #29
+    subs r3, #1
+    bne vs_loop
+    mov r0, r4
+    pop {{r4, r5, pc}}
+
+fbclear:
+    {mov32('r0', FB)}
+    movs r1, #0
+    movw r2, #900
+fc_loop:
+    str r1, [r0], #4
+    subs r2, #1
+    bne fc_loop
+    bx lr
+
+dirtyall:
+    {mov32('r0', DIRTY)}
+    ldrh r1, [r0]
+    movw r2, #0x7fff
+    orrs r1, r2
+    strh r1, [r0]
+    bx lr
+
+vgrid:
+    push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
+    sub sp, #16
+    mov r11, r0
+    {FA(0, 0, 240, 1)}{FA(0, 40, 240, 1)}{FA(0, 80, 240, 1)}{FA(0, 119, 240, 1)}
+    {FA(0, 0, 1, 120)}{FA(80, 0, 1, 120)}{FA(160, 0, 1, 120)}{FA(239, 0, 1, 120)}
+    movs r4, #0
+vg_pad:
+    cmp r4, #0
+    ite eq
+    moveq r0, #0
+    addne r0, r4, #1
+    movs r1, #3
+    {udiv('r2', 'r0', 'r1')}
+    mls r3, r2, r1, r0
+    movs r1, #80
+    mul r5, r3, r1
+    movs r1, #40
+    mul r6, r2, r1
+    add.w r0, r5, #3
+    add.w r1, r6, #3
+    add.w r2, r4, #0x31
+    movs r3, #1
+    bl glyph
+    {FR(40, 3, 35, 1)}{FR(40, 11, 35, 1)}{FR(40, 3, 1, 9)}{FR(74, 3, 1, 9)}{FR(75, 5, 2, 5)}
+    {mov32('r0', SENS)}
+    ldrb r7, [r0, r4]
+    subs r7, #0x0e
+    it mi
+    movmi r7, #0
+    cmp r7, #8
+    it hi
+    movhi r7, #8
+    mov.w r8, #0
+vg_seg:
+    cmp r8, r7
+    bhs vg_segd
+    add.w r0, r5, #42
+    add.w r0, r0, r8, lsl #2
+    add.w r1, r6, #5
+    movs r2, #3
+    movs r3, #5
+    bl fill
+    add.w r8, r8, #1
+    b vg_seg
+vg_segd:
+    add.w r0, r11, #8
+    ldrb r7, [r0, r4]
+    cmp r7, #127
+    it hi
+    movhi r7, #127
+    movs r1, #100
+    {udiv('r2', 'r7', 'r1')}
+    mls r3, r2, r1, r7
+    adds r2, #0x30
+    strb.w r2, [sp]
+    movs r1, #10
+    {udiv('r2', 'r3', 'r1')}
+    mls r3, r2, r1, r3
+    adds r2, #0x30
+    strb.w r2, [sp, #1]
+    adds r3, #0x30
+    strb.w r3, [sp, #2]
+    movs r0, #0x2f
+    strb.w r0, [sp, #3]
+    movs r0, #0x31
+    strb.w r0, [sp, #4]
+    movs r0, #0x32
+    strb.w r0, [sp, #5]
+    movs r0, #0x37
+    strb.w r0, [sp, #6]
+    add.w r0, r5, #20
+    add.w r1, r6, #16
+    mov r2, sp
+    movs r3, #7
+    bl text
+    {FR(4, 27, 72, 1)}{FR(4, 35, 72, 1)}{FR(4, 27, 1, 9)}{FR(75, 27, 1, 9)}
+    movs r0, #68
+    mul r2, r7, r0
+    movs r0, #127
+    {udiv('r2', 'r2', 'r0')}
+    cmp r2, #0
+    beq vg_bard
+    add.w r0, r5, #6
+    add.w r1, r6, #29
+    movs r3, #5
+    bl fill
+vg_bard:
+    adds r4, #1
+    cmp r4, #8
+    bhs vg_kit
+    b vg_pad
+vg_kit:
+    {mov32('r0', KITP)}
+    ldr r7, [r0]
+    cmp r7, #0
+    beq vg_out
+    add.w r0, r7, #0x7000
+    ldrb.w r8, [r0, #0xec4]
+    add.w r8, r8, #1
+    movs r1, #10
+    {udiv('r2', 'r8', 'r1')}
+    mls r9, r2, r1, r8
+    {udiv('r3', 'r2', 'r1')}
+    mls r2, r3, r1, r2
+    adds r2, #0x30
+    movs r0, #109
+    movs r1, #5
+    movs r3, #2
+    bl glyph
+    add.w r2, r9, #0x30
+    movs r0, #121
+    movs r1, #5
+    movs r3, #2
+    bl glyph
+    add.w r0, r7, #0x7000
+    ldrb.w r1, [r0, #0xec3]
+    cmp r1, #0
+    beq vg_int
+    movw r6, #0x7ec6
+    add r6, r7
+    b vg_name
+vg_int:
+    ldr r0, [r7]
+    cmp r0, #0
+    beq vg_out
+    ldr r6, [r0, #4]
+vg_name:
+    cmp r6, #0
+    beq vg_out
+    movs r5, #0
+vg_len:
+    ldrb r0, [r6, r5]
+    cmp r0, #0
+    beq vg_lend
+    adds r5, #1
+    cmp r5, #8
+    blo vg_len
+vg_lend:
+    cmp r5, #0
+    beq vg_out
+    movs r0, #6
+    mul r0, r5, r0
+    rsb r0, r0, #81
+    asrs r0, r0, #1
+    adds r0, #80
+    movs r1, #26
+    mov r2, r6
+    mov r3, r5
+    bl text
+vg_out:
+    add sp, #16
+    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+fill:
+    push {{r4, r5, r6, r7, r8, lr}}
+    adds r3, r1, r3
+    cmp r3, #120
+    it hi
+    movhi r3, #120
+    {mov32('r7', FB)}
+f_band:
+    cmp r1, r3
+    bhs f_out
+    and r4, r1, #7
+    rsb r5, r4, #8
+    subs r6, r3, r1
+    cmp r6, r5
+    it lo
+    movlo r5, r6
+    movs r6, #1
+    lsls r6, r5
+    subs r6, #1
+    lsls r6, r4
+    lsrs r4, r1, #3
+    rsb r4, r4, r4, lsl #4
+    add.w r8, r7, r4, lsl #4
+    add r8, r0
+    movs r4, #0
+f_x:
+    cmp r4, r2
+    bhs f_next
+    ldrb.w lr, [r8, r4]
+    orr lr, lr, r6
+    strb.w lr, [r8, r4]
+    adds r4, #1
+    b f_x
+f_next:
+    adds r1, r1, r5
+    b f_band
+f_out:
+    pop {{r4, r5, r6, r7, r8, pc}}
+
+col:
+    push {{r4, r5, lr}}
+    and r3, r1, #7
+    lsls r2, r3
+    lsrs r3, r1, #3
+    {mov32('r4', FB)}
+    rsb r5, r3, r3, lsl #4
+    add.w r4, r4, r5, lsl #4
+    add r4, r0
+c_loop:
+    cmp r2, #0
+    beq c_out
+    cmp r3, #15
+    bhs c_out
+    ldrb r5, [r4]
+    orrs r5, r2
+    strb r5, [r4]
+    lsrs r2, r2, #8
+    adds r3, #1
+    adds r4, #240
+    b c_loop
+c_out:
+    pop {{r4, r5, pc}}
+
+text:
+    push {{r4, r5, r6, r7, lr}}
+    mov r4, r0
+    mov r5, r1
+    mov r6, r2
+    mov r7, r3
+t_loop:
+    cmp r7, #0
+    beq t_out
+    ldrb r2, [r6], #1
+    mov r0, r4
+    mov r1, r5
+    movs r3, #1
+    bl glyph
+    adds r4, #6
+    subs r7, #1
+    b t_loop
+t_out:
+    pop {{r4, r5, r6, r7, pc}}
+
+glyph:
+    push {{r4, r5, r6, r7, r8, r9, lr}}
+    mov r4, r0
+    mov r5, r1
+    mov r8, r3
+    sub.w r6, r2, #0x61
+    cmp r6, #25
+    it ls
+    subls r2, #0x20
+    subs r2, #0x20
+    cmp r2, #0x40
+    it hs
+    movhs r2, #0
+    add.w r2, r2, r2, lsl #2
+    adr r6, font
+    add r6, r2
+    movs r7, #0
+g_col:
+    cmp r7, #5
+    bhs g_out
+    ldrb r2, [r6, r7]
+    cmp r8, #2
+    bne g_one
+    movs r1, #0
+    movs r3, #0
+g_exp:
+    lsr.w r0, r2, r3
+    and r0, r0, #1
+    add.w r0, r0, r0, lsl #1
+    lsl.w ip, r3, #1
+    lsl.w r0, r0, ip
+    orrs r1, r0
+    adds r3, #1
+    cmp r3, #8
+    blo g_exp
+    mov r9, r1
+    add.w r0, r4, r7, lsl #1
+    mov r1, r5
+    mov r2, r9
+    bl col
+    add.w r0, r4, r7, lsl #1
+    adds r0, #1
+    mov r1, r5
+    mov r2, r9
+    bl col
+    b g_next
+g_one:
+    adds r0, r4, r7
+    mov r1, r5
+    bl col
+g_next:
+    adds r7, #1
+    b g_col
+g_out:
+    pop {{r4, r5, r6, r7, r8, r9, pc}}
+
+    .align 2
+font:
+{FONT_ASM}
+
     .align 2
 ordname:
     .ascii "ORDER   TXT"
@@ -761,7 +1332,8 @@ def fix_abs_calls(code, base):
                     code[i.address - base:i.address - base + 4] = bl(i.address, w)
     return bytes(code)
 
-ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20}
+ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
+         'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -778,7 +1350,7 @@ def assemble():
         assert i.mnemonic == 'b.w', (name, i.mnemonic)
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog'):
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -797,6 +1369,12 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x22C54, INSERT, 'inshook'),
     (0xDDCE, PKTICK, 'flush'),
     (0x14D54, KEYNEXT, 'evlog'),
+    (0x2BAC4, VEL, 'vel'),        # pad hit velocity, external trigger branch
+    (0x2BCB0, VEL, 'vel'),
+    (0x2BFA0, VEL, 'vel'),
+    (0x2C168, VEL, 'vel'),        # pads 1..8 (index = event byte 0)
+    (0x14516, PUSH, 'vdraw'),     # screen manager: end-of-tick push
+    (0x143D4, PUSH, 'vstage'),       # staged home-screen redraw push
 ]
 
 def load_official(path):

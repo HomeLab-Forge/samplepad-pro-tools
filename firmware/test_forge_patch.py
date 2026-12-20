@@ -1,8 +1,10 @@
-"""Emulate the 0.2G patch with unicorn: log channel, hooks, sort.
+"""Emulate the patch with unicorn: log channel, hooks, sort, play view.
 
 Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
 (the file forge_patch.py wrote). Stubs stand in for the firmware's own card
-read, kit scan, list insert, USB tick and USB endpoint write.
+read, kit scan, list insert, USB tick and USB endpoint write, pad velocity,
+LCD push and screen command. With a second argument (a .png path) it also
+renders the play view with sample data to that file.
 """
 import os, struct, sys, random
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
@@ -40,6 +42,8 @@ class M:
         s.sent, s.calls, s.irq = [], [], []
         s.insert_count = None
         s.writes_outside = []
+        s.vel_ret = 0
+        s.pushes, s.scrreq = [], []
         def ret(uc): uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
         def hook(uc, addr, sz, _):
             r = [uc.reg_read(x) for x in REGS[:4]]
@@ -62,16 +66,24 @@ class M:
                 s.calls.append(('tick',)); ret(uc)
             elif addr in (B.IRQOFF, B.IRQON):
                 s.irq.append((addr == B.IRQON, r[0])); ret(uc)
+            elif addr == B.VEL:
+                s.calls.append(('vel', r[0], r[1])); uc.reg_write(UC_ARM_REG_R0, s.vel_ret); ret(uc)
+            elif addr == B.PUSH:
+                s.pushes.append(rd(uc, B.DIRTY)); uc.mem_write(B.DIRTY, b'\0\0'); ret(uc)
+            elif addr == B.SCRREQ:
+                s.scrreq.append(tuple(r[:3])); ret(uc)
             elif addr == B.EPWRITE:
                 assert r[1] % 4 == 0
                 s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
                 s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
-        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT):
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ):
             mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
         def wr(uc, acc, addr, size, val, _):
             if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
                 s.writes_outside.append(hex(addr))
             if addr >= 0x10010000 - 0 and addr < 0x10010100:
+                s.writes_outside.append(hex(addr))
+            if B.FB + 3600 <= addr < B.FB + 0x200000:
                 s.writes_outside.append(hex(addr))
         mu.hook_add(UC_HOOK_MEM_WRITE, wr)
 
@@ -341,5 +353,174 @@ m.mu.mem_write(B.LS, struct.pack('<IHH', B.LMAGIC, 500, 3))
 m.flush_all()
 check('corrupt state: reinit, B + dump', tags(decode(m.sent)), ['B', 'D'] + ['N'] * 10)
 check('corrupt state: no writes outside', m.writes_outside, [])
+
+# 10. play view. Events: byte 0 = type (0 press, 1 click/repeat, 2 second key
+#     pressed while one is held, 3 long hold, 4 combo long hold), byte 1 = key
+#     (0 Up, 1 Down, 2 Right, 3 Left); HELD = key held first, 5 = none.
+UP, DOWN, RIGHT, LEFT = 0, 1, 2, 3
+def VS(m, off, f='<B'): return rd(m.mu, B.VS + off, f)
+def key(m, typ, k, held):
+    m.mu.mem_write(B.HELD, bytes([held]))
+    ev = 0x10009400
+    m.mu.mem_write(ev, bytes([typ, k, 0, 0, 0, 0, 0, 0]))
+    n = len([c for c in m.calls if c[0] == 'handler'])
+    m.run(ENT['evlog'], regs={4: ev})
+    assert len([c for c in m.calls if c[0] == 'handler']) == n + 1   # the idle timer routine still runs
+    return bytes(m.mu.mem_read(ev, 2))
+def draw(m, entry='vdraw'):
+    n = len(m.pushes)
+    m.run(ENT[entry])
+    assert len(m.pushes) == n + 1
+    return m.pushes[-1]
+def fb(m): return bytes(m.mu.mem_read(B.FB, 3600))
+def px(m, x, y): return (m.mu.mem_read(B.FB + (y >> 3) * 240 + x, 1)[0] >> (y & 7)) & 1
+KIT = 0xA0100000
+def setkit(m, num=15, name=b'SMDRUMS', card=1):
+    m.mu.mem_write(B.KITP, struct.pack('<I', KIT))
+    m.mu.mem_write(KIT + 0x7EC3, bytes([card, num]))
+    m.mu.mem_write(KIT + 0x7EC6, name + b'\0')
+    m.mu.mem_write(KIT, struct.pack('<I', KIT + 0x100))
+    m.mu.mem_write(KIT + 0x104, struct.pack('<I', KIT + 0x200))
+    m.mu.mem_write(KIT + 0x200, b'Internal\0')
+SAMPLE_VEL = [87, 31, 0, 72, 0, 120, 102, 44]
+SAMPLE_SENS = [2, 2, 4, 4, 4, 8, 4, 4]
+def sample(m):
+    m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL))
+    m.mu.mem_write(B.SENS, bytes(0x0E + v for v in SAMPLE_SENS))
+    setkit(m)
+
+# 10a. boot: garbage RAM -> state initialised, view pending; the first staged
+#      home-screen redraw turns it on (so the start-up banner stays readable)
+m = M()
+m.run(ENT['vdraw'])                     # any hook initialises the state
+check('boot: magic and pending default view', (VS(m, 0, '<I'), VS(m, 4), VS(m, 5), VS(m, 6)), (B.VMAGIC, 2, 0, 0))
+m = M(); sample(m)
+m.mu.mem_write(B.FB, b'\x55' * 3600)
+draw(m)
+check('boot: pending view leaves the screen alone at the tick push', fb(m), b'\x55' * 3600)
+mask = draw(m, 'vstage')
+check('boot: first staged redraw turns the view on and draws it', (VS(m, 4), mask, px(m, 0, 0)), (1, 0x7FFF, 1))
+m = M(); sample(m)
+draw(m)
+check('boot: a key before the home screen cancels the default, key passes', (key(m, 1, UP, 5), VS(m, 4)), (bytes([1, UP]), 0))
+draw(m, 'vstage')
+check('boot: cancelled default stays off', VS(m, 4), 0)
+
+def on(m):
+    m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(28))
+    return m
+# 10b. toggle
+m = on(M()); sample(m)
+check('view off: Left press passes', key(m, 0, LEFT, LEFT), bytes([0, LEFT]))
+check('Left+Down: swallowed', key(m, 2, DOWN, LEFT), bytes([2, 0xFF]))
+check('Left+Down: view on, redraw forced, gesture latched', (VS(m, 4), VS(m, 7), VS(m, 5)), (1, 1, 1))
+check('gesture: further events while held are swallowed', key(m, 3, LEFT, LEFT), bytes([3, 0xFF]))
+check('gesture: view still on', VS(m, 4), 1)
+m.mu.mem_write(B.HELD, bytes([5])); draw(m)
+check('gesture: release seen by the draw hook', VS(m, 5), 2)
+check('view on: long-hold types are swallowed, view stays', (key(m, 3, RIGHT, RIGHT), VS(m, 4)), (bytes([3, 0xFF]), 1))
+m.mu.mem_write(B.VS + 5, b'\0')
+check('view on: Up press turns it off and is swallowed', key(m, 0, UP, UP), bytes([0, 0xFF]))
+check('off: exit requested, latched while Up is held', (VS(m, 4), VS(m, 6), VS(m, 5)), (0, 1, 1))
+check('off: the click on release is swallowed too', key(m, 1, UP, 5), bytes([1, 0xFF]))
+check('off: latch cleared by the release', VS(m, 5), 0)
+m.mu.mem_write(B.FB, b'\xAA' * 3600)
+mask = draw(m)
+check('exit: framebuffer cleared, all bands dirty, one home redraw requested', (fb(m), mask, m.scrreq), (bytes(3600), 0x7FFF, [(0, 0, 0)]))
+check('exit: next key passes to the page', key(m, 1, DOWN, 5), bytes([1, DOWN]))
+mask = draw(m)
+check('exit: done once', (len(m.scrreq), mask), (1, 0))
+# toggle off with the same combo: Left press turns it off, the Down that follows is swallowed and does not re-toggle
+m = on(M()); sample(m)
+key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, bytes([5])); draw(m)
+m.mu.mem_write(B.VS + 5, b'\0')
+check('combo off: Left press swallowed, view off', (key(m, 0, LEFT, LEFT), VS(m, 4)), (bytes([0, 0xFF]), 0))
+check('combo off: following Down swallowed, view stays off', (key(m, 2, DOWN, LEFT), VS(m, 4)), (bytes([2, 0xFF]), 0))
+# Left released (HELD back to none, or another key held): Down does not toggle
+m = on(M())
+check('Left released: Down passes, no toggle', (key(m, 2, DOWN, 5), VS(m, 4)), (bytes([2, DOWN]), 0))
+check('Right held: Down passes, no toggle', (key(m, 2, DOWN, RIGHT), VS(m, 4)), (bytes([2, DOWN]), 0))
+check('Left held, Down click (type 1) is not the combo', (key(m, 1, DOWN, LEFT), VS(m, 4)), (bytes([1, DOWN]), 0))
+m.flush_all()
+check('no toggle, no V in the log', [e for e in decode(m.sent) if e[1] == 'V'], [])
+m = on(M()); key(m, 2, DOWN, LEFT); m.flush_all()
+check('toggle logs V(view 1, type 2 | Down << 8)', [e[1:] for e in decode(m.sent) if e[1] == 'V'], [('V', 1, 0x102)])
+
+# 10c. velocity capture
+m = on(M())
+P = 0x10009800
+m.mu.mem_write(B.PADP, struct.pack('<I', P))
+for site_pad, v in ((5, 99), (0, 127), (7, 1)):
+    m.vel_ret = v
+    m.mu.mem_write(P + 0x20C, bytes([site_pad]))
+    regs = m.run(ENT['vel'], regs={0: 0x1234, 1: 0x56, 4: 0x44, 5: 0x55, 6: 0x66, 7: 0x77, 8: 0x88, 11: 0xBB})
+    check(f'vel: pad {site_pad + 1} returns {v}, r4-r11 kept', [regs[0]] + regs[4:9] + [regs[11]], [v, 0x44, 0x55, 0x66, 0x77, 0x88, 0xBB])
+check('vel: stock routine gets the same arguments', [c for c in m.calls if c[0] == 'vel'][0], ('vel', 0x1234, 0x56))
+check('vel: stored per pad', bytes(m.mu.mem_read(B.VS + 8, 8)), bytes([127, 0, 0, 0, 0, 99, 0, 1]))
+m.vel_ret = 50; m.mu.mem_write(P + 0x20C, bytes([0x0C]))
+regs = m.run(ENT['vel'])
+check('vel: kick/hi-hat inputs (index 12+) return the value, store nothing', (regs[0], bytes(m.mu.mem_read(B.VS + 8, 8))), (50, bytes([127, 0, 0, 0, 0, 99, 0, 1])))
+
+# 10d. drawing
+def grid(vels=SAMPLE_VEL, sens=SAMPLE_SENS):
+    m = on(M()); sample(m)
+    m.mu.mem_write(B.VS + 8, bytes(vels)); m.mu.mem_write(B.SENS, bytes(0x0E + v for v in sens))
+    m.mu.mem_write(B.VS + 4, b'\1\0\0\1')
+    return m
+m = grid()
+m.mu.mem_write(B.FB, b'\xFF' * 3600)
+mask = draw(m)
+check('draw: one push with all bands dirty', mask, 0x7FFF)
+check('draw: cell borders', [px(m, x, y) for x, y in ((0, 0), (239, 119), (80, 20), (160, 100), (40, 40), (200, 80), (1, 1))], [1, 1, 1, 1, 1, 1, 0])
+def bar(m, cx, cy): return [px(m, cx + 6 + i, cy + 31) for i in range(68)]
+check('draw: bar empty at vel 0 (pad 3), outline present', (bar(m, 0, 40), px(m, 4, 67), px(m, 75, 71)), ([0] * 68, 1, 1))
+m = grid(vels=[127] * 8)
+draw(m)
+check('draw: bar full at vel 127 (pad 1)', bar(m, 0, 0), [1] * 68)
+check('draw: bar inner gap kept', (px(m, 5, 31), px(m, 74, 31)), (0, 0))
+m = grid(sens=[8, 0, 1, 2, 3, 4, 5, 6])
+draw(m)
+check('draw: battery 8 segments full at level 8 (pad 1)', [px(m, 42 + 4 * i + 1, 7) for i in range(8)], [1] * 8)
+check('draw: battery level 1 (pad 3) has one segment', [px(m, 42 + 4 * i + 1, 47) for i in range(8)], [1] + [0] * 7)
+check('draw: no writes outside the framebuffer and state', m.writes_outside, [])
+m = grid()
+draw(m)
+before = fb(m)
+mask = draw(m)
+check('draw: nothing changed -> no redraw, nothing marked dirty', (mask, fb(m) == before), (0, True))
+m.mu.mem_write(B.FB + 1000, b'\x00')
+mask = draw(m)
+check('draw: stock drew over the grid -> redrawn and pushed', (mask, fb(m) == before), (0x7FFF, True))
+m.mu.mem_write(B.VS + 8, bytes([1]))
+check('draw: new velocity -> redraw', draw(m), 0x7FFF)
+m.mu.mem_write(B.SENS + 3, bytes([0x16]))
+check('draw: new sensitivity -> redraw', draw(m), 0x7FFF)
+m.mu.mem_write(KIT + 0x7EC4, bytes([3]))
+check('draw: new kit -> redraw', draw(m), 0x7FFF)
+m = grid(); setkit(m, card=0)
+draw(m)
+check('draw: internal kit name drawn through the kit header', any(fb(m)[240 * 3 + 80:240 * 3 + 160]), True)
+# view off: framebuffer untouched, mask untouched, push still once
+m = on(M()); sample(m)
+pattern = bytes(random.getrandbits(8) for _ in range(3600))
+m.mu.mem_write(B.FB, pattern); m.mu.mem_write(B.DIRTY, struct.pack('<H', 0x0123))
+mask = draw(m)
+check('view off: framebuffer untouched, mask as the stock left it', (fb(m) == pattern, mask, m.scrreq), (True, 0x0123, []))
+
+def render(path):
+    import zlib
+    m = grid()
+    draw(m)
+    S = 4
+    rows = []
+    for y in range(120):
+        line = bytes((0 if px(m, x, y) else 255) for x in range(240) for _ in range(S))
+        rows += [b'\0' + line] * S
+    def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 240 * S, 120 * S, 8, 0, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b'')
+    open(path, 'wb').write(png)
+    print('rendered', path)
+if len(sys.argv) > 2:
+    render(sys.argv[2])
 
 print('ALL PASS' if ok else 'SOME FAILED')

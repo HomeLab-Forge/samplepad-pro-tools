@@ -1,4 +1,4 @@
-# Firmware notes and the 0.2E patch
+# Firmware notes and the patch (0.3)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,10 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.2E uses `0x38F00`..`0x3950C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3 uses `0x38F00`..`0x39C5C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware; 0.2E keeps its log and state here |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 32 bytes), log ring (`0x1000FEA0`, 88 packets) |
+| `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
 Don't keep anything in the kit buffer: the next kit load overwrites it. Builds
@@ -138,7 +139,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 
 | Tag | Meaning | a | b |
 |---|---|---|---|
-| `B` | first pass of the main loop | version (`0x0205`) | events dropped so far |
+| `B` | first pass of the main loop | version (`0x0300`) | events dropped so far |
 | `C` | ORDER.TXT seen in a scan | first cluster | size |
 | `P` | sort step starting | status | card kits |
 | `S` | sort step done | status | card kits |
@@ -148,12 +149,15 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `G` | ORDER.TXT read first refused | drive state | file system state |
 | `K` | a kit file read by the firmware | read result | drive state << 8 \| file system state |
 | `N` | one card kit, in list order | index | name |
+| `I` | a key event at the dispatcher | type \| key << 8 | bytes 2, 3 |
+| `J` | the same event, continued | bytes 4, 5 | bytes 6, 7 |
+| `V` | the play view toggled by a key | 1 on, 0 off | type \| key << 8 |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
 
-A dump follows the first pass, every rebuild and every sort. Events queue in a
-96-packet ring, so they are kept from before USB is up. When the ring is full,
+A dump follows the first pass, every rebuild and every sort. Events queue in an
+88-packet ring, so they are kept from before USB is up. When the ring is full,
 new events are dropped and counted. The first batch is lost if the host has
 not set up the USB connection yet.
 
@@ -164,9 +168,105 @@ amidi -l
 amidi -p hw:3,0,0 -d | python3 -u firmware/spadlog.py | tee log.txt
 ```
 
+## What 0.3 adds: the play view
+
+A 3x3 grid of 80x40-pixel cells: pad 1, the kit, pad 2 on top, pads 3 to 5
+and 6 to 8 below. A pad cell shows the pad number, the sensitivity as an
+8-segment battery, the last hit velocity as `vvv/127` and as a bar. The kit
+cell shows the kit number (double size) and its name. Everything is drawn by
+the patch's own code with its own 5x7 font; the firmware's text routines are
+not called.
+
+### Keys
+
+The key scanner (`0x14856` press, `0x14912` release, `0x14B3C` timing)
+queues 12-byte events (`0x14806`) that the main loop's dispatcher (`0x14D40`)
+takes one by one. Byte 0 is the type, byte 1 the key (0 Up, 1 Down, 2 Right,
+3 Left):
+
+| Type | Queued when |
+|---|---|
+| 0 | a key has been held 5 ticks |
+| 1 | a short press is released (click), or auto-repeat |
+| 2 | a second key goes down while the first is held |
+| 3 | a key has been held `0x3C` ticks |
+| 4 | a two-key combination has been held `0x3C` ticks |
+
+`0x100001A4` holds the key that went down first, 5 when none. After a
+two-key combination, `0x100001A5` makes the releases queue no click. The
+dispatcher acts only on types 1, 2 and 4 (each page's handlers are in the
+table at `0x100029C4 + 0x20..0x40`); no page handles Down pressed while Left
+is held. 0.2H's `I` log printed `b0,b1` as one little-endian value, so
+`0x0300` there is type 0, key 3 (Left).
+
+The `bl 0x15EFA` at `0x14D54` (it only resets the idle timer) is hooked, as
+in 0.2H, by `evlog`, which logs the event and then runs `vkey`:
+
+- Down with type 0 or 2 while `0x100001A4` is Left: the view toggles.
+- View on, any other event of type 0, 1 or 2: the view goes off.
+- View on, type 3 or 4: swallowed, the view stays.
+
+A swallowed event gets key byte `0xFF`. The dispatcher's switch on byte 1
+has no case for it and goes straight to the next event (`0x14E56` → `0x14F0C`),
+so no page handler runs. The rest of the gesture is swallowed too: while the
+keys are held (`0x100001A4` not 5), and the click a release may still queue.
+A toggle logs `V`.
+
+### Drawing
+
+The screen manager (`0x1435A`, once per main-loop pass) ends with
+`bl 0x10A7E`, which sends the bands marked in `0x10000188` and clears the
+mask. The home screen redraws itself in 15 steps, one per 11 ticks of the
+counter at `0x10002354 + 0x474`, pushing after each step (`bl 0x10A7E` at
+`0x143D4`); every pad hit asks for this (`0x14576(0, 0, 0)`). Both pushes
+are hooked (`vdraw`, `vstage`). With the view on, the hook computes a
+signature of the velocities, sensitivities, kit and the whole framebuffer,
+and only when it differs from the last drawn one clears the framebuffer,
+draws the grid, marks all 15 bands dirty and lets the push send them. A stock
+drawing step therefore never reaches the LCD on its own, and an idle screen
+costs one 3600-byte checksum per pass, no LCD traffic.
+
+Pushes elsewhere (`0x10B6A`, `0x1413A`..`0x142BE`, `0x2E27E`..`0x2EA84`,
+pop-ups and messages) are not hooked: their text shows until the next pass
+redraws the grid.
+
+When the view goes off, the next tick clears the framebuffer, marks all bands
+dirty and calls `0x14576(0, 0, 0)`, the request every pad hit makes, so the
+home screen redraws itself step by step. On any other page the screen stays
+blank until that page draws again.
+
+### Velocity
+
+`0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called
+at `0x2BAC4`, `0x2BCB0`, `0x2BFA0` and `0x2C168` inside the pad event handler
+`0x2B9DA`; each call is hooked (`velhook`), which returns the value unchanged
+and stores it for the pad in `*(0x100009A8) + 0x20C` when that is 0..7. Pads
+1..8 take the `0x2C168` path (index = event byte 0); the others set 12..16.
+
+### Kit and sensitivity
+
+Kit: `*(0x100001E0)`; `+0x7EC4` is the kit number minus 1 (a byte), `+0x7EC3`
+is set for a card kit, whose name is at `+0x7EC6`; a built-in kit's name is
+at `*(*kit + 4)`. That is how the home screen gets them (`0x10EF8`..`0x11006`).
+Sensitivity: bytes `0x10002BA2 + pad`, `0x0F`..`0x16` for 1..8.
+
+### Power-on
+
+The view state (`0x1000FE80`) starts with the magic `VIEW`. When it does not
+match (power-on: SRAM holds garbage), the first hook to run writes the magic,
+zeroes the rest and sets the view to pending (2). The first staged home-screen
+push (`vstage`) turns pending into on, so the start-up banner stays readable.
+A key that arrives while it is pending cancels it and goes through to the
+page as usual.
+
 ### Tests
 
 `firmware/test_forge_patch.py` runs the new code in the unicorn emulator, with
-stubs for the firmware's own card read, scan, insert, USB tick and USB write.
-It covers the log encoding, the busy flag, ring overflow, the dump, the
-rebuild hook, the ORDER.TXT capture, and the sort with good and bad files.
+stubs for the firmware's own card read, scan, insert, USB tick, USB write,
+velocity routine, LCD push and screen command. It covers the log encoding,
+the busy flag, ring overflow, the dump, the rebuild hook, the ORDER.TXT
+capture, the sort with good and bad files, and the play view: the power-on
+default, toggling and swallowing, the latch over a gesture, velocity capture,
+the drawn grid (borders, bars, batteries), redraw only on change, and the
+framebuffer left alone while the view is off. With a second argument it
+renders the view with sample data to a PNG.

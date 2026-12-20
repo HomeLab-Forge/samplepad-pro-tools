@@ -41,7 +41,8 @@ is faster and safer.
 | Dec 20 | 0.3 | Play view: kit and per-pad velocity and sensitivity in a 3x3 grid, on by default, left with any key, back with Left then Down | Flashed. The user asked for a narrower battery and the sample name instead of the pad number |
 | Dec 20 | 0.3B | Pad cells show layer A's sample name instead of the pad number; battery 4 segments, 20 px wide | Boots `FORGE0.3B`, log shows `B 0x0301` and `V` on each toggle, but the grid never appears, not even after power-on: only the stock home screen |
 | Dec 20 | 0.3D | Draw the view from the main loop after the screen manager (every 8th pass), not only from pushes the manager makes when it has work; power-on default after three counter ticks; `W`/`X` diagnostics once per tick | Built, not flashed |
-| Dec 20 | 0.3E | 0.3D, plus: combinations and long holds pass through while the view is on (Right with Left held cancels a load); `L`/`M` log the kit load flag and the loader's position | Built, not yet on the unit. On 0.3B the user saw the grid only while a kit loaded, and no sound until a load finished |
+| Dec 20 | 0.3E | 0.3D, plus: combinations and long holds pass through while the view is on (Right with Left held cancels a load); `L`/`M` log the kit load flag and the loader's position | **Works on the unit**: the grid shows, pads play. (On 0.3B the grid showed only while a kit loaded.) |
+| Dec 20 | 0.3F | 4-block battery; inverted kit cell; Left/Right switch kits with the grid on; grid back after 10 s idle on the home screen; pads still loading show only a load bar | Built, not yet on the unit |
 
 Two bugs were caught in the emulator before they reached the unit. Both came
 from the assembler (keystone): it encodes some calls to absolute addresses 2

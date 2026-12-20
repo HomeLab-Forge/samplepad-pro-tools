@@ -60,8 +60,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0320
-BANNER = b'FORGE0.3F '
+VER = 0x0330
+BANNER = b'FORGE0.3G '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -103,13 +103,17 @@ NINT = 209                # records in that table
 LDTOTAL = 0x10000354      # chunks in the sample file being loaded (0x20E12..0x211E0)
 LDSTATE = 0x10000370      # card sample stream state, 4 = reading chunks
 LDDONE = 0x10000350       # chunks of the current file read (0x1A5D2 shows DONE*100/TOTAL)
-PAGE = 0x100029C5         # current page, 0 = home (0x143B4: the home screen's staged redraw runs only then)
-IDLE = 10                 # SECS ticks (about 1 s each on the unit) without a key before the view comes back
+LVSEND = 0x2918E          # (6, buf, 4): F4, the bytes, F7 to the sound engine; 0x2928A sends a level this way
+VMAP = 0x34663            # voice number per input, 17 inputs (0x2928A, 0x2A332)
+GAIN = 0x34642            # level 0..10 -> gain 0..127 (0x2928A)
+NIN = 17                  # inputs with a 14-byte settings entry at *kit + 0x12; level byte at +2, 0..10 (0x177F0 / 0x17856)
+OFSMAX = 10               # level offset range -10..+10
+REAPPLY = 64              # main-loop passes after a kit finishes loading before the offset is sent again
 SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE
 SECS = 0x10006030         # counts up each time 0x15208's 2000-tick counter (0x10006028 + 4) wraps
 EVERY = 8                 # main-loop passes between two checks of the view
 K_DOWN, K_LEFT, NOKEY = 1, 3, 5
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR)
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, LVSEND)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
@@ -855,8 +859,6 @@ vkey:
     push {{r4, r5, r6, lr}}
     bl vsget
     mov r5, r0
-    movs r1, #0
-    strb r1, [r5, #32]
     ldrb r1, [r4]
     ldrb r2, [r4, #1]
     {mov32('r3', HELD)}
@@ -893,19 +895,40 @@ vk_main:
     strb r6, [r5, #7]
     b vk_latch
 vk_other:
+    @ with the view on only the combo closes it; Left/Right and the long holds pass,
+    @ Up/Down presses are swallowed and their clicks (and repeats) move the level offset
     ldrb r6, [r5, #4]
-    cmp r6, #2
-    bne vk_ison
-    movs r6, #0
-    strb r6, [r5, #4]
-    b vk_out
-vk_ison:
     cmp r6, #1
     bne vk_out
     cmp r1, #2
     bhs vk_out
     cmp r2, #2
     bhs vk_out
+    cmp r1, #0
+    beq vk_swallow
+    ldrsb.w r6, [r5, #33]
+    cmp r2, #0
+    ite eq
+    addeq r6, #1
+    subne r6, #1
+    cmp r6, #{OFSMAX}
+    it gt
+    movgt r6, #{OFSMAX}
+    cmn r6, #{OFSMAX}
+    it lt
+    mvnlt r6, #{OFSMAX - 1}
+    ldrsb.w r0, [r5, #33]
+    cmp r0, r6
+    beq vk_swallow
+    strb r6, [r5, #33]
+    movs r0, #1
+    strb r0, [r5, #7]
+    bl lvapply
+    uxtb r1, r6
+    movs r2, #0
+    movs r0, #0x4f
+    bl log
+    b vk_swallow
 vk_off:
     movs r6, #0
     strb r6, [r5, #4]
@@ -948,24 +971,6 @@ vloop:
     it lo
     addlo r1, #1
     strb r1, [r4, #30]
-    ldrb r0, [r4, #32]
-    cmp r0, #255
-    it lo
-    addlo r0, #1
-    strb r0, [r4, #32]
-    cmp r0, #{IDLE}
-    blo vl_noidle
-    ldr r0, [r4, #4]
-    cmp r0, #0
-    bne vl_noidle
-    {mov32('r0', PAGE)}
-    ldrb r0, [r0]
-    cmp r0, #0
-    bne vl_noidle
-    movs r0, #1
-    strb r0, [r4, #4]
-    strb r0, [r4, #7]
-vl_noidle:
     ldrb r0, [r4, #4]
     cmp r0, #2
     bne vl_diag
@@ -1004,6 +1009,13 @@ vl_nosec:
     strb r5, [r4, #31]
     movw r3, #0xffff
     strh r3, [r4, #22]
+    cmp r1, #2
+    bne vl_nodone
+    cmp r5, #3
+    bne vl_nodone
+    movs r3, #{REAPPLY}
+    strb r3, [r4, #34]
+vl_nodone:
     orr r1, r1, r5, lsl #8
     add.w r0, r0, #0x7000
     ldrb.w r2, [r0, #0xec4]
@@ -1011,6 +1023,31 @@ vl_nosec:
     movs r0, #0x4c
     bl log
 vl_flag:
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    add.w r0, r0, #0x7000
+    ldrb.w r1, [r0, #0xec3]
+    ldrb.w r2, [r0, #0xec4]
+    orr r1, r1, r2, lsl #8
+    ldrh r2, [r4, #36]
+    cmp r1, r2
+    beq vl_samekit
+    strh r1, [r4, #36]
+    movs r1, #0
+    str r1, [r4, #8]
+    str r1, [r4, #12]
+    movs r1, #1
+    strb r1, [r4, #7]
+vl_samekit:
+    ldrb r1, [r4, #34]
+    cbz r1, vl_noapply
+    subs r1, #1
+    strb r1, [r4, #34]
+    bne vl_noapply
+    ldrsb.w r1, [r4, #33]
+    cbz r1, vl_noapply
+    bl lvapply
+vl_noapply:
     cmp r5, #2
     bne vl_noload
     {mov32('r0', PADP)}
@@ -1124,6 +1161,8 @@ vsig:
     ldr r4, [r0, #8]
     ldr r1, [r0, #12]
     eor.w r4, r4, r1, ror #11
+    ldrb r1, [r0, #33]
+    add.w r4, r1, r4, ror #27
     {mov32('r2', SENS)}
     movs r3, #0
 vs_sens:
@@ -1175,6 +1214,59 @@ vs_loop:
     mov r0, r4
     pop {{r4, r5, r6, pc}}
 
+lvapply:
+    @ sends every input's level to the sound engine as the stock level edit does (0x2928A),
+    @ with the view's offset added and clamped to 0..10; the levels in the kit stay as they are,
+    @ so a stock Save writes the kit's own levels. Nothing while the kit loads.
+    push {{r4, r5, r6, lr}}
+    sub sp, #8
+    bl vsget
+    ldrsb.w r6, [r0, #33]
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq lv_out
+    ldrb r1, [r0, #8]
+    cmp r1, #2
+    beq lv_out
+    ldr r5, [r0]
+    cmp r5, #0
+    beq lv_out
+    adds r5, #0x12
+    movs r4, #0
+lv_loop:
+    ldrb r0, [r5, #2]
+    cmp r0, #10
+    it hi
+    movhi r0, #10
+    adds r0, r0, r6
+    it mi
+    movmi r0, #0
+    cmp r0, #10
+    it gt
+    movgt r0, #10
+    {mov32('r1', GAIN)}
+    ldrb r0, [r1, r0]
+    strb.w r0, [sp, #3]
+    {mov32('r1', VMAP)}
+    ldrb r0, [r1, r4]
+    strb.w r0, [sp, #1]
+    movs r0, #0x20
+    strb.w r0, [sp]
+    movs r0, #0
+    strb.w r0, [sp, #2]
+    movs r0, #6
+    mov r1, sp
+    movs r2, #4
+    bl #{LVSEND:#x}
+    adds r5, #14
+    adds r4, #1
+    cmp r4, #{NIN}
+    blo lv_loop
+lv_out:
+    add sp, #8
+    pop {{r4, r5, r6, pc}}
+
 fbclear:
     {mov32('r0', FB)}
     movs r1, #0
@@ -1217,41 +1309,14 @@ vg_pad:
     adds r3, r0, #1
     beq vg_norm
     mov r7, r0
-    cmp r1, #0
-    beq vg_wait
-    movs r0, #0x4c
-    strb.w r0, [sp]
-    movs r0, #0x4f
-    strb.w r0, [sp, #1]
-    movs r0, #0x41
-    strb.w r0, [sp, #2]
-    movs r0, #0x44
-    strb.w r0, [sp, #3]
-    movs r0, #0x20
-    strb.w r0, [sp, #4]
-    movs r1, #10
-    {udiv('r0', 'r2', 'r1')}
-    mls r3, r0, r1, r2
-    adds r0, #0x30
-    strb.w r0, [sp, #5]
-    adds r3, #0x30
-    strb.w r3, [sp, #6]
-    movs r0, #0x25
-    strb.w r0, [sp, #7]
-    add.w r0, r5, #16
-    movs r3, #8
-    b vg_txt
-vg_wait:
-    movs r0, #0x57
-    strb.w r0, [sp]
-    movs r0, #0x41
-    strb.w r0, [sp, #1]
-    movs r0, #0x49
-    strb.w r0, [sp, #2]
-    movs r0, #0x54
-    strb.w r0, [sp, #3]
-    add.w r0, r5, #28
-    movs r3, #4
+    {mov32('r0', 0x44414F4C)}
+    str r0, [sp]
+    {mov32('r0', 0x2E474E49)}
+    str r0, [sp, #4]
+    movw r0, #0x2E2E
+    strh.w r0, [sp, #8]
+    add.w r0, r5, #10
+    movs r3, #10
     b vg_txt
 vg_norm:
     mov r0, r4
@@ -1355,6 +1420,36 @@ vg_bard:
     bhs vg_kit
     b vg_pad
 vg_kit:
+    ldrsb.w r7, [r11, #33]
+    cmp r7, #0
+    beq vg_nofs
+    movs r0, #0x2b
+    itt lt
+    movlt r0, #0x2d
+    rsblt r7, r7, #0
+    strb.w r0, [sp]
+    movs r3, #2
+    cmp r7, #10
+    blo vg_o1
+    movs r0, #0x31
+    strb.w r0, [sp, #1]
+    movs r0, #0x30
+    strb.w r0, [sp, #2]
+    movs r3, #3
+    b vg_o2
+vg_o1:
+    adds r0, r7, #0x30
+    strb.w r0, [sp, #1]
+vg_o2:
+    movs r0, #6
+    mul r0, r3, r0
+    rsb r0, r0, #81
+    asrs r0, r0, #1
+    adds r0, #80
+    movs r1, #30
+    mov r2, sp
+    bl text
+vg_nofs:
     {mov32('r0', KITP)}
     ldr r7, [r0]
     cmp r7, #0
@@ -1369,12 +1464,12 @@ vg_kit:
     mls r2, r3, r1, r2
     adds r2, #0x30
     movs r0, #109
-    movs r1, #5
+    movs r1, #3
     movs r3, #2
     bl glyph
     add.w r2, r9, #0x30
     movs r0, #121
-    movs r1, #5
+    movs r1, #3
     movs r3, #2
     bl glyph
     add.w r0, r7, #0x7000
@@ -1408,7 +1503,7 @@ vg_lend:
     rsb r0, r0, #81
     asrs r0, r0, #1
     adds r0, #80
-    movs r1, #26
+    movs r1, #20
     mov r2, r6
     mov r3, r5
     bl text

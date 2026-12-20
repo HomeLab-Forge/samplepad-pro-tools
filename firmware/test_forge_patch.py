@@ -46,6 +46,7 @@ class M:
         s.pushes, s.scrreq = [], []
         s.mgr = []                 # screen manager calls; s.mgr_draw = (offset, byte) to scribble on the framebuffer
         s.mgr_draw = None
+        s.lv = []                  # level messages sent to the sound engine: (r0, bytes)
         def ret(uc): uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
         def hook(uc, addr, sz, _):
             r = [uc.reg_read(x) for x in REGS[:4]]
@@ -78,13 +79,15 @@ class M:
                     uc.mem_write(B.FB + s.mgr_draw[0], bytes([s.mgr_draw[1]]))
                     uc.mem_write(B.DIRTY, struct.pack('<H', rd(uc, B.DIRTY) | 1 << (s.mgr_draw[0] // 240)))
                 ret(uc)
+            elif addr == B.LVSEND:
+                s.lv.append((r[0], bytes(uc.mem_read(r[1], r[2])))); ret(uc)
             elif addr == B.SCRREQ:
                 s.scrreq.append(tuple(r[:3])); ret(uc)
             elif addr == B.EPWRITE:
                 assert r[1] % 4 == 0
                 s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
                 s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
-        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR):
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR, B.LVSEND):
             mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
         def wr(uc, acc, addr, size, val, _):
             if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
@@ -398,6 +401,9 @@ def setkit(m, num=15, name=b'SMDRUMS', card=1):
         else:
             m.mu.mem_write(ent + 0xd, b'\1')
             m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x70, nm + b'\0')
+    for i, lv in enumerate(LEVELS):
+        m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 2, bytes([lv]))
+LEVELS = [5, 10, 0, 3, 7, 9, 1, 8, 6, 4, 2, 10, 0, 5, 5, 5, 5]   # level byte +2 of the 17 inputs, 0..10
 SAMPLE_VEL = [87, 31, 0, 72, 0, 120, 102, 44]
 SAMPLE_NAMES = [b'CRASH1', b'RIDEBELL', b'SNAREHIT', 89, b'TOM2    ', b'KICK', b'SNARE12345', b'']
 SAMPLE_SENS = [2, 2, 4, 4, 4, 8, 4, 4]
@@ -419,9 +425,9 @@ mask = draw(m, 'vstage')
 check('boot: first staged redraw turns the view on and draws it', (VS(m, 4), mask, px(m, 0, 0)), (1, 0x7FFF, 1))
 m = M(); sample(m)
 draw(m)
-check('boot: a key before the home screen cancels the default, key passes', (key(m, 1, UP, 5), VS(m, 4)), (bytes([1, UP]), 0))
+check('boot: a key before the home screen passes, the default stays pending (0.3G)', (key(m, 1, UP, 5), VS(m, 4)), (bytes([1, UP]), 2))
 draw(m, 'vstage')
-check('boot: cancelled default stays off', VS(m, 4), 0)
+check('boot: ...and comes on with the home screen', VS(m, 4), 1)
 
 def on(m):
     m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(44))
@@ -440,9 +446,11 @@ check('view on: Right with Left held (type 2: the stock load cancel) passes, vie
 check('view on: combination long hold (type 4) passes, view stays', (key(m, 4, DOWN, RIGHT), VS(m, 4)), (bytes([4, DOWN]), 1))
 m.mu.mem_write(B.HELD, b'\5')
 m.mu.mem_write(B.VS + 5, b'\0')
-check('view on: Up press turns it off and is swallowed', key(m, 0, UP, UP), bytes([0, 0xFF]))
-check('off: exit requested, latched while Up is held', (VS(m, 4), VS(m, 6), VS(m, 5)), (0, 1, 1))
-check('off: the click on release is swallowed too', key(m, 1, UP, 5), bytes([1, 0xFF]))
+check('view on: Up press is swallowed, the view stays (0.3G: only Left+Down closes it)', (key(m, 0, UP, UP), VS(m, 4)), (bytes([0, 0xFF]), 1))
+key(m, 0, LEFT, LEFT)
+check('view on: Left then Down turns it off and is swallowed', key(m, 2, DOWN, LEFT), bytes([2, 0xFF]))
+check('off: exit requested, latched while Left is held', (VS(m, 4), VS(m, 6), VS(m, 5)), (0, 1, 1))
+check('off: the click on release is swallowed too', key(m, 1, LEFT, 5), bytes([1, 0xFF]))
 check('off: latch cleared by the release', VS(m, 5), 0)
 m.mu.mem_write(B.FB, b'\xAA' * 3600)
 mask = draw(m)
@@ -456,13 +464,13 @@ key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, bytes([5])); draw(m)
 m.mu.mem_write(B.VS + 5, b'\0')
 check('combo off: Left press passes, view stays on', (key(m, 0, LEFT, LEFT), VS(m, 4)), (bytes([0, LEFT]), 1))
 check('combo off: Down with Left held is swallowed and turns the view off', (key(m, 2, DOWN, LEFT), VS(m, 4), VS(m, 6)), (bytes([2, 0xFF]), 0, 1))
-# Left and Right clicks switch kits with the view on (0.3F); Up and Down clicks still close it
+# Left and Right clicks switch kits with the view on (0.3F); Up and Down clicks move the level offset (0.3G)
 m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1')
 check('view on: Right click passes, view stays', (key(m, 1, RIGHT, 5), VS(m, 4)), (bytes([1, RIGHT]), 1))
 check('view on: Left click passes, view stays', (key(m, 1, LEFT, 5), VS(m, 4)), (bytes([1, LEFT]), 1))
 check('view on: Right press (type 0) passes, view stays', (key(m, 0, RIGHT, RIGHT), VS(m, 4)), (bytes([0, RIGHT]), 1))
 m.mu.mem_write(B.HELD, b'\5')
-check('view on: Down click closes the view and is swallowed', (key(m, 1, DOWN, 5), VS(m, 4)), (bytes([1, 0xFF]), 0))
+check('view on: Down click is swallowed, the view stays', (key(m, 1, DOWN, 5), VS(m, 4)), (bytes([1, 0xFF]), 1))
 # Left released (HELD back to none, or another key held): Down does not toggle
 m = on(M())
 check('Left released: Down passes, no toggle', (key(m, 2, DOWN, 5), VS(m, 4)), (bytes([2, DOWN]), 0))
@@ -569,7 +577,7 @@ check('loop: stock drawing in the manager is painted over after it, in the same 
 m.mgr_draw = None
 p0 = len(m.pushes); cycle(m)
 check('loop: nothing changed -> push with nothing dirty', (len(m.pushes) - p0, m.pushes[-1]), (1, 0))
-key(m, 0, UP, UP)
+key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5')
 cycle(m)
 check('loop: leaving the view clears and asks for the home screen within EVERY passes', (m.scrreq, fb(m) == bytes(3600)), ([(0, 0, 0)], True))
 p0 = len(m.pushes); m.mu.mem_write(B.FB, b'\x77' * 3600); cycle(m, 3)
@@ -598,8 +606,9 @@ check('diag: counters reset', (VS(m, 24, '<H'), VS(m, 26, '<H')), (0, 0))
 # kit cell inverted: background black, the number and name in white, the grid lines untouched
 m = grid(); draw(m)
 check('kit cell: background set, corners and the gap above the number', (px(m, 81, 1), px(m, 159, 39), px(m, 120, 2)), (1, 1, 1))
-check('kit cell: the number is drawn clear ("16" at x 109..130, y 5..18)', any(not px(m, x, y) for x in range(109, 131) for y in range(5, 19)), True)
-check('kit cell: the name is drawn clear (y 26..32)', any(not px(m, x, y) for x in range(81, 160) for y in range(26, 33)), True)
+check('kit cell: the number is drawn clear ("16" at x 109..130, y 3..16)', any(not px(m, x, y) for x in range(109, 131) for y in range(3, 17)), True)
+check('kit cell: the name is drawn clear (y 20..26)', any(not px(m, x, y) for x in range(81, 160) for y in range(20, 27)), True)
+check('kit cell: no offset text at offset 0 (y 30..36 all set)', all(px(m, x, y) for x in range(81, 160) for y in range(30, 37)), True)
 check('kit cell: lines around it stay single', (px(m, 80, 20), px(m, 160, 20), px(m, 120, 0), px(m, 120, 40)), (1, 1, 1, 1))
 check('kit cell: nothing outside it inverted', (px(m, 79, 20), px(m, 161, 20), px(m, 120, 41)), (0, 0, 0))
 # a kit switch redraws the number and name
@@ -607,25 +616,15 @@ before = fb(m)
 m.mu.mem_write(KIT + 0x7EC4, bytes([4])); m.mu.mem_write(KIT + 0x7EC6, b'TR808\0')
 check('kit switch: redrawn', (draw(m), fb(m) != before), (0x7FFF, True))
 
-# auto-return: 10 SECS ticks without a key, view off, home page (0x100029C5 == 0) -> on again
+# no auto-return (0.3G): the view the user chose stays, on or off
 def tick(m, n=1):
     for _ in range(n):
         m.mu.mem_write(B.SECS, struct.pack('<I', VS(m, 28) + 1)); loop(m, 1)
 m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
-tick(m, B.IDLE - 1)
-check('auto: off before the 10th idle tick', VS(m, 4), 0)
-tick(m)
-check('auto: on at the 10th, redraw forced', (VS(m, 4), VS(m, 7)), (1, 1))
-m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
-tick(m, 6); key(m, 1, UP, 5); tick(m, 6)
-check('auto: a key restarts the count', VS(m, 4), 0)
-tick(m, 4)
-check('auto: ...and 10 ticks after it the view is back', VS(m, 4), 1)
-m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
-m.mu.mem_write(B.PAGE, b'\3'); tick(m, 15)
-check('auto: not on another page (menu, edit)', VS(m, 4), 0)
-m.mu.mem_write(B.PAGE, b'\0'); tick(m)
-check('auto: back on once the home page shows', VS(m, 4), 1)
+tick(m, 30)
+check('no auto-return: off stays off', VS(m, 4), 0)
+m.mu.mem_write(B.VS + 4, b'\1'); tick(m, 30)
+check('no auto-return: on stays on', VS(m, 4), 1)
 
 # load logging: L(old | new << 8, kit number) when *kit + 8 changes, M(cursor | layer << 8, chunk total)
 # when the loader moves on while it is 2 (loading)
@@ -647,7 +646,8 @@ check('load log: L on each flag change, M on each cursor move while loading, not
 
 # card samples loading (0x19612): *kit + 8 == 2 while the kit loads, the loader's cursor is the input at
 # *(0x100009A8) + 0x20C and the layer at + 0x20D, and while a file streams (0x10000370 == 4) 0x10000350 of
-# 0x10000354 chunks are in. Loaded pads show their cell, the pad loading shows LOAD nn% and a bar, later ones WAIT.
+# 0x10000354 chunks are in. Loaded pads show their cell; the pad loading and the later ones show LOADING... in the
+# middle of the cell with a solid bar under it, filled to the pad's progress (empty for the later ones).
 def loading(m, cur, layer, done, total, b_present=True, state=4):
     m.mu.mem_write(KIT + 8, b'\2')
     m.mu.mem_write(B.PADP, struct.pack('<I', PADS))
@@ -664,10 +664,11 @@ m = grid(); loading(m, 3, 0, 5, 10)
 draw(m)
 check('load: earlier pads keep their cells', ([barw(m, *CELL[i]) for i in range(3)], [top(m, *CELL[i]) for i in range(3)]), ([87 * 68 // 127, 31 * 68 // 127, 0], [True] * 3))
 check('load: pad 4, layer A half in, B to come: 25% of the bar', barw(m, *CELL[3]), 68 * 25 // 100)
-check('load: pad 4 text LOAD 25% (8 characters, from x+16)', txt(m, *CELL[3]), 16)
+check('load: pad 4 text LOADING... centred (10 characters, from x+10)', txt(m, *CELL[3]), 10)
 check('load: pads not loaded show no name and no battery', [top(m, *CELL[i]) for i in range(3, 8)], [False] * 5)
 check('load: later pads wait with an empty bar', [barw(m, *CELL[i]) for i in range(4, 8)], [0] * 4)
-check('load: later pads read WAIT (4 characters, from x+28)', [txt(m, *CELL[i]) for i in range(4, 8)], [28] * 4)
+check('load: later pads read LOADING... too', [txt(m, *CELL[i]) for i in range(4, 8)], [10] * 4)
+check('load: the bar is a solid fill from the left', bar(m, *CELL[3]), [1] * 17 + [0] * 51)
 m.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
 check('load: progress past a 4-pixel step redraws', draw(m), 0x7FFF)
 check('load: 30% now', barw(m, *CELL[3]), 68 * 6 // 20)
@@ -693,6 +694,64 @@ m = grid(); loading(m, 3, 0, 5, 10)
 m.vel_ret = 99; regs = m.run(ENT['vel'])
 check('load: a velocity while the kit loads is returned but not stored', (regs[0], VS(m, 8 + 3)), (99, 72))
 
+# level offset (0.3G): with the view on, Up/Down clicks and repeats move a kit-wide offset -10..+10 and send every
+# input's level to the sound engine as 0x2928A does ([0x20, voice, 0, gain[level]] through 0x2918E(6, buf, 4)),
+# with the offset added and clamped to 0..10. The kit's own level bytes are never written.
+VMAP = list(app[B.VMAP - B.BASE:B.VMAP - B.BASE + 17])
+GAINS = list(app[B.GAIN - B.BASE:B.GAIN - B.BASE + 11])
+def lvmsgs(ofs): return [(6, bytes([0x20, VMAP[i], 0, GAINS[max(0, min(10, LEVELS[i] + ofs))]])) for i in range(17)]
+def levels(m): return [m.mu.mem_read(KIT + 0x100 + 0x12 + 14 * i + 2, 1)[0] for i in range(17)]
+check('level: voice map and gain table as read', (VMAP[:3], GAINS), ([58, 41, 45], [0, 12, 25, 38, 51, 64, 77, 90, 103, 115, 127]))
+m = grid(); m.mu.mem_write(KIT + 8, b'\3')
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+check('level: Up press (type 0) swallowed, nothing sent', (key(m, 0, UP, UP), m.lv, VS(m, 33)), (bytes([0, 0xFF]), [], 0))
+check('level: Up click swallowed, offset +1, all 17 inputs sent', (key(m, 1, UP, 5), VS(m, 33, '<b'), m.lv), (bytes([1, 0xFF]), 1, lvmsgs(1)))
+m.lv = []
+key(m, 1, DOWN, 5); key(m, 1, DOWN, 5); key(m, 1, DOWN, 5)
+check('level: three Down repeats -> -2, sent each time', (VS(m, 33, '<b'), len(m.lv), m.lv[-17:]), (-2, 51, lvmsgs(-2)))
+check('level: kit level bytes untouched (a Save stores the kit\'s own)', levels(m), LEVELS)
+check('level: redraw forced', VS(m, 7), 1)
+m.flush_all()
+check('level: O(offset) logged per change', [e[1:] for e in decode(m.sent) if e[1] == 'O'], [('O', 1, 0), ('O', 0, 0), ('O', 0xFF, 0), ('O', 0xFE, 0)])
+for _ in range(15): key(m, 1, UP, 5)
+check('level: capped at +10', VS(m, 33, '<b'), 10)
+m.lv = []; key(m, 1, UP, 5)
+check('level: past the cap nothing is sent', m.lv, [])
+for _ in range(25): key(m, 1, DOWN, 5)
+check('level: capped at -10, every input at 0', (VS(m, 33, '<b'), m.lv[-17:]), (-10, lvmsgs(-10)))
+m = grid(); m.mu.mem_write(B.VS + 4, b'\0')
+check('level: view off -> Up click passes, offset unchanged', (key(m, 1, UP, 5), VS(m, 33), m.lv), (bytes([1, UP]), 0, []))
+m = grid(); m.mu.mem_write(KIT + 8, b'\2')
+check('level: while the kit loads the offset moves but nothing is sent', (key(m, 1, UP, 5), VS(m, 33), m.lv), (bytes([1, 0xFF]), 1, []))
+# after a kit has loaded (*kit + 8: 2 -> 3) the offset is sent again REAPPLY passes later, only when it is not 0
+m = grid(); m.mu.mem_write(B.VS + 33, b'\3'); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 2)
+m.mu.mem_write(KIT + 8, b'\3'); loop(m, B.REAPPLY - 1)
+check('reapply: not before REAPPLY passes', m.lv, [])
+loop(m, 1)
+check('reapply: then once, with the offset', m.lv, lvmsgs(3))
+loop(m, 200)
+check('reapply: only once', len(m.lv), 17)
+m = grid(); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 2); m.mu.mem_write(KIT + 8, b'\3'); loop(m, 200)
+check('reapply: offset 0 sends nothing', m.lv, [])
+# kit switch: velocities back to 0, the offset kept
+m = grid(); m.mu.mem_write(B.VS + 33, b'\2'); loop(m, 1)
+m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); loop(m, 3)
+check('kit switch: same kit keeps the velocities', bytes(m.mu.mem_read(B.VS + 8, 8)), bytes(SAMPLE_VEL))
+m.mu.mem_write(KIT + 0x7EC4, bytes([16])); loop(m, 1)
+check('kit switch: velocities to 0, offset kept, redraw forced', (bytes(m.mu.mem_read(B.VS + 8, 8)), VS(m, 33), VS(m, 7)), (bytes(8), 2, 1))
+m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); m.mu.mem_write(KIT + 0x7EC3, b'\0'); loop(m, 1)
+check('kit switch: card -> built-in kit with the same number counts too', bytes(m.mu.mem_read(B.VS + 8, 8)), bytes(8))
+# kit cell shows the offset under the name, in white on the inverted cell
+def ofsink(m): return [x for x in range(81, 160) if any(not px(m, x, y) for y in range(30, 37))]
+m = grid(); m.mu.mem_write(B.VS + 33, b'\2'); draw(m)
+check('kit cell: "+2" centred under the name (x 114..124)', (min(ofsink(m)), max(ofsink(m))), (114, 124))
+m = grid(); m.mu.mem_write(B.VS + 33, bytes([0xFD])); draw(m)
+check('kit cell: "-3" drawn', len(ofsink(m)) > 0, True)
+m = grid(); m.mu.mem_write(B.VS + 33, bytes([10])); draw(m)
+check('kit cell: "+10" is 3 characters (x 111..127)', (min(ofsink(m)), max(ofsink(m))), (111, 127))
+m = grid(); draw(m); m.mu.mem_write(B.VS + 33, b'\1')
+check('kit cell: an offset change redraws', draw(m), 0x7FFF)
+
 # view off: framebuffer untouched, mask untouched, push still once
 m = on(M()); sample(m)
 pattern = bytes(random.getrandbits(8) for _ in range(3600))
@@ -704,6 +763,7 @@ def render(path):
     import zlib
     m = grid()
     loading(m, 4, 0, 9, 10)          # pads 1-4 loaded, pad 5 loading (45%), pads 6-8 waiting
+    m.mu.mem_write(B.VS + 33, b'\2')  # level offset +2
     draw(m)
     S = 4
     rows = []

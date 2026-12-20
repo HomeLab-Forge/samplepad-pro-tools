@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3O changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3P changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,10 +13,11 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3O does (details in docs/firmware.md):
+What 0.3P does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
-  in BPM on the right, and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
+  in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
+  flashing when out of time), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
   on top and the hi-hat pedal tile (CLS MID OPN, live pedal bar) | Kick at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell). Up+Right on home switches
@@ -59,6 +60,8 @@ sensitivity and the velocity number dropped from the view.
 0.3M: Up+Right as our own metronome shortcut (the stock has none).
 0.3N: the hi-hat pedal tile, no layer letters, velocity bars fade.
 0.3O: roles left-aligned in place of P<n> and the strip labels, hit tempo on the right.
+0.3P: averaged hit tempo ('0' when none), offsets from the metronome's clicks and out-of-time flashes,
+new Ext/Kick strip lines, white grid lines between two inverted cells.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -75,7 +78,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03B0
+VER = 0x03C0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -88,11 +91,20 @@ LMAGIC = 0x33474F4C       # 'LOG3' (0.3O: the ring moved and shrank)
 SENDBUF = LS + 0x20       # 64 bytes
 VS = 0x1000FE80           # play view state, 48 bytes
 VMAGIC = 0x33574956       # 'VIW3' (0.3O: VS2 added)
-VS2 = 0x1000FEB0          # 0.3O hit state, 64 bytes, per group (pads 1..8, Ext1, Ext2, Kick): +0 last hit time (11 halfwords,
+VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Kick): +0 last hit time (11 halfwords,
                           # timer ticks mod 65536), +22 the value shown (11 halfwords: hit tempo in BPM), +44 flags (11 bytes:
-                          # 1 value shown, 8 hit within HITWIN), +55 the Ext1 input hit last (8 or 9)
+                          # 1 value shown, 2 out of time (cell inverted), 4 value is an offset in ms, 8 hit within HITWIN),
+                          # +55 the Ext1 input hit last (8 or 9); 0.3P: +56 last click time (word), +60 clicks since the
+                          # last Q log, +62 ticks between the last two clicks; 64 bytes in all. The value at +22 is, with the
+                          # metronome on, the offset in ms (flag 4), else the running mean of the hit intervals in ticks,
+                          # averaged over up to 4 (flags bits 6-7: how many - 1)
 RING = 0x1000FEF0         # N packets of 4 bytes, to 0x10010000 (0.3O: 84 -> 68 for VS2)
 N = 68
+FLASH = 300               # ticks (about 150 ms) an out-of-time cell stays inverted
+MCLICK = 0x2C758          # the metronome's sequencer callback: sends the click note (0x91) to the synth
+MSTATE = 0x1000E70C       # metronome state (+4: skip the first click)
+MSEQ = 0x10000A44         # metronome counters (+4: sequencer ticks per click)
+IRQTICK = 0x100000D4      # timer ticks not yet taken by 0x15208
 HITWIN = 6000             # ticks (about 3 s) a hit tempo stays shown
 BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used only inside one flush)
 LOADER = 0x10002AA0       # kit loader state (+4 step byte)
@@ -206,9 +218,37 @@ TICK = 0x1000602C                     # 0x15208: timer ticks, back to 0 past 200
 FADEQ = 80                            # ticks between two fade steps (about 40 ms: at most 25 redraws a second from fading)
 STATES = ('CLS', 'MID', 'OPN')
 
+def border_asm():
+    """0.3P: a grid line between two inverted cells (the kit cell, a flashed pad or strip) is inverted too, so
+    the two stay apart. Cells: 'k' the kit cell (inverted whenever a kit is there), else the group whose flag 2
+    says flashed."""
+    Y = [GY + r * CH for r in range(4)]
+    col = [(1, 79), (81, 79), (161, 78)]
+    cells = [[0, 'k', 1], [2, 3, 4], [5, 6, 7]]          # pad groups by row and column
+    seg = []
+    for r in range(3):                                  # vertical lines x = 80, 160
+        for c, x in ((0, 80), (1, 160)):
+            seg.append((cells[r][c], cells[r][c + 1], x, Y[r] + 1, 1, CH - 1))
+    for r in range(2):                                  # horizontal lines between rows
+        for c in range(3):
+            seg.append((cells[r][c], cells[r + 1][c], col[c][0], Y[r + 1], col[c][1], 1))
+    seg += [(8, 0, 1, GY, 79, 1), (8, 'k', 81, GY, 39, 1), (9, 'k', 121, GY, 39, 1), (9, 1, 161, GY, 78, 1),
+            (6, 10, 121, Y[3], 39, 1), (7, 10, 161, Y[3], 78, 1), (8, 9, 120, 1, 1, GY - 1)]
+    out = []
+    for n, (a, b, x, y, w, h) in enumerate(seg):
+        tests = ''.join(f"""    ldrb r1, [r4, #{c}]
+    tst r1, #2
+    beq vb_{n}
+""" if c != 'k' else """    cmp r5, #0
+    beq vb_{n}
+""".replace('{n}', str(n)) for c in (a, b))
+        out.append(f"{tests}    {FA(x, y, w, h).replace('bl fill', 'bl xfill')}\nvb_{n}:\n")
+    return ''.join(out)
+
 def side_asm():
-    """The four strip blocks, two lines each. Ext and Kick: the role of the input hit last (the label when
-    none) and its hit tempo right-aligned, then 'V:' and a bar of the last velocity, fading. Hi-Hat, the pedal tile: 'Hi-Hat' and
+    """The four strip blocks, two lines each. Ext: the role of the input hit last and the hit tempo (metronome
+    on: the offset) right-aligned, then 'Ext1' / 'Ext2', 'V:' and a bar of the last velocity, fading; Kick:
+    'Kick' and the tempo, then 'Pedal', 'V:' and the bar. The bars start where the pedal tile's does. Hi-Hat, the pedal tile: 'Hi-Hat' and
     CLS MID OPN, the live pedal zone inverted; then 'Pedal' and a bar of the live pedal position, full when
     closed. While the group is still to load: '<label> LOADING...' and its progress."""
     SW = [pw(t) for t in STATES]
@@ -282,18 +322,12 @@ def side_asm():
     movne r0, #8
 """ if first == 8 else f"""    movs r0, #{first}
 """
-            loaded = f"""    @ the role of the input hit last at x0 + 3 (the label when none), its hit tempo right-aligned to x0 + 115
-    movs r0, #{grp}
-    movs r1, #{x0 + 115}
-    movs r2, #{y0 + 3}
-    bl pbpm
-    mov r1, r0
-{inp}    movs r2, #{y0 + 3}
-    movw r3, #{(x0 + 3) | 0x400}
-    bl prole
-    cmp r0, #0
-    bne vg_rl{g}
-    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
+            l2 = b'Pedal' if first == 11 else lb.rstrip(b'\0')   # line 2 label: Ext1 / Ext2, the kick's Pedal
+            l2 = l2.ljust(8, b'\0')
+            vx2 = SX[0] - pw('V:') - 3                          # 'V:' just before the bar, which starts where the pedal bar does
+            pbar2 = 113 - SX[0]
+            line1 = f"""    @ 'Kick' at x0 + 3
+    {mov32('r0', int.from_bytes(b'Kick', 'little'))}
     str r0, [sp]
     movs r0, #0
     str r0, [sp, #4]
@@ -301,26 +335,51 @@ def side_asm():
     movs r1, #{y0 + 3}
     mov r2, sp
     bl ptext
-vg_rl{g}:
-    movw r0, #0x3A56
+""" if first == 11 else f"""    mov r1, r0
+{inp}    movs r2, #{y0 + 3}
+    movw r3, #{(x0 + 3) | 0x400}
+    bl prole
+"""
+            loaded = f"""    @ line 1: the role of the input hit last at x0 + 3 (Kick: the label), the hit tempo or offset right-aligned
+    @ to x0 + 115; line 2: the label (Kick: Pedal), 'V:' and the bar, aligned with the pedal tile's
+    movs r0, #{grp}
+    movs r1, #{x0 + 115}
+    movs r2, #{y0 + 3}
+    bl pbpm
+{line1}    {mov32('r0', int.from_bytes(l2[:4], 'little'))}
     str r0, [sp]
-    movs r0, #{x0 + vx}
+    {mov32('r0', int.from_bytes(l2[4:], 'little'))}
+    str r0, [sp, #4]
+    movs r0, #{x0 + 3}
     movs r1, #{y0 + 11}
     mov r2, sp
     bl ptext
-    {FA(x0 + bx, y0 + 11, 117 - bx, 1)}{FA(x0 + bx, y0 + 17, 117 - bx, 1)}{FA(x0 + bx, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
+    movw r0, #0x3A56
+    str r0, [sp]
+    movs r0, #{x0 + vx2}
+    movs r1, #{y0 + 11}
+    mov r2, sp
+    bl ptext
+    {FA(x0 + SX[0], y0 + 11, 117 - SX[0], 1)}{FA(x0 + SX[0], y0 + 17, 117 - SX[0], 1)}{FA(x0 + SX[0], y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
     movs r0, #{first}
     movs r1, #{n}
     ldrb.w r2, [r11, #{40 + g}]
-    movs r3, #{sbar}
+    movs r3, #{pbar2}
     bl sidelvl
     cmp r0, #0
     beq vg_sd{g}
     mov r2, r0
-    movs r0, #{x0 + bx + 2}
+    movs r0, #{x0 + SX[0] + 2}
     movs r1, #{y0 + 13}
     movs r3, #3
     bl fill
+"""
+        flash = '' if hat else f"""    {mov32('r0', VS2 + 44 + grp)}
+    ldrb r0, [r0]
+    tst r0, #2
+    beq vg_nf{g}
+    {FA(x0 + 1, y0 + 1, 119 if x0 == 0 else 118, 18).replace('bl fill', 'bl xfill')}
+vg_nf{g}:
 """
         label = f"""    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
     str r0, [sp]
@@ -361,7 +420,7 @@ vg_rl{g}:
     b vg_sd{g}
 vg_sv{g}:
 {loaded}vg_sd{g}:
-""")
+{'' if hat else flash}""")
     return ''.join(out)
 
 # 5x7 font for 0x20..0x5F, five columns per character, bit 0 = top row
@@ -399,6 +458,7 @@ ASM = f"""
     b.w vstage
     b.w vloop
     b.w banner
+    b.w mclick
 
 capture:
     cmp r5, #3
@@ -1136,13 +1196,17 @@ now:
     ldr r0, [r0]
     movw r2, #2000
     mla r0, r1, r2, r0
+    {mov32('r1', IRQTICK)}
+    ldr r1, [r1]
+    add r0, r1
     pop {{pc}}
 
 hitbpm:
     @ (input): the hit of its group (pads 0..7, Ext1 8 for inputs 8 and 9, Ext2 9, Kick 10; the hi-hat none).
-    @ When the group's last hit is still within HITWIN, the tempo between the two, 120000 / ticks, is shown
-    @ if it is 30..300 BPM
-    push {{r4, r5, r6, lr}}
+    @ Metronome on with a click in the last 8000 ticks (0.3P): the offset from the nearest 8th note in ms,
+    @ out of time past min(30 ms, 20 % of an 8th). Otherwise, when the group's last hit is still within
+    @ HITWIN, the tempo between the two, 120000 / ticks, shown if 30..300 BPM
+    push {{r4, r5, r6, r7, r8, lr}}
     cmp r0, #12
     bhs hb_out
     mov r4, r0
@@ -1156,38 +1220,100 @@ hitbpm:
     movs r4, #8
 hb_g:
     bl now
+    mov r7, r0
     uxth r0, r0
     {mov32('r5', VS2)}
     add.w r6, r5, #44
     ldrb r3, [r6, r4]
     ldrh.w r1, [r5, r4, lsl #1]
     strh.w r0, [r5, r4, lsl #1]
-    movs r2, #0
+    {mov32('r2', METRO)}
+    ldrb r2, [r2]
+    cmp r2, #1
+    bne hb_bpm
+    ldr r2, [r5, #56]
+    subs.w r8, r7, r2
+    it mi
+    movmi.w r8, #0
+    movw r2, #8000
+    cmp r8, r2
+    bhs hb_bpm
+    {mov32('r2', TEMPO)}
+    ldrh r2, [r2]
+    cmp r2, #30
+    blo hb_bpm
+    movw r3, #60000
+    {udiv('r3', 'r3', 'r2')}
+    {udiv('r0', 'r8', 'r3')}
+    mls r0, r0, r3, r8
+    cmp.w r0, r3, lsr #1
+    it hs
+    subhs r0, r0, r3
+    asrs r0, r0, #1
+    movw r1, #6000
+    {udiv('r1', 'r1', 'r2')}
+    cmp r1, #30
+    it hi
+    movhi r1, #30
+    movs r3, #13
+    cmp r0, #0
+    ite lt
+    rsblt r2, r0, #0
+    movge r2, r0
+    cmp r2, r1
+    it hi
+    orrhi r3, r3, #2
+    mov r2, r0
+    b hb_st
+hb_bpm:
+    @ the tempo: a running mean of the intervals between hits. An interval within 20 % of the mean joins it
+    @ (up to 4 make it, the oldest weighing out); any other restarts the mean, as a first hit after HITWIN or
+    @ after an offset does
+    uxth r0, r7
     tst r3, #8
-    beq hb_set
+    beq hb_first
+    tst r3, #4
+    bne hb_first
     subs r1, r0, r1
     uxth r1, r1
     cmp r1, #0
-    beq hb_set
-    {mov32('r3', 120000)}
-    {udiv('r2', 'r3', 'r1')}
-    cmp r2, #30
-    blo hb_zero
-    movw r3, #300
-    cmp r2, r3
-    bls hb_set
-hb_zero:
+    beq hb_first
+    tst r3, #1
+    beq hb_start
+    add.w r0, r5, #22
+    ldrh.w r2, [r0, r4, lsl #1]
+    subs.w r8, r2, r1
+    it mi
+    rsbmi.w r8, r8, #0
+    movs r0, #5
+    {udiv('r12', 'r1', 'r0')}
+    cmp r8, r12
+    bhi hb_start
+    lsrs r0, r3, #6
+    adds r0, #1
+    cmp r0, #3
+    it hi
+    movhi r0, #3
+    mla r2, r2, r0, r1
+    adds r0, #1
+    {udiv('r2', 'r2', 'r0')}
+    subs r0, #1
+    lsls r0, r0, #6
+    orr r3, r0, #9
+    b hb_st
+hb_start:
+    mov r2, r1
+    movs r3, #9
+    b hb_st
+hb_first:
     movs r2, #0
-hb_set:
+    movs r3, #8
+hb_st:
     add.w r1, r5, #22
     strh.w r2, [r1, r4, lsl #1]
-    cmp r2, #0
-    ite ne
-    movne r3, #9
-    moveq r3, #8
     strb r3, [r6, r4]
 hb_out:
-    pop {{r4, r5, r6, pc}}
+    pop {{r4, r5, r6, r7, r8, pc}}
 
 hitage:
     @ (): groups whose last hit is HITWIN ticks old lose it (flags 0); run with the fade step
@@ -1206,7 +1332,14 @@ ha_loop:
     uxth r1, r1
     movw r2, #{HITWIN}
     cmp r1, r2
+    bhs ha_drop
+    cmp r1, #{FLASH}
     blo ha_next
+    ldrb r1, [r0, r5]
+    bic r1, r1, #2
+    strb r1, [r0, r5]
+    b ha_next
+ha_drop:
     movs r1, #0
     strb r1, [r0, r5]
 ha_next:
@@ -1216,45 +1349,83 @@ ha_next:
     pop {{r4, r5, r6, pc}}
 
 bpmof:
-    @ (group) -> the value its first line shows on the right, or 0
+    @ (group) -> r0 the value its first line shows on the right (an offset is signed; a mean interval becomes
+    @ 120000 / mean BPM, 0 outside 30..300), r1 its flags (bit 0 clear: show '0')
     push {{r4, lr}}
-    {mov32('r1', VS2)}
-    add.w r2, r1, #44
-    ldrb r2, [r2, r0]
-    tst r2, #1
+    {mov32('r2', VS2)}
+    add.w r3, r2, #44
+    ldrb r1, [r3, r0]
+    tst r1, #1
     beq bo_none
-    adds r1, #22
-    ldrh.w r0, [r1, r0, lsl #1]
+    adds r2, #22
+    tst r1, #4
+    beq bo_bpm
+    ldrsh.w r0, [r2, r0, lsl #1]
+    pop {{r4, pc}}
+bo_bpm:
+    ldrh.w r0, [r2, r0, lsl #1]
+    cmp r0, #0
+    beq bo_none
+    {mov32('r2', 120000)}
+    {udiv('r0', 'r2', 'r0')}
+    cmp r0, #30
+    blo bo_none
+    movw r2, #300
+    cmp r0, r2
+    bhi bo_none
     pop {{r4, pc}}
 bo_none:
     movs r0, #0
+    movs r1, #0
     pop {{r4, pc}}
 
 pbpm:
-    @ (group, right x, y): its hit tempo right-aligned to the right x -> r0 = the right x left for the role
-    @ (4 px before the number, or the right x when none is shown)
+    @ (group, right x, y): its hit tempo (or, 0.3P, its signed offset) right-aligned to the right x -> r0 = the right x left for the role
+    @ (4 px before the number); '0' when it has none (0.3P)
     push {{r4, r5, r6, lr}}
     sub sp, #8
     mov r5, r1
     mov r6, r2
     bl bpmof
+    movs r3, #0
+    tst r1, #1
+    it eq
+    moveq r0, #0
+    tst r1, #4
+    beq pb_num
+    @ an offset: '+12', '-34', '0'
     cmp r0, #0
-    beq pb_none
+    beq pb_num
+    ite lt
+    movlt r2, #0x2d
+    movge r2, #0x2b
+    strb.w r2, [sp, r3]
+    adds r3, #1
+    cmp r0, #0
+    it lt
+    rsblt r0, r0, #0
+pb_num:
     movs r1, #100
     {udiv('r2', 'r0', 'r1')}
     mls r0, r2, r1, r0
-    movs r3, #0
     cbz r2, pb_t
     adds r2, #0x30
     strb.w r2, [sp, r3]
     adds r3, #1
+    movs r1, #10
+    {udiv('r2', 'r0', 'r1')}
+    mls r0, r2, r1, r0
+    b pb_t2
 pb_t:
     movs r1, #10
     {udiv('r2', 'r0', 'r1')}
     mls r0, r2, r1, r0
+    cbz r2, pb_u
+pb_t2:
     adds r2, #0x30
     strb.w r2, [sp, r3]
     adds r3, #1
+pb_u:
     adds r0, #0x30
     strb.w r0, [sp, r3]
     adds r3, #1
@@ -1270,11 +1441,56 @@ pb_t:
     mov r2, sp
     bl ptext
     sub.w r0, r4, #3
-    b pb_out
-pb_none:
-    mov r0, r5
-pb_out:
     add sp, #8
+    pop {{r4, r5, r6, pc}}
+
+mclick:
+    @ 0.3P: entered by b.w from MCLICK, the metronome's sequencer callback (r0, r1 = its slot); notes a click,
+    @ then runs the callback's own first instruction and goes on
+    push {{r0, r1, r2, r3, r4, lr}}
+    bl mcheck
+    pop {{r0, r1, r2, r3, r4, lr}}
+    push.w {{r4, r5, r6, r7, r8, lr}}
+    {mov32('ip', (MCLICK + 4) | 1)}
+    bx ip
+
+mcheck:
+    @ (slot, sequencer slot): does this call send the click? As the callback decides: with the first-click flag
+    @ (+0x13), when MSTATE + 4 is clear; otherwise when the position (+0xC x +0xE + +8) is a multiple of the
+    @ ticks per click (MSEQ + 4). Then the click time into VS2 + 56, the gap since the last into + 62
+    push {{r4, r5, r6, lr}}
+    mov r6, r1
+    ldrb r0, [r6, #0x13]
+    cbz r0, mc_pos
+    {mov32('r0', MSTATE)}
+    ldrb r0, [r0, #4]
+    cmp r0, #0
+    bne mc_out
+    b mc_hit
+mc_pos:
+    ldrb r0, [r6, #0xc]
+    ldrh r1, [r6, #0xe]
+    ldr r2, [r6, #8]
+    mla r0, r0, r1, r2
+    {mov32('r1', MSEQ)}
+    ldrh r1, [r1, #4]
+    cmp r1, #0
+    beq mc_out
+    {udiv('r2', 'r0', 'r1')}
+    mls r0, r2, r1, r0
+    cmp r0, #0
+    bne mc_out
+mc_hit:
+    bl now
+    {mov32('r4', VS2)}
+    ldr r1, [r4, #56]
+    str r0, [r4, #56]
+    subs r1, r0, r1
+    strh r1, [r4, #62]
+    ldrb r1, [r4, #60]
+    adds r1, #1
+    strb r1, [r4, #60]
+mc_out:
     pop {{r4, r5, r6, pc}}
 
 lyset:
@@ -1608,6 +1824,19 @@ vl_nofade:
     cmp r1, r5
     beq vl_nosec
     strb r5, [r4, #28]
+    @ 0.3P: with the metronome on, Q(clicks since the last Q, ticks between the last two clicks) once a step
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    bne vl_noq
+    {mov32('r3', VS2)}
+    ldrb r1, [r3, #60]
+    ldrh r2, [r3, #62]
+    movs r0, #0
+    strb r0, [r3, #60]
+    movs r0, #0x51
+    bl log
+vl_noq:
     ldrb r1, [r4, #30]
     cmp r1, #255
     it lo
@@ -1804,6 +2033,7 @@ vd_draw:
     bl fbclear
     mov r0, r11
     bl vgrid
+    bl vborders
     bl dirtyall
     mov r0, r11
     bl vsig
@@ -1878,6 +2108,7 @@ vs_bpm:
     mov r0, r5
     bl bpmof
     add.w r4, r0, r4, ror #27
+    add.w r4, r1, r4, ror #27
     adds r5, #1
     cmp r5, #11
     blo vs_bpm
@@ -1894,6 +2125,13 @@ vs_loop:
     bne vs_loop
     mov r0, r4
     pop {{r4, r5, r6, pc}}
+
+vborders:
+    push {{r4, r5, lr}}
+    {mov32('r4', VS2 + 44)}
+    {mov32('r5', KITP)}
+    ldr r5, [r5]
+{border_asm()}    pop {{r4, r5, pc}}
 
 fbclear:
     {mov32('r0', FB)}
@@ -2027,6 +2265,20 @@ vg_bar:
     movs r3, #3
     bl fill
 vg_bard:
+    @ 0.3P: a hit out of time inverts the cell for FLASH ticks
+    {mov32('r0', VS2 + 44)}
+    ldrb r0, [r0, r4]
+    tst r0, #2
+    beq vg_nofl
+    add.w r0, r5, #1
+    add.w r1, r6, #1
+    movs r2, #79
+    cmp r5, #160
+    it hs
+    movhs r2, #78
+    movs r3, #{CH - 1}
+    bl xfill
+vg_nofl:
     adds r4, #1
     cmp r4, #8
     bhs vg_kit
@@ -3095,6 +3347,11 @@ def bl(src, dst):
     j1, j2 = (~i1 ^ s) & 1, (~i2 ^ s) & 1
     return struct.pack('<HH', 0xF000 | (s << 10) | imm10, 0xD000 | (j1 << 13) | (j2 << 11) | imm11)
 
+def bw(src, dst):
+    """Thumb-2 B.W (T4), encoded like BL."""
+    b = bl(src, dst)
+    return b[:2] + struct.pack('<H', struct.unpack('<H', b[2:])[0] & ~0x4000)
+
 def fix_abs_calls(code, base):
     """Re-encode every call to a firmware routine. Keystone gets absolute targets
     wrong by a few bytes, more the further the call is from them, so the calls
@@ -3115,7 +3372,7 @@ def fix_abs_calls(code, base):
 
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
          'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
-         'banner': CODE + 40}
+         'banner': CODE + 40, 'mclick': CODE + 44}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -3141,7 +3398,7 @@ def assemble():
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
             assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi'), ('adr', hex(i.address), hex(t))
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner'):
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -3168,6 +3425,10 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0xDDDE, SCRMGR, 'vloop'),    # main loop: the screen manager, then the view every EVERY passes
     (0x143D4, PUSH, 'vstage'),       # staged home-screen redraw push
     (0x142B2, TEXT, 'banner'),       # start-up screen: the version line
+]
+
+JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)
+    (MCLICK, bytes.fromhex('2de9f041'), 'mclick'),   # push.w {r4-r8, lr}
 ]
 
 def load_official(path):
@@ -3207,6 +3468,13 @@ def build(official):
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
             assert i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
+        for site, orig, ent in JUMPS:
+            s = site - BASE
+            assert bytes(app[s:s + 4]) == orig, (hex(site), app[s:s + 4].hex())
+            app[s:s + 4] = bw(site, ENTRY[ent])
+            md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+            i = next(md.disasm(bytes(app[s:s + 4]), site))
+            assert i.mnemonic == 'b.w' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
         assert bytes(app).count(b'LDSP V1.1.00 2025-02-27\0') == 2   # the base version stays as it is
         b = sppack.pack(hdr, bytes(app), data, tail)
         assert sppack.pack(*sppack.split(b)) == b

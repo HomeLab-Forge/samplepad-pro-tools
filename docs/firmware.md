@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3J)
+# Firmware notes and the patch (0.3K)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3J uses `0x38F00`..`0x3A490`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3K uses `0x38F00`..`0x3AA7C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -534,12 +534,63 @@ Program Change, save and copy menus would still use the internal numbers
 would differ. Risk: medium. Kit loading outside its usual entry points is
 where it could go wrong.
 
+### 0.3K
+
+Layout, 240 x 120 (the user's design, settled over several renders):
+
+- A strip on top, y 1..18: `Ext1` | `Ext2`; one at the bottom, y 101..118:
+  `HHat` | `Kick`. Each block is 119 px wide with two lines: the label, the
+  sample name and its pan; then `V:` and a bar of the group's last velocity.
+  The hi-hat's second line starts with `[OPN]`, `[MID]` or `[CLS]`.
+- Between them the 3 x 3 grid, 80 x 27 per cell (lines at y 19, 46, 73,
+  100). Pad cell: `P1 SM_CRS_A L2` (pad number, name, pan right-aligned at
+  x + 77), then `V:` and the velocity bar (61 px fill). Sensitivity and the
+  velocity number are no longer shown.
+- Kit cell, three lines at y + 3, 11, 19. Loaded: the number with the Left /
+  Right arrows, the name, `BPM: 96` while the metronome is on. Loading:
+  `12 SMDRUMS`, `Loading Pads` / `Loading Ext 1` / `Loading Ext 2` /
+  `Loading Kick` / `Loading Hi-Hat`, and the kit bar. `Loading Main Pads`
+  (91 px) does not fit the cell's 79 px, hence `Loading Pads`.
+
+Details:
+
+- Groups: inputs 8, 9 are Ext 1 (`EXT 1A`, `EXT 1B`), 10 Ext 2, 11 Kick
+  (`BASS`), 12..16 the hi-hat (open, mid, closed, chick, splash). The
+  velocity hook stores each group's last velocity at `VS + 40..43`, and the
+  last hi-hat input at `VS + 44`.
+- Hi-hat position: the hat handler (`0x2B9EE`) picks input 12, 13 or 14 from
+  the hit event's byte `+0x19` (0 open, 1 mid, 2 closed); chick (15) and
+  splash (16) are the pedal's own events. No stored pedal position was
+  looked for: the view shows the position of the last hat event, so
+  `[OPN]` for 12, 16 and before any, `[MID]` for 13, `[CLS]` for 14 and 15.
+  The hi-hat block's name is that input's sample (input 12 before any hit).
+- Pan: signed byte `+3` of the input's 14-byte entry at `*kit + 0x12`,
+  -4..4. The stock edit screen (`0x11A82`) writes it from the table at
+  `0x332E1` (` L4` .. `CTR` .. ` R4`); the view uses the same table, without
+  the leading space, and `C` for the centre so the name keeps its width.
+  Names are cut to what fits before the widest pan text (11 px): 8
+  characters in a pad cell, 12 in a strip.
+- Layer: the stock trigger `0x2B518(input, velocity)` plays a card sample's
+  layer when its record (`*(kit + 4) + 0x6C + 0x88 x input + 0x44 x layer`)
+  is present (`+0x1D` = 1), not failed (`+0x1E` = 0) and the velocity is
+  within its range at `*(kit + 4) + 0x26 + 4 x input` (A min, A max, B min,
+  B max). Both layers can play. On each hit the velocity hook applies the
+  same test and sets bit `input` of `VS + 45..47` when B plays alone; the
+  name then comes from layer B (`+0x44`). With both, neither, or a built-in
+  sample it shows layer A. The bit stays until the next hit on that input;
+  it is in the redraw signature, and so are the pans.
+- Strip bars while the kit loads: the group's progress, each input counting
+  100 % when loaded and its own percent while loading (`lstate`).
+- The view state stays at 48 bytes (`0x1000FE80`); the layer bits use its
+  last three bytes, which is why they are bits and not a byte per input.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called
 at `0x2BAC4`, `0x2BCB0`, `0x2BFA0` and `0x2C168` inside the pad event handler
 `0x2B9DA`; each call is hooked (`velhook`), which returns the value unchanged
-and stores it for the pad in `*(0x100009A8) + 0x20C` when that is 0..7. Pads
+and stores it for the pad in `*(0x100009A8) + 0x20C` when that is 0..7, and
+for the trigger inputs 8..16 by group (0.3K). Pads
 1..8 take the `0x2C168` path (index = event byte 0); the others set 12..16.
 
 ### Sample names
@@ -585,7 +636,7 @@ velocity routine, LCD push and screen command. It covers the log encoding,
 the busy flag, ring overflow, the dump, the rebuild hook, the ORDER.TXT
 capture, the sort with good and bad files, and the play view: the power-on
 default, toggling and swallowing, the latch over a gesture, velocity capture,
-the drawn grid (borders, bars, batteries), redraw only on change, the
+the drawn grid (lines, bars, names, pan), the strips, the layer a hit plays, redraw only on change, the
 loading cells, the level offset (messages sent, clamping, re-sending after a
 load, kit levels untouched), and the framebuffer left alone while the view is
 off. The sound engine's send routine `0x2918E` is stubbed and records the

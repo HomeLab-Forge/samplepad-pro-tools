@@ -1,4 +1,4 @@
-"""Decode SamplePad 0.2x debug SysEx from an `amidi -d` hex stream on stdin.
+"""Decode SamplePad FORGE debug SysEx from an `amidi -d` hex stream on stdin.
 
     amidi -l                      # find the SamplePad Pro port, e.g. hw:3,0,0
     amidi -p hw:3,0,0 -d | python3 -u spadlog.py | tee log.txt
@@ -18,8 +18,9 @@ TAGS = {
     'E': 'ORDER.TXT   read rc=%d busy-passes=%d',
     'G': 'card busy   drive-state=%d fs-state=%d',
     'K': 'kit read    rc=%d states=%#06x (drive<<8|fs)',
-    'I': 'event       b0,b1=%#06x b2,b3=%#06x (little-endian pairs)',
-    'J': 'event+      b12,b19=%#06x b4,b5=%#06x',
+    'I': 'key event   type|key<<8=%#06x b2,b3=%#06x',
+    'J': 'key event+  b4,b5=%#06x b6,b7=%#06x',
+    'V': 'play view   on=%d event type|key<<8=%#06x',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

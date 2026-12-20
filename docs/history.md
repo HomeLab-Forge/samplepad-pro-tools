@@ -38,6 +38,7 @@ is faster and safer.
 | Dec 20 | 0.2C | Keep ORDER.TXT pending and retry the read each main-loop pass while the card is busy | Boots `FORGE0.2C`. Refused for all 60000 passes, gave up, not sorted |
 | Dec 20 | 0.2D | Diagnostic: log the card state bytes when the read is refused, and around every kit file read the firmware makes | Boots `FORGE0.2D`. Refused in the same state (drive 2, fs 0) in which 18 kit reads succeeded: the card was never busy |
 | Dec 20 | 0.2E | Read total 512 instead of the file size, as the kit loader does | **Works.** Boots `FORGE0.2E`, ORDER.TXT read on the first try, kit 11 is SALAMNDR, kit 12 SMDRUMS, unlisted USER_001 last; kits load normally |
+| Dec 20 | 0.3 | Play view: kit and per-pad velocity and sensitivity in a 3x3 grid, on by default, left with any key, back with Left then Down | Built, not yet on the unit |
 
 Two bugs were caught in the emulator before they reached the unit. Both came
 from the assembler (keystone): it encodes some calls to absolute addresses 2

@@ -15,7 +15,7 @@ never rewrites.
 
 What 0.3K does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
-- A play view: a 3x3 grid (kit, and per pad 'P1', the sample the last hit played, its pan,
+- A play view: a 3x3 grid (kit, and per pad 'P1', the sample the last hit played right-aligned,
   and a velocity bar) between a strip for Ext1 | Ext2 on top and HHat | Kick at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell).
@@ -51,8 +51,8 @@ the USB log, negative offsets shown right, switch arrows and VOL in the kit cell
 loop, one kit-wide load bar in the kit cell, Base/Patch lines on the start-up screen.
 0.3J: volume offset removed; TEMPO line and Up/Down tempo while the metronome is on;
 the grid pauses on other pages; LOADING A/B on pads, what is loading in the kit cell.
-0.3K: strips for the trigger inputs, two-line pad cells with pan and the layer the last hit
-played, sensitivity and the velocity number dropped from the view.
+0.3K: strips for the trigger inputs, two-line pad cells with the sample the last hit played,
+sensitivity and the velocity number dropped from the view.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -81,7 +81,6 @@ LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at 
 LMAGIC = 0x32474F4C       # 'LOG2'
 SENDBUF = LS + 0x20       # 64 bytes
 VS = 0x1000FE80           # play view state, 48 bytes
-PANTXT = 0x332E1          # stock pan texts, 4 bytes each: ' L4' .. 'CTR' .. ' R4'
 VMAGIC = 0x57454956       # 'VIEW'
 RING = 0x1000FEB0         # N packets of 4 bytes, to 0x10010000
 N = 84
@@ -126,8 +125,7 @@ GX, GY, CW, CH = 0, 19, 80, 27
 KX = GX + CW                 # kit cell left line (80); its inside is x 81..159, y 20..45
 PBAR = 61                    # pad bar fill width at velocity 127 ('V:' then the bar on the cell's second line)
 KBAR = 68                    # kit-wide load bar width when full
-PNAME, SNAME = 10, 12
-PANW = 11                    # widest pan text ('L4', 'R2' ...) in the proportional 5x7 font, checked in the tests        # sample name characters at most: pads (after 'P1'), strips (after the label)
+PNAME, SNAME = 10, 15        # sample name characters at most (right-aligned): pads, strips
 # strip blocks in VS + 40.. order: (label, first input, inputs, left x, top line y, hi-hat)
 SLBAR = 110                  # strip load bar fill width (outline x0 + 3 .. x0 + 116)
 SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 120, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('HHat', 12, 5, 0, GY + 3 * CH, 1)]
@@ -164,14 +162,13 @@ def FR(dx, dy, w, h):
     return f'add.w r0, r5, #{dx}\n    add.w r1, r6, #{dy}\n    movs r2, #{w}\n    movs r3, #{h}\n    bl fill\n    '
 
 def side_asm():
-    """The four strip blocks, two lines each: label, sample name (the layer the last hit played) and pan; then (hi-hat: '[OPN]', '[MID]' or
-    '[CLS]', the position of the last hat event) 'V:' and a bar of the last velocity, or of the
-    group's load progress while it is still to load."""
+    """The four strip blocks, two lines each: the label (hi-hat: then OPN, MID or CLS, the position of
+    the last hat event) and the sample name right-aligned (the layer the last hit played); then 'V:' and
+    a bar of the last velocity. While the group is still to load: '<label> LOADING...' and its progress."""
     out = []
     for g, (lab, first, n, x0, y0, hat) in enumerate(SIDES):
         lb = lab.encode().ljust(8, b'\0')
-        bx = 44 if hat else 13              # bar outline from x0 + bx to x0 + 116, 7 rows
-        vx = 34 if hat else 3
+        bx, vx = 13, 3                      # 'V:' at x0 + 3, bar outline from x0 + 13 to x0 + 116, 7 rows
         sbar = 113 - bx
         name = """    ldrb.w r0, [r11, #44]
     sub.w r1, r0, #12
@@ -180,27 +177,26 @@ def side_asm():
     movhi r0, #12
 """ if hat else f"""    movs r0, #{first}
 """
-        hatpos = f"""    @ [OPN] for 12 (open) and 16 (splash), [MID] for 13, [CLS] for 14 and 15 (chick), [OPN] before any
+        hatpos = f"""    @ after the label: OPN for 12 (open) and 16 (splash), MID for 13, CLS for 14 and 15 (chick), OPN before any
     ldrb.w r0, [r11, #44]
-    {mov32('r1', int.from_bytes(b'[OPN', 'little'))}
+    {mov32('r1', int.from_bytes(b'OPN', 'little'))}
     cmp r0, #13
     bne vg_hm{g}
-    {mov32('r1', int.from_bytes(b'[MID', 'little'))}
+    {mov32('r1', int.from_bytes(b'MID', 'little'))}
 vg_hm{g}:
     cmp r0, #14
     beq vg_hc{g}
     cmp r0, #15
     bne vg_hs{g}
 vg_hc{g}:
-    {mov32('r1', int.from_bytes(b'[CLS', 'little'))}
+    {mov32('r1', int.from_bytes(b'CLS', 'little'))}
 vg_hs{g}:
     str r1, [sp]
-    movs r0, #0x5d
-    str r0, [sp, #4]
-    movs r0, #{x0 + 3}
-    movs r1, #{y0 + 11}
+    mov r0, r7
+    movs r1, #{y0 + 3}
     mov r2, sp
     bl ptext
+    adds r7, r0, #4
 """ if hat else ''
         out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
     {mov32('r0', int.from_bytes(lb[:4], 'little'))}
@@ -239,21 +235,17 @@ vg_hs{g}:
     bl fill
     b vg_sd{g}
 vg_sv{g}:
-{name}    mov r9, r0
-    movs r1, #{x0 + 116}
-    movs r2, #{y0 + 3}
-    bl ppan
-    rsb r3, r7, #{x0 + 116 - PANW - 1}
+{hatpos}    @ the sample name right-aligned to x0 + 115, cut to what fits after the label
+    rsb r3, r7, #{x0 + 115 + 2}
     movs r1, #6
     {udiv('r3', 'r3', 'r1')}
     cmp r3, #{SNAME}
     it hi
     movhi r3, #{SNAME}
-    mov r0, r9
-    mov r1, r7
+{name}    movs r1, #{x0 + 115}
     movs r2, #{y0 + 3}
     bl pname
-{hatpos}    movw r0, #0x3A56
+    movw r0, #0x3A56
     str r0, [sp]
     movs r0, #{x0 + vx}
     movs r1, #{y0 + 11}
@@ -294,8 +286,7 @@ FONT += bytes.fromhex(
     'fc24242418' '18242424fc' '7c08040408' '4854545420' '043f444020' '3c4040207c' '1c2040201c' '3c4030403c'
     '4428102844' '1ca0a0a07c' '4464544c44' '0008364100' '00007f0000' '0041360800' '1008081008' '0000000000')
 assert len(FONT) == 96 * 5
-# kit cell while a kit loads: 'Loading', then what, by the loader's input (0-7 pads, 8-9 EXT 1A/1B,
-# 10 EXT 2, 11 BASS, 12-16 the hi-hat positions: the stock names at 0x33196), 10 bytes each
+# kit cell while a kit loads
 LDNAMES = [b'Loading...']
 LDNAMES_ASM = '    .byte ' + ', '.join(str(c) for n in LDNAMES for c in n.ljust(16, b'\0'))
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
@@ -1103,59 +1094,6 @@ ly_set:
     strb r2, [r5, r1]
     pop {{r4, r5, r6, r7, pc}}
 
-ppan:
-    @ (input, right x, y) -> r0 = left x: the input's pan as the stock edit screen writes it (signed byte +3 of
-    @ its 14-byte entry at *kit + 0x12, -4..4 -> 'L4'..'R4' from the stock table 0x332E1, centre 'C'), right-aligned
-    push {{r4, r5, r6, lr}}
-    mov r4, r0
-    mov r5, r1
-    mov r6, r2
-    {mov32('r0', KITP)}
-    ldr r0, [r0]
-    cmp r0, #0
-    beq pp_none
-    ldr r0, [r0]
-    cmp r0, #0
-    beq pp_none
-    adds r0, #0x12
-    rsb r1, r4, r4, lsl #3
-    add.w r0, r0, r1, lsl #1
-    ldrsb.w r0, [r0, #3]
-    cmp r0, #-4
-    it lt
-    movlt r0, #-4
-    cmp r0, #4
-    it gt
-    movgt r0, #4
-    adds r0, #4
-    {mov32('r4', PANTXT)}
-    add.w r4, r4, r0, lsl #2
-    ldrb r0, [r4]
-    cmp r0, #0x20
-    it eq
-    addeq r4, #1
-    @ centre as 'C' rather than the stock 'CTR', which would cost the name two characters
-    movs r1, #0x43
-    str r1, [sp, #-8]!
-    cmp r0, #0x43
-    it eq
-    moveq r4, sp
-    movs r0, #0
-    movs r1, #200
-    mov r2, r4
-    bl ptext
-    sub.w r0, r5, r0
-    mov r5, r0
-    mov r1, r6
-    mov r2, r4
-    bl ptext
-    mov r0, r5
-    add sp, #8
-    pop {{r4, r5, r6, pc}}
-pp_none:
-    mov r0, r5
-    pop {{r4, r5, r6, pc}}
-
 vkey:
     push {{r4, r5, r6, lr}}
     bl vsget
@@ -1532,21 +1470,6 @@ vs_nnext:
     blo vs_name
     bl kitprog
     add.w r4, r0, r4, ror #27
-    @ pans of all 17 inputs (byte +3 of each 14-byte entry at *kit + 0x12)
-    {mov32('r2', KITP)}
-    ldr r2, [r2]
-    cmp r2, #0
-    beq vs_fb2
-    ldr r2, [r2]
-    cmp r2, #0
-    beq vs_fb2
-    adds r2, #0x15
-    movs r3, #{NIN}
-vs_pan:
-    ldrb r1, [r2], #14
-    add.w r4, r1, r4, ror #27
-    subs r3, #1
-    bne vs_pan
 vs_fb2:
     {mov32('r2', FB)}
     movw r3, #900
@@ -1642,7 +1565,7 @@ vg_ltxt:
     bl pcentre
     b vg_bar
 vg_norm:
-    @ 'P1 SM_CRS_A' on the first line, 'V:' and the velocity bar on the second
+    @ 'P1' and the sample name right-aligned on the first line, 'V:' and the velocity bar on the second
     movs r0, #0x50
     add.w r1, r4, #0x31
     orr r0, r0, r1, lsl #8
@@ -1651,21 +1574,17 @@ vg_norm:
     add.w r1, r6, #5
     mov r2, sp
     bl ptext
-    add.w r8, r0, #3
-    mov r0, r4
-    add.w r1, r5, #78
-    add.w r2, r6, #5
-    bl ppan
-    @ names cut to what fits before the widest pan text, so they don't change length with the pan
-    sub.w r3, r5, r8
-    adds r3, #{78 - PANW - 1}
-    movs r1, #6
-    {udiv('r3', 'r3', 'r1')}
+    @ the name right-aligned to x + 77, cut to what fits from 4 px after 'P1'
+    adds r0, #4
+    add.w r1, r5, #77
+    sub.w r3, r1, r0
+    adds r3, #2
+    movs r0, #6
+    {udiv('r3', 'r3', 'r0')}
     cmp r3, #{PNAME}
     it hi
     movhi r3, #{PNAME}
     mov r0, r4
-    mov r1, r8
     add.w r2, r6, #5
     bl pname
     movw r0, #0x3A56
@@ -2036,7 +1955,8 @@ lt_wait:
     pop {{r4, pc}}
 
 pname:
-    @ (input, x, y, characters at most): the input's layer A sample name, trailing spaces cut
+    @ (input, right x, y, characters at most): the input's sample name (the layer the last hit played),
+    @ trailing spaces cut, its last column at the right x
     push {{r4, r5, r6, r7, lr}}
     mov r5, r1
     mov r6, r2
@@ -2063,7 +1983,10 @@ pn_trim:
     subs r3, #1
     b pn_trim
 pn_draw:
-    mov r0, r5
+    movs r0, #6
+    mul r0, r3, r0
+    sub.w r0, r5, r0
+    adds r0, #2
     mov r1, r6
     mov r2, r4
     bl text

@@ -43,10 +43,10 @@ The 0.3K patch:
 
 - sorts card kits by `KITS/ORDER.TXT` (`NAME=PRIORITY` lines), then by name;
 - adds a play view: a 3x3 grid with the kit number and name, and per pad its
-  number, the sample its last hit played (layer A or B), its pan and a bar of
-  its last velocity, between a strip for Ext1 and Ext2 on top and one for the
-  hi-hat (with its last position, `[OPN]`/`[MID]`/`[CLS]`) and kick at the
-  bottom, each with its sample, pan and velocity bar. It is on after power-on and stays as the user leaves it: Left
+  number, the sample its last hit played (layer A or B) and a bar of its last
+  velocity, between a strip for Ext1 and Ext2 on top and one for the hi-hat
+  (with its last position, `OPN`/`MID`/`CLS`) and kick at the bottom, each
+  with its sample and velocity bar. It is on after power-on and stays as the user leaves it: Left
   held then Down toggles it; Left and Right switch kits with it on; with the
   metronome on, the kit cell shows `BPM: n` and Up and Down change the
   tempo (the stock Up+Right still toggles the metronome, held opens its menu);

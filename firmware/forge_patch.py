@@ -128,7 +128,7 @@ KX = GX + CW                 # kit cell left line (80); its inside is x 81..159,
 PBAR = 61                    # pad bar fill width at velocity 127 ('V:' then the bar on the cell's second line)
 KBAR = 68                    # kit-wide load bar width when full
 # drum roles by the code in a card sample's name (<KIT>_<CODE>_<A|B>): 4-byte code, 12-byte role
-ROLES = [('CRS', 'Crash'), ('RID', 'Ride'), ('RDB', 'Ride'), ('SNR', 'Snare'), ('KCK', 'Kick'),
+ROLES = [('CRS', 'Crash'), ('CR2', 'Crash 2'), ('RID', 'Ride'), ('RDB', 'Ride'), ('SNR', 'Snare'), ('KCK', 'Kick'),
          ('RTM', 'Rack Tom'), ('FTM', 'Floor Tom'), ('TM1', 'Tom 1'), ('TM2', 'Tom 2'), ('TM3', 'Tom 3'),
          ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
          ('STK', 'Stick'), ('CLP', 'Clap')]

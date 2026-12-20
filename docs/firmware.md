@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3)
+# Firmware notes and the patch (0.3B)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3 uses `0x38F00`..`0x39C5C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3B uses `0x38F00`..`0x39D10`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 32 bytes), log ring (`0x1000FEA0`, 88 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -139,7 +139,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 
 | Tag | Meaning | a | b |
 |---|---|---|---|
-| `B` | first pass of the main loop | version (`0x0300`) | events dropped so far |
+| `B` | first pass of the main loop | version (`0x0301`) | events dropped so far |
 | `C` | ORDER.TXT seen in a scan | first cluster | size |
 | `P` | sort step starting | status | card kits |
 | `S` | sort step done | status | card kits |
@@ -171,8 +171,12 @@ amidi -p hw:3,0,0 -d | python3 -u firmware/spadlog.py | tee log.txt
 ## What 0.3 adds: the play view
 
 A 3x3 grid of 80x40-pixel cells: pad 1, the kit, pad 2 on top, pads 3 to 5
-and 6 to 8 below. A pad cell shows the pad number, the sensitivity as an
-8-segment battery, the last hit velocity as `vvv/127` and as a bar. The kit
+and 6 to 8 below. A pad cell shows the name of layer A's sample top left (at
+most 9 characters, trailing spaces cut, upper case), the sensitivity top right
+as a 20-pixel battery of 4 segments (two levels each: an odd level shows its
+last segment half filled, from the bottom), the last hit velocity as
+`vvv/127` and as a bar. 0.3 showed the pad number instead of the name and an
+8-segment battery. The kit
 cell shows the kit number (double size) and its name. Everything is drawn by
 the patch's own code with its own 5x7 font; the firmware's text routines are
 not called.
@@ -242,6 +246,25 @@ at `0x2BAC4`, `0x2BCB0`, `0x2BFA0` and `0x2C168` inside the pad event handler
 `0x2B9DA`; each call is hooked (`velhook`), which returns the value unchanged
 and stores it for the pad in `*(0x100009A8) + 0x20C` when that is 0..7. Pads
 1..8 take the `0x2C168` path (index = event byte 0); the others set 12..16.
+
+### Sample names
+
+Taken from where the firmware's own pad screen gets them (`0x1119A`, the line
+that shows `090-Splash` or a card sample's name):
+
+- `*kit` (kit = `*(0x100001E0)`) + `0x12` + 14 x input: the input's settings.
+  Byte `+0x0D` is 0 for a built-in sample, whose number is the halfword at
+  `+0`; the screen shows number + 1, a dash, and the name the record at
+  `0x35088 + 12 x number` points to (209 records; 89 is `Splash`).
+- Otherwise the name is the zero-terminated string at `*(kit + 4) + 0x6C +
+  0x88 x input + 0x44 x layer + 4`, copied with `strcpy` (`0x2FE04`). The
+  view uses layer A (layer 0).
+
+Both paths are read off the disassembly; what a card kit's string holds
+(display name or file name) is whatever the stock screen shows, not checked
+on the unit. A built-in number past the table, or a null pointer, draws no
+name. The names are part of the redraw signature, so a kit that finishes
+loading after its number changed is redrawn.
 
 ### Kit and sensitivity
 

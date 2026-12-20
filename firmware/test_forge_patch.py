@@ -382,7 +382,16 @@ def setkit(m, num=15, name=b'SMDRUMS', card=1):
     m.mu.mem_write(KIT, struct.pack('<I', KIT + 0x100))
     m.mu.mem_write(KIT + 0x104, struct.pack('<I', KIT + 0x200))
     m.mu.mem_write(KIT + 0x200, b'Internal\0')
+    m.mu.mem_write(KIT + 4, struct.pack('<I', KIT + 0x1000))   # card layer records, 0x88 per input
+    for i, nm in enumerate(SAMPLE_NAMES):
+        ent = KIT + 0x100 + 0x12 + 14 * i                        # *kit + 0x12: 14 bytes per input
+        if isinstance(nm, int):                                  # built-in sample number
+            m.mu.mem_write(ent, struct.pack('<H', nm)); m.mu.mem_write(ent + 0xd, b'\0')
+        else:
+            m.mu.mem_write(ent + 0xd, b'\1')
+            m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x70, nm + b'\0')
 SAMPLE_VEL = [87, 31, 0, 72, 0, 120, 102, 44]
+SAMPLE_NAMES = [b'CRASH1', b'RIDEBELL', b'SNAREHIT', 89, b'TOM2    ', b'KICK', b'SNARE12345', b'']
 SAMPLE_SENS = [2, 2, 4, 4, 4, 8, 4, 4]
 def sample(m):
     m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL))
@@ -480,8 +489,15 @@ check('draw: bar full at vel 127 (pad 1)', bar(m, 0, 0), [1] * 68)
 check('draw: bar inner gap kept', (px(m, 5, 31), px(m, 74, 31)), (0, 0))
 m = grid(sens=[8, 0, 1, 2, 3, 4, 5, 6])
 draw(m)
-check('draw: battery 8 segments full at level 8 (pad 1)', [px(m, 42 + 4 * i + 1, 7) for i in range(8)], [1] * 8)
-check('draw: battery level 1 (pad 3) has one segment', [px(m, 42 + 4 * i + 1, 47) for i in range(8)], [1] + [0] * 7)
+def seg(m, cx, cy): return [(px(m, cx + 61 + 4 * k, cy + 5), px(m, cx + 61 + 4 * k, cy + 9)) for k in range(4)]
+SF, SH, SE = (1, 1), (0, 1), (0, 0)
+check('draw: battery level 8 (pad 1): 4 full segments', seg(m, 0, 0), [SF] * 4)
+check('draw: battery segment gaps', [px(m, 63 + 4 * k, 7) for k in range(3)], [0] * 3)
+check('draw: battery level 0 (pad 2): empty', seg(m, 160, 0), [SE] * 4)
+check('draw: battery level 1 (pad 3): one half segment', seg(m, 0, 40), [SH, SE, SE, SE])
+check('draw: battery level 2 (pad 4): one full segment', seg(m, 80, 40), [SF, SE, SE, SE])
+check('draw: battery level 5 (pad 7): two full, one half', seg(m, 80, 80), [SF, SF, SH, SE])
+check('draw: battery outline and tip', (px(m, 58, 3), px(m, 76, 11), px(m, 77, 7), px(m, 78, 7), px(m, 57, 7)), (1, 1, 1, 0, 0))
 check('draw: no writes outside the framebuffer and state', m.writes_outside, [])
 m = grid()
 draw(m)
@@ -500,6 +516,20 @@ check('draw: new kit -> redraw', draw(m), 0x7FFF)
 m = grid(); setkit(m, card=0)
 draw(m)
 check('draw: internal kit name drawn through the kit header', any(fb(m)[240 * 3 + 80:240 * 3 + 160]), True)
+# sample names: top-left, 9 characters at most, trailing spaces cut; built-in names from the firmware's own table
+def ink(m, cx, cy): return max([x + 1 for x in range(54) for y in range(7) if px(m, cx + 3 + x, cy + 3 + y)], default=0)
+m = grid(); draw(m)
+check('name: pad 1 CRASH1 (card) is 6 characters (the 1 has a blank last column)', ink(m, 0, 0), 6 * 6 - 2)
+check('name: pad 7 SNARE12345 cut to 9', ink(m, 80, 80), 9 * 6 - 1)
+check('name: pad 5 "TOM2    " trailing spaces cut', ink(m, 160, 40), 4 * 6 - 1)
+check('name: pad 8 empty name draws nothing', ink(m, 160, 80), 0)
+check('name: pad 4 built-in 89 (shown as 090-Splash by the firmware) is Splash', ink(m, 80, 40), 6 * 6 - 1)
+check('name: column before the battery stays clear', [px(m, cx + 57, cy + y) for cx in (0, 80, 160) for cy in (0, 40, 80) for y in range(3, 12)], [0] * 81)
+m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3, struct.pack('<H', 300))
+check('name: built-in number past the table draws nothing', (draw(m), ink(m, 80, 40)), (0x7FFF, 0))
+m.mu.mem_write(KIT + 0x1000 + 0x70, b'CRASH2')
+check('name: a changed card name redraws', draw(m), 0x7FFF)
+
 # view off: framebuffer untouched, mask untouched, push still once
 m = on(M()); sample(m)
 pattern = bytes(random.getrandbits(8) for _ in range(3600))

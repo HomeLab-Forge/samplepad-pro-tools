@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3 changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3B changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,13 +13,13 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3 does (details in docs/firmware.md):
+What 0.3B does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
-- A play view: kit, and per pad the last velocity and the sensitivity, in a
+- A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
   3x3 grid. On once the home screen first draws; any key leaves it, Left
   held then Down brings it back.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.3".
+- Start-up screen: "LDSP V1.1.00 FORGE0.3B".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -36,7 +36,8 @@ kread routine stays in the code, unused).
 through the pointer at 0x28054) is wrapped to log the first bytes of every
 input event (I, J), to learn the button codes for a view-switch combo.
 0.2H logs key events at the main-loop key dispatcher instead (0x14D54).
-0.3 adds the play view on top of 0.2H.
+0.3 adds the play view on top of 0.2H. 0.3B shows each pad's sample name
+instead of its number and a narrower 4-segment battery.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -53,8 +54,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0300
-BANNER = b'FORGE0.3  '
+VER = 0x0301
+BANNER = b'FORGE0.3B '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -91,6 +92,8 @@ HELD = 0x100001A4         # key held first, 5 = none (key scanner 0x14856 / 0x14
 KITP = 0x100001E0         # current kit
 PADP = 0x100009A8         # pad state; byte +0x20C = pad being handled
 SENS = 0x10002BA2         # sensitivity per pad, raw 0x0F..0x16 = 1..8
+INTNAMES = 0x35088        # built-in samples: 12-byte records, +0 = name pointer (as 0x1129A shows them)
+NINT = 209                # records in that table
 K_DOWN, K_LEFT, NOKEY = 1, 3, 5
 ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ)
 
@@ -957,7 +960,7 @@ vd_push:
     bx ip
 
 vsig:
-    push {{r4, r5, lr}}
+    push {{r4, r5, r6, lr}}
     ldr r4, [r0, #8]
     ldr r1, [r0, #12]
     eor.w r4, r4, r1, ror #11
@@ -980,6 +983,23 @@ vs_sens:
     ldrb.w r1, [r2, #0xec3]
     add.w r4, r1, r4, ror #27
 vs_fb:
+    movs r5, #0
+vs_name:
+    mov r0, r5
+    bl sname
+    cmp r0, #0
+    beq vs_nnext
+    movs r3, #0
+vs_nb:
+    ldrb r1, [r0, r3]
+    add.w r4, r1, r4, ror #27
+    adds r3, #1
+    cmp r3, #9
+    blo vs_nb
+vs_nnext:
+    adds r5, #1
+    cmp r5, #8
+    blo vs_name
     {mov32('r2', FB)}
     movw r3, #900
 vs_loop:
@@ -988,7 +1008,7 @@ vs_loop:
     subs r3, #1
     bne vs_loop
     mov r0, r4
-    pop {{r4, r5, pc}}
+    pop {{r4, r5, r6, pc}}
 
 fbclear:
     {mov32('r0', FB)}
@@ -1027,12 +1047,35 @@ vg_pad:
     mul r5, r3, r1
     movs r1, #40
     mul r6, r2, r1
+    mov r0, r4
+    bl sname
+    mov r9, r0
+    movs r3, #0
+vg_sl:
+    cmp r9, #0
+    beq vg_sld
+    ldrb.w r0, [r9, r3]
+    cmp r0, #0
+    beq vg_sld
+    adds r3, #1
+    cmp r3, #9
+    blo vg_sl
+vg_sld:
+    cmp r3, #0
+    beq vg_sle
+    subs r0, r3, #1
+    ldrb.w r0, [r9, r0]
+    cmp r0, #0x20
+    bne vg_sdraw
+    subs r3, #1
+    b vg_sld
+vg_sdraw:
     add.w r0, r5, #3
     add.w r1, r6, #3
-    add.w r2, r4, #0x31
-    movs r3, #1
-    bl glyph
-    {FR(40, 3, 35, 1)}{FR(40, 11, 35, 1)}{FR(40, 3, 1, 9)}{FR(74, 3, 1, 9)}{FR(75, 5, 2, 5)}
+    mov r2, r9
+    bl text
+vg_sle:
+    {FR(58, 3, 19, 1)}{FR(58, 11, 19, 1)}{FR(58, 3, 1, 9)}{FR(76, 3, 1, 9)}{FR(77, 5, 1, 5)}
     {mov32('r0', SENS)}
     ldrb r7, [r0, r4]
     subs r7, #0x0e
@@ -1043,16 +1086,23 @@ vg_pad:
     movhi r7, #8
     mov.w r8, #0
 vg_seg:
-    cmp r8, r7
-    bhs vg_segd
-    add.w r0, r5, #42
+    sub.w r3, r7, r8, lsl #1
+    cmp r3, #1
+    blt vg_segd
+    add.w r0, r5, #60
     add.w r0, r0, r8, lsl #2
     add.w r1, r6, #5
     movs r2, #3
-    movs r3, #5
+    cmp r3, #2
+    ite ge
+    movge r3, #5
+    movlt r3, #2
+    it lt
+    addlt r1, #3
     bl fill
     add.w r8, r8, #1
-    b vg_seg
+    cmp r8, #4
+    blo vg_seg
 vg_segd:
     add.w r0, r11, #8
     ldrb r7, [r0, r4]
@@ -1161,6 +1211,41 @@ vg_lend:
 vg_out:
     add sp, #16
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+sname:
+    push {{r4, lr}}
+    mov r4, r0
+    {mov32('r1', KITP)}
+    ldr r1, [r1]
+    cmp r1, #0
+    beq sn_none
+    ldr r0, [r1]
+    cmp r0, #0
+    beq sn_none
+    adds r0, #0x12
+    rsb r2, r4, r4, lsl #3
+    add.w r0, r0, r2, lsl #1
+    ldrb r2, [r0, #0xd]
+    cmp r2, #0
+    bne sn_card
+    ldrh r0, [r0]
+    cmp r0, #{NINT}
+    bhs sn_none
+    add.w r0, r0, r0, lsl #1
+    {mov32('r2', INTNAMES)}
+    ldr.w r0, [r2, r0, lsl #2]
+    pop {{r4, pc}}
+sn_card:
+    ldr r0, [r1, #4]
+    cmp r0, #0
+    beq sn_none
+    movs r2, #0x88
+    mla r0, r4, r2, r0
+    adds r0, #0x70
+    pop {{r4, pc}}
+sn_none:
+    movs r0, #0
+    pop {{r4, pc}}
 
 fill:
     push {{r4, r5, r6, r7, r8, lr}}

@@ -1,0 +1,189 @@
+{
+  "file": "EXAMPLE",
+  "title": "Example",
+  "defaults": {
+    "level": 9
+  },
+  "audio": {
+    "mono": true,
+    "rate": 44100,
+    "floor_db": -60,
+    "fade_from_db": -40,
+    "min_fade_ms": 150,
+    "soft_db": -6
+  },
+  "pads": {
+    "pad_01": {
+      "a": {
+        "name": "EX_CRS_A",
+        "wav": "samples/crash_soft.wav"
+      },
+      "b": {
+        "name": "EX_CRS_B",
+        "wav": "samples/crash_hard.wav"
+      },
+      "split": 90,
+      "pan": -2,
+      "sens": 2,
+      "mode": "poly",
+      "reverb": 1,
+      "mute_group": 0,
+      "peak_db": -4
+    },
+    "pad_02": {
+      "a": {
+        "name": "EX_RID_A",
+        "wav": "samples/ride_soft.wav"
+      },
+      "b": {
+        "name": "EX_RID_B",
+        "wav": "samples/ride_hard.wav"
+      },
+      "split": 90,
+      "pan": 2,
+      "sens": 2,
+      "mode": "poly",
+      "reverb": 1,
+      "mute_group": 0,
+      "peak_db": -6
+    },
+    "pad_03": {
+      "a": {
+        "name": "EX_RTM_A",
+        "wav": "samples/tom_hi_soft.wav"
+      },
+      "b": {
+        "name": "EX_RTM_B",
+        "wav": "samples/tom_hi_hard.wav"
+      },
+      "split": 90,
+      "pan": -1,
+      "sens": 4,
+      "mode": "poly",
+      "reverb": 2,
+      "mute_group": 0,
+      "peak_db": -2
+    },
+    "pad_04": {
+      "a": {
+        "name": "EX_FTM_A",
+        "wav": "samples/tom_floor_soft.wav"
+      },
+      "b": {
+        "name": "EX_FTM_B",
+        "wav": "samples/tom_floor_hard.wav"
+      },
+      "split": 90,
+      "pan": 0,
+      "sens": 4,
+      "mode": "poly",
+      "reverb": 2,
+      "mute_group": 0,
+      "peak_db": -2
+    },
+    "pad_05": {
+      "a": {
+        "name": "EX_HHO_A",
+        "wav": "samples/hat_open_soft.wav"
+      },
+      "b": {
+        "name": "EX_HHO_B",
+        "wav": "samples/hat_open_hard.wav"
+      },
+      "split": 90,
+      "pan": 1,
+      "sens": 4,
+      "mode": "mono",
+      "reverb": 1,
+      "mute_group": 1,
+      "peak_db": -4
+    },
+    "pad_06": {
+      "a": {
+        "name": "EX_KCK_A",
+        "wav": "samples/kick_soft.wav"
+      },
+      "b": {
+        "name": "EX_KCK_B",
+        "wav": "samples/kick_hard.wav"
+      },
+      "split": 90,
+      "pan": 0,
+      "sens": 8,
+      "mode": "mono",
+      "reverb": 1,
+      "mute_group": 0,
+      "peak_db": -1
+    },
+    "pad_07": {
+      "a": {
+        "name": "EX_SNR_A",
+        "wav": "samples/snare_soft.wav"
+      },
+      "b": {
+        "name": "EX_SNR_B",
+        "wav": "samples/snare_hard.wav"
+      },
+      "split": 90,
+      "pan": 0,
+      "sens": 4,
+      "mode": "poly",
+      "reverb": 3,
+      "mute_group": 0,
+      "peak_db": -1
+    },
+    "pad_08": {
+      "a": {
+        "name": "EX_HHC_A",
+        "wav": "samples/hat_closed_soft.wav"
+      },
+      "b": {
+        "name": "EX_HHC_B",
+        "wav": "samples/hat_closed_hard.wav"
+      },
+      "split": 90,
+      "pan": 1,
+      "sens": 4,
+      "mode": "poly",
+      "reverb": 0,
+      "mute_group": 1,
+      "peak_db": -3
+    },
+    "kick": {
+      "a": {
+        "name": "EX_KCK_A"
+      },
+      "b": {
+        "name": "EX_KCK_B"
+      },
+      "split": 90,
+      "sens": 8,
+      "mode": "mono",
+      "reverb": 1
+    },
+    "hh_ope": {
+      "a": {
+        "name": "EX_HHO_A"
+      },
+      "b": {
+        "name": "EX_HHO_B"
+      },
+      "split": 90,
+      "pan": 1,
+      "mode": "mono",
+      "reverb": 1,
+      "mute_group": 1
+    },
+    "hh_clo": {
+      "a": {
+        "name": "EX_HHC_A"
+      },
+      "b": {
+        "name": "EX_HHC_B"
+      },
+      "split": 90,
+      "pan": 1,
+      "mute_group": 1
+    }
+  }
+}

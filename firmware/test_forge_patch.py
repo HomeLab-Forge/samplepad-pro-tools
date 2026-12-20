@@ -1,0 +1,270 @@
+"""Emulate the 0.2A patch with unicorn: log channel, hooks, sort.
+
+Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
+(the file forge_patch.py wrote). Stubs stand in for the firmware's own card
+read, kit scan, list insert, USB tick and USB endpoint write.
+"""
+import os, struct, sys, random
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn.arm_const import *
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sppack, forge_patch as B
+
+app = sppack.split(open(sys.argv[1], 'rb').read())[1]
+ENT = B.ENTRY
+STOP = 0x9000
+D = 0x10008000
+KITS = ['BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'SALAMNDR', 'SMDRUMS', 'TR808', 'UNRULY', 'USER_001', 'VIRTUOSO']
+SLOTS = [37, 3, 12, 0, 20, 7, 41, 5, 9, 15]
+ORDER = 'SALAMNDR=1\r\nSMDRUMS=2\r\nBIGRUSTY=3\r\nDRSKIT=3\r\nMULDJORD=3\r\nNAKED=3\r\nTR808=3\r\nUNRULY=3\r\nVIRTUOSO=3\r\n'
+WANT = ['SALAMNDR', 'SMDRUMS', 'BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'TR808', 'UNRULY', 'VIRTUOSO', 'USER_001']
+REGS = [UC_ARM_REG_R0 + i for i in range(13)]
+
+def E(i): return D + 0x158 + 44 * i
+def rd(mu, a, f='<H'): return struct.unpack(f, mu.mem_read(a, struct.calcsize(f)))[0]
+
+class M:
+    def __init__(s, order=ORDER, read_rc=0, garbage=True, busy=0):
+        mu = s.mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        mu.mem_map(0, 0x40000); mu.mem_write(B.BASE, app)
+        mu.mem_map(0x10000000, 0x10000)
+        mu.mem_map(0xA0000000, 0x200000)
+        if garbage:
+            random.seed(7)
+            mu.mem_write(0x1000FE00, bytes(random.getrandbits(8) for _ in range(0x200)))
+        mu.mem_write(B.BUSY, bytes([busy]))
+        mu.mem_write(B.DIRCTX + 0x218, struct.pack('<I', D))
+        s.set_list(KITS, SLOTS)
+        s.text = order.encode()
+        s.read_rc = read_rc
+        s.sent, s.calls, s.irq = [], [], []
+        s.insert_count = None
+        s.writes_outside = []
+        def ret(uc): uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        def hook(uc, addr, sz, _):
+            r = [uc.reg_read(x) for x in REGS[:4]]
+            if addr == B.READ:
+                n = r[3]
+                uc.mem_write(r[2], s.text[:n].ljust(n, b'\xee'))
+                s.calls.append(('read', r[0], r[1], n, rd(uc, uc.reg_read(UC_ARM_REG_SP), '<I')))
+                uc.reg_write(UC_ARM_REG_R0, s.read_rc); ret(uc)
+            elif addr == B.OPENKITS:
+                s.calls.append(('openkits',)); uc.reg_write(UC_ARM_REG_R0, 0x77); ret(uc)
+            elif addr == B.INSERT:
+                s.calls.append(('insert', r[0], r[1]))
+                if s.insert_count is not None:
+                    uc.mem_write(r[1] + 0x108, struct.pack('<H', s.insert_count))
+                uc.reg_write(UC_ARM_REG_R0, 0x5A5A); ret(uc)
+            elif addr == B.PKTICK:
+                s.calls.append(('tick',)); ret(uc)
+            elif addr in (B.IRQOFF, B.IRQON):
+                s.irq.append((addr == B.IRQON, r[0])); ret(uc)
+            elif addr == B.EPWRITE:
+                assert r[1] % 4 == 0
+                s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
+                s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE):
+            mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
+        def wr(uc, acc, addr, size, val, _):
+            if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
+                s.writes_outside.append(hex(addr))
+            if addr >= 0x10010000 - 0 and addr < 0x10010100:
+                s.writes_outside.append(hex(addr))
+        mu.hook_add(UC_HOOK_MEM_WRITE, wr)
+
+    def set_list(s, kits, slots):
+        mu = s.mu
+        for k, (name, idx) in enumerate(zip(kits, slots)):
+            e = E(idx)
+            mu.mem_write(e + 0xd, name.encode().ljust(12, b'\0'))
+            prev = slots[k - 1] if k else 0xffff
+            nxt = slots[k + 1] if k + 1 < len(slots) else 0xffff
+            mu.mem_write(e + 0x28, struct.pack('<HH', prev, nxt))
+        mu.mem_write(D + 0x108, struct.pack('<H', len(kits)))
+        mu.mem_write(D + 0x10e, struct.pack('<H', slots[0]))
+        mu.mem_write(D + 0x114, struct.pack('<H', slots[-1]))
+
+    def run(s, fn, regs=None, sp=0x1000F800, lr=STOP | 1):
+        mu = s.mu
+        for i, v in (regs or {}).items():
+            mu.reg_write(REGS[i], v)
+        mu.reg_write(UC_ARM_REG_SP, sp)
+        mu.reg_write(UC_ARM_REG_LR, lr)
+        mu.emu_start(fn | 1, STOP, count=2_000_000)
+        return [mu.reg_read(x) for x in REGS]
+
+    def flush_all(s, n=20):
+        for _ in range(n):
+            s.mu.mem_write(B.BUSY, b'\0')    # host took the last transfer
+            s.run(ENT['flush'])
+
+    def chain(s):
+        mu = s.mu
+        names, i, prev, seen = [], rd(mu, D + 0x10e), 0xffff, 0
+        while i != 0xffff:
+            assert rd(mu, E(i) + 0x28) == prev
+            names.append(bytes(mu.mem_read(E(i) + 0xd, 12)).split(b'\0')[0].decode())
+            prev, i, seen = i, rd(mu, E(i) + 0x2a), seen + 1
+            assert seen <= 20
+        assert prev == rd(mu, D + 0x114)
+        return names
+
+def decode(sent):
+    """USB-MIDI packets -> SysEx messages, checking every code index."""
+    msgs, cur = [], None
+    for ep, blob in sent:
+        assert ep == 0x81 and len(blob) % 4 == 0 and 0 < len(blob) <= 64, (ep, len(blob))
+        for k in range(0, len(blob), 4):
+            cin, b1, b2, b3 = blob[k:k + 4]
+            n = {4: 3, 5: 1, 6: 2, 7: 3}[cin]
+            data = [b1, b2, b3][:n]
+            if cur is None:
+                assert data[0] == 0xF0, data
+                cur = []
+            cur += data
+            if cin != 4:
+                assert cur[-1] == 0xF7
+                msgs.append(cur); cur = None
+            else:
+                assert 0xF7 not in data
+    assert cur is None
+    out = []
+    for m in msgs:
+        assert m[:3] == [0xF0, 0x7D, 0x53] and all(x < 0x80 for x in m[1:-1])
+        seq, tag = m[3], chr(m[4])
+        if tag == 'N':
+            out.append((seq, 'N', m[5], bytes(m[6:14]).rstrip(b'\0').decode()))
+        else:
+            a = (m[5] << 14) | (m[6] << 7) | m[7]
+            b = (m[8] << 14) | (m[9] << 7) | m[10]
+            out.append((seq, tag, a, b))
+    return out
+
+ok = True
+def check(label, got, want):
+    global ok
+    good = got == want
+    ok &= good
+    print(('PASS ' if good else 'FAIL ') + label + ('' if good else f'\n   got  {got}\n   want {want}'))
+
+def tags(ev): return [e[1] for e in ev]
+
+# 1. first flush on garbage SRAM: initialises, sends B, then the pending boot dump
+m = M()
+m.flush_all()
+ev = decode(m.sent)
+check('boot: B then D + 10 names', tags(ev), ['B', 'D'] + ['N'] * 10)
+check('boot: version and drop count', ev[0][2:], (0x0201, 0))
+check('dump: count and head', ev[1][2:], (10, SLOTS[0]))
+check('dump: names in list order', [e[3] for e in ev[2:]], KITS)
+check('dump: indices', [e[2] for e in ev[2:]], list(range(10)))
+check('seq numbers 1..n', [e[0] for e in ev], list(range(1, len(ev) + 1)))
+check('stock tick still runs every pass', sum(1 for c in m.calls if c == ('tick',)), 20)
+check('irq off, write, irq on around every send',
+      all(m.irq[i:i + 3] == [(False, 0x18), ('write',), (True, 0x18)] for i in range(0, len(m.irq), 3)) and len(m.irq) == 3 * len(m.sent), True)
+check('no writes outside the log area', m.writes_outside, [])
+m2 = M(); m2.run(ENT['flush'])
+check('busy flag set after a send', (len(m2.sent), rd(m2.mu, B.BUSY, '<B')), (1, 1))
+
+# 2. busy endpoint: nothing sent, nothing lost
+m = M(busy=1)
+for _ in range(5):
+    m.run(ENT['flush'])
+check('busy: nothing written', m.sent, [])
+m.flush_all()
+check('busy: everything arrives afterwards', tags(decode(m.sent)), ['B', 'D'] + ['N'] * 10)
+
+# 3. overflow: 40 events before any flush -> drops counted, ring intact, rest arrives
+m = M()
+for k in range(15):
+    m.run(ENT['post'])
+drops = rd(m.mu, B.LS + 9, '<B')
+m.flush_all(40)
+ev = decode(m.sent)
+check('overflow: drops counted', drops > 0, True)
+check('overflow: first events kept in order', tags(ev)[:4], ['P', 'S', 'P', 'S'])
+check('overflow: no writes outside the log area', m.writes_outside, [])
+
+# 4. capture hook: ORDER.TXT dirent
+m = M()
+dirent = 0x10009000
+m.mu.mem_write(dirent, b'ORDER   TXT' + b'\0' * 21)
+m.mu.mem_write(dirent + 0x1a, struct.pack('<H', 0x1234))
+m.mu.mem_write(dirent + 0x14, struct.pack('<H', 0x0001))
+m.mu.mem_write(dirent + 0x1c, struct.pack('<I', len(ORDER)))
+at = []
+m.mu.hook_add(UC_HOOK_CODE, lambda uc, a, s_, _: (at.append([uc.reg_read(x) for x in REGS]), uc.emu_stop()), begin=B.SKIP_TO, end=B.SKIP_TO)
+m.run(ENT['capture'], regs={0: 0x11, 1: 0x22, 2: 0x33, 3: 0x44, 4: dirent, 5: 3}, lr=STOP | 1)
+regs = at[0]
+check('capture: sp balanced', regs[13] if False else m.mu.reg_read(UC_ARM_REG_SP), 0x1000F800)
+check('capture: r0-r3 preserved', regs[:4], [0x11, 0x22, 0x33, 0x44])
+cap = struct.unpack('<IIIB', m.mu.mem_read(B.LS + 0x0C, 13))
+check('capture: record in SRAM', cap, (0x5244524F, 0x11234, len(ORDER), 0x30))
+# capture returns to SKIP_TO (emulation ran until PC=SKIP_TO), so check via lr hook:
+def cap_ret(name, r5):
+    m = M()
+    m.mu.mem_write(dirent, name + b'\0' * 21)
+    hit = []
+    m.mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (hit.append(a), uc.emu_stop()), begin=B.SKIP_TO, end=B.SKIP_TO)
+    m.run(ENT['capture'], regs={4: dirent, 5: r5})
+    return bool(hit)
+check('capture: other file types skip on', cap_ret(b'README  TXT', 3), True)
+check('capture: WAV/KIT entries continue normally', cap_ret(b'ORDER   TXT', 2), False)
+
+# 5. post: sorts with the record in SRAM, logs P and S, keeps r0 from the scan
+m = M()
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
+regs = m.run(ENT['post'])
+check('post: kit order', m.chain(), WANT)
+check('post: returns scan result', regs[0], 0x77)
+check('post: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x1234, 0, 512, len(ORDER))])
+m.flush_all()
+ev = decode(m.sent)
+check('post: P(cap 0, 10) then S(sorted 9, 10)', [e[1:] for e in ev[:2]], [('P', 0x30, 10), ('S', 0x39, 10)])
+check('post: dump shows the sorted order', [e[3] for e in ev if e[1] == 'N'], WANT)
+
+# 6. post with no capture: no read, order unchanged, S status 0
+m = M()
+m.run(ENT['post'])
+check('post without ORDER.TXT: order unchanged', m.chain(), KITS)
+check('post without ORDER.TXT: no read', [c for c in m.calls if c[0] == 'read'], [])
+
+# 7. read error: unchanged, S shows status 2
+m = M(read_rc=1)
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
+m.run(ENT['post'])
+m.flush_all()
+ev = decode(m.sent)
+check('read error: order unchanged', m.chain(), KITS)
+check('read error: S status 0x32', [e[1:] for e in ev if e[1] == 'S'], [('S', 0x32, 10)])
+
+# 8. inshook: list 2, count 1 -> R and a dump; other lists or counts -> nothing; r0 preserved
+m = M()
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.insert_count = 1
+regs = m.run(ENT['inshook'], regs={0: 2, 1: D})
+check('inshook: insert called with list, dirinfo', [c for c in m.calls if c[0] == 'insert'], [('insert', 2, D)])
+check('inshook: returns the routine\'s r0', regs[0], 0x5A5A)
+m.set_list(KITS, SLOTS)
+m.flush_all()
+ev = decode(m.sent)
+check('inshook: R then a dump', tags(ev), ['R', 'D'] + ['N'] * 10)
+check('inshook: R values', ev[0][2:], (1, SLOTS[0]))
+for lst, cnt in ((1, 1), (2, 5)):
+    m = M()
+    m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+    m.insert_count = cnt
+    m.run(ENT['inshook'], regs={0: lst, 1: D})
+    m.flush_all()
+    check(f'inshook: list {lst} count {cnt} logs nothing', decode(m.sent), [])
+
+# 9. corrupt state (magic ok, write index out of range) -> reinitialised, no stray writes
+m = M()
+m.mu.mem_write(B.LS, struct.pack('<IHH', B.LMAGIC, 500, 3))
+m.flush_all()
+check('corrupt state: reinit, B + dump', tags(decode(m.sent)), ['B', 'D'] + ['N'] * 10)
+check('corrupt state: no writes outside', m.writes_outside, [])
+
+print('ALL PASS' if ok else 'SOME FAILED')

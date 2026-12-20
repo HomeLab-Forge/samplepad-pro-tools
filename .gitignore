@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+# Alesis firmware and anything built from it stays out of this repository.
+*.DAT
+*.dat
+*.zip
+*.bin
+out/
+# Kits and samples are your own data.
+*.KIT
+*.WAV
+*.wav
+samples/

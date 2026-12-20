@@ -1,0 +1,50 @@
+"""Decode SamplePad 0.2x debug SysEx from an `amidi -d` hex stream on stdin.
+
+    amidi -l                      # find the SamplePad Pro port, e.g. hw:3,0,0
+    amidi -p hw:3,0,0 -d | python3 -u spadlog.py | tee log.txt
+
+Messages: F0 7D 53 seq tag a2 a1 a0 b2 b1 b0 F7, names F0 7D 53 seq 'N' idx c0..c7 F7.
+Anything else (pad notes, clock) is printed as raw bytes.
+"""
+import sys, time, re
+
+TAGS = {
+    'B': 'boot        ver=%#06x drops=%d',
+    'C': 'ORDER.TXT   cluster=%#x size=%d',
+    'P': 'post start  status=%s kits=%d',
+    'S': 'post done   status=%s kits=%d',
+    'R': 'rebuild     count=%d head=%d',
+    'D': 'list dump   count=%d head=%d',
+}
+STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
+          0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}
+
+def fmt(m):
+    if m[:3] != [0xF0, 0x7D, 0x53]:
+        return 'raw ' + ' '.join('%02X' % x for x in m)
+    seq, tag = m[3], chr(m[4])
+    if tag == 'N' and len(m) == 15:
+        return '#%3d   kit %2d     %s' % (seq, m[5], bytes(m[6:14]).rstrip(b'\0').decode('ascii', 'replace'))
+    if len(m) != 12:
+        return 'bad  ' + ' '.join('%02X' % x for x in m)
+    a = (m[5] << 14) | (m[6] << 7) | m[7]
+    b = (m[8] << 14) | (m[9] << 7) | m[10]
+    if tag in 'PS':
+        a = STATUS.get(a, '%#x' % a)
+    return '#%3d   %s' % (seq, TAGS.get(tag, tag + ' %s %s') % (a, b))
+
+def main():
+    t0, cur = time.time(), None
+    for line in sys.stdin:
+        for tok in re.findall(r'\b[0-9A-Fa-f]{2}\b', line):
+            x = int(tok, 16)
+            if x == 0xF0:
+                cur = [x]
+            elif cur is not None:
+                cur.append(x)
+                if x == 0xF7:
+                    print('%8.3f  %s' % (time.time() - t0, fmt(cur)), flush=True)
+                    cur = None
+
+if __name__ == '__main__':
+    main()

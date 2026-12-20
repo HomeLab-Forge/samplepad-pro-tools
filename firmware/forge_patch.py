@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3L changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3M changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,13 +13,14 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3L does (details in docs/firmware.md):
+What 0.3M does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad 'P1', the drum role and the layer the last hit
   played right-aligned, and a velocity bar) between a strip for Ext1 | Ext2 on top and
   Hi-Hat | Kick at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
-  metronome on, Up/Down step the tempo (BPM line in the kit cell).
+  metronome on, Up/Down step the tempo (BPM line in the kit cell). Up+Right on home switches
+  the metronome on/off, held opens its page.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
 - Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.3I" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
 
@@ -55,6 +56,7 @@ the grid pauses on other pages; LOADING A/B on pads, what is loading in the kit 
 0.3K: strips for the trigger inputs, two-line pad cells with the sample the last hit played,
 sensitivity and the velocity number dropped from the view.
 0.3L: the drum role (from the sample name's code) and the layer in place of the sample name.
+0.3M: Up+Right as our own metronome shortcut (the stock has none).
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -71,7 +73,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0380
+VER = 0x0390
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -151,7 +153,11 @@ SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0x
 SECS = 0x10006030         # counts up each time 0x15208's 2000-tick counter (0x10006028 + 4) wraps
 EVERY = 8                 # main-loop passes between two checks of the view
 K_DOWN, K_LEFT, NOKEY = 1, 3, 5
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN)
+K_UP, K_RIGHT = 0, 2
+METROSTART = 0x166A0      # metronome page SWITCH field, one way: off -> queue the start (0x2D50A(3, ...))
+METROSTOP = 0x15E1C       # the other way: on -> queue the stop (0x2D50A(8, ...)); the engine's answer sets 0x1000E378
+METROPAGE = 0x1678A       # Options -> Metronome: the stock entry of the metronome page
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART, METROSTOP, METROPAGE)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
@@ -1098,6 +1104,53 @@ vkey:
     movs r6, #0
     strb r6, [r5, #5]
 vk_main:
+    @ Up+Right on home, view on or off (0.3M; the stock has no such shortcut: it arrives as type 2, the
+    @ second key while the other is held, and the pages ignore it). Short: armed here, the metronome is
+    @ switched when both keys are up (vloop), so that holding on is not a switch too. Held (type 4):
+    @ the stock metronome page (Options -> Metronome), the pending switch dropped
+    cmp r1, #2
+    beq vk_ur
+    cmp r1, #4
+    bne vk_nur
+vk_ur:
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne vk_nur
+    cmp r2, #{K_UP}
+    bne vk_ur1
+    cmp r3, #{K_RIGHT}
+    beq vk_urok
+    b vk_nur
+vk_ur1:
+    cmp r2, #{K_RIGHT}
+    bne vk_nur
+    cmp r3, #{K_UP}
+    bne vk_nur
+vk_urok:
+    cmp r1, #4
+    beq vk_urlong
+    movs r0, #1
+    strb r0, [r5, #32]
+    b vk_swallow
+vk_urlong:
+    movs r0, #0
+    strb r0, [r5, #32]
+    @ the Options entry (0x16CCE) refuses while byte 0x10002AA4 is set; so do we
+    {mov32('r0', 0x10002AA4)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne vk_swallow
+    bl fbclear
+    movs r0, #1
+    strb r0, [r5, #7]
+    bl #{METROPAGE:#x}
+    movs r1, #2
+    movs r2, #0
+    movs r0, #0x55
+    bl log
+    b vk_swallow
+vk_nur:
     cmp r2, #{K_DOWN}
     bne vk_other
     cmp r1, #1
@@ -1115,7 +1168,7 @@ vk_main:
     b vk_latch
 vk_other:
     @ with the view on only the combo closes it. On a page other than home everything passes.
-    @ Combinations and long holds pass (Up+Right: metronome on/off, held: its menu); the grid is
+    @ Other combinations and long holds pass (Up+Left held: Options); the grid is
     @ cleared first so a page the stock opens draws on a clean screen (the grid comes back
     @ on the next check if it stays on home). Left/Right pass; Up/Down presses are swallowed and
     @ their clicks and repeats step the metronome tempo through the stock handlers while it is on.
@@ -1199,6 +1252,36 @@ vloop:
     movs r0, #0
     strb r0, [r4, #5]
 vl_nolatch:
+    @ a short Up+Right armed in vkey: once both keys are up, switch the metronome the way its page's
+    @ SWITCH field does, and log U(1 start / 0 stop). The engine's answer sets 0x1000E378 and the BPM
+    @ line follows through the redraw signature
+    ldrb r0, [r4, #32]
+    cbz r0, vl_nour
+    {mov32('r1', HELD)}
+    ldrb r1, [r1]
+    cmp r1, #{NOKEY}
+    bne vl_nour
+    movs r0, #0
+    strb r0, [r4, #32]
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne vl_nour
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    beq vl_stop
+    bl #{METROSTART:#x}
+    movs r1, #1
+    b vl_urlog
+vl_stop:
+    bl #{METROSTOP:#x}
+    movs r1, #0
+vl_urlog:
+    movs r2, #0
+    movs r0, #0x55
+    bl log
+vl_nour:
     {mov32('r0', SECS)}
     ldr r5, [r0]
     uxtb r5, r5

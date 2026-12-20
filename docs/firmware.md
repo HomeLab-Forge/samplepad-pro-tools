@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3L)
+# Firmware notes and the patch (0.3M)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3L uses `0x38F00`..`0x3AD70`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3M uses `0x38F00`..`0x3AE2C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -476,9 +476,10 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   It is kept in the global settings record (`0x2F854` copies it to offset 2
   of the block at `0x1000F9AC`, written to internal flash at `0xB000`) when
   the stock writes those settings. A kit Save does not store it.
-- Up+Right is the stock metronome key: click toggles it, a held two-key long
-  hold opens its menu. Both pass through with the view on (types 2 and 4).
-  Up's own press (type 0) is swallowed. No Up click follows a combination,
+- Up+Right was taken for the stock metronome key; it is not (see 0.3M):
+  the stock has no such shortcut, and 0.3J..0.3L let it pass to pages that
+  ignore it. Other combinations pass through with the view on (types 2 and
+  4). Up's own press (type 0) is swallowed. No Up click follows a combination,
   so the tempo does not move. Before any combination or long hold reaches
   the stock, the grid is cleared, so a page it opens starts on a clean
   screen. The grid is redrawn on the next check if home stays.
@@ -611,6 +612,36 @@ label, in the proportional 5x7 font:
 
 The names of all 17 inputs are now in the redraw signature (0.3K had only the
 pads'), so a strip redraws when its sample changes.
+
+### 0.3M
+
+The 0.3L log (`spadlog/raw-0.3L.txt`) and the user guide settle it: the
+stock has no Up+Right shortcut. Up+Right arrives as type 2, the second key
+while the other is held (`0x0202`: Right with Up held; `0x0002`: Up with
+Right held), sometimes after the first key's own press (`0x0200`), and no
+page handles it. The guide's way is Up+Left held 2 s (Options) ->
+Metronome -> Switch. No click or repeat of Up comes with the combination.
+
+0.3M makes Up+Right our own shortcut, on the home page with the view on or
+off:
+
+- Short: the type 2 event is swallowed and the switch armed (`VS + 32`).
+  When both keys are up (`0x100001A4` = 5), the main-loop hook switches the
+  metronome the way its page's SWITCH field does: `0x166A0` when it is off
+  (queues the start, `0x2D50A(3, *(0x100029C4 + 0x69), *(+0x6A), 0)`),
+  `0x15E1C` when it is on (queues the stop, `0x2D50A(8, 0, 0, 0)`, and sets
+  `0x1000E380`). These are the handlers the metronome page registers for
+  its SWITCH field (`0x166BC`, cursor `0x100001EC` = 0). The engine's answer
+  (`0x2D656`) then sets `0x1000E378` and queues a screen update; the BPM
+  line follows through the redraw signature. Log tag `U`: 1 start, 0 stop.
+  Switching on release keeps a held combination from switching too.
+- Held (type 4): the stock metronome page, entered through its own entry
+  `0x1678A` (what Options -> Metronome calls: `0x16C0C` registers it for
+  the third Options item), with the grid cleared first and the pending
+  switch dropped. Like the Options entry (`0x16CCE`) it is refused while
+  `0x10002AA4` is set. Its Back goes to the Options menu, as when entered
+  from there. Log `U(2)`.
+- On another page, Up+Right passes as before.
 
 ### Velocity
 

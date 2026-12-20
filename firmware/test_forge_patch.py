@@ -424,7 +424,7 @@ draw(m, 'vstage')
 check('boot: cancelled default stays off', VS(m, 4), 0)
 
 def on(m):
-    m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(28))
+    m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(44))
     return m
 # 10b. toggle
 m = on(M()); sample(m)
@@ -450,12 +450,19 @@ check('exit: framebuffer cleared, all bands dirty, one home redraw requested', (
 check('exit: next key passes to the page', key(m, 1, DOWN, 5), bytes([1, DOWN]))
 mask = draw(m)
 check('exit: done once', (len(m.scrreq), mask), (1, 0))
-# toggle off with the same combo: Left press turns it off, the Down that follows is swallowed and does not re-toggle
+# toggle off with the same combo: Left's press passes (Left switches kits, 0.3F), the Down that follows toggles off
 m = on(M()); sample(m)
 key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, bytes([5])); draw(m)
 m.mu.mem_write(B.VS + 5, b'\0')
-check('combo off: Left press swallowed, view off', (key(m, 0, LEFT, LEFT), VS(m, 4)), (bytes([0, 0xFF]), 0))
-check('combo off: following Down swallowed, view stays off', (key(m, 2, DOWN, LEFT), VS(m, 4)), (bytes([2, 0xFF]), 0))
+check('combo off: Left press passes, view stays on', (key(m, 0, LEFT, LEFT), VS(m, 4)), (bytes([0, LEFT]), 1))
+check('combo off: Down with Left held is swallowed and turns the view off', (key(m, 2, DOWN, LEFT), VS(m, 4), VS(m, 6)), (bytes([2, 0xFF]), 0, 1))
+# Left and Right clicks switch kits with the view on (0.3F); Up and Down clicks still close it
+m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1')
+check('view on: Right click passes, view stays', (key(m, 1, RIGHT, 5), VS(m, 4)), (bytes([1, RIGHT]), 1))
+check('view on: Left click passes, view stays', (key(m, 1, LEFT, 5), VS(m, 4)), (bytes([1, LEFT]), 1))
+check('view on: Right press (type 0) passes, view stays', (key(m, 0, RIGHT, RIGHT), VS(m, 4)), (bytes([0, RIGHT]), 1))
+m.mu.mem_write(B.HELD, b'\5')
+check('view on: Down click closes the view and is swallowed', (key(m, 1, DOWN, 5), VS(m, 4)), (bytes([1, 0xFF]), 0))
 # Left released (HELD back to none, or another key held): Down does not toggle
 m = on(M())
 check('Left released: Down passes, no toggle', (key(m, 2, DOWN, 5), VS(m, 4)), (bytes([2, DOWN]), 0))
@@ -501,13 +508,12 @@ check('draw: bar inner gap kept', (px(m, 5, 31), px(m, 74, 31)), (0, 0))
 m = grid(sens=[8, 0, 1, 2, 3, 4, 5, 6])
 draw(m)
 def seg(m, cx, cy): return [(px(m, cx + 61 + 4 * k, cy + 5), px(m, cx + 61 + 4 * k, cy + 9)) for k in range(4)]
-SF, SH, SE = (1, 1), (0, 1), (0, 0)
-check('draw: battery level 8 (pad 1): 4 full segments', seg(m, 0, 0), [SF] * 4)
+SF, SE = (1, 1), (0, 0)
+def blocks(n): return [SF] * n + [SE] * (4 - n)
 check('draw: battery segment gaps', [px(m, 63 + 4 * k, 7) for k in range(3)], [0] * 3)
-check('draw: battery level 0 (pad 2): empty', seg(m, 160, 0), [SE] * 4)
-check('draw: battery level 1 (pad 3): one half segment', seg(m, 0, 40), [SH, SE, SE, SE])
-check('draw: battery level 2 (pad 4): one full segment', seg(m, 80, 40), [SF, SE, SE, SE])
-check('draw: battery level 5 (pad 7): two full, one half', seg(m, 80, 80), [SF, SF, SH, SE])
+check('draw: battery levels 8,0,1,2,3,4,5,6 -> 4,0,1,1,2,2,3,3 blocks',
+      [seg(m, *c) for c in ((0, 0), (160, 0), (0, 40), (80, 40), (160, 40), (0, 80), (80, 80), (160, 80))],
+      [blocks(n) for n in (4, 0, 1, 1, 2, 2, 3, 3)])
 check('draw: battery outline and tip', (px(m, 58, 3), px(m, 76, 11), px(m, 77, 7), px(m, 78, 7), px(m, 57, 7)), (1, 1, 1, 0, 0))
 check('draw: no writes outside the framebuffer and state', m.writes_outside, [])
 m = grid()
@@ -535,7 +541,7 @@ check('name: pad 7 SNARE12345 cut to 9', ink(m, 80, 80), 9 * 6 - 1)
 check('name: pad 5 "TOM2    " trailing spaces cut', ink(m, 160, 40), 4 * 6 - 1)
 check('name: pad 8 empty name draws nothing', ink(m, 160, 80), 0)
 check('name: pad 4 built-in 89 (shown as 090-Splash by the firmware) is Splash', ink(m, 80, 40), 6 * 6 - 1)
-check('name: column before the battery stays clear', [px(m, cx + 57, cy + y) for cx in (0, 80, 160) for cy in (0, 40, 80) for y in range(3, 12)], [0] * 81)
+check('name: column before the battery stays clear', [px(m, cx + 57, cy + y) for cx, cy in ((0, 0), (160, 0), (0, 40), (80, 40), (160, 40), (0, 80), (80, 80), (160, 80)) for y in range(3, 12)], [0] * 72)
 m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3, struct.pack('<H', 300))
 check('name: built-in number past the table draws nothing', (draw(m), ink(m, 80, 40)), (0x7FFF, 0))
 m.mu.mem_write(KIT + 0x1000 + 0x70, b'CRASH2')
@@ -589,6 +595,38 @@ m.flush_all()
 check('diag: W(1 draw, 3 view calls), X(mask 5 seen, fb[0] 0xFF)', [e[1:] for e in decode(m.sent) if e[1] in 'WX'], [('W', 1, 3), ('X', 5, 0xFF)])
 check('diag: counters reset', (VS(m, 24, '<H'), VS(m, 26, '<H')), (0, 0))
 
+# kit cell inverted: background black, the number and name in white, the grid lines untouched
+m = grid(); draw(m)
+check('kit cell: background set, corners and the gap above the number', (px(m, 81, 1), px(m, 159, 39), px(m, 120, 2)), (1, 1, 1))
+check('kit cell: the number is drawn clear ("16" at x 109..130, y 5..18)', any(not px(m, x, y) for x in range(109, 131) for y in range(5, 19)), True)
+check('kit cell: the name is drawn clear (y 26..32)', any(not px(m, x, y) for x in range(81, 160) for y in range(26, 33)), True)
+check('kit cell: lines around it stay single', (px(m, 80, 20), px(m, 160, 20), px(m, 120, 0), px(m, 120, 40)), (1, 1, 1, 1))
+check('kit cell: nothing outside it inverted', (px(m, 79, 20), px(m, 161, 20), px(m, 120, 41)), (0, 0, 0))
+# a kit switch redraws the number and name
+before = fb(m)
+m.mu.mem_write(KIT + 0x7EC4, bytes([4])); m.mu.mem_write(KIT + 0x7EC6, b'TR808\0')
+check('kit switch: redrawn', (draw(m), fb(m) != before), (0x7FFF, True))
+
+# auto-return: 10 SECS ticks without a key, view off, home page (0x100029C5 == 0) -> on again
+def tick(m, n=1):
+    for _ in range(n):
+        m.mu.mem_write(B.SECS, struct.pack('<I', VS(m, 28) + 1)); loop(m, 1)
+m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+tick(m, B.IDLE - 1)
+check('auto: off before the 10th idle tick', VS(m, 4), 0)
+tick(m)
+check('auto: on at the 10th, redraw forced', (VS(m, 4), VS(m, 7)), (1, 1))
+m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+tick(m, 6); key(m, 1, UP, 5); tick(m, 6)
+check('auto: a key restarts the count', VS(m, 4), 0)
+tick(m, 4)
+check('auto: ...and 10 ticks after it the view is back', VS(m, 4), 1)
+m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+m.mu.mem_write(B.PAGE, b'\3'); tick(m, 15)
+check('auto: not on another page (menu, edit)', VS(m, 4), 0)
+m.mu.mem_write(B.PAGE, b'\0'); tick(m)
+check('auto: back on once the home page shows', VS(m, 4), 1)
+
 # load logging: L(old | new << 8, kit number) when *kit + 8 changes, M(cursor | layer << 8, chunk total)
 # when the loader moves on while it is 2 (loading)
 PADS = 0x10009800
@@ -607,6 +645,54 @@ check('load log: L on each flag change, M on each cursor move while loading, not
       [e[1:] for e in decode(m.sent) if e[1] in 'LM'],
       [('L', 3 << 8, 16), ('L', 3 | 2 << 8, 16), ('M', 0, 40), ('M', 1 << 8, 40), ('M', 1, 7), ('L', 2 | 3 << 8, 16)])
 
+# card samples loading (0x19612): *kit + 8 == 2 while the kit loads, the loader's cursor is the input at
+# *(0x100009A8) + 0x20C and the layer at + 0x20D, and while a file streams (0x10000370 == 4) 0x10000350 of
+# 0x10000354 chunks are in. Loaded pads show their cell, the pad loading shows LOAD nn% and a bar, later ones WAIT.
+def loading(m, cur, layer, done, total, b_present=True, state=4):
+    m.mu.mem_write(KIT + 8, b'\2')
+    m.mu.mem_write(B.PADP, struct.pack('<I', PADS))
+    m.mu.mem_write(PADS + 0x20C, bytes([cur, layer]))
+    for i in range(8):
+        m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x44 + 0x1D, b'\1' if b_present else b'\0')
+    m.mu.mem_write(B.LDSTATE, bytes([state]))
+    m.mu.mem_write(B.LDDONE, struct.pack('<I', done)); m.mu.mem_write(B.LDTOTAL, struct.pack('<I', total))
+def barw(m, cx, cy): return sum(bar(m, cx, cy))
+def txt(m, cx, cy): return min([x for x in range(2, 78) for y in range(7) if px(m, cx + x, cy + 16 + y)], default=None)
+def top(m, cx, cy): return any(px(m, cx + x, cy + y) for x in range(2, 79) for y in range(2, 13))
+CELL = [(0, 0), (160, 0), (0, 40), (80, 40), (160, 40), (0, 80), (80, 80), (160, 80)]
+m = grid(); loading(m, 3, 0, 5, 10)
+draw(m)
+check('load: earlier pads keep their cells', ([barw(m, *CELL[i]) for i in range(3)], [top(m, *CELL[i]) for i in range(3)]), ([87 * 68 // 127, 31 * 68 // 127, 0], [True] * 3))
+check('load: pad 4, layer A half in, B to come: 25% of the bar', barw(m, *CELL[3]), 68 * 25 // 100)
+check('load: pad 4 text LOAD 25% (8 characters, from x+16)', txt(m, *CELL[3]), 16)
+check('load: pads not loaded show no name and no battery', [top(m, *CELL[i]) for i in range(3, 8)], [False] * 5)
+check('load: later pads wait with an empty bar', [barw(m, *CELL[i]) for i in range(4, 8)], [0] * 4)
+check('load: later pads read WAIT (4 characters, from x+28)', [txt(m, *CELL[i]) for i in range(4, 8)], [28] * 4)
+m.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
+check('load: progress past a 4-pixel step redraws', draw(m), 0x7FFF)
+check('load: 30% now', barw(m, *CELL[3]), 68 * 6 // 20)
+m.mu.mem_write(B.LDTOTAL, struct.pack('<I', 1000)); m.mu.mem_write(B.LDDONE, struct.pack('<I', 600)); draw(m)
+m.mu.mem_write(B.LDDONE, struct.pack('<I', 601))
+check('load: progress within a step does not redraw', draw(m), 0)
+m = grid(); loading(m, 3, 1, 0, 10); draw(m)
+check('load: layer B starting = 50%', barw(m, *CELL[3]), 34)
+m = grid(); loading(m, 3, 0, 5, 10, b_present=False); draw(m)
+check('load: no layer B, A half in = 50%', barw(m, *CELL[3]), 34)
+m = grid(); loading(m, 3, 0, 5, 10, state=2); draw(m)
+check('load: file not streaming yet (opening) = 0%', barw(m, *CELL[3]), 0)
+m = grid(); loading(m, 3, 0, 0, 0); draw(m)
+check('load: zero chunk total does not divide by zero', barw(m, *CELL[3]), 0)
+m = grid(); loading(m, 0x11, 0, 0, 10); draw(m)
+check('load: cursor past the pads: full cells', (barw(m, *CELL[5]), top(m, *CELL[5])), (120 * 68 // 127, True))
+m = grid(); loading(m, 3, 0, 5, 10); draw(m)
+m.mu.mem_write(PADS + 0x20C, bytes([4, 0]))
+check('load: pad 4 done -> its full cell drawn', (draw(m), top(m, *CELL[3]), barw(m, *CELL[3])), (0x7FFF, True, 72 * 68 // 127))
+m.mu.mem_write(KIT + 8, b'\3')
+check('load: kit done -> all cells', (draw(m), [top(m, *c) for c in CELL]), (0x7FFF, [True] * 7 + [True]))
+m = grid(); loading(m, 3, 0, 5, 10)
+m.vel_ret = 99; regs = m.run(ENT['vel'])
+check('load: a velocity while the kit loads is returned but not stored', (regs[0], VS(m, 8 + 3)), (99, 72))
+
 # view off: framebuffer untouched, mask untouched, push still once
 m = on(M()); sample(m)
 pattern = bytes(random.getrandbits(8) for _ in range(3600))
@@ -617,6 +703,7 @@ check('view off: framebuffer untouched, mask as the stock left it', (fb(m) == pa
 def render(path):
     import zlib
     m = grid()
+    loading(m, 4, 0, 9, 10)          # pads 1-4 loaded, pad 5 loading (45%), pads 6-8 waiting
     draw(m)
     S = 4
     rows = []

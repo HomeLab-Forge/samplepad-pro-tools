@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3E)
+# Firmware notes and the patch (0.3F)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,9 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3E uses `0x38F00`..`0x39E1C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3F uses `0x38F00`..`0x39FCC`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 32 bytes), log ring (`0x1000FEA0`, 88 packets) |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -139,7 +139,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 
 | Tag | Meaning | a | b |
 |---|---|---|---|
-| `B` | first pass of the main loop | version (`0x0311`) | events dropped so far |
+| `B` | first pass of the main loop | version (`0x0320`) | events dropped so far |
 | `C` | ORDER.TXT seen in a scan | first cluster | size |
 | `P` | sort step starting | status | card kits |
 | `S` | sort step done | status | card kits |
@@ -161,7 +161,7 @@ Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
 
 A dump follows the first pass, every rebuild and every sort. Events queue in an
-88-packet ring, so they are kept from before USB is up. When the ring is full,
+84-packet ring, so they are kept from before USB is up. When the ring is full,
 new events are dropped and counted. The first batch is lost if the host has
 not set up the USB connection yet.
 
@@ -296,6 +296,29 @@ start a load either.
 (press, click) close it and are swallowed; types 2, 3 and 4 (combinations,
 long holds) pass to the page untouched, so Right with Left held still cancels
 a load. It also logs `L` and `M` so the next log shows each load's progress.
+
+### 0.3F
+
+- Battery: 4 blocks, full only: sensitivity 0 none, 1-2 one, 3-4 two, 5-6
+  three, 7-8 four.
+- The kit cell is inverted (drawn, then XORed).
+- Left and Right (any type) pass to the page with the view on, so they
+  switch kits on the home screen and the grid redraws with the new kit. Up
+  and Down presses and clicks close it. Left then Down still toggles: Left's
+  press passes, Down with Left held is ours.
+- Auto-return: after 10 ticks of `0x10006030` without a key event (about
+  10 s: the 0.3E log had 690 ticks in a session of about 12 minutes), with the
+  view closed and the home page showing (`0x100029C5` is 0, the test the
+  screen manager uses before drawing the home screen's steps at `0x143B4`),
+  the view comes back.
+- Loading (from 0.3C): while the kit's flag is 2, a pad the loader has not
+  finished shows only `LOAD nn%` and its progress bar, or `WAIT` and an empty
+  bar; once the loader has passed it, its normal cell is drawn.
+- The build re-encodes calls to firmware routines by their order in the
+  source (keystone's error grew past the old 16-byte window as the code grew),
+  checks every `adr` lands on its data, and keeps the ORDER.TXT name next to
+  `capture` so its `adr` stays in range. The new matching rebuilds 0.3E byte
+  for byte.
 
 ### Velocity
 

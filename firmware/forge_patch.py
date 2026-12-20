@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3E changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3F changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,13 +13,13 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3E does (details in docs/firmware.md):
+What 0.3F does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
   3x3 grid. On once the home screen first draws; any key leaves it, Left
   held then Down brings it back.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.3E".
+- Start-up screen: "LDSP V1.1.00 FORGE0.3F".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -41,7 +41,9 @@ instead of its number and a narrower 4-segment battery. On the unit 0.3B
 never drew: the screen manager only pushes when it has work. 0.3D draws
 from the main loop after the manager and logs W/X diagnostics. 0.3E lets
 combinations and long holds through while the view is on and logs the kit
-load flag (L) and the loader's position (M).
+load flag (L) and the loader's position (M). 0.3F: 4-block battery, inverted
+kit cell, Left/Right switch kits with the view on, auto-return after 10 s
+idle on the home page, load bars for pads still loading.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -58,16 +60,16 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0311
-BANNER = b'FORGE0.3E '
+VER = 0x0320
+BANNER = b'FORGE0.3F '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
 SENDBUF = LS + 0x20       # 64 bytes
-VS = 0x1000FE80           # play view state, 32 bytes (see VS_* below)
+VS = 0x1000FE80           # play view state, 48 bytes
 VMAGIC = 0x57454956       # 'VIEW'
-RING = 0x1000FEA0         # N packets of 4 bytes, to 0x10010000
-N = 88
+RING = 0x1000FEB0         # N packets of 4 bytes, to 0x10010000
+N = 84
 BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used only inside one flush)
 LOADER = 0x10002AA0       # kit loader state (+4 step byte)
 BUSY_RC = 10              # file command refused: card layer busy (0x248f2 / 0x22738)
@@ -99,6 +101,10 @@ SENS = 0x10002BA2         # sensitivity per pad, raw 0x0F..0x16 = 1..8
 INTNAMES = 0x35088        # built-in samples: 12-byte records, +0 = name pointer (as 0x1129A shows them)
 NINT = 209                # records in that table
 LDTOTAL = 0x10000354      # chunks in the sample file being loaded (0x20E12..0x211E0)
+LDSTATE = 0x10000370      # card sample stream state, 4 = reading chunks
+LDDONE = 0x10000350       # chunks of the current file read (0x1A5D2 shows DONE*100/TOTAL)
+PAGE = 0x100029C5         # current page, 0 = home (0x143B4: the home screen's staged redraw runs only then)
+IDLE = 10                 # SECS ticks (about 1 s each on the unit) without a key before the view comes back
 SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE
 SECS = 0x10006030         # counts up each time 0x15208's 2000-tick counter (0x10006028 + 4) wraps
 EVERY = 8                 # main-loop passes between two checks of the view
@@ -183,6 +189,11 @@ cap_done:
     {mov32('lr', SKIP_TO | 1)}
 cap_known:
     bx lr
+
+    .align 2
+ordname:
+    .ascii "ORDER   TXT"
+    .byte 0
 
 post:
     push {{r4, lr}}
@@ -811,6 +822,10 @@ vsget:
     str r1, [r0, #20]
     str r1, [r0, #24]
     str r1, [r0, #28]
+    str r1, [r0, #32]
+    str r1, [r0, #36]
+    str r1, [r0, #40]
+    str r1, [r0, #44]
     bx lr
 
 velhook:
@@ -818,6 +833,13 @@ velhook:
     bl #{VEL:#x}
     mov r4, r0
     bl vsget
+    {mov32('r1', KITP)}
+    ldr r1, [r1]
+    cbz r1, vh_kit
+    ldrb r1, [r1, #8]
+    cmp r1, #2
+    beq vh_out
+vh_kit:
     {mov32('r1', PADP)}
     ldr r1, [r1]
     ldrb.w r1, [r1, #0x20c]
@@ -833,6 +855,8 @@ vkey:
     push {{r4, r5, r6, lr}}
     bl vsget
     mov r5, r0
+    movs r1, #0
+    strb r1, [r5, #32]
     ldrb r1, [r4]
     ldrb r2, [r4, #1]
     {mov32('r3', HELD)}
@@ -880,6 +904,8 @@ vk_ison:
     bne vk_out
     cmp r1, #2
     bhs vk_out
+    cmp r2, #2
+    bhs vk_out
 vk_off:
     movs r6, #0
     strb r6, [r5, #4]
@@ -922,6 +948,24 @@ vloop:
     it lo
     addlo r1, #1
     strb r1, [r4, #30]
+    ldrb r0, [r4, #32]
+    cmp r0, #255
+    it lo
+    addlo r0, #1
+    strb r0, [r4, #32]
+    cmp r0, #{IDLE}
+    blo vl_noidle
+    ldr r0, [r4, #4]
+    cmp r0, #0
+    bne vl_noidle
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne vl_noidle
+    movs r0, #1
+    strb r0, [r4, #4]
+    strb r0, [r4, #7]
+vl_noidle:
     ldrb r0, [r4, #4]
     cmp r0, #2
     bne vl_diag
@@ -1113,6 +1157,11 @@ vs_nb:
     cmp r3, #9
     blo vs_nb
 vs_nnext:
+    mov r0, r5
+    bl lstate
+    lsrs r0, r0, #2
+    add.w r0, r0, r1, lsl #8
+    add.w r4, r0, r4, ror #27
     adds r5, #1
     cmp r5, #8
     blo vs_name
@@ -1164,6 +1213,48 @@ vg_pad:
     movs r1, #40
     mul r6, r2, r1
     mov r0, r4
+    bl lstate
+    adds r3, r0, #1
+    beq vg_norm
+    mov r7, r0
+    cmp r1, #0
+    beq vg_wait
+    movs r0, #0x4c
+    strb.w r0, [sp]
+    movs r0, #0x4f
+    strb.w r0, [sp, #1]
+    movs r0, #0x41
+    strb.w r0, [sp, #2]
+    movs r0, #0x44
+    strb.w r0, [sp, #3]
+    movs r0, #0x20
+    strb.w r0, [sp, #4]
+    movs r1, #10
+    {udiv('r0', 'r2', 'r1')}
+    mls r3, r0, r1, r2
+    adds r0, #0x30
+    strb.w r0, [sp, #5]
+    adds r3, #0x30
+    strb.w r3, [sp, #6]
+    movs r0, #0x25
+    strb.w r0, [sp, #7]
+    add.w r0, r5, #16
+    movs r3, #8
+    b vg_txt
+vg_wait:
+    movs r0, #0x57
+    strb.w r0, [sp]
+    movs r0, #0x41
+    strb.w r0, [sp, #1]
+    movs r0, #0x49
+    strb.w r0, [sp, #2]
+    movs r0, #0x54
+    strb.w r0, [sp, #3]
+    add.w r0, r5, #28
+    movs r3, #4
+    b vg_txt
+vg_norm:
+    mov r0, r4
     bl sname
     mov r9, r0
     movs r3, #0
@@ -1200,25 +1291,20 @@ vg_sle:
     cmp r7, #8
     it hi
     movhi r7, #8
+    adds r7, #1
+    lsrs r7, r7, #1
     mov.w r8, #0
 vg_seg:
-    sub.w r3, r7, r8, lsl #1
-    cmp r3, #1
-    blt vg_segd
+    cmp r8, r7
+    bhs vg_segd
     add.w r0, r5, #60
     add.w r0, r0, r8, lsl #2
     add.w r1, r6, #5
     movs r2, #3
-    cmp r3, #2
-    ite ge
-    movge r3, #5
-    movlt r3, #2
-    it lt
-    addlt r1, #3
+    movs r3, #5
     bl fill
     add.w r8, r8, #1
-    cmp r8, #4
-    blo vg_seg
+    b vg_seg
 vg_segd:
     add.w r0, r11, #8
     ldrb r7, [r0, r4]
@@ -1245,16 +1331,18 @@ vg_segd:
     strb.w r0, [sp, #5]
     movs r0, #0x37
     strb.w r0, [sp, #6]
+    movs r0, #68
+    mul r7, r7, r0
+    movs r0, #127
+    {udiv('r7', 'r7', 'r0')}
     add.w r0, r5, #20
+    movs r3, #7
+vg_txt:
     add.w r1, r6, #16
     mov r2, sp
-    movs r3, #7
     bl text
     {FR(4, 27, 72, 1)}{FR(4, 35, 72, 1)}{FR(4, 27, 1, 9)}{FR(75, 27, 1, 9)}
-    movs r0, #68
-    mul r2, r7, r0
-    movs r0, #127
-    {udiv('r2', 'r2', 'r0')}
+    mov r2, r7
     cmp r2, #0
     beq vg_bard
     add.w r0, r5, #6
@@ -1325,8 +1413,93 @@ vg_lend:
     mov r3, r5
     bl text
 vg_out:
+    movs r0, #81
+    movs r1, #1
+    movs r2, #79
+    movs r3, #39
+    bl xfill
     add sp, #16
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+lstate:
+    @ pad r0 -> r0 = -1 when the pad is not waiting for its card sample; else
+    @ r0 = loading bar width (0..68), r1 = 1 loading now / 0 waiting, r2 = percent (0..99)
+    push {{r4, r5, r6, r7, lr}}
+    mov r4, r0
+    {mov32('r0', KITP)}
+    ldr r5, [r0]
+    cmp r5, #0
+    beq ls_none
+    ldrb r0, [r5, #8]
+    cmp r0, #2
+    bne ls_none
+    {mov32('r0', PADP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq ls_none
+    ldrb.w r1, [r0, #0x20c]
+    cmp r4, r1
+    blo ls_none
+    bhi ls_wait
+    ldrb.w r6, [r0, #0x20d]
+    movs r7, #1
+    ldr r0, [r5, #4]
+    cmp r0, #0
+    beq ls_nl
+    movs r1, #0x88
+    mla r0, r4, r1, r0
+    ldrb.w r0, [r0, #0x6c + 0x44 + 0x1d]
+    cmp r0, #0
+    it ne
+    movne r7, #2
+ls_nl:
+    cmp r6, r7
+    bhs ls_full
+    {mov32('r0', LDTOTAL)}
+    ldr r2, [r0]
+    {mov32('r0', LDDONE)}
+    ldr r1, [r0]
+    {mov32('r0', LDSTATE)}
+    ldrb r0, [r0]
+    cmp r0, #4
+    it ne
+    movne r1, #0
+    cmp r2, #0
+    itt eq
+    moveq r2, #1
+    moveq r1, #0
+    cmp r1, r2
+    it hi
+    movhi r1, r2
+    mla r1, r6, r2, r1
+    mul r2, r2, r7
+    movs r0, #100
+    mul r3, r1, r0
+    {udiv('r3', 'r3', 'r2')}
+    movs r0, #68
+    mul r1, r1, r0
+    {udiv('r0', 'r1', 'r2')}
+    cmp r3, #99
+    it hi
+    movhi r3, #99
+    mov r2, r3
+    movs r1, #1
+    pop {{r4, r5, r6, r7, pc}}
+ls_full:
+    movs r0, #68
+    movs r1, #1
+    movs r2, #99
+    pop {{r4, r5, r6, r7, pc}}
+ls_wait:
+    movs r0, #0
+    movs r1, #0
+    movs r2, #0
+    pop {{r4, r5, r6, r7, pc}}
+ls_none:
+    mov.w r0, #-1
+    movs r1, #0
+    movs r2, #0
+    pop {{r4, r5, r6, r7, pc}}
 
 sname:
     push {{r4, lr}}
@@ -1363,8 +1536,14 @@ sn_none:
     movs r0, #0
     pop {{r4, pc}}
 
+xfill:
+    push {{r4, r5, r6, r7, r8, r9, lr}}
+    mov.w r9, #1
+    b f_go
 fill:
-    push {{r4, r5, r6, r7, r8, lr}}
+    push {{r4, r5, r6, r7, r8, r9, lr}}
+    mov.w r9, #0
+f_go:
     adds r3, r1, r3
     cmp r3, #120
     it hi
@@ -1392,7 +1571,10 @@ f_x:
     cmp r4, r2
     bhs f_next
     ldrb.w lr, [r8, r4]
-    orr lr, lr, r6
+    cmp r9, #0
+    ite eq
+    orreq lr, lr, r6
+    eorne lr, lr, r6
     strb.w lr, [r8, r4]
     adds r4, #1
     b f_x
@@ -1400,7 +1582,7 @@ f_next:
     adds r1, r1, r5
     b f_band
 f_out:
-    pop {{r4, r5, r6, r7, r8, pc}}
+    pop {{r4, r5, r6, r7, r8, r9, pc}}
 
 col:
     push {{r4, r5, lr}}
@@ -1506,10 +1688,6 @@ g_out:
 font:
 {FONT_ASM}
 
-    .align 2
-ordname:
-    .ascii "ORDER   TXT"
-    .byte 0
 """
 
 def bl(src, dst):
@@ -1523,14 +1701,19 @@ def bl(src, dst):
     return struct.pack('<HH', 0xF000 | (s << 10) | imm10, 0xD000 | (j1 << 13) | (j2 << 11) | imm11)
 
 def fix_abs_calls(code, base):
+    """Re-encode every call to a firmware routine. Keystone gets absolute targets
+    wrong by a few bytes, more the further the call is from them, so the calls
+    are matched in source order with the targets the source names."""
+    import re
+    want = [int(t, 0) for t in re.findall(r'^\s*bl #(0x[0-9a-f]+)\s*$', ASM, re.M)]
+    assert set(want) <= set(ABS), [hex(t) for t in set(want) - set(ABS)]
     code = bytearray(code)
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
-    for i in md.disasm(bytes(code), base):
-        if i.mnemonic == 'bl':
-            t = int(i.op_str.lstrip('#'), 0)
-            for w in ABS:
-                if t != w and abs(t - w) <= 16:
-                    code[i.address - base:i.address - base + 4] = bl(i.address, w)
+    got = [i for i in md.disasm(bytes(code), base) if i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) < CODE]
+    assert len(got) == len(want), (len(got), len(want))
+    for i, w in zip(got, want):
+        assert abs(int(i.op_str.lstrip('#'), 0) - w) <= 64, (hex(i.address), i.op_str, hex(w))
+        code[i.address - base:i.address - base + 4] = bl(i.address, w)
     return bytes(code)
 
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
@@ -1551,6 +1734,11 @@ def assemble():
         assert i.mnemonic == 'b.w', (name, i.mnemonic)
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
+    # adr reaches only so far: check that every adr lands on the data it names
+    for i in ins:
+        if i.mnemonic.startswith('adr'):
+            t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5]), ('adr', hex(i.address), hex(t))
     for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start

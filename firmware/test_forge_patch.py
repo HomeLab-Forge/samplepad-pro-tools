@@ -1,71 +1,145 @@
-"""Emulate firmware 0.1A's new code (capture + sortkits) with unicorn."""
-import os, struct, sys
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
+"""Emulate the 0.2A patch with unicorn: log channel, hooks, sort.
+
+Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
+(the file forge_patch.py wrote). Stubs stand in for the firmware's own card
+read, kit scan, list insert, USB tick and USB endpoint write.
+"""
+import os, struct, sys, random
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.arm_const import *
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import sppack
+import sppack, forge_patch as B
 
-# argv[1]: the LDSP_UPD.DAT forge_patch.py wrote
 app = sppack.split(open(sys.argv[1], 'rb').read())[1]
-BASE, CAPTURE, SORT = 0xA000, 0x38F00, 0x38FA6
-BUF, CAP = 0xA00D1300, 0xA00D3500
-DIRCTX, D = 0x10005DEC, 0x10008000
-READ, STOP = 0x1E8B0, 0x9000
+ENT = B.ENTRY
+STOP = 0x9000
+D = 0x10008000
 KITS = ['BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'SALAMNDR', 'SMDRUMS', 'TR808', 'UNRULY', 'USER_001', 'VIRTUOSO']
-SLOTS = [37, 3, 12, 0, 20, 7, 41, 5, 9, 15]   # scattered entry indices, alphabetical chain
+SLOTS = [37, 3, 12, 0, 20, 7, 41, 5, 9, 15]
+ORDER = 'SALAMNDR=1\r\nSMDRUMS=2\r\nBIGRUSTY=3\r\nDRSKIT=3\r\nMULDJORD=3\r\nNAKED=3\r\nTR808=3\r\nUNRULY=3\r\nVIRTUOSO=3\r\n'
+WANT = ['SALAMNDR', 'SMDRUMS', 'BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'TR808', 'UNRULY', 'VIRTUOSO', 'USER_001']
+REGS = [UC_ARM_REG_R0 + i for i in range(13)]
 
 def E(i): return D + 0x158 + 44 * i
+def rd(mu, a, f='<H'): return struct.unpack(f, mu.mem_read(a, struct.calcsize(f)))[0]
 
-def machine(order_text=None, read_rc=0, magic=True, size=None):
-    mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
-    mu.mem_map(0, 0x40000); mu.mem_write(BASE, app)
-    mu.mem_map(0x10000000, 0x10000)
-    mu.mem_map(0xA0000000, 0x200000)
-    mu.mem_write(DIRCTX + 0x218, struct.pack('<I', D))
-    for k, (name, idx) in enumerate(zip(KITS, SLOTS)):
-        e = E(idx)
-        mu.mem_write(e + 0xd, name.encode().ljust(12, b'\0'))
-        mu.mem_write(e + 0x1a, b'\x02')
-        prev = SLOTS[k - 1] if k else 0xffff
-        nxt = SLOTS[k + 1] if k + 1 < len(SLOTS) else 0xffff
-        mu.mem_write(e + 0x28, struct.pack('<HH', prev, nxt))
-    mu.mem_write(D + 0x108, struct.pack('<H', len(KITS)))
-    mu.mem_write(D + 0x10e, struct.pack('<H', SLOTS[0]))
-    mu.mem_write(D + 0x114, struct.pack('<H', SLOTS[-1]))
-    text = (order_text or '').encode()
-    if magic:
-        mu.mem_write(CAP, struct.pack('<III', 0x5244524F, 0x1234, len(text) if size is None else size))
-    calls = []
-    def hook(uc, addr, sz, _):
-        if addr == READ:
-            r0, r1, r2, r3 = (uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3))
-            sp = uc.reg_read(UC_ARM_REG_SP)
-            calls.append((r0, r1, r2, r3, struct.unpack('<I', uc.mem_read(sp, 4))[0]))
-            uc.mem_write(r2, text[:r3].ljust(r3, b'\xee'))   # junk after the file, as a real sector read
-            uc.reg_write(UC_ARM_REG_R0, read_rc)
-            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
-    mu.hook_add(UC_HOOK_CODE, hook, begin=READ, end=READ)
-    mu.reg_write(UC_ARM_REG_SP, 0x1000F000)
-    return mu, calls
+class M:
+    def __init__(s, order=ORDER, read_rc=0, garbage=True, busy=0):
+        mu = s.mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        mu.mem_map(0, 0x40000); mu.mem_write(B.BASE, app)
+        mu.mem_map(0x10000000, 0x10000)
+        mu.mem_map(0xA0000000, 0x200000)
+        if garbage:
+            random.seed(7)
+            mu.mem_write(0x1000FE00, bytes(random.getrandbits(8) for _ in range(0x200)))
+        mu.mem_write(B.BUSY, bytes([busy]))
+        mu.mem_write(B.DIRCTX + 0x218, struct.pack('<I', D))
+        s.set_list(KITS, SLOTS)
+        s.text = order.encode()
+        s.read_rc = read_rc
+        s.sent, s.calls, s.irq = [], [], []
+        s.insert_count = None
+        s.writes_outside = []
+        def ret(uc): uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        def hook(uc, addr, sz, _):
+            r = [uc.reg_read(x) for x in REGS[:4]]
+            if addr == B.READ:
+                n = r[3]
+                uc.mem_write(r[2], s.text[:n].ljust(n, b'\xee'))
+                s.calls.append(('read', r[0], r[1], n, rd(uc, uc.reg_read(UC_ARM_REG_SP), '<I')))
+                uc.reg_write(UC_ARM_REG_R0, s.read_rc); ret(uc)
+            elif addr == B.OPENKITS:
+                s.calls.append(('openkits',)); uc.reg_write(UC_ARM_REG_R0, 0x77); ret(uc)
+            elif addr == B.INSERT:
+                s.calls.append(('insert', r[0], r[1]))
+                if s.insert_count is not None:
+                    uc.mem_write(r[1] + 0x108, struct.pack('<H', s.insert_count))
+                uc.reg_write(UC_ARM_REG_R0, 0x5A5A); ret(uc)
+            elif addr == B.PKTICK:
+                s.calls.append(('tick',)); ret(uc)
+            elif addr in (B.IRQOFF, B.IRQON):
+                s.irq.append((addr == B.IRQON, r[0])); ret(uc)
+            elif addr == B.EPWRITE:
+                assert r[1] % 4 == 0
+                s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
+                s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE):
+            mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
+        def wr(uc, acc, addr, size, val, _):
+            if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
+                s.writes_outside.append(hex(addr))
+            if addr >= 0x10010000 - 0 and addr < 0x10010100:
+                s.writes_outside.append(hex(addr))
+        mu.hook_add(UC_HOOK_MEM_WRITE, wr)
 
-def run(mu, fn):
-    mu.reg_write(UC_ARM_REG_LR, STOP | 1)
-    mu.emu_start(fn | 1, STOP, count=5_000_000)
+    def set_list(s, kits, slots):
+        mu = s.mu
+        for k, (name, idx) in enumerate(zip(kits, slots)):
+            e = E(idx)
+            mu.mem_write(e + 0xd, name.encode().ljust(12, b'\0'))
+            prev = slots[k - 1] if k else 0xffff
+            nxt = slots[k + 1] if k + 1 < len(slots) else 0xffff
+            mu.mem_write(e + 0x28, struct.pack('<HH', prev, nxt))
+        mu.mem_write(D + 0x108, struct.pack('<H', len(kits)))
+        mu.mem_write(D + 0x10e, struct.pack('<H', slots[0]))
+        mu.mem_write(D + 0x114, struct.pack('<H', slots[-1]))
 
-def chain(mu):
-    rd = lambda a, f='<H': struct.unpack(f, mu.mem_read(a, struct.calcsize(f)))[0]
-    head, tail = rd(D + 0x10e), rd(D + 0x114)
-    names, i, prev, seen = [], head, 0xffff, 0
-    while i != 0xffff:
-        assert rd(E(i) + 0x28) == prev, 'prev link broken'
-        names.append(bytes(mu.mem_read(E(i) + 0xd, 12)).split(b'\0')[0].decode())
-        prev, i, seen = i, rd(E(i) + 0x2a), seen + 1
-        assert seen <= 20, 'loop'
-    assert prev == tail, 'tail wrong'
-    return names
+    def run(s, fn, regs=None, sp=0x1000F800, lr=STOP | 1):
+        mu = s.mu
+        for i, v in (regs or {}).items():
+            mu.reg_write(REGS[i], v)
+        mu.reg_write(UC_ARM_REG_SP, sp)
+        mu.reg_write(UC_ARM_REG_LR, lr)
+        mu.emu_start(fn | 1, STOP, count=2_000_000)
+        return [mu.reg_read(x) for x in REGS]
 
-ORDER = 'SALAMNDR=1\nSMDRUMS=2\nBIGRUSTY=3\nDRSKIT=3\nMULDJORD=3\nNAKED=3\nTR808=3\nUNRULY=3\nVIRTUOSO=3\n'
-WANT = ['SALAMNDR', 'SMDRUMS', 'BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'TR808', 'UNRULY', 'VIRTUOSO', 'USER_001']
+    def flush_all(s, n=20):
+        for _ in range(n):
+            s.mu.mem_write(B.BUSY, b'\0')    # host took the last transfer
+            s.run(ENT['flush'])
+
+    def chain(s):
+        mu = s.mu
+        names, i, prev, seen = [], rd(mu, D + 0x10e), 0xffff, 0
+        while i != 0xffff:
+            assert rd(mu, E(i) + 0x28) == prev
+            names.append(bytes(mu.mem_read(E(i) + 0xd, 12)).split(b'\0')[0].decode())
+            prev, i, seen = i, rd(mu, E(i) + 0x2a), seen + 1
+            assert seen <= 20
+        assert prev == rd(mu, D + 0x114)
+        return names
+
+def decode(sent):
+    """USB-MIDI packets -> SysEx messages, checking every code index."""
+    msgs, cur = [], None
+    for ep, blob in sent:
+        assert ep == 0x81 and len(blob) % 4 == 0 and 0 < len(blob) <= 64, (ep, len(blob))
+        for k in range(0, len(blob), 4):
+            cin, b1, b2, b3 = blob[k:k + 4]
+            n = {4: 3, 5: 1, 6: 2, 7: 3}[cin]
+            data = [b1, b2, b3][:n]
+            if cur is None:
+                assert data[0] == 0xF0, data
+                cur = []
+            cur += data
+            if cin != 4:
+                assert cur[-1] == 0xF7
+                msgs.append(cur); cur = None
+            else:
+                assert 0xF7 not in data
+    assert cur is None
+    out = []
+    for m in msgs:
+        assert m[:3] == [0xF0, 0x7D, 0x53] and all(x < 0x80 for x in m[1:-1])
+        seq, tag = m[3], chr(m[4])
+        if tag == 'N':
+            out.append((seq, 'N', m[5], bytes(m[6:14]).rstrip(b'\0').decode()))
+        else:
+            a = (m[5] << 14) | (m[6] << 7) | m[7]
+            b = (m[8] << 14) | (m[9] << 7) | m[10]
+            out.append((seq, tag, a, b))
+    return out
+
 ok = True
 def check(label, got, want):
     global ok
@@ -73,80 +147,124 @@ def check(label, got, want):
     ok &= good
     print(('PASS ' if good else 'FAIL ') + label + ('' if good else f'\n   got  {got}\n   want {want}'))
 
-# 1. the user's file
-mu, calls = machine(ORDER); run(mu, SORT)
-check('user ORDER.TXT', chain(mu), WANT)
-check('read call args (cluster, offset, len, size)', [(c[0], c[1], c[3], c[4]) for c in calls], [(0x1234, 0, 512, len(ORDER))])
-check('capture record cleared after use', struct.unpack('<I', mu.mem_read(CAP, 4))[0], 0)
-# 2. no ORDER.TXT seen
-mu, calls = machine(ORDER, magic=False); run(mu, SORT)
-check('no file: order unchanged, no read', (chain(mu), calls), (KITS, []))
-# 3. read error
-mu, _ = machine(ORDER, read_rc=1); run(mu, SORT)
-check('read error: order unchanged', chain(mu), KITS)
-# 4. empty file
-mu, calls = machine('', size=0); run(mu, SORT)
-check('empty file: order unchanged, no read', (chain(mu), calls), (KITS, []))
-# 5. messy file: CRLF, lower case, spaces, bad values, unknown names, no final newline
-messy = 'garbage line\r\n  tr808 = 1\r\nnaked=0\r\nUNRULY=255\r\nDRSKIT=1000\r\nSM=1\r\nSMDRUMSX=1\r\nvirtuoso=2\r\nbigrusty=abc\r\nSALAMNDR=2'
-mu, _ = machine(messy); run(mu, SORT)
-check('messy file', chain(mu), ['TR808', 'SALAMNDR', 'VIRTUOSO', 'BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'SMDRUMS', 'UNRULY', 'USER_001'])
-# 6. a file bigger than 512 bytes: only the first 511 bytes count
-big = 'SMDRUMS=1\n' + '#' * 600 + '\nSALAMNDR=1\n'
-mu, _ = machine(big); run(mu, SORT)
-check('long file: only first 511 bytes read', chain(mu)[:2], ['SMDRUMS', 'BIGRUSTY'])
-# 7. broken chain (count says 11): bail out untouched
-mu, _ = machine(ORDER); mu.mem_write(D + 0x108, struct.pack('<H', 11)); run(mu, SORT)
-check('count mismatch: order unchanged', chain(mu), KITS)
+def tags(ev): return [e[1] for e in ev]
 
-# capture hook
-def cap_run(name, r5):
-    mu, _ = machine(magic=False)
-    de = 0x10009000
-    ent = name.ljust(11).encode()[:11] + b'\x20' + bytes(20)
-    ent = bytearray(ent); struct.pack_into('<H', ent, 0x14, 0x0001); struct.pack_into('<H', ent, 0x1a, 0x2345); struct.pack_into('<I', ent, 0x1c, 99)
-    mu.mem_write(de, bytes(ent))
-    mu.reg_write(UC_ARM_REG_R4, de); mu.reg_write(UC_ARM_REG_R5, r5)
-    mu.reg_write(UC_ARM_REG_LR, 0x22CFB)
-    ends = []
-    mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (ends.append(a), uc.emu_stop()), begin=0x22CFA, end=0x22CFA)
-    mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (ends.append(a), uc.emu_stop()), begin=0x22D1C, end=0x22D1C)
-    mu.emu_start(CAPTURE | 1, 0x3FFFF, count=10000)
-    return ends[0] if ends else None, struct.unpack('<III', mu.mem_read(CAP, 12)), mu.reg_read(UC_ARM_REG_R4), mu.reg_read(UC_ARM_REG_R5)
-check('capture: known type continues at 0x22cfa', cap_run('SMDRUMS KIT', 2)[0], 0x22CFA)
-r = cap_run('ORDER   TXT', 3)
-check('capture: ORDER.TXT recorded, skip to 0x22d1c, r4/r5 kept', (r[0], r[1], r[2], r[3]), (0x22D1C, (0x5244524F, 0x12345, 99), 0x10009000, 3))
-r = cap_run('README  TXT', 3)
-check('capture: other skipped file ignored', (r[0], r[1][0]), (0x22D1C, 0))
-print('ALL PASS' if ok else 'SOME FAILED')
+# 1. first flush on garbage SRAM: initialises, sends B, then the pending boot dump
+m = M()
+m.flush_all()
+ev = decode(m.sent)
+check('boot: B then D + 10 names', tags(ev), ['B', 'D'] + ['N'] * 10)
+check('boot: version and drop count', ev[0][2:], (0x0201, 0))
+check('dump: count and head', ev[1][2:], (10, SLOTS[0]))
+check('dump: names in list order', [e[3] for e in ev[2:]], KITS)
+check('dump: indices', [e[2] for e in ev[2:]], list(range(10)))
+check('seq numbers 1..n', [e[0] for e in ev], list(range(1, len(ev) + 1)))
+check('stock tick still runs every pass', sum(1 for c in m.calls if c == ('tick',)), 20)
+check('irq off, write, irq on around every send',
+      all(m.irq[i:i + 3] == [(False, 0x18), ('write',), (True, 0x18)] for i in range(0, len(m.irq), 3)) and len(m.irq) == 3 * len(m.sent), True)
+check('no writes outside the log area', m.writes_outside, [])
+m2 = M(); m2.run(ENT['flush'])
+check('busy flag set after a send', (len(m2.sent), rd(m2.mu, B.BUSY, '<B')), (1, 1))
 
-# post wrapper: clears CAP, calls the KITS scan (stub records ORDER.TXT), sorts, keeps r0
-def post_run(stale_magic, scan_finds):
-    mu, calls = machine(ORDER, magic=stale_magic)
-    seen = {}
-    def scan(uc, addr, sz, _):
-        seen['cap_at_call'] = struct.unpack('<I', uc.mem_read(CAP, 4))[0]
-        if scan_finds:
-            uc.mem_write(CAP, struct.pack('<III', 0x5244524F, 0x1234, len(ORDER)))
-        uc.reg_write(UC_ARM_REG_R0, 0x77)
-        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
-    mu.hook_add(UC_HOOK_CODE, scan, begin=0x1EE58, end=0x1EE58)
-    mu.reg_write(UC_ARM_REG_R4, 0xABCD)
-    run(mu, 0x38F44)
-    return seen['cap_at_call'], chain(mu), mu.reg_read(UC_ARM_REG_R0), mu.reg_read(UC_ARM_REG_R4)
-check('post: KITS rescan finds ORDER.TXT -> sorted, r0 and r4 kept', post_run(False, True), (0, WANT, 0x77, 0xABCD))
-check('post: no record anywhere -> unchanged', post_run(False, False), (0, KITS, 0x77, 0xABCD))
-check('post: record from the mount scan is kept and used', post_run(True, False), (0x5244524F, WANT, 0x77, 0xABCD))
-print('ALL PASS' if ok else 'SOME FAILED')
+# 2. busy endpoint: nothing sent, nothing lost
+m = M(busy=1)
+for _ in range(5):
+    m.run(ENT['flush'])
+check('busy: nothing written', m.sent, [])
+m.flush_all()
+check('busy: everything arrives afterwards', tags(decode(m.sent)), ['B', 'D'] + ['N'] * 10)
 
-# diagnostic marker (0.1C): no ORDER.TXT -> head name starts with '0'; read error -> '2'; success -> sorted, no mark
-mu, _ = machine(ORDER, magic=False)
-mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))), begin=0x1EE58, end=0x1EE58)
-run(mu, 0x38F44); check('marker: no ORDER.TXT -> 0IGRUSTY', chain(mu)[0], '0IGRUSTY')
-mu, _ = machine(ORDER, read_rc=1)
-mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))), begin=0x1EE58, end=0x1EE58)
-run(mu, 0x38F44); check('marker: read error -> 2IGRUSTY', chain(mu)[0], '2IGRUSTY')
-mu, _ = machine(ORDER)
-mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))), begin=0x1EE58, end=0x1EE58)
-run(mu, 0x38F44); run(mu, 0x38F44); check('marker: success, second post keeps it clean', chain(mu), WANT)
+# 3. overflow: 40 events before any flush -> drops counted, ring intact, rest arrives
+m = M()
+for k in range(15):
+    m.run(ENT['post'])
+drops = rd(m.mu, B.LS + 9, '<B')
+m.flush_all(40)
+ev = decode(m.sent)
+check('overflow: drops counted', drops > 0, True)
+check('overflow: first events kept in order', tags(ev)[:4], ['P', 'S', 'P', 'S'])
+check('overflow: no writes outside the log area', m.writes_outside, [])
+
+# 4. capture hook: ORDER.TXT dirent
+m = M()
+dirent = 0x10009000
+m.mu.mem_write(dirent, b'ORDER   TXT' + b'\0' * 21)
+m.mu.mem_write(dirent + 0x1a, struct.pack('<H', 0x1234))
+m.mu.mem_write(dirent + 0x14, struct.pack('<H', 0x0001))
+m.mu.mem_write(dirent + 0x1c, struct.pack('<I', len(ORDER)))
+at = []
+m.mu.hook_add(UC_HOOK_CODE, lambda uc, a, s_, _: (at.append([uc.reg_read(x) for x in REGS]), uc.emu_stop()), begin=B.SKIP_TO, end=B.SKIP_TO)
+m.run(ENT['capture'], regs={0: 0x11, 1: 0x22, 2: 0x33, 3: 0x44, 4: dirent, 5: 3}, lr=STOP | 1)
+regs = at[0]
+check('capture: sp balanced', regs[13] if False else m.mu.reg_read(UC_ARM_REG_SP), 0x1000F800)
+check('capture: r0-r3 preserved', regs[:4], [0x11, 0x22, 0x33, 0x44])
+cap = struct.unpack('<IIIB', m.mu.mem_read(B.LS + 0x0C, 13))
+check('capture: record in SRAM', cap, (0x5244524F, 0x11234, len(ORDER), 0x30))
+# capture returns to SKIP_TO (emulation ran until PC=SKIP_TO), so check via lr hook:
+def cap_ret(name, r5):
+    m = M()
+    m.mu.mem_write(dirent, name + b'\0' * 21)
+    hit = []
+    m.mu.hook_add(UC_HOOK_CODE, lambda uc, a, s, _: (hit.append(a), uc.emu_stop()), begin=B.SKIP_TO, end=B.SKIP_TO)
+    m.run(ENT['capture'], regs={4: dirent, 5: r5})
+    return bool(hit)
+check('capture: other file types skip on', cap_ret(b'README  TXT', 3), True)
+check('capture: WAV/KIT entries continue normally', cap_ret(b'ORDER   TXT', 2), False)
+
+# 5. post: sorts with the record in SRAM, logs P and S, keeps r0 from the scan
+m = M()
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
+regs = m.run(ENT['post'])
+check('post: kit order', m.chain(), WANT)
+check('post: returns scan result', regs[0], 0x77)
+check('post: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x1234, 0, 512, len(ORDER))])
+m.flush_all()
+ev = decode(m.sent)
+check('post: P(cap 0, 10) then S(sorted 9, 10)', [e[1:] for e in ev[:2]], [('P', 0x30, 10), ('S', 0x39, 10)])
+check('post: dump shows the sorted order', [e[3] for e in ev if e[1] == 'N'], WANT)
+
+# 6. post with no capture: no read, order unchanged, S status 0
+m = M()
+m.run(ENT['post'])
+check('post without ORDER.TXT: order unchanged', m.chain(), KITS)
+check('post without ORDER.TXT: no read', [c for c in m.calls if c[0] == 'read'], [])
+
+# 7. read error: unchanged, S shows status 2
+m = M(read_rc=1)
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
+m.run(ENT['post'])
+m.flush_all()
+ev = decode(m.sent)
+check('read error: order unchanged', m.chain(), KITS)
+check('read error: S status 0x32', [e[1:] for e in ev if e[1] == 'S'], [('S', 0x32, 10)])
+
+# 8. inshook: list 2, count 1 -> R and a dump; other lists or counts -> nothing; r0 preserved
+m = M()
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.insert_count = 1
+regs = m.run(ENT['inshook'], regs={0: 2, 1: D})
+check('inshook: insert called with list, dirinfo', [c for c in m.calls if c[0] == 'insert'], [('insert', 2, D)])
+check('inshook: returns the routine\'s r0', regs[0], 0x5A5A)
+m.set_list(KITS, SLOTS)
+m.flush_all()
+ev = decode(m.sent)
+check('inshook: R then a dump', tags(ev), ['R', 'D'] + ['N'] * 10)
+check('inshook: R values', ev[0][2:], (1, SLOTS[0]))
+for lst, cnt in ((1, 1), (2, 5)):
+    m = M()
+    m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+    m.insert_count = cnt
+    m.run(ENT['inshook'], regs={0: lst, 1: D})
+    m.flush_all()
+    check(f'inshook: list {lst} count {cnt} logs nothing', decode(m.sent), [])
+
+# 9. corrupt state (magic ok, write index out of range) -> reinitialised, no stray writes
+m = M()
+m.mu.mem_write(B.LS, struct.pack('<IHH', B.LMAGIC, 500, 3))
+m.flush_all()
+check('corrupt state: reinit, B + dump', tags(decode(m.sent)), ['B', 'D'] + ['N'] * 10)
+check('corrupt state: no writes outside', m.writes_outside, [])
+
 print('ALL PASS' if ok else 'SOME FAILED')

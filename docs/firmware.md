@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3O)
+# Firmware notes and the patch (0.3P)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3O uses `0x38F00`..`0x3B0CC`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3P uses `0x38F00`..`0x3B528`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -156,6 +156,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `X` | follows `W` | dirty mask as the last check found it | first framebuffer byte \| latch << 8 |
 | `L` | the kit's load flag (`*kit + 8`: 2 loading, 3 done) changed (0.3E) | old \| new << 8 | kit number |
 | `M` | the sample loader moved on while the flag is 2 (0.3E) | input \| layer << 8 | chunks in the file now loading (`0x10000354`) |
+| `Q` | once a `0x10006030` step while the metronome is on (0.3P) | clicks seen since the last `Q` | ticks between the last two clicks |
 | `H` | the hi-hat pedal changed zone (0.3N) | raw reading (`0x1000094D`) | zone: 0 CLS, 1 MID, 2 OPN |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
@@ -707,6 +708,55 @@ letters go, and velocity bars fade.
   starts both clean.
 - The emulator faulted on an `itt lo` block holding a `strb` (unicorn); that
   branch is written with a plain branch instead.
+
+### 0.3P
+
+Where the metronome clicks: `0x2C61C` sets TIMER2 (`0x40090000`) from the
+tempo, and the sequencer calls the slot callback stored at `*(0x10000A4C) +
+0x1C`. For the metronome that callback is `0x2C758` (stored there by
+`0x2C9AE`, `0x2CA36` and six more sites, all `subw r0, pc` to it). It sends
+the click as a note-on, `0x91` with a note from the click tables at
+`0x363FE`/`0x363F5`/`0x363B6`, through the synth's input pointer
+`0x10000A3C`. It sends when its slot's first-click flag (`+0x13`) is set and
+`0x1000E70C + 4` is clear, or when the position `+0xC x +0xE + +8` is a
+multiple of the ticks per click (`0x10000A44 + 4`). Both of its branches
+(`0x1000E70C + 5` zero or not) decide the same way.
+
+- 0.3P replaces the callback's first instruction (`push.w {r4-r8, lr}`) with
+  `b.w mclick`. `mclick` decides as above, notes the click time
+  (`VS2 + 56`), counts it (`+60`) and keeps the gap since the last one
+  (`+62`). Then it pushes the same frame and goes on at `0x2C75C`. The time
+  is `0x10006030 x 2000 + 0x1000602C + 0x100000D4` (the timer ticks
+  `0x15208` has not taken yet), so it is good to a tick (about 0.5 ms). It is
+  read in the timer interrupt, so a click landing while `0x15208` moves
+  ticks can read a few ticks short.
+- Not checked on the unit: that `0x2C758` runs once per sequencer tick as
+  read, and that the first-click case matches what is heard. The `Q` log
+  shows it: at 120 BPM expect `Q(2, ~1000)` each step.
+- A hit with the metronome on and a click in the last 8000 ticks: the offset
+  from the nearest 8th note. An 8th is `60000 / BPM` ticks (one between each
+  count in 4/4). The offset is `(hit - click) mod 8th`, folded to
+  -8th/2..+8th/2, in ms (ticks / 2). It is out of time past
+  `min(30 ms, 6000 / BPM ms)`, which is 20 % of an 8th. Shown signed
+  (`+12`, `-34`, `0`). An out-of-time hit inverts its cell (pads, Ext,
+  Kick) for 300 ticks (about 150 ms; ended by the fade step, so 150..190
+  ms). The bar inverts with the cell, so it stays readable.
+- A grid line between two inverted cells (the kit cell, a flashed pad or
+  strip) is drawn white, so the cells stay apart. The crossing pixels stay
+  black.
+- Metronome off, the hit tempo is a running mean of the intervals between
+  the group's hits (`VS2 + 22`, exact ticks). An interval within 20 % of the
+  mean joins it: `(mean x n + new) / (n + 1)`, with `n` at most 3 so the
+  oldest weighs out after four (flags bits 6-7). Any other interval, or a hit
+  after 3 s, restarts it. Shown as `120000 / mean`, 30..300 BPM, `0`
+  otherwise. Every group always shows a number, `0` when there is none.
+- Strips: Ext1/Ext2 line 1 is the role and the tempo, line 2 is `Ext1` /
+  `Ext2`, `V:` and the bar. Kick line 1 is `Kick` and the tempo, line 2 is
+  `Pedal`, `V:` and the bar. Every strip bar starts under the pedal tile's
+  `CLS`.
+- RAM stays at the 64 bytes of 0.3O: the value slot holds the mean interval
+  or the offset, and the flags carry the count. No interval list is kept,
+  so the log ring stays at 68 packets.
 
 ### Velocity
 

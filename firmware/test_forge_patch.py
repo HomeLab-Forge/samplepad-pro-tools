@@ -583,7 +583,8 @@ def cut(t, room):                  # the firmware measures without trailing spac
     return t.rstrip()
 def cols(m, x, y, n): return [sum(px(m, x + k, y + r) << r for r in range(8)) for k in range(n)]
 def nmin(i): return 3 + pw(f'P{i + 1}') + 4
-def shows(m, i, t, x0=None, right=77, left=3, y=5):   # 0.3O: the role left-aligned at x + 3, cut to fit up to the right x
+ZR = 77 - pw('0') - 4                # 0.3P: '0' on the right when no tempo
+def shows(m, i, t, x0=None, right=ZR, left=3, y=5):   # 0.3O: the role left-aligned at x + 3, cut to fit up to the right x
     cx, cy = CELL[i] if x0 is None else (x0, 0)
     t = cut(t, right - left + 1); w = pw(t) if t else 0
     got = cols(m, cx + left, cy + y, w)
@@ -975,22 +976,26 @@ check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, KX + 24, 
 
 # 0.3K strips: Ext1 | Ext2 on top, HHat | Kick at the bottom. Line 1: label (hi-hat: then OPN / MID / CLS) and the
 # sample name right-aligned; line 2: 'V:' and the bar of the group's last velocity, or its load progress
-STRIP = {'Ext1': (0, 0, 13), 'Ext2': (120, 0, 13), 'Kick': (120, GY + 3 * CH, 13), 'HHat': (0, GY + 3 * CH, 13)}
+SW = [pw(t) for t in B.STATES]
+SX = [116 - SW[2] - 5 - SW[1] - 5 - SW[0], 116 - SW[2] - 5 - SW[1], 116 - SW[2]]
+SB = 113 - SX[0]                     # 0.3P: every strip bar starts where the pedal bar does
+STRIP = {'Ext1': (0, 0, SX[0]), 'Ext2': (120, 0, SX[0]), 'Kick': (120, GY + 3 * CH, SX[0]), 'HHat': (0, GY + 3 * CH, SX[0])}
 def sbar(m, k): x0, y0, bx = STRIP[k]; return sum(px(m, x0 + bx + 2 + i, y0 + 14) for i in range(113 - bx))
 m = grid(); m.mu.mem_write(B.VS + 40, bytes([127, 0, 64, 127])); draw(m)
-check('strips: bars Ext1 127 full, Ext2 0 empty, Kick 64', [sbar(m, k) for k in ('Ext1', 'Ext2', 'Kick')], [100, 0, 64 * 100 // 127])
+check('strips: bars Ext1 127 full, Ext2 0 empty, Kick 64', [sbar(m, k) for k in ('Ext1', 'Ext2', 'Kick')], [SB, 0, 64 * SB // 127])
 check('strips: bar outlines end at x0 + 116, 7 rows', [px(m, x0 + 116, y0 + 14) for x0, y0, _ in STRIP.values()], [1] * 4)
-check('strips: labels at x0 + 3, y0 + 3', [any(px(m, x0 + 3 + x, y0 + 3 + y) for x in range(5) for y in range(7)) for x0, y0, _ in STRIP.values()], [True] * 4)
+check('strips: line 2 labels (Ext1, Ext2, Pedal, Pedal) at x0 + 3, y0 + 11', [cols(m, x0 + 3, y0 + 11, pw(t)) == render(t) for (x0, y0, _), t in zip(STRIP.values(), ('Ext1', 'Ext2', 'Pedal', 'Pedal'))], [True] * 4)
+check('strips: V: just before the bar', [cols(m, x0 + SX[0] - pw('V:') - 3, y0 + 11, pw('V:')) == render('V:') for x0, y0, _ in list(STRIP.values())[:3]], [True] * 3)
 for i, nm in ((8, b'SM_EXT1_A'), (10, b'SM_EXT2_A'), (11, b'SM_KCK_A'), (12, b'SM_HHO_A'), (14, b'SM_HHC_A')):
     named(m, i, nm); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(B.VS + 44, bytes([14])); draw(m)
-def sshows(m, k, t): x0, y0, _ = STRIP[k]; return shows(m, 0, t, x0=x0, right=115, y=y0 + 3)
+def sshows(m, k, t): x0, y0, _ = STRIP[k]; return shows(m, 0, t, x0=x0, right=115 - pw('0') - 4, y=y0 + 3)
 HL = 3 + pw('Hi-Hat') + 4
-check('strips: the role at x0 + 3 in place of the label: Ext1, Ext2, Kick (0.3O)',
+check('strips: line 1: the role for Ext1, Ext2, the label for Kick',
       [sshows(m, 'Ext1', 'EXT1'), sshows(m, 'Ext2', 'EXT2'), sshows(m, 'Kick', 'Kick')],
       [drawn('EXT1'), drawn('EXT2'), drawn('Kick')])
 draw(m)
-check('strips: no role (an empty card name) -> the label', (m.mu.mem_write(KIT + 0x1000 + 0x88 * 11 + 0x70, b'\0'), draw(m), sshows(m, 'Kick', 'Kick'))[2], drawn('Kick'))
+check('strips: no role (an empty card name) -> line 1 left blank', (m.mu.mem_write(KIT + 0x1000 + 0x88 * 10 + 0x70, b'\0'), draw(m), sshows(m, 'Ext2', ''))[2], drawn(''))
 # 0.3N pedal tile: 'Hi-Hat' and CLS MID OPN (the zone of VS + 33 inverted), 'Pedal' and a bar of VS + 33 (255 = closed)
 PX0, PY0 = 0, GY + 3 * CH
 SW = [pw(t) for t in B.STATES]
@@ -1051,21 +1056,26 @@ def hit(m, i, v):
 # within HITWIN shows 120000 / ticks right-aligned on line 1 when 30..300; the fade step forgets hits HITWIN old
 def at(m, t): m.mu.mem_write(B.SECS, struct.pack('<I', t // 2000)); m.mu.mem_write(B.TICK, struct.pack('<I', t % 2000))
 def hitat(m, i, t, v=80): at(m, t); hit(m, i, v)
-def tempo(m, g): return VS(m, 0, '<H') if False else (rd(m.mu, B.VS2 + 22 + 2 * g, '<H') if rd(m.mu, B.VS2 + 44 + g, '<B') & 1 else 0)
+def tempo(m, g):                     # what bpmof shows: an offset as is, a mean interval as 120000 / mean when 30..300
+    f = rd(m.mu, B.VS2 + 44 + g, '<B'); v = rd(m.mu, B.VS2 + 22 + 2 * g, '<h' if f & 4 else '<H')
+    if not f & 1: return 0
+    if f & 4: return v
+    b = 120000 // v if v else 0
+    return b if 30 <= b <= 300 else 0
 def right(m, i, t, x0=None, y=5, r=77):
     cx, cy = CELL[i] if x0 is None else (x0, 0); w = pw(t)
     return cols(m, cx + r - w + 1, cy + y, w) == render(t)
 m = grid(); hitat(m, 1, 10000)
-check('tempo: a first hit shows nothing', (tempo(m, 1), rd(m.mu, B.VS2 + 44 + 1, '<B'), rd(m.mu, B.VS2 + 2, '<H')), (0, 8, 10000))
+check('tempo: a first hit shows 0', (tempo(m, 1), rd(m.mu, B.VS2 + 44 + 1, '<B'), rd(m.mu, B.VS2 + 2, '<H')), (0, 8, 10000))
 hitat(m, 1, 11000)
 check('tempo: 1000 ticks later -> 120 BPM', tempo(m, 1), 120)
 check('tempo: drawn right-aligned to x + 77, the role left', (draw(m), right(m, 1, '120'), shows(m, 1, 'RIDEBELL', right=77 - pw('120') - 4)), (0x7FFF, True, drawn(cut('RIDEBELL', 77 - pw('120') - 4 - 3 + 1))))
 hitat(m, 1, 11100)
-check('tempo: 100 ticks (1200 BPM, a flam) -> blank', tempo(m, 1), 0)
+check('tempo: 100 ticks (a flam, 1200 BPM) restarts the mean and reads 0', tempo(m, 1), 0)
 hitat(m, 1, 11100 + 4000)
-check('tempo: 4000 ticks (30 BPM) -> 30', tempo(m, 1), 30)
+check('tempo: 4000 ticks (30 BPM) restarts it again -> 30', tempo(m, 1), 30)
 hitat(m, 1, 15100 + 4100)
-check('tempo: 4100 ticks (29 BPM) -> blank', tempo(m, 1), 0)
+check('tempo: 4100 ticks joins (within 20 %): mean 4050 -> 29 BPM -> 0', tempo(m, 1), 0)
 m = grid(); hitat(m, 2, 70000); hitat(m, 2, 70000 + 1250)
 check('tempo: across the 16-bit tick wrap (65536) -> 96', tempo(m, 2), 96)
 m = grid(); hitat(m, 0, 1000); hitat(m, 0, 1000 + B.HITWIN)
@@ -1075,7 +1085,7 @@ check('tempo: the fade step forgets a hit HITWIN old, so the next hit is a first
 m = grid(); at(m, 0); loop(m, 1); hitat(m, 3, 1000); hitat(m, 3, 1600); draw(m)
 check('tempo: 200 BPM shown', right(m, 3, '200'), True)
 at(m, 1600 + B.HITWIN); loop(m, 1)
-check('tempo: HITWIN after the hit the number goes and the grid redraws', (tempo(m, 3), draw(m), any(px(m, CELL[3][0] + x, CELL[3][1] + 5 + y) for x in range(60, 78) for y in range(7))), (0, 0x7FFF, False))
+check('tempo: HITWIN after the hit it reads 0 and the grid redraws', (tempo(m, 3), draw(m), right(m, 3, '0')), (0, 0x7FFF, True))
 m = grid(); named(m, 8, b'SM_CR2_A'); named(m, 9, b'SM_CHN_A')
 for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 9, 5000); hitat(m, 8, 6000); draw(m)
@@ -1086,6 +1096,77 @@ hitat(m, 10, 7000); hitat(m, 10, 8000); hitat(m, 11, 7000); hitat(m, 11, 7500)
 check('tempo: Ext2 group 9, Kick group 10', (tempo(m, 9), tempo(m, 10)), (120, 240))
 before = bytes(m.mu.mem_read(B.VS2, 64)); hitat(m, 12, 9000); hitat(m, 16, 9500)
 check('tempo: hi-hat hits leave it alone', bytes(m.mu.mem_read(B.VS2, 64)), before)
+m = grid(); draw(m)
+check('tempo: no hits -> 0 on the right of every pad and of Ext1, Ext2, Kick', [right(m, i, '0') for i in range(8)] + [right(m, 0, '0', x0=x0, y=y0 + 3, r=115) for x0, y0, _ in list(STRIP.values())[:3]], [True] * 11)
+m = grid()
+for t in (0, 1000, 2000, 3000): hitat(m, 0, 10000 + t)
+check('tempo: steady 1000-tick hits -> 120, mean of 3', (tempo(m, 0), rd(m.mu, B.VS2 + 44, '<B') >> 6), (120, 2))
+hitat(m, 0, 14100)
+check('tempo: 1100 joins (within 20 %): (1000 x 3 + 1100) / 4 = 1025 -> 117', (tempo(m, 0), rd(m.mu, B.VS2 + 22, '<H'), rd(m.mu, B.VS2 + 44, '<B') >> 6), (117, 1025, 3))
+hitat(m, 0, 15125)
+check('tempo: past 4 the oldest weighs out: (1025 x 3 + 1025) / 4', rd(m.mu, B.VS2 + 22, '<H'), 1025)
+hitat(m, 0, 16625)
+check('tempo: 1500 (past 20 %) restarts: 80', (tempo(m, 0), rd(m.mu, B.VS2 + 44, '<B') >> 6), (80, 0))
+
+# 0.3P: the metronome's sequencer callback (MCLICK) starts with b.w mclick, which notes a click when the callback
+# will send one, then runs the callback's first instruction and goes on at MCLICK + 4
+SLOT = 0x10008000
+def mcall(m, flag13=0, pos=(0, 0, 0), tpc=24, skip=0, t=None):
+    if t is not None: at(m, t)
+    m.mu.mem_write(SLOT + 8, struct.pack('<I', pos[2])); m.mu.mem_write(SLOT + 0xC, struct.pack('<BxH', pos[0], pos[1]))
+    m.mu.mem_write(SLOT + 0x13, bytes([flag13])); m.mu.mem_write(B.MSEQ + 4, struct.pack('<H', tpc)); m.mu.mem_write(B.MSTATE + 4, bytes([skip]))
+    stop = []
+    h = m.mu.hook_add(UC_HOOK_CODE, lambda uc, a_, s_, _: (stop.append([uc.reg_read(x) for x in REGS] + [uc.reg_read(UC_ARM_REG_SP)]), uc.emu_stop()), begin=B.MCLICK + 4, end=B.MCLICK + 4)
+    m.run(ENT['mclick'], regs={0: 0xAA, 1: SLOT, 4: 0x44, 8: 0x88})
+    m.mu.hook_del(h)
+    return stop[0]
+def clicks(m): return (rd(m.mu, B.VS2 + 56, '<I'), rd(m.mu, B.VS2 + 60, '<B'), rd(m.mu, B.VS2 + 62, '<H'))
+m = grid()
+r = mcall(m, flag13=1, t=5000)
+check('click: first-click flag with MSTATE + 4 clear -> click noted at the time', clicks(m), (5000, 1, 5000))
+check('click: goes on at MCLICK + 4 with its arguments, r4, r8 and lr as they came, the callback\'s frame pushed', (r[0], r[1], r[4], r[8], r[-1], rd(m.mu, r[-1] + 20, '<I'), rd(m.mu, r[-1], '<I')), (0xAA, SLOT, 0x44, 0x88, 0x1000F800 - 24, STOP | 1, 0x44))
+mcall(m, flag13=1, skip=1, t=5100)
+check('click: first-click flag with MSTATE + 4 set -> none', clicks(m), (5000, 1, 5000))
+mcall(m, pos=(2, 40, 16), tpc=24, t=6000)
+check('click: position 2 x 40 + 16 = 96, a multiple of 24 -> click, gap 1000', clicks(m), (6000, 2, 1000))
+mcall(m, pos=(2, 40, 17), tpc=24, t=6100)
+check('click: position 97 -> none', clicks(m), (6000, 2, 1000))
+mcall(m, pos=(0, 0, 0), tpc=0, t=6200)
+check('click: ticks per click 0 -> none (no division by 0)', clicks(m), (6000, 2, 1000))
+m.mu.mem_write(B.IRQTICK, struct.pack('<I', 7)); mcall(m, flag13=1, t=7000); m.mu.mem_write(B.IRQTICK, struct.pack('<I', 0))
+check('click: the time counts timer ticks 0x15208 has not taken yet', clicks(m)[0], 7007)
+# with the metronome on and a click in the last 8000 ticks, a hit shows its offset from the nearest 8th in ms
+def metro_hit(m, i, click, dt, bpm=120, metro=1):
+    m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm))
+    m.mu.mem_write(B.VS2 + 56, struct.pack('<I', click)); hitat(m, i, click + dt)
+    return (rd(m.mu, B.VS2 + 22 + 2 * i, '<h'), rd(m.mu, B.VS2 + 44 + i, '<B'))
+m = grid()
+check('offset: 120 BPM (8th = 500 ticks), 3 8ths + 20 ticks late -> +10 ms, in time', metro_hit(m, 0, 20000, 1520), (10, 13))
+check('offset: 80 ticks early -> -40 ms, out of time (past 30 ms): flag 2', metro_hit(m, 1, 20000, 920), (-40, 15))
+check('offset: exactly 30 ms late is in time', metro_hit(m, 2, 20000, 560), (30, 13))
+check('offset: 280 BPM: 20 % of an 8th (6000 / 280 = 21 ms) is the limit -> 25 ms out', metro_hit(m, 3, 20000, 214 + 50, bpm=280)[1], 15)
+check('offset: the click 8000 ticks old -> the hit tempo instead (a first hit: 0)', metro_hit(m, 4, 20000, 8000), (0, 8))
+check('offset: metronome off -> the hit tempo', metro_hit(m, 5, 20000, 100, metro=0)[1] & 4, 0)
+m = grid(); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); metro_hit(m, 3, 30000, 1080); metro_hit(m, 2, 30000, 960)
+def rinv(m, i, t): cx, cy = CELL[i]; w = pw(t); return cols(m, cx + 77 - w + 1, cy + 5, w) == [~c & 0xFF for c in render(t)]
+check('offset: drawn signed, right-aligned: +40 (in the inverted cell) and -20', (draw(m), rinv(m, 3, '+40'), right(m, 2, '-20')), (0x7FFF, True, True))
+def cellink(m, i): cx, cy = CELL[i]; return px(m, cx + 40, cy + 12)
+check('flash: the out-of-time cell is inverted, the other not', (cellink(m, 3), cellink(m, 2)), (1, 0))
+check('flash: its bar stays readable, the fill white on black', (px(m, CELL[3][0] + 30, CELL[3][1] + 18), px(m, CELL[3][0] + 30, CELL[3][1] + 16), px(m, CELL[2][0] + 30, CELL[2][1] + 18)), (0, 1, 1))
+check('border: kit cell over the flashed P4 -> their line white; P3 | P4 stays black', (px(m, 120, GY + CH), px(m, 80, GY + CH + 10), px(m, 120, GY)), (0, 1, 1))
+metro_hit(m, 4, 30000, 1080); draw(m)
+check('border: P4 | P5 both flashed -> the line between them white, P5 | P2 above black', (px(m, 160, GY + CH + 10), px(m, 200, GY + CH)), (0, 1))
+at(m, 30000 + 1080 + B.FLASH); loop(m, 1)
+check('flash: FLASH ticks later the fade step ends it, the cell and the lines redraw plain, the offset stays', (rd(m.mu, B.VS2 + 47, '<B'), draw(m), cellink(m, 3), px(m, 120, GY + CH), right(m, 3, '+40')), (13, 0x7FFF, 0, 1, True))
+m = grid(); m.mu.mem_write(KIT + 8, b'\3'); metro_hit(m, 11, 30000, 1100); draw(m)
+check('flash: an out-of-time kick inverts its block (P8 above it not flashed: line black)', (px(m, 120 + 60, GY + 3 * CH + 9), px(m, 200, GY + 3 * CH)), (1, 1))
+check('offset: metronome on with no recent hit -> 0', right(m, 0, '0'), True)
+# Q: once a 0x10006030 step with the metronome on, the clicks since the last Q and the gap between the last two
+m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.VS2 + 60, bytes([2, 0, 0xE8, 0x03]))
+m.mu.mem_write(B.SECS, struct.pack('<I', 1)); loop(m, 1); m.flush_all()
+check('Q: clicks and the gap logged, count reset', ([e[1:] for e in decode(m.sent) if e[1] == 'Q'], rd(m.mu, B.VS2 + 60, '<B')), ([('Q', 2, 1000)], 0))
 
 m = grid(); layered(m, 0)
 hit(m, 0, 100)

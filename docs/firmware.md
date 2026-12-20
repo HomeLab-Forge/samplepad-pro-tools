@@ -548,9 +548,12 @@ Layout, 240 x 120 (the user's design, settled over several renders):
   velocity number are no longer shown.
 - Kit cell, three lines at y + 3, 11, 19. Loaded: the number with the Left /
   Right arrows, the name, `BPM: 96` while the metronome is on. Loading:
-  `12 SMDRUMS`, `Loading Pads` / `Loading Ext 1` / `Loading Ext 2` /
-  `Loading Kick` / `Loading Hi-Hat`, and the kit bar. `Loading Main Pads`
-  (91 px) does not fit the cell's 79 px, hence `Loading Pads`.
+  `12 SMDRUMS`, `Loading...` and the kit bar. Since the pads and strips each
+  show their own state, the kit cell no longer says what is loading.
+- A strip block still to load reads `<label> LOADING A...` (the loader is on
+  one of its inputs, `B` for layer B) or `<label> LOADING...` (not reached),
+  over one bar from x0 + 3 to x0 + 116 (110 px fill). Name, pan, hi-hat
+  position and `V:` come back once the group is loaded.
 
 Details:
 
@@ -579,8 +582,10 @@ Details:
   name then comes from layer B (`+0x44`). With both, neither, or a built-in
   sample it shows layer A. The bit stays until the next hit on that input;
   it is in the redraw signature, and so are the pans.
-- Strip bars while the kit loads: the group's progress, each input counting
-  100 % when loaded and its own percent while loading (`lstate`).
+- Strip progress: over the group's present layers. Each input counts with
+  its number of present layers (`+0x1D` of its A and B records, 0..2), at
+  100 % once loaded and its own percent while loading (`lstate`). An input
+  with no layers counts for nothing.
 - The view state stays at 48 bytes (`0x1000FE80`); the layer bits use its
   last three bytes, which is why they are bits and not a byte per input.
 

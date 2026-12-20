@@ -864,19 +864,18 @@ m = grid(); loading(m, 3, 0, 5, 10); m.mu.mem_write(B.CARDIN, b'\1'); draw(m)
 check('kit bar: 8 pads x 2 layers present, pad 4 A half in -> (6 x 10 + 5) x KBAR / 160', kitbar(m), 65 * KB // 160)
 check('kit bar: outline drawn', (px(m, KX + 4, GY + 20), px(m, KX + KB + 7, GY + 24), px(m, 120, GY + 19), px(m, 120, GY + 25)), (0, 0, 0, 0))
 check('kit bar: number and name on one line, no arrows', centred(m, GY + 3, '16 SMDRUMS'), True)
-check('status: "Loading Pads", centred', centred(m, GY + 11, 'Loading Pads'), True)
+check('status: the kit cell reads just "Loading...", centred', centred(m, GY + 11, 'Loading...'), True)
 m = grid(); loading(m, 3, 0, 5, 10, b_present=False); draw(m)
 check('kit bar: no layer B anywhere -> (3 x 10 + 5) x KBAR / 80', kitbar(m), 35 * KB // 80)
 m = grid(); loading(m, 8, 0, 0, 10); draw(m)
 check('kit bar: pads done and no trigger inputs present -> full', kitbar(m), KB)
 m = grid(); loading(m, 11, 0, 0, 10); m.mu.mem_write(KIT + 0x1000 + 0x88 * 11 + 0x6C + 0x1D, b'\1'); draw(m)
 check('kit bar: one trigger layer present (BASS A) -> 16 x KBAR / 17', kitbar(m), 16 * KB // 17)
-check('status: input 11 (BASS) reads "Loading Kick"', centred(m, GY + 11, 'Loading Kick'), True)
-for cur, t in ((8, 'Loading Ext 1'), (9, 'Loading Ext 1'), (10, 'Loading Ext 2'), (12, 'Loading Hi-Hat'), (16, 'Loading Hi-Hat')):
+for cur in (8, 11, 12, 16):
     m = grid(); loading(m, cur, 0, 0, 10); draw(m)
-    check(f'status: input {cur} reads "{t}"', centred(m, GY + 11, t), True)
+    check(f'status: input {cur}: still "Loading..."', centred(m, GY + 11, 'Loading...'), True)
 m = grid(); loading(m, 17, 0, 0, 10); draw(m)
-check('kit bar: past the last input: full, no status line', (kitbar(m), ink(m, GY + 11, GY + 18)), (KB, []))
+check('kit bar: past the last input: full, "Loading..." while the flag says loading', (kitbar(m), centred(m, GY + 11, 'Loading...')), (KB, True))
 m = grid(); loading(m, 1, 0, 0, 10); draw(m); before = fb(m)
 m.mu.mem_write(PADS + 0x20C, bytes([5, 0]))
 check('kit bar: progress redraws', (draw(m), kitbar(m)), (0x7FFF, 10 * KB // 16))
@@ -901,7 +900,26 @@ check('strips: chick (15) reads [CLS], splash (16) and none read [OPN]', (hat(15
 m = grid(); loading(m, 9, 0, 5, 10)
 for i in range(8, 17): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')
 m.mu.mem_write(B.VS + 40, bytes([127] * 4)); draw(m)
-check('strips while loading: Ext1 (8 in, 9 A half) 75 %, the rest waiting at 0', [sbar(m, k) for k in ('Ext1', 'Ext2', 'Kick', 'HHat')], [75, 0, 0, 0])
+# while a group is still to load: '<label> LOADING A...' (the loader on one of its inputs, B for layer B) or
+# 'LOADING...' (not reached), no name, pan, position or V:, and one bar x0 + 3..116 of the group's progress
+def lbar(m, k): x0, y0, _ = STRIP[k]; return sum(px(m, x0 + 5 + i, y0 + 14) for i in range(B.SLBAR))
+def l1(m, k): x0, y0, _ = STRIP[k]; xs = [x - x0 for x in range(x0 + 1, x0 + 119) if any(px(m, x, y0 + 3 + y) for y in range(7))]; return max(xs)
+LAB = {'Ext1': 'Ext1', 'Ext2': 'Ext2', 'Kick': 'Kick', 'HHat': 'HHat'}
+def l1want(k, t): return 3 + pw(LAB[k]) + 4 + pw(t) - 1
+check('strips while loading: Ext1 (8 in, 9 A half) 75 %, the rest waiting at 0', [lbar(m, k) for k in ('Ext1', 'Ext2', 'Kick', 'HHat')], [75 * B.SLBAR // 100, 0, 0, 0])
+check('strips while loading: Ext1 reads LOADING A..., the rest LOADING...', [l1(m, k) for k in ('Ext1', 'Ext2', 'Kick', 'HHat')],
+      [l1want('Ext1', 'LOADING A...')] + [l1want(k, 'LOADING...') for k in ('Ext2', 'Kick', 'HHat')])
+check('strips while loading: no V: and no hat position (the bar starts at x0 + 3, its gap column x0 + 4 clear)', [any(px(m, x0 + 4, y0 + 12 + y) for y in range(5)) for x0, y0, _ in STRIP.values()], [False] * 4)
+m = grid(); loading(m, 9, 1, 5, 10)
+for i in range(8, 17): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')
+m.mu.mem_write(KIT + 0x1000 + 0x88 * 9 + 0x6C + 0x44 + 0x1D, b'\1'); draw(m)
+check('strips while loading: layer B -> LOADING B..., progress over present layers (8: 1 x 100, 9: 2 x 75) = 83 %',
+      (l1(m, 'Ext1'), lbar(m, 'Ext1')), (l1want('Ext1', 'LOADING B...'), (100 + 2 * 75) * B.SLBAR // 300))
+m = grid(); loading(m, 9, 0, 5, 10)
+m.mu.mem_write(KIT + 0x1000 + 0x88 * 9 + 0x6C + 0x1D, b'\1'); draw(m)
+check('strips while loading: an input with no layers does not count (8 empty, 9 A half) = 50 %', lbar(m, 'Ext1'), B.SLBAR // 2)
+m.mu.mem_write(KIT + 8, b'\3'); draw(m)
+check('strips: loaded -> V: and the velocity bar back', (lbar(m, 'Ext1') != B.SLBAR // 2, any(px(m, 3 + x, 11 + y) for x in range(7) for y in range(7))), (True, True))
 
 # 0.3K: the name shows the layer the last hit played (stock 0x2B518: a layer plays when present, not failed
 # and the velocity is within its range at *(kit + 4) + 0x26 + 4 x input: A min, A max, B min, B max);

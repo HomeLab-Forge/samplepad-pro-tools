@@ -129,6 +129,7 @@ KBAR = 68                    # kit-wide load bar width when full
 PNAME, SNAME = 10, 12
 PANW = 11                    # widest pan text ('L4', 'R2' ...) in the proportional 5x7 font, checked in the tests        # sample name characters at most: pads (after 'P1'), strips (after the label)
 # strip blocks in VS + 40.. order: (label, first input, inputs, left x, top line y, hi-hat)
+SLBAR = 110                  # strip load bar fill width (outline x0 + 3 .. x0 + 116)
 SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 120, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('HHat', 12, 5, 0, GY + 3 * CH, 1)]
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
 MAXKIT = 0x62             # Right stops at kit number 99 (0x158C0)
@@ -211,6 +212,33 @@ vg_hs{g}:
     mov r2, sp
     bl ptext
     adds r7, r0, #4
+    @ still to load: '<label> LOADING A...' (B..., or LOADING... while waiting) and one bar of the progress
+    movs r0, #{first}
+    movs r1, #{n}
+    movs r2, #0
+    movs r3, #{SLBAR}
+    bl sidelvl
+    cmp r1, #0
+    beq vg_sv{g}
+    mov r8, r0
+    movs r0, #{first}
+    movs r1, #{n}
+    mov r2, sp
+    bl ldtxt
+    mov r0, r7
+    movs r1, #{y0 + 3}
+    mov r2, sp
+    bl ptext
+    {FA(x0 + 3, y0 + 11, SLBAR + 4, 1)}{FA(x0 + 3, y0 + 17, SLBAR + 4, 1)}{FA(x0 + 3, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
+    mov r2, r8
+    cmp r2, #0
+    beq vg_sd{g}
+    movs r0, #{x0 + 5}
+    movs r1, #{y0 + 13}
+    movs r3, #3
+    bl fill
+    b vg_sd{g}
+vg_sv{g}:
 {name}    mov r9, r0
     movs r1, #{x0 + 116}
     movs r2, #{y0 + 3}
@@ -268,7 +296,7 @@ FONT += bytes.fromhex(
 assert len(FONT) == 96 * 5
 # kit cell while a kit loads: 'Loading', then what, by the loader's input (0-7 pads, 8-9 EXT 1A/1B,
 # 10 EXT 2, 11 BASS, 12-16 the hi-hat positions: the stock names at 0x33196), 10 bytes each
-LDNAMES = [b'Loading Pads', b'Loading Ext 1', b'Loading Ext 2', b'Loading Kick', b'Loading Hi-Hat']
+LDNAMES = [b'Loading...']
 LDNAMES_ASM = '    .byte ' + ', '.join(str(c) for n in LDNAMES for c in n.ljust(16, b'\0'))
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
 
@@ -1671,7 +1699,7 @@ vg_bard:
     b vg_pad
 vg_kit:
     @ kit cell, three 5x7 lines at y + 3, 11, 19. Loaded: number with the Left / Right arrows, name, 'BPM: 96' while the
-    @ metronome is on. Loading: '16 SMDRUMS', 'Loading Kick' (what loads), the kit-wide bar
+    @ metronome is on. Loading: '16 SMDRUMS', 'Loading...', the kit-wide bar
     bl kitprog
     mov r10, r0
     {mov32('r0', KITP)}
@@ -1871,29 +1899,8 @@ vg_lcd:
     movs r3, #3
     bl fill
 vg_st:
-    @ what loads: Pads (inputs 0..7), Ext 1 (8, 9), Ext 2 (10), Kick (11), Hi-Hat (12..16)
-    {mov32('r0', PADP)}
-    ldr r0, [r0]
-    cmp r0, #0
-    beq vg_out
-    ldrb.w r1, [r0, #0x20c]
-    movs r0, #0
-    cmp r1, #8
-    blo vg_stn
-    movs r0, #1
-    cmp r1, #10
-    blo vg_stn
-    mov.w r0, #2
-    beq vg_stn
-    movs r0, #3
-    cmp r1, #11
-    beq vg_stn
-    movs r0, #4
-    cmp r1, #{NIN}
-    bhs vg_out
-vg_stn:
-    adr r1, ldnames
-    add.w r0, r1, r0, lsl #4
+    @ 'Loading...': the strips and pads say what is loading
+    adr r0, ldnames
     movs r1, #{GY + 11}
     movs r2, #0
     movw r3, #{(KX + 1) | (CW - 1) << 8}
@@ -1909,31 +1916,41 @@ vg_out:
 
 sidelvl:
     @ (first input, inputs, last velocity, full width) -> r0 bar width, r1 1 while loading: while any of
-    @ them is still to load, the group's load progress (a loaded input counts 100 %), else the velocity
+    @ them is still to load, the group's load progress over its present layers (an input's own percent
+    @ from lstate, 100 once loaded, weighted by its layers), else the velocity
     push {{r4, r5, r6, r7, r8, r9, r10, lr}}
+    sub sp, #8
     mov r4, r0
     add.w r5, r0, r1
-    mov r9, r1
     mov r6, r2
     mov r10, r3
     movs r7, #0
     mov.w r8, #0
+    mov.w r9, #0
 sl_in:
+    mov r0, r4
+    bl lweight
+    str r0, [sp]
     mov r0, r4
     bl lstate
     cmn r0, #1
     beq sl_done
-    add r7, r2
     mov.w r8, #1
-    b sl_next
+    b sl_acc
 sl_done:
-    adds r7, #100
-sl_next:
+    movs r2, #100
+sl_acc:
+    ldr r0, [sp]
+    add r9, r0
+    mla r7, r0, r2, r7
     adds r4, #1
     cmp r4, r5
     blo sl_in
     cmp.w r8, #0
     beq sl_vel
+    movs r0, #0
+    cmp.w r9, #0
+    beq sl_ld
     mul r0, r7, r10
     movs r1, #100
     mul r1, r9, r1
@@ -1941,7 +1958,9 @@ sl_next:
     cmp r0, r10
     it hi
     movhi r0, r10
+sl_ld:
     movs r1, #1
+    add sp, #8
     pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
 sl_vel:
     cmp r6, #127
@@ -1951,7 +1970,70 @@ sl_vel:
     movs r1, #127
     {udiv('r0', 'r0', 'r1')}
     movs r1, #0
+    add sp, #8
     pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
+
+lweight:
+    @ input -> layers present (0..2), +0x1D of its two records at *(kit + 4) + 0x6C + 0x88 x input
+    push {{r4, lr}}
+    movs r4, #0
+    {mov32('r1', KITP)}
+    ldr r1, [r1]
+    cmp r1, #0
+    beq lw_out
+    ldr r1, [r1, #4]
+    cmp r1, #0
+    beq lw_out
+    movs r2, #0x88
+    mla r1, r0, r2, r1
+    adds r1, #0x6c
+    ldrb r2, [r1, #0x1d]
+    cmp r2, #0
+    it ne
+    addne r4, #1
+    ldrb.w r2, [r1, #0x61]
+    cmp r2, #0
+    it ne
+    addne r4, #1
+lw_out:
+    mov r0, r4
+    pop {{r4, pc}}
+
+ldtxt:
+    @ (first input, inputs, buffer): 'LOADING A...' / 'LOADING B...' while the loader is on one of them
+    @ (layer at *(0x100009A8) + 0x20D), else 'LOADING...'
+    push {{r4, lr}}
+    {mov32('r3', 0x44414F4C)}
+    str r3, [r2]
+    {mov32('r3', PADP)}
+    ldr r3, [r3]
+    cmp r3, #0
+    beq lt_wait
+    ldrb.w r4, [r3, #0x20c]
+    cmp r4, r0
+    blo lt_wait
+    add r1, r0
+    cmp r4, r1
+    bhs lt_wait
+    ldrb.w r4, [r3, #0x20d]
+    cmp r4, #1
+    ite ls
+    addls r4, #0x41
+    movhi r4, #0x3f
+    {mov32('r3', 0x20474E49)}
+    str r3, [r2, #4]
+    {mov32('r3', 0x2E2E2E00)}
+    orrs r3, r4
+    str r3, [r2, #8]
+    movs r3, #0
+    str r3, [r2, #12]
+    pop {{r4, pc}}
+lt_wait:
+    {mov32('r3', 0x2E474E49)}
+    str r3, [r2, #4]
+    movw r3, #0x2E2E
+    str r3, [r2, #8]
+    pop {{r4, pc}}
 
 pname:
     @ (input, x, y, characters at most): the input's layer A sample name, trailing spaces cut

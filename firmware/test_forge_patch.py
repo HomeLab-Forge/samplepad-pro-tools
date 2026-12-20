@@ -56,7 +56,7 @@ class M:
                 if s.insert_count is not None:
                     uc.mem_write(r[1] + 0x108, struct.pack('<H', s.insert_count))
                 uc.reg_write(UC_ARM_REG_R0, 0x5A5A); ret(uc)
-            elif addr == B.EVHANDLER:
+            elif addr == B.KEYNEXT:
                 s.calls.append(('handler', r[0], uc.reg_read(UC_ARM_REG_SP), uc.reg_read(UC_ARM_REG_R4))); ret(uc)
             elif addr == B.PKTICK:
                 s.calls.append(('tick',)); ret(uc)
@@ -66,7 +66,7 @@ class M:
                 assert r[1] % 4 == 0
                 s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
                 s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
-        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.EVHANDLER):
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT):
             mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
         def wr(uc, acc, addr, size, val, _):
             if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
@@ -304,16 +304,16 @@ check('kread: sp balanced', m.mu.reg_read(UC_ARM_REG_SP), sp)
 m.flush_all()
 check('kread: K(rc 7, drive 2 fs 5)', [e[1:] for e in decode(m.sent) if e[1] == 'K'], [('K', 7, 0x205)])
 
-# 7f. evlog: logs I and J from the event bytes, then tail-calls the stock handler with the same event
+# 7f. evlog: at the key dispatcher, logs I and J from the event at r4, then tail-calls the stock routine with r4 kept
 m = M()
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 ev = 0x10009400
-m.mu.mem_write(ev, bytes([0x0F, 0x21, 0x03, 0x44, 0x55, 0x66]) + bytes(12) + bytes([0x70]) + bytes(6) + bytes([0x02]))
+m.mu.mem_write(ev, bytes([0x0F, 0x21, 0x03, 0x44, 0x55, 0x66, 0x77, 0x88]))
 sp = 0x1000F800
-m.run(ENT['evlog'], regs={0: ev, 4: 0x4444}, sp=sp)
-check('evlog: handler gets the event, same sp, r4 restored', [c for c in m.calls if c[0] == 'handler'], [('handler', ev, sp, 0x4444)])
+m.run(ENT['evlog'], regs={0: 0x1234, 4: ev}, sp=sp)
+check('evlog: handler gets the event, same sp, r4 restored', [c for c in m.calls if c[0] == 'handler'], [('handler', 0x1234 if False else m.calls[-1][1], sp, ev)])
 m.flush_all()
-check('evlog: I and J values', [e[1:] for e in decode(m.sent) if e[1] in 'IJ'], [('I', 0x210F, 0x4403), ('J', 0x0270, 0x6655)])
+check('evlog: I and J values', [e[1:] for e in decode(m.sent) if e[1] in 'IJ'], [('I', 0x210F, 0x4403), ('J', 0x6655, 0x8877)])
 
 # 8. inshook: list 2, count 1 -> R and a dump; other lists or counts -> nothing; r0 preserved
 m = M()

@@ -48,8 +48,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0207
-BANNER = b'FORGE0.2G '
+VER = 0x0208
+BANNER = b'FORGE0.2H '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -74,8 +74,7 @@ PKTICK = 0x2DA96
 IRQOFF, IRQON = 0x2DE6A, 0x2DE54
 EPWRITE = 0xF2F4
 BUSY = 0x10000B38
-EVHANDLER = 0x2B9DA       # home-screen input handler
-EVPTR = 0x28054           # literal holding EVHANDLER|1, passed to the handler registration 0x27D64
+KEYNEXT = 0x15EFA         # called by the key dispatcher 0x14D40 right after it dequeues an event (r4 = event)
 ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE)
 
 def mov32(reg, v):
@@ -611,7 +610,6 @@ kread:
 
 evlog:
     push {{r4, lr}}
-    mov r4, r0
     ldrb r1, [r4]
     ldrb r2, [r4, #1]
     orr r1, r1, r2, lsl #8
@@ -620,17 +618,16 @@ evlog:
     orr r2, r2, r3, lsl #8
     movs r0, #0x49
     bl log
-    ldrb r1, [r4, #0x12]
-    ldrb r2, [r4, #0x19]
+    ldrb r1, [r4, #4]
+    ldrb r2, [r4, #5]
     orr r1, r1, r2, lsl #8
-    ldrb r2, [r4, #4]
-    ldrb r3, [r4, #5]
+    ldrb r2, [r4, #6]
+    ldrb r3, [r4, #7]
     orr r2, r2, r3, lsl #8
     movs r0, #0x4a
     bl log
-    mov r0, r4
     pop.w {{r4, lr}}
-    {mov32('ip', EVHANDLER | 1)}
+    {mov32('ip', KEYNEXT | 1)}
     bx ip
 
 states:
@@ -799,6 +796,7 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x21662, OPENKITS, 'post'),
     (0x22C54, INSERT, 'inshook'),
     (0xDDCE, PKTICK, 'flush'),
+    (0x14D54, KEYNEXT, 'evlog'),
 ]
 
 def load_official(path):
@@ -838,9 +836,6 @@ def build(official):
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
             assert i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
-        s = EVPTR - BASE
-        assert bytes(app[s:s + 4]) == struct.pack('<I', EVHANDLER | 1), ('evptr', app[s:s + 4].hex())
-        app[s:s + 4] = struct.pack('<I', ENTRY['evlog'] | 1)
         old = b'LDSP V1.1.00 2025-02-27'
         assert app.count(old) == 2 and len(BANNER) == 10
         app = bytearray(bytes(app).replace(old, b'LDSP V1.1.00 ' + BANNER))

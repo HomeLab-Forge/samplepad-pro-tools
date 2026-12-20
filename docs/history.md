@@ -33,7 +33,8 @@ is faster and safer.
 | Dec 19 | 0.1A | Sort card kits by `KITS/ORDER.TXT`: note where ORDER.TXT is during the folder scan, sort the list after the KITS scan | Boots `FORGE0.1A`. Kits not sorted |
 | Dec 19 | 0.1B | 0.1A cleared the ORDER.TXT record before the KITS scan, so the record from the card mount was lost. Keep it | Same: not sorted |
 | Dec 19 | 0.1C | Diagnostic: write a status digit over the first letter of the first card kit's name | No digit shown, not sorted |
-| Dec 20 | 0.2A | Debug log over USB MIDI; the ORDER.TXT record moved to free SRAM | Built and emulator-tested, not yet flashed |
+| Dec 20 | 0.2A | Debug log over USB MIDI; the ORDER.TXT record moved to free SRAM | Boots `FORGE0.2A`, log arrives. Not sorted: the sort ran while the list was empty, and the ORDER.TXT read failed |
+| Dec 20 | 0.2B | Sort from the main loop after the list is built; log the read result | Built, 43 emulator tests pass, not yet flashed |
 
 Two bugs were caught in the emulator before they reached the unit. Both came
 from the assembler (keystone): it encodes some calls to absolute addresses 2
@@ -52,12 +53,15 @@ record was kept at `0xA00D3500`, inside the buffer every kit file is read into
 overwrote it before the sort could use it. 0.2A keeps it in SRAM that the
 firmware never uses.
 
-Whether the list is also rebuilt after the sort is what 0.2A's log is meant to
-show: it dumps the kit order after every sort and every rebuild.
+0.2A's log answered it. On every card read: the sort step ran with 0 card
+kits, then the list was rebuilt (10 kits, alphabetical), then ORDER.TXT was
+found (97 bytes, its real size). The sort step ran again later, again on an
+empty list, and its read of ORDER.TXT failed. The whole cycle ran twice in
+the first seconds after power-on.
 
 ## Planned
 
-- Show what the log says on the unit, and fix the sort from that.
+- Confirm 0.2B's sort on the unit.
 - Read memory over SysEx, through the MIDI input parser.
 - Mix card kits in among the built-in kits by priority, open the first kit at
   power-on, and a silent MIDI-only kit while USB is connected.

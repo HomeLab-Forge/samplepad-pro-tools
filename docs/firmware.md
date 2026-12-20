@@ -1,4 +1,4 @@
-# Firmware notes and the 0.2A patch
+# Firmware notes and the 0.2B patch
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,9 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.2A uses `0x38F00`..`0x39474`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.2B uses `0x38F00`..`0x39488`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware; 0.2A keeps its log and state here |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware; 0.2B keeps its log and state here |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
 Don't keep anything in the kit buffer: the next kit load overwrites it. Builds
@@ -63,18 +63,24 @@ The normal main loop (`0xDDBA`..`0xDE12`) calls the card check (`0x26ED6`) on
 every pass. USB storage mode runs its own loop (`0x2F768`), so code called
 from the main loop never runs during a card transfer.
 
-## What 0.2A changes
+## What 0.2B changes
 
 Five hook sites, each checked against the official bytes before patching:
 
 | Site | Original | Now |
 |---|---|---|
 | `0x22CF6` | type test in the scan | `capture`: remembers where `KITS/ORDER.TXT` is |
-| `0x1F038`, `0x21662` | `bl 0x1EE58` | `post`: scan, then sort list 2 by ORDER.TXT |
+| `0x1F038`, `0x21662` | `bl 0x1EE58` | `post`: scan, log P and S, ask for a dump |
 | `0x22C54` | `bl 0x227D6` | `inshook`: insert, and log when list 2 starts a rebuild |
-| `0xDDCE` | `bl 0x2DA96` | `flush`: stock tick, then send queued log packets |
+| `0xDDCE` | `bl 0x2DA96` | `flush`: stock tick; after a rebuild, sort list 2 by ORDER.TXT and dump it; send queued log packets |
 
-The start-up text reads `LDSP V1.1.00 FORGE0.2A`.
+The start-up text reads `LDSP V1.1.00 FORGE0.2B`.
+
+0.2A sorted inside `post`. Its log on the unit showed why that never worked:
+`post` runs while the card kit list is still empty (the mount clears it and
+the scan fills it later, from the main loop), and its ORDER.TXT read failed
+every time. 0.2B sorts from `flush` instead, on the first main-loop pass after
+a rebuild, when the list is complete, and logs the read's result (`E`).
 
 ### ORDER.TXT
 
@@ -91,8 +97,11 @@ from 1 to 254. Card kits sort by priority, then by name, and kits not listed
 come last. A missing, empty or unreadable file leaves the stock order. Only
 the first 511 bytes are read.
 
-0.2A still only sorts card kits among themselves, and the main loop may
-rebuild the list after the sort. The log is there to show when that happens.
+Card kits are still only sorted among themselves.
+
+The read goes through the firmware's own file read (`0x1E8B0`) with the
+file's first cluster as the handle, the same value the firmware's open
+command (`0x24942`, command `0x1A`) returns for a kit file.
 
 ### Debug log
 
@@ -107,12 +116,13 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 
 | Tag | Meaning | a | b |
 |---|---|---|---|
-| `B` | first pass of the main loop | version (`0x0201`) | events dropped so far |
+| `B` | first pass of the main loop | version (`0x0202`) | events dropped so far |
 | `C` | ORDER.TXT seen in a scan | first cluster | size |
 | `P` | sort step starting | status | card kits |
 | `S` | sort step done | status | card kits |
 | `R` | the card kit list started a rebuild | 1 | head entry |
 | `D` | list dump follows | card kits | head entry |
+| `E` | ORDER.TXT read | read result (0 = ok) | kit loader step byte (`0x10002AA4`) |
 | `N` | one card kit, in list order | index | name |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`

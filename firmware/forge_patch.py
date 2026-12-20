@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2A changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.2B changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,10 +13,14 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.2A adds (details in docs/firmware.md):
+What 0.2B adds (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.2A".
+- Start-up screen: "LDSP V1.1.00 FORGE0.2B".
+
+0.2B sorts from the main loop once the kit list is complete (0.2A sorted
+from the card-mount hook, where the list was still empty and the read failed),
+and logs the ORDER.TXT read result as an E message.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -33,15 +37,16 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0201
-BANNER = b'FORGE0.2A '
+VER = 0x0202
+BANNER = b'FORGE0.2B '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
 SENDBUF = LS + 0x20       # 64 bytes
 RING = 0x1000FE80         # N packets of 4 bytes, to 0x10010000
 N = 96
-BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used only inside post)
+BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used only inside one flush)
+LOADER = 0x10002AA0       # kit loader state; +4 is its step byte, logged with the read result
 IDX = BUF + 0x400
 PRI = BUF + 0x600
 MAGIC = 0x5244524F        # 'ORDR'
@@ -109,7 +114,6 @@ post:
     bl log
     bl #{OPENKITS:#x}
     mov r4, r0
-    bl sortkits
     bl lsget
     ldrb r1, [r0, #0x18]
     bl l2count
@@ -172,6 +176,7 @@ fl_booted:
     beq fl_out
     bic r0, r0, #2
     strb r0, [r7, #10]
+    bl sortkits
     bl dump
     ldrh r5, [r7, #4]
     cmp r4, r5
@@ -438,7 +443,13 @@ sortkits:
     {mov32('r2', BUF)}
     mov.w r3, #512
     bl #{READ:#x}
-    cmp r0, #0
+    mov r9, r0
+    {mov32('r2', LOADER)}
+    ldrb r2, [r2, #4]
+    mov r1, r9
+    movs r0, #0x45
+    bl log
+    cmp r9, #0
     bne s_out
     bl lsget
     movs r2, #0x33

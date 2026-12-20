@@ -15,6 +15,7 @@ TAGS = {
     'S': 'post done   status=%s kits=%d',
     'R': 'rebuild     count=%d head=%d',
     'D': 'list dump   count=%d head=%d',
+    'E': 'ORDER.TXT   read rc=%d loader-step=%d',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

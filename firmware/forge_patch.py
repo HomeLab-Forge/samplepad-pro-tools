@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3H changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3I changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,13 +13,13 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3H does (details in docs/firmware.md):
+What 0.3I does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
   3x3 grid. On once the home screen first draws; Left held then Down toggles it;
   with it on, Up/Down move a level offset for all pads (VOL in the kit cell).
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.3H".
+- Start-up screen: "LDSP V1.1 HomeLab 0.3I" (built from VER).
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -46,6 +46,8 @@ kit cell, Left/Right switch kits with the view on, auto-return after 10 s
 idle on the home page, load bars for pads still loading. 0.3G: no auto-return,
 level offset on Up/Down, LOADING... cells. 0.3H: the sort no longer waits for
 the USB log, negative offsets shown right, switch arrows and VOL in the kit cell.
+0.3I: the stock level senders add the offset, the toggle latch clears in the main
+loop, one kit-wide load bar in the kit cell, HomeLab banner.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -62,8 +64,10 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0340
-BANNER = b'FORGE0.3H '
+VER = 0x0350
+# 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
+VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
+BANNER = f'LDSP V1.1 HomeLab {VERSION}'.encode()   # replaces 'LDSP V1.1.00 2025-02-27' (23 bytes + NUL)
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -160,6 +164,8 @@ ASM = f"""
     b.w vdraw
     b.w vstage
     b.w vloop
+    b.w lvl6
+    b.w lvl0
 
 capture:
     cmp r5, #3
@@ -867,21 +873,15 @@ vkey:
     ldrb r2, [r4, #1]
     {mov32('r3', HELD)}
     ldrb r3, [r3]
+    @ latch: after a toggle, events are swallowed while a key is still held; once none
+    @ is held it is over (the firmware queues no click after a combination, 0x100001A5)
     ldrb r6, [r5, #5]
-    cmp r6, #1
-    bne vk_l2
+    cmp r6, #0
+    beq vk_main
     cmp r3, #{NOKEY}
     bne vk_swallow
     movs r6, #0
     strb r6, [r5, #5]
-    b vk_swallow
-vk_l2:
-    cmp r6, #2
-    bne vk_main
-    movs r6, #0
-    strb r6, [r5, #5]
-    cmp r1, #1
-    beq vk_swallow
 vk_main:
     cmp r2, #{K_DOWN}
     bne vk_other
@@ -963,6 +963,17 @@ vloop:
     bl #{SCRMGR:#x}
     bl vsget
     mov r4, r0
+    @ 0.3H cleared the latch only in vdraw, which stops running once the view is off: turning
+    @ the view off with Left still held left it set, and the next Left+Down was swallowed
+    ldrb r0, [r4, #5]
+    cbz r0, vl_nolatch
+    {mov32('r1', HELD)}
+    ldrb r1, [r1]
+    cmp r1, #{NOKEY}
+    bne vl_nolatch
+    movs r0, #0
+    strb r0, [r4, #5]
+vl_nolatch:
     {mov32('r0', SECS)}
     ldr r5, [r0]
     uxtb r5, r5
@@ -1110,7 +1121,7 @@ vdraw:
     ldrb r2, [r2]
     cmp r2, #{NOKEY}
     bne vd_latch
-    movs r1, #2
+    movs r1, #0
     strb r1, [r11, #5]
 vd_latch:
     ldrb r1, [r11, #6]
@@ -1208,6 +1219,8 @@ vs_nnext:
     adds r5, #1
     cmp r5, #8
     blo vs_name
+    bl kitprog
+    add.w r4, r0, r4, ror #27
     {mov32('r2', FB)}
     movw r3, #900
 vs_loop:
@@ -1424,6 +1437,21 @@ vg_bard:
     bhs vg_kit
     b vg_pad
 vg_kit:
+    bl kitprog
+    mov r10, r0
+    cmp r0, #0
+    blt vg_vol
+    @ the kit is loading: one bar for the whole kit instead of the arrows and VOL
+    {FA(88, 30, 64, 1)}{FA(88, 36, 64, 1)}{FA(88, 30, 1, 7)}{FA(151, 30, 1, 7)}
+    mov r2, r10
+    cmp r2, #0
+    beq vg_nofs
+    movs r0, #90
+    movs r1, #32
+    movs r3, #3
+    bl fill
+    b vg_nofs
+vg_vol:
     @ "VOL: +2" under the name, with an up arrow unless at +10 and a down arrow unless at -10
     {mov32('r0', 0x3A4C4F56)}
     str r0, [sp]
@@ -1505,6 +1533,8 @@ vg_nofs:
     bl glyph
     @ arrows where Left / Right can switch: Left while the number is above 1, Right while
     @ a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
+    cmp r10, #0
+    bge vg_nor
     add.w r0, r7, #0x7000
     ldrb.w r8, [r0, #0xec4]
     cmp r8, #0
@@ -1581,6 +1611,70 @@ vg_out:
     bl xfill
     add sp, #16
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+kitprog:
+    @ r0 = width (0..60) of the kit-wide load bar while the kit loads, else -1:
+    @ (inputs done x 68 + the current input's 0..68) / 17 inputs, scaled to 60
+    push {{r4, lr}}
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq kp_none
+    ldrb r1, [r0, #8]
+    cmp r1, #2
+    bne kp_none
+    {mov32('r0', PADP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq kp_none
+    ldrb.w r4, [r0, #0x20c]
+    cmp r4, #{NIN}
+    bhs kp_full
+    mov r0, r4
+    bl lstate
+    cmp r0, #0
+    it lt
+    movlt r0, #0
+    movs r1, #68
+    mla r0, r4, r1, r0
+    movs r1, #60
+    mul r0, r0, r1
+    movw r1, #{NIN * 68}
+    {udiv('r0', 'r0', 'r1')}
+    pop {{r4, pc}}
+kp_full:
+    movs r0, #60
+    pop {{r4, pc}}
+kp_none:
+    mov.w r0, #-1
+    pop {{r4, pc}}
+
+lvl6:
+    @ replaces 'ldrb r0, [r6, #2]; ldr r1, =GAIN' in the kit sender 0x2895C (0x28A80):
+    @ r0 = the input's level plus the view's offset, clamped to 0..10, r1 = the gain table
+    push {{r4, lr}}
+    ldrb r4, [r6, #2]
+    b lvl_go
+lvl0:
+    @ the same for the level edit sender 0x2928A (0x292BC), entry pointer in r0
+    push {{r4, lr}}
+    ldrb r4, [r0, #2]
+lvl_go:
+    push {{r2, r3}}
+    bl vsget
+    ldrsb.w r0, [r0, #33]
+    cmp r4, #10
+    it hi
+    movhi r4, #10
+    adds r0, r0, r4
+    it mi
+    movmi r0, #0
+    cmp r0, #10
+    it gt
+    movgt r0, #10
+    {mov32('r1', GAIN)}
+    pop {{r2, r3}}
+    pop {{r4, pc}}
 
 arrow:
     @ triangle of r2 rows from its tip at (r0, r1); r3: 0 points left, 1 right, 2 up, 3 down
@@ -1916,7 +2010,8 @@ def fix_abs_calls(code, base):
     return bytes(code)
 
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
-         'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36}
+         'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
+         'lvl6': CODE + 40, 'lvl0': CODE + 44}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -1938,7 +2033,7 @@ def assemble():
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
             assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5]), ('adr', hex(i.address), hex(t))
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop'):
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'lvl6', 'lvl0'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -1964,6 +2059,11 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x14516, PUSH, 'vdraw'),     # screen manager: end-of-tick push
     (0xDDDE, SCRMGR, 'vloop'),    # main loop: the screen manager, then the view every EVERY passes
     (0x143D4, PUSH, 'vstage'),       # staged home-screen redraw push
+]
+
+PATCHES = [  # site, original 4 bytes, our entry (a bl replaces two 16-bit instructions)
+    (0x28A80, None, 'lvl6'),      # kit sender 0x2895C: ldrb r0, [r6, #2]; ldr r1, =GAIN
+    (0x292BC, None, 'lvl0'),      # level edit 0x2928A: ldrb r0, [r0, #2]; ldr r1, =GAIN
 ]
 
 def load_official(path):
@@ -2003,9 +2103,20 @@ def build(official):
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
             assert i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
+        md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+        for site, _, ent in PATCHES:
+            s = site - BASE
+            ins = list(md.disasm(bytes(app[s:s + 6]), site))
+            reg = 'r6' if ent == 'lvl6' else 'r0'
+            assert (ins[0].mnemonic, ins[0].op_str) == ('ldrb', f'r0, [{reg}, #2]'), (hex(site), ins[0].op_str)
+            assert ins[1].mnemonic == 'ldr' and ins[1].op_str.startswith('r1, [pc')
+            lit = ((site + 2 + 4) & ~3) + int(ins[1].op_str.split('#')[1].rstrip(']'), 0)
+            assert struct.unpack('<I', app[lit - BASE:lit - BASE + 4])[0] == GAIN
+            assert (ins[2].mnemonic, ins[2].op_str) == ('ldrb', 'r0, [r1, r0]')
+            app[s:s + 4] = bl(site, ENTRY[ent])
         old = b'LDSP V1.1.00 2025-02-27'
-        assert app.count(old) == 2 and len(BANNER) == 10
-        app = bytearray(bytes(app).replace(old, b'LDSP V1.1.00 ' + BANNER))
+        assert app.count(old) == 2 and len(BANNER) <= len(old) and BANNER[:5] == old[:5]
+        app = bytearray(bytes(app).replace(old + b'\0', BANNER.ljust(len(old) + 1, b'\0')))
         b = sppack.pack(hdr, bytes(app), data, tail)
         assert sppack.pack(*sppack.split(b)) == b
         out[name] = b

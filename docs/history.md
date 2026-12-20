@@ -37,7 +37,7 @@ is faster and safer.
 | Dec 20 | 0.2B | Sort from the main loop after the list is built; log the read result | Boots `FORGE0.2B`. Sort runs after the build, but the read returns 10 (card busy) every time, so not sorted |
 | Dec 20 | 0.2C | Keep ORDER.TXT pending and retry the read each main-loop pass while the card is busy | Boots `FORGE0.2C`. Refused for all 60000 passes, gave up, not sorted |
 | Dec 20 | 0.2D | Diagnostic: log the card state bytes when the read is refused, and around every kit file read the firmware makes | Boots `FORGE0.2D`. Refused in the same state (drive 2, fs 0) in which 18 kit reads succeeded: the card was never busy |
-| Dec 20 | 0.2E | Read total 512 instead of the file size, as the kit loader does | Built, 54 emulator tests pass, not yet flashed |
+| Dec 20 | 0.2E | Read total 512 instead of the file size, as the kit loader does | **Works.** Boots `FORGE0.2E`, ORDER.TXT read on the first try, kit 11 is SALAMNDR, kit 12 SMDRUMS, unlisted USER_001 last; kits load normally |
 
 Two bugs were caught in the emulator before they reached the unit. Both came
 from the assembler (keystone): it encodes some calls to absolute addresses 2
@@ -64,7 +64,6 @@ the first seconds after power-on.
 
 ## Planned
 
-- Confirm 0.2E's read and sort on the unit.
 - Read memory over SysEx, through the MIDI input parser.
 - Mix card kits in among the built-in kits by priority, open the first kit at
   power-on, and a silent MIDI-only kit while USB is connected.

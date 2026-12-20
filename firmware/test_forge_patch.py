@@ -272,6 +272,17 @@ ev = decode(m.sent)
 check('real order: sorted after the build', m.chain(), WANT)
 check('real order: one read, one dump', (len([c for c in m.calls if c[0] == 'read']), tags(ev).count('D')), (1, 1))
 
+# 5c. no host reading the USB port (busy flag stuck at 1, as on the unit with no recorder): the sort must not
+#     wait for the log (0.2B..0.3G sorted only when the log drained, so kit order failed without a recorder)
+m = armed()
+m.run(ENT['post'])
+m.mu.mem_write(B.BUSY, b'\1')
+for _ in range(5):
+    m.run(ENT['flush'])
+check('no host: sorted although nothing can be sent', (m.chain(), m.sent), (WANT, []))
+m.flush_all()
+check('no host: E and the sorted dump arrive once the host reads', ([e[1:] for e in decode(m.sent) if e[1] == 'E'], [e[3] for e in decode(m.sent) if e[1] == 'N']), ([('E', 0, 0)], WANT))
+
 # 6. no capture: no read, no E, order unchanged
 m = M()
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 2))
@@ -608,7 +619,7 @@ m = grid(); draw(m)
 check('kit cell: background set, corners and the gap above the number', (px(m, 81, 1), px(m, 159, 39), px(m, 120, 2)), (1, 1, 1))
 check('kit cell: the number is drawn clear ("16" at x 109..130, y 3..16)', any(not px(m, x, y) for x in range(109, 131) for y in range(3, 17)), True)
 check('kit cell: the name is drawn clear (y 20..26)', any(not px(m, x, y) for x in range(81, 160) for y in range(20, 27)), True)
-check('kit cell: no offset text at offset 0 (y 30..36 all set)', all(px(m, x, y) for x in range(81, 160) for y in range(30, 37)), True)
+check('kit cell: VOL: 0 with both arrows (x 98..141, y 30..36)', (min(x for x in range(81, 160) if any(not px(m, x, y) for y in range(30, 37))), max(x for x in range(81, 160) if any(not px(m, x, y) for y in range(30, 37)))), (98, 141))
 check('kit cell: lines around it stay single', (px(m, 80, 20), px(m, 160, 20), px(m, 120, 0), px(m, 120, 40)), (1, 1, 1, 1))
 check('kit cell: nothing outside it inverted', (px(m, 79, 20), px(m, 161, 20), px(m, 120, 41)), (0, 0, 0))
 # a kit switch redraws the number and name
@@ -741,14 +752,36 @@ m.mu.mem_write(KIT + 0x7EC4, bytes([16])); loop(m, 1)
 check('kit switch: velocities to 0, offset kept, redraw forced', (bytes(m.mu.mem_read(B.VS + 8, 8)), VS(m, 33), VS(m, 7)), (bytes(8), 2, 1))
 m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); m.mu.mem_write(KIT + 0x7EC3, b'\0'); loop(m, 1)
 check('kit switch: card -> built-in kit with the same number counts too', bytes(m.mu.mem_read(B.VS + 8, 8)), bytes(8))
-# kit cell shows the offset under the name, in white on the inverted cell
+# kit cell (0.3H): "VOL: +2" under the name, then an up arrow (unless +10) over a down arrow (unless -10);
+# the line is centred: text of n characters from x 116 - 3n, arrows centred at x 121 + 3n
 def ofsink(m): return [x for x in range(81, 160) if any(not px(m, x, y) for y in range(30, 37))]
-m = grid(); m.mu.mem_write(B.VS + 33, b'\2'); draw(m)
-check('kit cell: "+2" centred under the name (x 114..124)', (min(ofsink(m)), max(ofsink(m))), (114, 124))
-m = grid(); m.mu.mem_write(B.VS + 33, bytes([0xFD])); draw(m)
-check('kit cell: "-3" drawn', len(ofsink(m)) > 0, True)
-m = grid(); m.mu.mem_write(B.VS + 33, bytes([10])); draw(m)
-check('kit cell: "+10" is 3 characters (x 111..127)', (min(ofsink(m)), max(ofsink(m))), (111, 127))
+def vol(ofs):
+    m = grid(); m.mu.mem_write(B.VS + 33, bytes([ofs & 0xFF])); draw(m); return m
+def updown(m, n): return (int(not px(m, 121 + 3 * n, 30)), int(not px(m, 121 + 3 * n, 36)))
+m = vol(2)
+check('kit cell: "VOL: +2" and arrows span x 95..144', (min(ofsink(m)), max(ofsink(m))), (95, 144))
+check('kit cell: "+" sign (its vertical stroke at x 127)', not px(m, 127, 31), True)
+check('kit cell: at +2 both arrows', updown(m, 7), (1, 1))
+m = vol(-1)
+check('kit cell: -1 reads "VOL: -1" (0.3G drew +10: movs reset the flags before itt lt)', (min(ofsink(m)), px(m, 127, 31), not px(m, 127, 33)), (95, 1, True))
+m = vol(-3)
+check('kit cell: -3 both arrows', updown(m, 7), (1, 1))
+m = vol(10)
+check('kit cell: "VOL: +10" (x 92..147), only the down arrow', ((min(ofsink(m)), max(ofsink(m))), updown(m, 8)), ((92, 147), (0, 1)))
+m = vol(-10)
+check('kit cell: "VOL: -10", only the up arrow', updown(m, 8), (1, 0))
+# arrows beside the kit number: Left while the number is above 1; Right before kit 10, and past it while
+# the card has later kits (0x10005D88 set, list count at *(0x10005DEC + 0x218) + 0x108; 10 kits here)
+def kitarrows(num0, card=1):
+    m = grid(); m.mu.mem_write(KIT + 0x7EC4, bytes([num0])); m.mu.mem_write(B.CARDIN, bytes([card])); draw(m)
+    return (int(not px(m, 90, 9)), int(not px(m, 149, 9)))
+check('kit arrows: kit 1 only right', kitarrows(0), (0, 1))
+check('kit arrows: kit 5 both', kitarrows(4), (1, 1))
+check('kit arrows: kit 10, no card kits: only left', kitarrows(9, card=0), (1, 0))
+check('kit arrows: kit 10, card kits: both', kitarrows(9), (1, 1))
+check('kit arrows: kit 19 (9th of 10 card kits) both', kitarrows(18), (1, 1))
+check('kit arrows: kit 20 (last card kit) only left', kitarrows(19), (1, 0))
+check('kit arrows: arrow shape (5 columns, tip 1 px, base 9 px)', [sum(1 - px(grid_m, x, y) for y in range(1, 20)) for grid_m in [vol(0)] for x in range(90, 95)], [1, 3, 5, 7, 9])
 m = grid(); draw(m); m.mu.mem_write(B.VS + 33, b'\1')
 check('kit cell: an offset change redraws', draw(m), 0x7FFF)
 
@@ -763,7 +796,8 @@ def render(path):
     import zlib
     m = grid()
     loading(m, 4, 0, 9, 10)          # pads 1-4 loaded, pad 5 loading (45%), pads 6-8 waiting
-    m.mu.mem_write(B.VS + 33, b'\2')  # level offset +2
+    m.mu.mem_write(B.VS + 33, bytes([0xFD]))  # level offset -3
+    m.mu.mem_write(B.CARDIN, b'\1')            # card kits in: kit 16 of 20, both kit arrows
     draw(m)
     S = 4
     rows = []

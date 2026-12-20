@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3F changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3H changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,13 +13,13 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3F does (details in docs/firmware.md):
+What 0.3H does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
-  3x3 grid. On once the home screen first draws; any key leaves it, Left
-  held then Down brings it back.
+  3x3 grid. On once the home screen first draws; Left held then Down toggles it;
+  with it on, Up/Down move a level offset for all pads (VOL in the kit cell).
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "LDSP V1.1.00 FORGE0.3F".
+- Start-up screen: "LDSP V1.1.00 FORGE0.3H".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -43,7 +43,9 @@ from the main loop after the manager and logs W/X diagnostics. 0.3E lets
 combinations and long holds through while the view is on and logs the kit
 load flag (L) and the loader's position (M). 0.3F: 4-block battery, inverted
 kit cell, Left/Right switch kits with the view on, auto-return after 10 s
-idle on the home page, load bars for pads still loading.
+idle on the home page, load bars for pads still loading. 0.3G: no auto-return,
+level offset on Up/Down, LOADING... cells. 0.3H: the sort no longer waits for
+the USB log, negative offsets shown right, switch arrows and VOL in the kit cell.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -60,8 +62,8 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0330
-BANNER = b'FORGE0.3G '
+VER = 0x0340
+BANNER = b'FORGE0.3H '
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x32474F4C       # 'LOG2'
@@ -107,6 +109,8 @@ LVSEND = 0x2918E          # (6, buf, 4): F4, the bytes, F7 to the sound engine; 
 VMAP = 0x34663            # voice number per input, 17 inputs (0x2928A, 0x2A332)
 GAIN = 0x34642            # level 0..10 -> gain 0..127 (0x2928A)
 NIN = 17                  # inputs with a 14-byte settings entry at *kit + 0x12; level byte at +2, 0..10 (0x177F0 / 0x17856)
+CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
+MAXKIT = 0x62             # Right stops at kit number 99 (0x158C0)
 OFSMAX = 10               # level offset range -10..+10
 REAPPLY = 64              # main-loop passes after a kit finishes loading before the offset is sent again
 SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE
@@ -257,24 +261,24 @@ flush:
     ldrb r2, [r7, #9]
     bl log
 fl_booted:
+    @ the sort does not wait for the log: with no host reading the USB port the
+    @ busy flag never clears, and 0.2B..0.3G then never sorted (0.3H)
+    ldrb r0, [r7, #10]
+    tst r0, #2
+    beq fl_log
+    bl sortkits
+    cmp r0, #0
+    bne fl_log
+    ldrb r0, [r7, #10]
+    bic r0, r0, #2
+    strb r0, [r7, #10]
+    bl dump
+fl_log:
     {mov32('r0', BUSY)}
     ldrb r0, [r0]
     cmp r0, #0
     bne fl_out
     ldrh r4, [r7, #6]
-    ldrh r5, [r7, #4]
-    cmp r4, r5
-    bne fl_send
-    ldrb r0, [r7, #10]
-    tst r0, #2
-    beq fl_out
-    bl sortkits
-    cmp r0, #0
-    bne fl_out
-    ldrb r0, [r7, #10]
-    bic r0, r0, #2
-    strb r0, [r7, #10]
-    bl dump
     ldrh r5, [r7, #4]
     cmp r4, r5
     beq fl_out
@@ -1420,35 +1424,62 @@ vg_bard:
     bhs vg_kit
     b vg_pad
 vg_kit:
+    @ "VOL: +2" under the name, with an up arrow unless at +10 and a down arrow unless at -10
+    {mov32('r0', 0x3A4C4F56)}
+    str r0, [sp]
+    movs r0, #0x20
+    strb.w r0, [sp, #4]
     ldrsb.w r7, [r11, #33]
+    movs r3, #5
     cmp r7, #0
-    beq vg_nofs
-    movs r0, #0x2b
+    beq vg_v0
+    mov.w r0, #0x2b
     itt lt
     movlt r0, #0x2d
     rsblt r7, r7, #0
-    strb.w r0, [sp]
-    movs r3, #2
+    strb.w r0, [sp, #5]
+    movs r3, #6
+vg_v0:
+    mov r1, sp
     cmp r7, #10
-    blo vg_o1
+    blo vg_v1
     movs r0, #0x31
-    strb.w r0, [sp, #1]
-    movs r0, #0x30
-    strb.w r0, [sp, #2]
-    movs r3, #3
-    b vg_o2
-vg_o1:
+    strb r0, [r1, r3]
+    adds r3, #1
+    movs r7, #0
+vg_v1:
     adds r0, r7, #0x30
-    strb.w r0, [sp, #1]
-vg_o2:
-    movs r0, #6
+    strb r0, [r1, r3]
+    adds r3, #1
+    mov r9, r3
+    movs r0, #3
     mul r0, r3, r0
-    rsb r0, r0, #81
-    asrs r0, r0, #1
-    adds r0, #80
+    rsb r8, r0, #{116}
+    mov r0, r8
     movs r1, #30
     mov r2, sp
     bl text
+    movs r0, #6
+    mul r0, r9, r0
+    add r8, r0
+    add.w r8, r8, #5
+    ldrsb.w r7, [r11, #33]
+    cmp r7, #{OFSMAX}
+    bge vg_noup
+    mov r0, r8
+    movs r1, #30
+    movs r2, #3
+    movs r3, #2
+    bl arrow
+vg_noup:
+    cmn r7, #{OFSMAX}
+    ble vg_nodn
+    mov r0, r8
+    movs r1, #36
+    movs r2, #3
+    movs r3, #3
+    bl arrow
+vg_nodn:
 vg_nofs:
     {mov32('r0', KITP)}
     ldr r7, [r0]
@@ -1472,6 +1503,41 @@ vg_nofs:
     movs r1, #3
     movs r3, #2
     bl glyph
+    @ arrows where Left / Right can switch: Left while the number is above 1, Right while
+    @ a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
+    add.w r0, r7, #0x7000
+    ldrb.w r8, [r0, #0xec4]
+    cmp r8, #0
+    beq vg_nol
+    movs r0, #90
+    movs r1, #9
+    movs r2, #5
+    movs r3, #0
+    bl arrow
+vg_nol:
+    cmp r8, #9
+    blo vg_r
+    cmp r8, #{MAXKIT}
+    bhs vg_nor
+    {mov32('r0', CARDIN)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    beq vg_nor
+    {mov32('r0', DIRCTX)}
+    ldr.w r0, [r0, #0x218]
+    cmp r0, #0
+    beq vg_nor
+    ldrh.w r0, [r0, #0x108]
+    adds r0, #9
+    cmp r8, r0
+    bhs vg_nor
+vg_r:
+    movs r0, #149
+    movs r1, #9
+    movs r2, #5
+    movs r3, #1
+    bl arrow
+vg_nor:
     add.w r0, r7, #0x7000
     ldrb.w r1, [r0, #0xec3]
     cmp r1, #0
@@ -1515,6 +1581,44 @@ vg_out:
     bl xfill
     add sp, #16
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+arrow:
+    @ triangle of r2 rows from its tip at (r0, r1); r3: 0 points left, 1 right, 2 up, 3 down
+    push {{r4, r5, r6, r7, r8, lr}}
+    mov r4, r0
+    mov r5, r1
+    mov r6, r2
+    mov r7, r3
+    mov.w r8, #0
+ar_loop:
+    cmp r8, r6
+    bhs ar_out
+    cmp r7, #2
+    bhs ar_v
+    cmp r7, #0
+    ite eq
+    addeq.w r0, r4, r8
+    subne.w r0, r4, r8
+    sub.w r1, r5, r8
+    movs r2, #1
+    lsl.w r3, r8, #1
+    adds r3, #1
+    b ar_f
+ar_v:
+    sub.w r0, r4, r8
+    cmp r7, #2
+    ite eq
+    addeq.w r1, r5, r8
+    subne.w r1, r5, r8
+    lsl.w r2, r8, #1
+    adds r2, #1
+    movs r3, #1
+ar_f:
+    bl fill
+    add.w r8, r8, #1
+    b ar_loop
+ar_out:
+    pop {{r4, r5, r6, r7, r8, pc}}
 
 lstate:
     @ pad r0 -> r0 = -1 when the pad is not waiting for its card sample; else

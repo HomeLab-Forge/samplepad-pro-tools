@@ -44,6 +44,8 @@ class M:
         s.writes_outside = []
         s.vel_ret = 0
         s.pushes, s.scrreq = [], []
+        s.mgr = []                 # screen manager calls; s.mgr_draw = (offset, byte) to scribble on the framebuffer
+        s.mgr_draw = None
         def ret(uc): uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
         def hook(uc, addr, sz, _):
             r = [uc.reg_read(x) for x in REGS[:4]]
@@ -70,13 +72,19 @@ class M:
                 s.calls.append(('vel', r[0], r[1])); uc.reg_write(UC_ARM_REG_R0, s.vel_ret); ret(uc)
             elif addr == B.PUSH:
                 s.pushes.append(rd(uc, B.DIRTY)); uc.mem_write(B.DIRTY, b'\0\0'); ret(uc)
+            elif addr == B.SCRMGR:
+                s.mgr.append(1)
+                if s.mgr_draw:
+                    uc.mem_write(B.FB + s.mgr_draw[0], bytes([s.mgr_draw[1]]))
+                    uc.mem_write(B.DIRTY, struct.pack('<H', rd(uc, B.DIRTY) | 1 << (s.mgr_draw[0] // 240)))
+                ret(uc)
             elif addr == B.SCRREQ:
                 s.scrreq.append(tuple(r[:3])); ret(uc)
             elif addr == B.EPWRITE:
                 assert r[1] % 4 == 0
                 s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
                 s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
-        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ):
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR):
             mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
         def wr(uc, acc, addr, size, val, _):
             if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
@@ -529,6 +537,54 @@ m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3, struct.pack('<H', 300))
 check('name: built-in number past the table draws nothing', (draw(m), ink(m, 80, 40)), (0x7FFF, 0))
 m.mu.mem_write(KIT + 0x1000 + 0x70, b'CRASH2')
 check('name: a changed card name redraws', draw(m), 0x7FFF)
+
+# main-loop hook (0.3D): the screen manager runs on every pass, the view after it on every EVERY-th pass
+def loop(m, n):
+    for _ in range(n):
+        m.run(ENT['vloop'])
+def cycle(m, k=1):                 # k full check periods, the view check on the last pass of each
+    m.mu.mem_write(B.VS + 29, b'\0')
+    loop(m, k * B.EVERY)
+m = on(M()); sample(m)
+m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5')
+p0 = len(m.pushes)
+cycle(m)
+check('loop: the manager runs every pass', len(m.mgr), B.EVERY + 1)
+check('loop: Left+Down -> grid drawn and pushed within EVERY passes, without any stock screen command', (len(m.pushes) - p0, m.pushes[-1], px(m, 0, 0), px(m, 80, 20)), (1, 0x7FFF, 1, 1))
+grid_fb = fb(m)
+m.mgr_draw = (240 * 5 + 100, 0xAA)
+p0 = len(m.pushes)
+cycle(m)
+check('loop: stock drawing in the manager is painted over after it, in the same pass', (fb(m) == grid_fb, m.pushes[-1], len(m.pushes) - p0), (True, 0x7FFF, 1))
+m.mgr_draw = None
+p0 = len(m.pushes); cycle(m)
+check('loop: nothing changed -> push with nothing dirty', (len(m.pushes) - p0, m.pushes[-1]), (1, 0))
+key(m, 0, UP, UP)
+cycle(m)
+check('loop: leaving the view clears and asks for the home screen within EVERY passes', (m.scrreq, fb(m) == bytes(3600)), ([(0, 0, 0)], True))
+p0 = len(m.pushes); m.mu.mem_write(B.FB, b'\x77' * 3600); cycle(m, 3)
+check('loop: view off -> no pushes, framebuffer untouched', (len(m.pushes) - p0, fb(m) == b'\x77' * 3600), (0, True))
+# power-on default: pending until the 2000-tick counter has moved three times, then on and drawn
+m = M(); sample(m)
+m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+check('boot: pending at first', VS(m, 4), 2)
+for sec in (1, 2):
+    m.mu.mem_write(B.SECS, struct.pack('<I', sec)); loop(m, 1)
+check('boot: still pending after two ticks', VS(m, 4), 2)
+m.mu.mem_write(B.SECS, struct.pack('<I', 3)); cycle(m)
+check('boot: on and drawn after the third', (VS(m, 4), px(m, 0, 0), m.pushes[-1]), (1, 1, 0x7FFF))
+# diagnostics: once per tick of SECS while the view is on, W(draws, view calls) and X(mask seen, fb[0] | latch << 8)
+m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1\0\0\1')
+m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+m.mu.mem_write(B.VS + 24, b'\0' * 4)
+cycle(m, 2)
+m.mu.mem_write(B.DIRTY, b'\x05\x00'); cycle(m)
+m.mu.mem_write(B.SECS, struct.pack('<I', 1)); loop(m, 1)
+m.flush_all()
+check('diag: W(1 draw, 3 view calls), X(mask 5 seen, fb[0] 0xFF)', [e[1:] for e in decode(m.sent) if e[1] in 'WX'], [('W', 1, 3), ('X', 5, 0xFF)])
+check('diag: counters reset', (VS(m, 24, '<H'), VS(m, 26, '<H')), (0, 0))
 
 # view off: framebuffer untouched, mask untouched, push still once
 m = on(M()); sample(m)

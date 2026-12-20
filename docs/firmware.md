@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3B)
+# Firmware notes and the patch (0.3D)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3B uses `0x38F00`..`0x39D10`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3D uses `0x38F00`..`0x39DBC`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 32 bytes), log ring (`0x1000FEA0`, 88 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -139,7 +139,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 
 | Tag | Meaning | a | b |
 |---|---|---|---|
-| `B` | first pass of the main loop | version (`0x0301`) | events dropped so far |
+| `B` | first pass of the main loop | version (`0x0310`) | events dropped so far |
 | `C` | ORDER.TXT seen in a scan | first cluster | size |
 | `P` | sort step starting | status | card kits |
 | `S` | sort step done | status | card kits |
@@ -152,6 +152,8 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `I` | a key event at the dispatcher | type \| key << 8 | bytes 2, 3 |
 | `J` | the same event, continued | bytes 4, 5 | bytes 6, 7 |
 | `V` | the play view toggled by a key | 1 on, 0 off | type \| key << 8 |
+| `W` | once per `0x10006030` tick while the view is on (0.3D) | grids drawn since the last `W` | view checks since the last `W` |
+| `X` | follows `W` | dirty mask as the last check found it | first framebuffer byte \| latch << 8 |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
@@ -238,6 +240,30 @@ When the view goes off, the next tick clears the framebuffer, marks all bands
 dirty and calls `0x14576(0, 0, 0)`, the request every pad hit makes, so the
 home screen redraws itself step by step. On any other page the screen stays
 blank until that page draws again.
+
+### Why 0.3 and 0.3B showed no grid, and what 0.3D changes
+
+On the unit, 0.3B logged the toggles (`V`) but the screen never showed the
+grid, not even at power-on. The screen manager (`0x1435A`) only reaches its
+tail `bl 0x10A7E` at `0x14516` when it has work: a screen command queued,
+or a page to draw (`0x143E8`..`0x14412`; otherwise it branches from `0x144E0`
+straight to the return at `0x1451A`). The staged home redraw (`0x143D4`) only
+runs after a screen command `(0, 0, 0)`. On an idle screen neither hook ran,
+so the view was never drawn: a toggle by key queues no screen command, and
+the power-on default waited for a staged redraw that never came.
+
+0.3D replaces the main loop's `bl 0x1435A` at `0xDDDE` with `vloop`: it
+calls the screen manager, then, on every 8th pass, runs the view (draw if
+anything changed, then the stock push `0x10A7E`, the same routine the manager
+uses). The view is drawn after whatever the manager drew in that pass. The
+two hooks inside the manager stay. With the view off, `vloop` only calls the
+manager, except to finish leaving the view.
+
+The power-on default now turns on after `0x10006030` has counted three times
+(the 2000-tick counter at `0x10006028 + 4` wrapping; 0x15208 adds the timer
+ticks each pass). `W` and `X` are logged at the same rate while the view is
+on, to show on the unit whether the grid is drawn, whether the push runs, and
+what the stock code marks dirty. Not yet run on the unit.
 
 ### Velocity
 

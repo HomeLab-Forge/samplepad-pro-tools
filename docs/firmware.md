@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3K)
+# Firmware notes and the patch (0.3L)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3K uses `0x38F00`..`0x3AA7C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3L uses `0x38F00`..`0x3AD70`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -587,6 +587,30 @@ Details:
   with no layers counts for nothing.
 - The view state stays at 48 bytes (`0x1000FE80`); the layer bits use its
   last three bytes, which is why they are bits and not a byte per input.
+
+### 0.3L
+
+Line 1 of each block names what plays instead of the sample, right-aligned
+(pads to x + 77, strips to x0 + 115) and cut from the end to fit after the
+label, in the proportional 5x7 font:
+
+- Pads and Ext1 / Ext2: the drum role and the layer the last hit played
+  alone, e.g. `P1  Crash A`, `P7  Snare B`. A card sample's name is taken as
+  `<KIT>_<CODE>_<A|B>` and the code looked up in a table in the patch
+  (`ROLES` in `forge_patch.py`: CRS Crash, RID/RDB Ride, SNR Snare, KCK Kick,
+  RTM Rack Tom, FTM Floor Tom, TM1..TM3 Tom 1..3, HHO/HHC Hi-Hat, SPL Splash,
+  CHN China, CWB Cowbell, STK Stick, CLP Clap). A code not in the table
+  (`EXT1`, or one longer than 4 characters) is shown as it is; a name with no
+  `_` is shown whole. A built-in sample shows the stock name (`Splash`) and
+  no letter.
+- Hi-Hat: `Hi-Hat` on the left (the label, was `HHat OPN`), `Open` / `Mid` /
+  `Closed` and the layer on the right, from the last hat event as before
+  (Open for 12, 16 and before any; Mid for 13; Closed for 14 and 15).
+- Kick: `Kick` and the layer letter alone (the role would repeat the label);
+  nothing for a built-in sample.
+
+The names of all 17 inputs are now in the redraw signature (0.3K had only the
+pads'), so a strip redraws when its sample changes.
 
 ### Velocity
 

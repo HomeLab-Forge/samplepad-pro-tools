@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3K changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3L changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,10 +13,11 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3K does (details in docs/firmware.md):
+What 0.3L does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
-- A play view: a 3x3 grid (kit, and per pad 'P1', the sample the last hit played right-aligned,
-  and a velocity bar) between a strip for Ext1 | Ext2 on top and HHat | Kick at the bottom.
+- A play view: a 3x3 grid (kit, and per pad 'P1', the drum role and the layer the last hit
+  played right-aligned, and a velocity bar) between a strip for Ext1 | Ext2 on top and
+  Hi-Hat | Kick at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell).
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
@@ -53,6 +54,7 @@ loop, one kit-wide load bar in the kit cell, Base/Patch lines on the start-up sc
 the grid pauses on other pages; LOADING A/B on pads, what is loading in the kit cell.
 0.3K: strips for the trigger inputs, two-line pad cells with the sample the last hit played,
 sensitivity and the velocity number dropped from the view.
+0.3L: the drum role (from the sample name's code) and the layer in place of the sample name.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -69,7 +71,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0370
+VER = 0x0380
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -119,16 +121,23 @@ LDSTATE = 0x10000370      # card sample stream state, 4 = reading chunks
 LDDONE = 0x10000350       # chunks of the current file read (0x1A5D2 shows DONE*100/TOTAL)
 PAGE = 0x100029C5         # current page, 0 = home
 NIN = 17                  # inputs: 8 pads, then the trigger inputs (the loader runs 0..16)
-# play view layout: a two-line strip on top (Ext1 | Ext2) and one at the bottom (HHat | Kick), between them
+# play view layout: a two-line strip on top (Ext1 | Ext2) and one at the bottom (Hi-Hat | Kick), between them
 # the 3 x 3 grid of 80 x 27 cells from y GY; the kit cell is the middle of the top row
 GX, GY, CW, CH = 0, 19, 80, 27
 KX = GX + CW                 # kit cell left line (80); its inside is x 81..159, y 20..45
 PBAR = 61                    # pad bar fill width at velocity 127 ('V:' then the bar on the cell's second line)
 KBAR = 68                    # kit-wide load bar width when full
-PNAME, SNAME = 10, 15        # sample name characters at most (right-aligned): pads, strips
+# drum roles by the code in a card sample's name (<KIT>_<CODE>_<A|B>): 4-byte code, 12-byte role
+ROLES = [('CRS', 'Crash'), ('RID', 'Ride'), ('RDB', 'Ride'), ('SNR', 'Snare'), ('KCK', 'Kick'),
+         ('RTM', 'Rack Tom'), ('FTM', 'Floor Tom'), ('TM1', 'Tom 1'), ('TM2', 'Tom 2'), ('TM3', 'Tom 3'),
+         ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
+         ('STK', 'Stick'), ('CLP', 'Clap')]
+ROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') for c, r in ROLES) + bytes(16)
+assert all(len(r) < 12 and len(c) <= 4 for c, r in ROLES)
+ROLES_ASM = '    .byte ' + ', '.join(str(b) for b in ROLES_BIN)
 # strip blocks in VS + 40.. order: (label, first input, inputs, left x, top line y, hi-hat)
 SLBAR = 110                  # strip load bar fill width (outline x0 + 3 .. x0 + 116)
-SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 120, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('HHat', 12, 5, 0, GY + 3 * CH, 1)]
+SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 120, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('Hi-Hat', 12, 5, 0, GY + 3 * CH, 1)]
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
 MAXKIT = 0x62             # Right stops at kit number 99 (0x158C0)
 TEXT = 0x10D0A            # draw a string (x, right edge, y, string); alignment at FONTST + 5
@@ -177,27 +186,8 @@ def side_asm():
     movhi r0, #12
 """ if hat else f"""    movs r0, #{first}
 """
-        hatpos = f"""    @ after the label: OPN for 12 (open) and 16 (splash), MID for 13, CLS for 14 and 15 (chick), OPN before any
-    ldrb.w r0, [r11, #44]
-    {mov32('r1', int.from_bytes(b'OPN', 'little'))}
-    cmp r0, #13
-    bne vg_hm{g}
-    {mov32('r1', int.from_bytes(b'MID', 'little'))}
-vg_hm{g}:
-    cmp r0, #14
-    beq vg_hc{g}
-    cmp r0, #15
-    bne vg_hs{g}
-vg_hc{g}:
-    {mov32('r1', int.from_bytes(b'CLS', 'little'))}
-vg_hs{g}:
-    str r1, [sp]
-    mov r0, r7
-    movs r1, #{y0 + 3}
-    mov r2, sp
-    bl ptext
-    adds r7, r0, #4
-""" if hat else ''
+        mode = 0x100 if hat else 0x200 if first == 11 else 0   # hi-hat: position word; kick: letter only
+
         out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
     {mov32('r0', int.from_bytes(lb[:4], 'little'))}
     str r0, [sp]
@@ -235,16 +225,12 @@ vg_hs{g}:
     bl fill
     b vg_sd{g}
 vg_sv{g}:
-{hatpos}    @ the sample name right-aligned to x0 + 115, cut to what fits after the label
-    rsb r3, r7, #{x0 + 115 + 2}
-    movs r1, #6
-    {udiv('r3', 'r3', 'r1')}
-    cmp r3, #{SNAME}
-    it hi
-    movhi r3, #{SNAME}
+    @ right-aligned to x0 + 115 after the label: Ext the role and layer, Hi-Hat the position and layer,
+    @ Kick the layer alone
 {name}    movs r1, #{x0 + 115}
     movs r2, #{y0 + 3}
-    bl pname
+    {f'orr r3, r7, #{mode:#x}' if mode else 'mov r3, r7'}
+    bl prole
     movw r0, #0x3A56
     str r0, [sp]
     movs r0, #{x0 + vx}
@@ -1466,7 +1452,7 @@ vs_nnext:
     add.w r0, r0, r1, lsl #8
     add.w r4, r0, r4, ror #27
     adds r5, #1
-    cmp r5, #8
+    cmp r5, #{NIN}
     blo vs_name
     bl kitprog
     add.w r4, r0, r4, ror #27
@@ -1574,19 +1560,12 @@ vg_norm:
     add.w r1, r6, #5
     mov r2, sp
     bl ptext
-    @ the name right-aligned to x + 77, cut to what fits from 4 px after 'P1'
-    adds r0, #4
+    @ the drum role and the layer that played, right-aligned to x + 77, from 4 px after 'P1' at most
+    adds r3, r0, #4
     add.w r1, r5, #77
-    sub.w r3, r1, r0
-    adds r3, #2
-    movs r0, #6
-    {udiv('r3', 'r3', 'r0')}
-    cmp r3, #{PNAME}
-    it hi
-    movhi r3, #{PNAME}
     mov r0, r4
     add.w r2, r6, #5
-    bl pname
+    bl prole
     movw r0, #0x3A56
     str r0, [sp]
     add.w r0, r5, #3
@@ -1954,44 +1933,174 @@ lt_wait:
     str r3, [r2, #8]
     pop {{r4, pc}}
 
-pname:
-    @ (input, right x, y, characters at most): the input's sample name (the layer the last hit played),
-    @ trailing spaces cut, its last column at the right x
-    push {{r4, r5, r6, r7, lr}}
+prole:
+    @ (input, right x, y, left x | mode): what the input plays, right-aligned to the right x and cut (from
+    @ the end) to fit from the left x. A card sample named <KIT>_<CODE>_<A|B>: the role for CODE from the
+    @ table below (the code itself when it is not there, the whole name when it has no '_'), a space and
+    @ the layer the last hit played alone (A before any). A built-in sample: the stock name (the record at
+    @ 0x35088), no letter. Mode 0x100 (hi-hat block): Open / Mid / Closed, the last hat event, in place
+    @ of the role; mode 0x200 (kick block): the layer letter alone.
+    push {{r4, r5, r6, r7, r8, r9, r10, lr}}
+    sub sp, #24
+    mov r4, r0
     mov r5, r1
     mov r6, r2
-    mov r7, r3
+    uxtb r7, r3
+    and r10, r3, #0x300
     bl sname
-    mov r4, r0
-    cmp r4, #0
-    beq pn_out
-    movs r3, #0
-pn_len:
-    ldrb r0, [r4, r3]
     cmp r0, #0
-    beq pn_trim
+    beq pr_out
+    mov r8, r0
+    ldrb r0, [r0]
+    cmp r0, #0
+    beq pr_out
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    ldr r0, [r0]
+    adds r0, #0x12
+    rsb r1, r4, r4, lsl #3
+    add.w r0, r0, r1, lsl #1
+    ldrb r9, [r0, #0xd]
+    movs r3, #0
+    cmp.w r10, #0x200
+    beq pr_letter
+    cmp.w r10, #0x100
+    beq pr_hat
+    cmp r9, #0
+    beq pr_name
+    mov r0, r8
+pr_us:
+    ldrb r1, [r0], #1
+    cmp r1, #0
+    beq pr_name
+    cmp r1, #0x5f
+    bne pr_us
+    mov r8, r0
+    movs r2, #0
+    movs r1, #0
+pr_cw:
+    ldrb.w ip, [r8, r1]
+    cmp.w ip, #0
+    beq pr_cwd
+    cmp.w ip, #0x5f
+    beq pr_cwd
+    cmp r1, #4
+    bhs pr_name
+    lsls r0, r1, #3
+    lsl.w ip, ip, r0
+    orr.w r2, r2, ip
+    adds r1, #1
+    b pr_cw
+pr_cwd:
+    cmp r1, #0
+    beq pr_name
+    b pr_tab
+pr_hat:
+    @ Open for 12 (open), 16 (splash) and before any hat event, Mid for 13, Closed for 14 and 15 (chick)
+    {mov32('r0', VS + 44)}
+    ldrb r0, [r0]
+    {mov32('r1', int.from_bytes(b'Open', 'little'))}
+    movs r3, #4
+    cmp r0, #13
+    bne pr_h1
+    {mov32('r1', int.from_bytes(b'Mid', 'little'))}
+    movs r3, #3
+pr_h1:
+    cmp r0, #14
+    beq pr_h2
+    cmp r0, #15
+    bne pr_h3
+pr_h2:
+    {mov32('r1', int.from_bytes(b'Clos', 'little'))}
+    {mov32('r2', int.from_bytes(b'ed', 'little'))}
+    str r2, [sp, #4]
+    movs r3, #6
+pr_h3:
+    str r1, [sp]
+    b pr_letter
+pr_tab:
+    adr r0, roles
+pr_tl:
+    ldr r1, [r0]
+    cmp r1, #0
+    beq pr_name
+    cmp r1, r2
+    beq pr_hit
+    adds r0, #16
+    b pr_tl
+pr_hit:
+    add.w r8, r0, #4
+pr_name:
+    @ copy from r8 up to NUL (card: or '_'), 15 characters at most, trailing spaces cut
+    cmp r3, #15
+    bhs pr_tr
+    ldrb.w r0, [r8, r3]
+    cmp r0, #0
+    beq pr_tr
+    cmp r9, #0
+    beq pr_st
+    cmp r0, #0x5f
+    beq pr_tr
+pr_st:
+    strb.w r0, [sp, r3]
     adds r3, #1
-    cmp r3, r7
-    blo pn_len
-pn_trim:
+    b pr_name
+pr_tr:
     cmp r3, #0
-    beq pn_out
+    beq pr_letter
     subs r0, r3, #1
-    ldrb r0, [r4, r0]
+    ldrb.w r0, [sp, r0]
     cmp r0, #0x20
-    bne pn_draw
+    bne pr_letter
     subs r3, #1
-    b pn_trim
-pn_draw:
-    movs r0, #6
-    mul r0, r3, r0
+    b pr_tr
+pr_letter:
+    cmp r9, #0
+    beq pr_end
+    cmp r3, #0
+    beq pr_l1
+    movs r0, #0x20
+    strb.w r0, [sp, r3]
+    adds r3, #1
+pr_l1:
+    {mov32('r0', VS + 45)}
+    lsrs r1, r4, #3
+    ldrb r0, [r0, r1]
+    and r1, r4, #7
+    lsrs r0, r1
+    and r0, r0, #1
+    adds r0, #0x41
+    strb.w r0, [sp, r3]
+    adds r3, #1
+pr_end:
+    movs r0, #0
+    strb.w r0, [sp, r3]
+    mov r9, r3
+pr_fit:
+    movs r0, #0
+    movs r1, #200
+    mov r2, sp
+    bl ptext
+    sub.w r1, r5, r7
+    adds r1, #1
+    cmp r0, r1
+    bls pr_draw
+    cmp.w r9, #0
+    beq pr_out
+    sub.w r9, r9, #1
+    movs r0, #0
+    strb.w r0, [sp, r9]
+    b pr_fit
+pr_draw:
     sub.w r0, r5, r0
-    adds r0, #2
+    adds r0, #1
     mov r1, r6
-    mov r2, r4
-    bl text
-pn_out:
-    pop {{r4, r5, r6, r7, pc}}
+    mov r2, sp
+    bl ptext
+pr_out:
+    add sp, #24
+    pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
+
 
 dig3:
     @ (value, buffer): three digits of min(value, 127)
@@ -2573,6 +2682,9 @@ g_out:
     .align 2
 font:
 {FONT_ASM}
+    .align 2
+roles:
+{ROLES_ASM}
 
 """
 
@@ -2595,7 +2707,9 @@ def fix_abs_calls(code, base):
     assert set(want) <= set(ABS), [hex(t) for t in set(want) - set(ABS)]
     code = bytearray(code)
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
-    got = [i for i in md.disasm(bytes(code), base) if i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) < CODE]
+    data = [(code.find(t), len(t)) for t in (FONT, ROLES_BIN)]
+    def indata(a): return any(o <= a - base < o + n for o, n in data)
+    got = [i for i in md.disasm(bytes(code), base) if i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) < CODE and not indata(i.address)]
     assert len(got) == len(want), (len(got), len(want))
     for i, w in zip(got, want):
         assert abs(int(i.op_str.lstrip('#'), 0) - w) <= 64, (hex(i.address), i.op_str, hex(w))
@@ -2622,14 +2736,14 @@ def assemble():
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
     # adr reaches only so far: check that every adr lands on the data it names
-    data = [(code.find(FONT), len(FONT))]
+    data = [(code.find(FONT), len(FONT)), (code.find(ROLES_BIN), len(ROLES_BIN))]
     assert all(o > 0 for o, _ in data)
     for i in ins:
         if any(o <= i.address - CODE < o + n for o, n in data):
             continue                       # table bytes that happen to decode as instructions
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi'), ('adr', hex(i.address), hex(t))
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi'), ('adr', hex(i.address), hex(t))
     for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start

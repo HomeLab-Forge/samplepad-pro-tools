@@ -28,6 +28,7 @@ TAGS = {
     'O': 'level ofs   offset byte=%d (255 = -1, 246 = -10) pad=%d (0.3G..0.3I)',
     'T': 'tempo       bpm=%d %d',
     'U': 'up+right    %d %d (1 start, 0 stop: short press; 2 metronome page: held) 0.3M',
+    'H': 'hh pedal    raw=%d zone=%d (0 CLS, 1 MID, 2 OPN; logged on a zone change) 0.3N',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

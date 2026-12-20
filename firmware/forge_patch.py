@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3M changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3N changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,11 +13,11 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3M does (details in docs/firmware.md):
+What 0.3N does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
-- A play view: a 3x3 grid (kit, and per pad 'P1', the drum role and the layer the last hit
-  played right-aligned, and a velocity bar) between a strip for Ext1 | Ext2 on top and
-  Hi-Hat | Kick at the bottom.
+- A play view: a 3x3 grid (kit, and per pad 'P1', the drum role the last hit played
+  right-aligned, and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
+  on top and the hi-hat pedal tile (CLS MID OPN, live pedal bar) | Kick at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell). Up+Right on home switches
   the metronome on/off, held opens its page.
@@ -57,6 +57,7 @@ the grid pauses on other pages; LOADING A/B on pads, what is loading in the kit 
 sensitivity and the velocity number dropped from the view.
 0.3L: the drum role (from the sample name's code) and the layer in place of the sample name.
 0.3M: Up+Right as our own metronome shortcut (the stock has none).
+0.3N: the hi-hat pedal tile, no layer letters, velocity bars fade.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -73,7 +74,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0390
+VER = 0x03A0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -176,24 +177,125 @@ def FR(dx, dy, w, h):
     """Fill a rectangle relative to the cell origin (r5, r6)."""
     return f'add.w r0, r5, #{dx}\n    add.w r1, r6, #{dy}\n    movs r2, #{w}\n    movs r3, #{h}\n    bl fill\n    '
 
+def pw(t):
+    """Width ptext gives t: blank columns around each glyph dropped, 1 px between glyphs, 3 px per space."""
+    x = last = 0
+    for ch in t.encode():
+        if ch == 0x20:
+            x += 3
+            continue
+        on = False
+        for b in FONT[(ch - 0x20) * 5:(ch - 0x20) * 5 + 5]:
+            if b:
+                on = True
+                x += 1
+                last = x
+            elif on:
+                x += 1
+        x = last + 1
+    return last
+
+PEDAL = 0x10000600 + 48 * 17 + 0x1D   # hi-hat pedal channel record (0x283A4 reads its state at +0x1C), +0x1D = last raw reading
+PCLS, POPN = 0x1E, 0xA0               # the stock pedal routine 0x2781C: raw below 0x1E closes (chick), above 0xA0 reopens; CLS, MID, OPN zones
+TICK = 0x1000602C                     # 0x15208: timer ticks, back to 0 past 2000 (one 0x10006030 step, about 1 s)
+FADEQ = 80                            # ticks between two fade steps (about 40 ms: at most 25 redraws a second from fading)
+STATES = ('CLS', 'MID', 'OPN')
+
 def side_asm():
-    """The four strip blocks, two lines each: the label (hi-hat: then OPN, MID or CLS, the position of
-    the last hat event) and the sample name right-aligned (the layer the last hit played); then 'V:' and
-    a bar of the last velocity. While the group is still to load: '<label> LOADING...' and its progress."""
+    """The four strip blocks, two lines each. Ext and Kick: the label and the role right-aligned (Kick:
+    nothing), then 'V:' and a bar of the last velocity, fading. Hi-Hat, the pedal tile: 'Hi-Hat' and
+    CLS MID OPN, the live pedal zone inverted; then 'Pedal' and a bar of the live pedal position, full when
+    closed. While the group is still to load: '<label> LOADING...' and its progress."""
+    SW = [pw(t) for t in STATES]
+    SX = [116 - SW[2] - 5 - SW[1] - 5 - SW[0], 116 - SW[2] - 5 - SW[1], 116 - SW[2]]   # left x of each state word, from x0
     out = []
     for g, (lab, first, n, x0, y0, hat) in enumerate(SIDES):
         lb = lab.encode().ljust(8, b'\0')
         bx, vx = 13, 3                      # 'V:' at x0 + 3, bar outline from x0 + 13 to x0 + 116, 7 rows
         sbar = 113 - bx
-        name = """    ldrb.w r0, [r11, #44]
-    sub.w r1, r0, #12
-    cmp r1, #4
-    it hi
-    movhi r0, #12
-""" if hat else f"""    movs r0, #{first}
+        if hat:
+            px0 = SX[0]                     # the pedal bar starts under CLS
+            pbar = 113 - px0
+            loaded = f"""    @ pedal tile: the zone of the stored position (VS + 33, 255 = closed) inverted among CLS MID OPN
+    ldrb.w r8, [r11, #33]
+    {mov32('r0', int.from_bytes(b'CLS', 'little'))}
+    str r0, [sp]
+    movs r0, #{x0 + SX[0]}
+    movs r1, #{y0 + 3}
+    mov r2, sp
+    bl ptext
+    {mov32('r0', int.from_bytes(b'MID', 'little'))}
+    str r0, [sp]
+    movs r0, #{x0 + SX[1]}
+    movs r1, #{y0 + 3}
+    mov r2, sp
+    bl ptext
+    {mov32('r0', int.from_bytes(b'OPN', 'little'))}
+    str r0, [sp]
+    movs r0, #{x0 + SX[2]}
+    movs r1, #{y0 + 3}
+    mov r2, sp
+    bl ptext
+    movs r0, #{x0 + SX[1] - 2}
+    movs r2, #{SW[1] + 4}
+    cmp r8, #{255 - PCLS}
+    itt hi
+    movhi r0, #{x0 + SX[0] - 2}
+    movhi r2, #{SW[0] + 4}
+    cmp r8, #{255 - POPN}
+    itt lo
+    movlo r0, #{x0 + SX[2] - 2}
+    movlo r2, #{SW[2] + 4}
+    movs r1, #{y0 + 2}
+    movs r3, #9
+    bl xfill
+    {mov32('r0', int.from_bytes(b'Peda', 'little'))}
+    str r0, [sp]
+    movs r0, #0x6c
+    str r0, [sp, #4]
+    movs r0, #{x0 + vx}
+    movs r1, #{y0 + 11}
+    mov r2, sp
+    bl ptext
+    {FA(x0 + px0, y0 + 11, 117 - px0, 1)}{FA(x0 + px0, y0 + 17, 117 - px0, 1)}{FA(x0 + px0, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
+    adds r2, r8, #1
+    movs r0, #{pbar}
+    muls r2, r0
+    lsrs r2, r2, #8
+    beq vg_sd{g}
+    movs r0, #{x0 + px0 + 2}
+    movs r1, #{y0 + 13}
+    movs r3, #3
+    bl fill
 """
-        mode = 0x100 if hat else 0x200 if first == 11 else 0   # hi-hat: position word; kick: letter only
-
+        else:
+            mode = 0x200 if first == 11 else 0   # kick: no role (it would repeat the label)
+            loaded = f"""    @ right-aligned to x0 + 115 after the label: Ext the role, Kick nothing
+    movs r0, #{first}
+    movs r1, #{x0 + 115}
+    movs r2, #{y0 + 3}
+    {f'orr r3, r7, #{mode:#x}' if mode else 'mov r3, r7'}
+    bl prole
+    movw r0, #0x3A56
+    str r0, [sp]
+    movs r0, #{x0 + vx}
+    movs r1, #{y0 + 11}
+    mov r2, sp
+    bl ptext
+    {FA(x0 + bx, y0 + 11, 117 - bx, 1)}{FA(x0 + bx, y0 + 17, 117 - bx, 1)}{FA(x0 + bx, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
+    movs r0, #{first}
+    movs r1, #{n}
+    ldrb.w r2, [r11, #{40 + g}]
+    movs r3, #{sbar}
+    bl sidelvl
+    cmp r0, #0
+    beq vg_sd{g}
+    mov r2, r0
+    movs r0, #{x0 + bx + 2}
+    movs r1, #{y0 + 13}
+    movs r3, #3
+    bl fill
+"""
         out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
     {mov32('r0', int.from_bytes(lb[:4], 'little'))}
     str r0, [sp]
@@ -231,32 +333,7 @@ def side_asm():
     bl fill
     b vg_sd{g}
 vg_sv{g}:
-    @ right-aligned to x0 + 115 after the label: Ext the role and layer, Hi-Hat the position and layer,
-    @ Kick the layer alone
-{name}    movs r1, #{x0 + 115}
-    movs r2, #{y0 + 3}
-    {f'orr r3, r7, #{mode:#x}' if mode else 'mov r3, r7'}
-    bl prole
-    movw r0, #0x3A56
-    str r0, [sp]
-    movs r0, #{x0 + vx}
-    movs r1, #{y0 + 11}
-    mov r2, sp
-    bl ptext
-    {FA(x0 + bx, y0 + 11, 117 - bx, 1)}{FA(x0 + bx, y0 + 17, 117 - bx, 1)}{FA(x0 + bx, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
-    movs r0, #{first}
-    movs r1, #{n}
-    ldrb.w r2, [r11, #{40 + g}]
-    movs r3, #{sbar}
-    bl sidelvl
-    cmp r0, #0
-    beq vg_sd{g}
-    mov r2, r0
-    movs r0, #{x0 + bx + 2}
-    movs r1, #{y0 + 13}
-    movs r3, #3
-    bl fill
-vg_sd{g}:
+{loaded}vg_sd{g}:
 """)
     return ''.join(out)
 
@@ -1282,6 +1359,60 @@ vl_urlog:
     movs r0, #0x55
     bl log
 vl_nour:
+    @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)
+    @ fall by one per 16 ticks, 127 to 0 in about 1 s, and the hi-hat pedal is sampled. Both change the redraw
+    @ signature, so fading and the pedal redraw the grid at most once per FADEQ ticks
+    {mov32('r0', TICK)}
+    ldr r0, [r0]
+    ldrh r1, [r4, #34]
+    movw r3, #2001
+    subs r2, r0, r1
+    it lt
+    addlt r2, r2, r3
+    cmp r2, #{FADEQ}
+    blo vl_nofade
+    strh r0, [r4, #34]
+    lsrs r2, r2, #4
+    movs r3, #8
+vl_fade:
+    ldrb r1, [r4, r3]
+    subs r1, r1, r2
+    it lo
+    movlo r1, #0
+    strb r1, [r4, r3]
+    adds r3, #1
+    cmp r3, #16
+    it eq
+    moveq r3, #40
+    cmp r3, #44
+    blo vl_fade
+    @ the pedal: 255 - raw (closed = 255) into VS + 33 when it moved by 4 or more or changed zone; a zone
+    @ change logs H(raw, zone 0 CLS / 1 MID / 2 OPN)
+    {mov32('r0', PEDAL)}
+    ldrb r0, [r0]
+    rsb r5, r0, #255
+    ldrb r0, [r4, #33]
+    bl pzone
+    mov r3, r0
+    mov r0, r5
+    bl pzone
+    ldrb r1, [r4, #33]
+    subs r2, r5, r1
+    it mi
+    rsbmi r2, r2, #0
+    cmp r0, r3
+    bne vl_plog
+    cmp r2, #4
+    blo vl_nofade
+    strb r5, [r4, #33]
+    b vl_nofade
+vl_plog:
+    strb r5, [r4, #33]
+    mov r2, r0
+    rsb r1, r5, #255
+    movs r0, #0x48
+    bl log
+vl_nofade:
     {mov32('r0', SECS)}
     ldr r5, [r0]
     uxtb r5, r5
@@ -1403,6 +1534,19 @@ vl_go:
 vl_out:
     pop {{r4, r5, pc}}
 
+pzone:
+    @ (pedal position, 255 = closed) -> 0 CLS (raw below 0x1E), 2 OPN (raw above 0xA0), else 1 MID
+    push {{lr}}
+    movs r1, #1
+    cmp r0, #{255 - PCLS}
+    it hi
+    movhi r1, #0
+    cmp r0, #{255 - POPN}
+    it lo
+    movlo r1, #2
+    mov r0, r1
+    pop {{pc}}
+
 vstage:
     push {{r4, lr}}
     bl vsget
@@ -1490,6 +1634,8 @@ vsig:
     eor.w r4, r4, r1, ror #7
     ldr r1, [r0, #44]
     eor.w r4, r4, r1, ror #13
+    ldrb r1, [r0, #33]
+    add.w r4, r1, r4, ror #27
     {mov32('r1', TEMPO)}
     ldrh r1, [r1]
     add.w r4, r1, r4, ror #27
@@ -2019,10 +2165,9 @@ lt_wait:
 prole:
     @ (input, right x, y, left x | mode): what the input plays, right-aligned to the right x and cut (from
     @ the end) to fit from the left x. A card sample named <KIT>_<CODE>_<A|B>: the role for CODE from the
-    @ table below (the code itself when it is not there, the whole name when it has no '_'), a space and
-    @ the layer the last hit played alone (A before any). A built-in sample: the stock name (the record at
-    @ 0x35088), no letter. Mode 0x100 (hi-hat block): Open / Mid / Closed, the last hat event, in place
-    @ of the role; mode 0x200 (kick block): the layer letter alone.
+    @ table below (the code itself when it is not there, the whole name when it has no '_') of the layer
+    @ the last hit played. A built-in sample: the stock name (the record at 0x35088). Mode 0x200 (kick
+    @ block): nothing. 0.3N dropped the layer letter.
     push {{r4, r5, r6, r7, r8, r9, r10, lr}}
     sub sp, #24
     mov r4, r0
@@ -2047,8 +2192,6 @@ prole:
     movs r3, #0
     cmp.w r10, #0x200
     beq pr_letter
-    cmp.w r10, #0x100
-    beq pr_hat
     cmp r9, #0
     beq pr_name
     mov r0, r8
@@ -2078,29 +2221,6 @@ pr_cwd:
     cmp r1, #0
     beq pr_name
     b pr_tab
-pr_hat:
-    @ Open for 12 (open), 16 (splash) and before any hat event, Mid for 13, Closed for 14 and 15 (chick)
-    {mov32('r0', VS + 44)}
-    ldrb r0, [r0]
-    {mov32('r1', int.from_bytes(b'Open', 'little'))}
-    movs r3, #4
-    cmp r0, #13
-    bne pr_h1
-    {mov32('r1', int.from_bytes(b'Mid', 'little'))}
-    movs r3, #3
-pr_h1:
-    cmp r0, #14
-    beq pr_h2
-    cmp r0, #15
-    bne pr_h3
-pr_h2:
-    {mov32('r1', int.from_bytes(b'Clos', 'little'))}
-    {mov32('r2', int.from_bytes(b'ed', 'little'))}
-    str r2, [sp, #4]
-    movs r3, #6
-pr_h3:
-    str r1, [sp]
-    b pr_letter
 pr_tab:
     adr r0, roles
 pr_tl:
@@ -2138,23 +2258,6 @@ pr_tr:
     subs r3, #1
     b pr_tr
 pr_letter:
-    cmp r9, #0
-    beq pr_end
-    cmp r3, #0
-    beq pr_l1
-    movs r0, #0x20
-    strb.w r0, [sp, r3]
-    adds r3, #1
-pr_l1:
-    {mov32('r0', VS + 45)}
-    lsrs r1, r4, #3
-    ldrb r0, [r0, r1]
-    and r1, r4, #7
-    lsrs r0, r1
-    and r0, r0, #1
-    adds r0, #0x41
-    strb.w r0, [sp, r3]
-    adds r3, #1
 pr_end:
     movs r0, #0
     strb.w r0, [sp, r3]

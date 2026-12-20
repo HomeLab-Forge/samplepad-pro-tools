@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3M)
+# Firmware notes and the patch (0.3N)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3M uses `0x38F00`..`0x3AE2C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3N uses `0x38F00`..`0x3AE90`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), log ring (`0x1000FEB0`, 84 packets) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -156,6 +156,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `X` | follows `W` | dirty mask as the last check found it | first framebuffer byte \| latch << 8 |
 | `L` | the kit's load flag (`*kit + 8`: 2 loading, 3 done) changed (0.3E) | old \| new << 8 | kit number |
 | `M` | the sample loader moved on while the flag is 2 (0.3E) | input \| layer << 8 | chunks in the file now loading (`0x10000354`) |
+| `H` | the hi-hat pedal changed zone (0.3N) | raw reading (`0x1000094D`) | zone: 0 CLS, 1 MID, 2 OPN |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
@@ -643,6 +644,46 @@ off:
   from there. Log `U(2)`.
 - On another page, Up+Right passes as before.
 
+### 0.3N
+
+The user's design: the hi-hat strip becomes the pedal tile, the layer
+letters go, and velocity bars fade.
+
+- Pedal tile (bottom left), two lines: `Hi-Hat` then `CLS MID OPN`
+  right-aligned to x0 + 116, the current zone inverted (XOR box, 9 rows);
+  `Pedal` then a bar from under `CLS` to x0 + 116, full when the pedal is
+  closed.
+- Where the pedal is read: the hi-hat event's position byte `+0x19` (hit
+  events at `0x10000460 + 32 x n`) is copied at `0x283A4` from the channel
+  records at `0x10000600 + 48 x channel`, byte `+0x1C`, with record 17
+  (`+0x330`) standing for the pedal. The pedal routines `0x2781C`,
+  `0x27894` and `0x27942` (variants of one state machine, one per pedal
+  type) take the raw 8-bit reading and the channel: below `0x1E` they close
+  (`+0x1C` = 2, the chick, a hold timer at `+0x2C`), above `0xA0` they
+  reopen (`+0x1C` = 0), and every call stores the raw reading at `+0x1D`.
+  The view reads `0x10000600 + 48 x 17 + 0x1D` = `0x1000094D`. Low = closed
+  follows from the chick firing on the way down. Zones: raw below `0x1E`
+  CLS, above `0xA0` OPN, else MID, the stock thresholds. The Position
+  Settings in Options -> Hi-Hat were not traced; whether the stock applies
+  them to this reading is open.
+- Not checked on the unit: that record 17 is the pedal input on this
+  hardware, the polarity, and that `+0x1D` is not written elsewhere. The
+  `H` log (raw, zone) on every zone change shows it: press the pedal slowly
+  and the zones should go OPN, MID, CLS.
+- Sampling and fading run in the main-loop hook, every pass, gated by the
+  timer: `0x1000602C` counts ticks and goes back to 0 past 2000 (one step
+  of `0x10006030`, about 1 s, so a tick is about 0.5 ms). Once 80 ticks
+  (about 40 ms) have gone by since the last step (`VS + 34`), every stored
+  velocity (pads `VS + 8..15`, groups `VS + 40..43`) falls by one per 16
+  ticks, 127 to 0 in about 1 s, and the pedal is sampled into `VS + 33`
+  as 255 - raw, taken when it moved by 4 or more or changed zone. Both are
+  in the redraw signature, so fading and the pedal redraw the grid at most
+  25 times a second, and only while something changes. A redraw is still
+  the full grid with all bands dirty, as before.
+- No layer letter anywhere: a pad or Ext block shows the role of the layer
+  the last hit played (the layer tracking stays, for the role); the kick
+  block shows nothing after its label, as its role would repeat it.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called
@@ -695,7 +736,7 @@ velocity routine, LCD push and screen command. It covers the log encoding,
 the busy flag, ring overflow, the dump, the rebuild hook, the ORDER.TXT
 capture, the sort with good and bad files, and the play view: the power-on
 default, toggling and swallowing, the latch over a gesture, velocity capture,
-the drawn grid (lines, bars, right-aligned names), the strips, the layer a hit plays, redraw only on change, the
+the drawn grid (lines, bars, right-aligned names), the strips, the pedal tile and its sampling, the fade, the layer a hit plays, redraw only on change, the
 loading cells, the level offset (messages sent, clamping, re-sending after a
 load, kit levels untouched), and the framebuffer left alone while the view is
 off. The sound engine's send routine `0x2918E` is stubbed and records the

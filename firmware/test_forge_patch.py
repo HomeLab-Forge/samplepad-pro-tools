@@ -448,6 +448,7 @@ check('boot: ...and comes on with the home screen', VS(m, 4), 1)
 
 def on(m):
     m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(44))
+    m.mu.mem_write(B.VS2, bytes(64))             # what vsget zeroes with the rest
     return m
 # 10b. toggle
 m = on(M()); sample(m)
@@ -582,20 +583,20 @@ def cut(t, room):                  # the firmware measures without trailing spac
     return t.rstrip()
 def cols(m, x, y, n): return [sum(px(m, x + k, y + r) << r for r in range(8)) for k in range(n)]
 def nmin(i): return 3 + pw(f'P{i + 1}') + 4
-def shows(m, i, t, x0=None, right=77, left=None, y=5):
+def shows(m, i, t, x0=None, right=77, left=3, y=5):   # 0.3O: the role left-aligned at x + 3, cut to fit up to the right x
     cx, cy = CELL[i] if x0 is None else (x0, 0)
-    t = cut(t, right - (nmin(i) if left is None else left) + 1); w = pw(t) if t else 0
-    got = cols(m, cx + right - w + 1, cy + y, w)
-    clear = not any(px(m, cx + x, cy + y + r) for x in range((nmin(i) if left is None else left), right - w + 1) for r in range(8))
+    t = cut(t, right - left + 1); w = pw(t) if t else 0
+    got = cols(m, cx + left, cy + y, w)
+    clear = not any(px(m, cx + x, cy + y + r) for x in range(left + w + (1 if w else 0), right + 1) for r in range(8))
     return (t, got == render(t) and clear)
 def drawn(t): return (t, True)
 m = grid(); draw(m)
-check('role: no "_" in a card name -> the whole name (CRASH1), no layer letter (0.3N)', shows(m, 0, 'CRASH1'), drawn('CRASH1'))
+check('role: no "_" in a card name -> the whole name (CRASH1), no layer letter (0.3N), left-aligned (0.3O)', shows(m, 0, 'CRASH1'), drawn('CRASH1'))
 check('role: pad 7 SNARE12345 cut from the end to fit', shows(m, 6, 'SNARE12345'), drawn(cut('SNARE12345', 77 - nmin(6) + 1)))
 check('role: pad 5 "TOM2    " trailing spaces cut', shows(m, 4, 'TOM2'), drawn('TOM2'))
-check('role: pad 8 empty name draws nothing', shows(m, 7, ''), drawn(''))
+check('role: pad 8 empty name -> P8 in its place (0.3O)', shows(m, 7, 'P8'), drawn('P8'))
 check('role: pad 4 built-in 89 reads the stock name, no layer', shows(m, 3, 'Splash'), drawn('Splash'))
-check('role: P1..P8 at the left', [any(px(m, CELL[i][0] + 3 + x, CELL[i][1] + 5 + y) for x in range(5) for y in range(7)) for i in range(8)], [True] * 8)
+check('role: every pad has ink at the left', [any(px(m, CELL[i][0] + 3 + x, CELL[i][1] + 5 + y) for x in range(5) for y in range(7)) for i in range(8)], [True] * 8)
 check('role: the rows between the two lines stay clear (row 12 is for descenders: Splash)', [(cx, x, y) for cx, cy in CELL for x in range(1, 79) for y in (13, 14) if px(m, cx + x, cy + y)], [])
 def named(m, i, nm, layer=0): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x70 + 0x44 * layer, nm + b'\0')
 m = grid()
@@ -603,11 +604,11 @@ for i, nm in enumerate([b'SM_CRS_A', b'SM_FTM_B', b'K_XYZW_A', b'SM_EXT1_A', b'S
     named(m, i, nm); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 draw(m)
 check('role: codes from the table, unknown and long codes as they are',
-      [shows(m, i, t) for i, t in enumerate(['Crash', 'Floor Tom', 'XYZW', 'EXT1', 'HHCHK', 'Ride', '', 'Tom 3'])],
-      [drawn(t) for t in ['Crash', 'Floor Tom', 'XYZW', 'EXT1', 'HHCHK', 'Ride', '', 'Tom 3']])
-check('role: every role fits a pad', [pw(r) <= 77 - max(nmin(i) for i in range(8)) + 1 for _, r in B.ROLES], [True] * len(B.ROLES))
+      [shows(m, i, t) for i, t in enumerate(['Crash', 'Floor Tom', 'XYZW', 'EXT1', 'HHCHK', 'Ride', 'P7', 'Tom 3'])],
+      [drawn(t) for t in ['Crash', 'Floor Tom', 'XYZW', 'EXT1', 'HHCHK', 'Ride', 'P7', 'Tom 3']])
+check('role: every role fits a pad next to a 3-digit tempo', [pw(r) <= 77 - pw('300') - 4 - 3 + 1 for _, r in B.ROLES], [True] * len(B.ROLES))
 m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3, struct.pack('<H', 300)); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3 + 0xd, b'\0')
-check('role: built-in number past the table draws nothing', (draw(m), shows(m, 3, '')), (0x7FFF, drawn('')))
+check('role: built-in number past the table -> P4', (draw(m), shows(m, 3, 'P4')), (0x7FFF, drawn('P4')))
 m.mu.mem_write(KIT + 0x1000 + 0x70, b'CRASH2')
 check('name: a changed card name redraws', draw(m), 0x7FFF)
 
@@ -824,7 +825,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -983,13 +984,13 @@ check('strips: labels at x0 + 3, y0 + 3', [any(px(m, x0 + 3 + x, y0 + 3 + y) for
 for i, nm in ((8, b'SM_EXT1_A'), (10, b'SM_EXT2_A'), (11, b'SM_KCK_A'), (12, b'SM_HHO_A'), (14, b'SM_HHC_A')):
     named(m, i, nm); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(B.VS + 44, bytes([14])); draw(m)
-def sshows(m, k, t, left): x0, y0, _ = STRIP[k]; return shows(m, 0, t, x0=x0, right=115, left=left, y=y0 + 3)
+def sshows(m, k, t): x0, y0, _ = STRIP[k]; return shows(m, 0, t, x0=x0, right=115, y=y0 + 3)
 HL = 3 + pw('Hi-Hat') + 4
-check('strips: right-aligned to x0 + 115: Ext the role, Kick nothing (0.3N)',
-      [sshows(m, 'Ext1', 'EXT1', 3 + pw('Ext1') + 4), sshows(m, 'Ext2', 'EXT2', 3 + pw('Ext2') + 4), sshows(m, 'Kick', '', 3 + pw('Kick') + 4)],
-      [drawn('EXT1'), drawn('EXT2'), drawn('')])
-m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 11 + 0xd, b'\0'); draw(m)
-check('strips: a built-in kick sample: nothing after the label', sshows(m, 'Kick', '', 3 + pw('Kick') + 4), drawn(''))
+check('strips: the role at x0 + 3 in place of the label: Ext1, Ext2, Kick (0.3O)',
+      [sshows(m, 'Ext1', 'EXT1'), sshows(m, 'Ext2', 'EXT2'), sshows(m, 'Kick', 'Kick')],
+      [drawn('EXT1'), drawn('EXT2'), drawn('Kick')])
+draw(m)
+check('strips: no role (an empty card name) -> the label', (m.mu.mem_write(KIT + 0x1000 + 0x88 * 11 + 0x70, b'\0'), draw(m), sshows(m, 'Kick', 'Kick'))[2], drawn('Kick'))
 # 0.3N pedal tile: 'Hi-Hat' and CLS MID OPN (the zone of VS + 33 inverted), 'Pedal' and a bar of VS + 33 (255 = closed)
 PX0, PY0 = 0, GY + 3 * CH
 SW = [pw(t) for t in B.STATES]
@@ -1046,6 +1047,46 @@ def layered(m, i, a=(0, 63), b=(64, 127)):
 def hit(m, i, v):
     m.mu.mem_write(B.PADP, struct.pack('<I', PADS)); m.mu.mem_write(PADS + 0x20C, bytes([i]))
     m.vel_ret = v; m.run(ENT['vel'])
+# 0.3O hit tempo: per group (pads, Ext1 for inputs 8 and 9, Ext2, Kick) the time of the last hit; a second hit
+# within HITWIN shows 120000 / ticks right-aligned on line 1 when 30..300; the fade step forgets hits HITWIN old
+def at(m, t): m.mu.mem_write(B.SECS, struct.pack('<I', t // 2000)); m.mu.mem_write(B.TICK, struct.pack('<I', t % 2000))
+def hitat(m, i, t, v=80): at(m, t); hit(m, i, v)
+def tempo(m, g): return VS(m, 0, '<H') if False else (rd(m.mu, B.VS2 + 22 + 2 * g, '<H') if rd(m.mu, B.VS2 + 44 + g, '<B') & 1 else 0)
+def right(m, i, t, x0=None, y=5, r=77):
+    cx, cy = CELL[i] if x0 is None else (x0, 0); w = pw(t)
+    return cols(m, cx + r - w + 1, cy + y, w) == render(t)
+m = grid(); hitat(m, 1, 10000)
+check('tempo: a first hit shows nothing', (tempo(m, 1), rd(m.mu, B.VS2 + 44 + 1, '<B'), rd(m.mu, B.VS2 + 2, '<H')), (0, 8, 10000))
+hitat(m, 1, 11000)
+check('tempo: 1000 ticks later -> 120 BPM', tempo(m, 1), 120)
+check('tempo: drawn right-aligned to x + 77, the role left', (draw(m), right(m, 1, '120'), shows(m, 1, 'RIDEBELL', right=77 - pw('120') - 4)), (0x7FFF, True, drawn(cut('RIDEBELL', 77 - pw('120') - 4 - 3 + 1))))
+hitat(m, 1, 11100)
+check('tempo: 100 ticks (1200 BPM, a flam) -> blank', tempo(m, 1), 0)
+hitat(m, 1, 11100 + 4000)
+check('tempo: 4000 ticks (30 BPM) -> 30', tempo(m, 1), 30)
+hitat(m, 1, 15100 + 4100)
+check('tempo: 4100 ticks (29 BPM) -> blank', tempo(m, 1), 0)
+m = grid(); hitat(m, 2, 70000); hitat(m, 2, 70000 + 1250)
+check('tempo: across the 16-bit tick wrap (65536) -> 96', tempo(m, 2), 96)
+m = grid(); hitat(m, 0, 1000); hitat(m, 0, 1000 + B.HITWIN)
+check('tempo: a gap of HITWIN or more after the first hit still counts until the fade step forgets it', tempo(m, 0), 0)
+m = grid(); at(m, 0); loop(m, 1); hitat(m, 0, 1000); at(m, 1000 + B.HITWIN + 10); loop(m, 1); hitat(m, 0, 1000 + B.HITWIN + 1000)
+check('tempo: the fade step forgets a hit HITWIN old, so the next hit is a first hit', tempo(m, 0), 0)
+m = grid(); at(m, 0); loop(m, 1); hitat(m, 3, 1000); hitat(m, 3, 1600); draw(m)
+check('tempo: 200 BPM shown', right(m, 3, '200'), True)
+at(m, 1600 + B.HITWIN); loop(m, 1)
+check('tempo: HITWIN after the hit the number goes and the grid redraws', (tempo(m, 3), draw(m), any(px(m, CELL[3][0] + x, CELL[3][1] + 5 + y) for x in range(60, 78) for y in range(7))), (0, 0x7FFF, False))
+m = grid(); named(m, 8, b'SM_CR2_A'); named(m, 9, b'SM_CHN_A')
+for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
+m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 9, 5000); hitat(m, 8, 6000); draw(m)
+check('tempo: Ext1 inputs 8 and 9 share one tempo; the role is the input hit last', (tempo(m, 8), shows(m, 0, 'Crash 2', x0=0, right=115 - pw('120') - 4, y=3), right(m, 0, '120', x0=0, y=3, r=115)), (120, drawn('Crash 2'), True))
+hitat(m, 9, 7000); draw(m)
+check('tempo: ...and follows input 9', (shows(m, 0, 'China', x0=0, right=115 - pw('120') - 4, y=3), rd(m.mu, B.VS2 + 55, '<B')), (drawn('China'), 9))
+hitat(m, 10, 7000); hitat(m, 10, 8000); hitat(m, 11, 7000); hitat(m, 11, 7500)
+check('tempo: Ext2 group 9, Kick group 10', (tempo(m, 9), tempo(m, 10)), (120, 240))
+before = bytes(m.mu.mem_read(B.VS2, 64)); hitat(m, 12, 9000); hitat(m, 16, 9500)
+check('tempo: hi-hat hits leave it alone', bytes(m.mu.mem_read(B.VS2, 64)), before)
+
 m = grid(); layered(m, 0)
 hit(m, 0, 100)
 check('layer: a hit above the split plays B alone -> bit set, the B role drawn', (VS(m, 45) & 1, draw(m), shows(m, 0, 'Snare')), (1, 0x7FFF, drawn('Snare')))

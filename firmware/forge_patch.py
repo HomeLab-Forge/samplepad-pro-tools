@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3N changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3O changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,10 +13,10 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3N does (details in docs/firmware.md):
+What 0.3O does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
-- A play view: a 3x3 grid (kit, and per pad 'P1', the drum role the last hit played
-  right-aligned, and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
+- A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
+  in BPM on the right, and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
   on top and the hi-hat pedal tile (CLS MID OPN, live pedal bar) | Kick at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell). Up+Right on home switches
@@ -58,6 +58,7 @@ sensitivity and the velocity number dropped from the view.
 0.3L: the drum role (from the sample name's code) and the layer in place of the sample name.
 0.3M: Up+Right as our own metronome shortcut (the stock has none).
 0.3N: the hi-hat pedal tile, no layer letters, velocity bars fade.
+0.3O: roles left-aligned in place of P<n> and the strip labels, hit tempo on the right.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -74,7 +75,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03A0
+VER = 0x03B0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -83,12 +84,16 @@ assert SRCX + 6 * len(SRC) - 2 <= 239
 PATCHNAME = f'HomeLab Forge V{VERSION}'   # start-up screen: 'Base:  LDSP V1.1.00 2025-02-27' / 'Patch: HomeLab Forge V0.3I'
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
-LMAGIC = 0x32474F4C       # 'LOG2'
+LMAGIC = 0x33474F4C       # 'LOG3' (0.3O: the ring moved and shrank)
 SENDBUF = LS + 0x20       # 64 bytes
 VS = 0x1000FE80           # play view state, 48 bytes
-VMAGIC = 0x57454956       # 'VIEW'
-RING = 0x1000FEB0         # N packets of 4 bytes, to 0x10010000
-N = 84
+VMAGIC = 0x33574956       # 'VIW3' (0.3O: VS2 added)
+VS2 = 0x1000FEB0          # 0.3O hit state, 64 bytes, per group (pads 1..8, Ext1, Ext2, Kick): +0 last hit time (11 halfwords,
+                          # timer ticks mod 65536), +22 the value shown (11 halfwords: hit tempo in BPM), +44 flags (11 bytes:
+                          # 1 value shown, 8 hit within HITWIN), +55 the Ext1 input hit last (8 or 9)
+RING = 0x1000FEF0         # N packets of 4 bytes, to 0x10010000 (0.3O: 84 -> 68 for VS2)
+N = 68
+HITWIN = 6000             # ticks (about 3 s) a hit tempo stays shown
 BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used only inside one flush)
 LOADER = 0x10002AA0       # kit loader state (+4 step byte)
 BUSY_RC = 10              # file command refused: card layer busy (0x248f2 / 0x22738)
@@ -202,8 +207,8 @@ FADEQ = 80                            # ticks between two fade steps (about 40 m
 STATES = ('CLS', 'MID', 'OPN')
 
 def side_asm():
-    """The four strip blocks, two lines each. Ext and Kick: the label and the role right-aligned (Kick:
-    nothing), then 'V:' and a bar of the last velocity, fading. Hi-Hat, the pedal tile: 'Hi-Hat' and
+    """The four strip blocks, two lines each. Ext and Kick: the role of the input hit last (the label when
+    none) and its hit tempo right-aligned, then 'V:' and a bar of the last velocity, fading. Hi-Hat, the pedal tile: 'Hi-Hat' and
     CLS MID OPN, the live pedal zone inverted; then 'Pedal' and a bar of the live pedal position, full when
     closed. While the group is still to load: '<label> LOADING...' and its progress."""
     SW = [pw(t) for t in STATES]
@@ -269,13 +274,34 @@ def side_asm():
     bl fill
 """
         else:
-            mode = 0x200 if first == 11 else 0   # kick: no role (it would repeat the label)
-            loaded = f"""    @ right-aligned to x0 + 115 after the label: Ext the role, Kick nothing
-    movs r0, #{first}
+            grp = {8: 8, 10: 9, 11: 10}[first]
+            inp = f"""    {mov32('r0', VS2 + 55)}
+    ldrb r0, [r0]
+    cmp r0, #9
+    it ne
+    movne r0, #8
+""" if first == 8 else f"""    movs r0, #{first}
+"""
+            loaded = f"""    @ the role of the input hit last at x0 + 3 (the label when none), its hit tempo right-aligned to x0 + 115
+    movs r0, #{grp}
     movs r1, #{x0 + 115}
     movs r2, #{y0 + 3}
-    {f'orr r3, r7, #{mode:#x}' if mode else 'mov r3, r7'}
+    bl pbpm
+    mov r1, r0
+{inp}    movs r2, #{y0 + 3}
+    movw r3, #{(x0 + 3) | 0x400}
     bl prole
+    cmp r0, #0
+    bne vg_rl{g}
+    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
+    str r0, [sp]
+    movs r0, #0
+    str r0, [sp, #4]
+    movs r0, #{x0 + 3}
+    movs r1, #{y0 + 3}
+    mov r2, sp
+    bl ptext
+vg_rl{g}:
     movw r0, #0x3A56
     str r0, [sp]
     movs r0, #{x0 + vx}
@@ -296,8 +322,7 @@ def side_asm():
     movs r3, #3
     bl fill
 """
-        out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
-    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
+        label = f"""    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
     str r0, [sp]
     {mov32('r0', int.from_bytes(lb[4:], 'little'))}
     str r0, [sp, #4]
@@ -306,7 +331,9 @@ def side_asm():
     mov r2, sp
     bl ptext
     adds r7, r0, #4
-    @ still to load: '<label> LOADING A...' (B..., or LOADING... while waiting) and one bar of the progress
+"""
+        out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
+{label if hat else ''}    @ still to load: '<label> LOADING A...' (B..., or LOADING... while waiting) and one bar of the progress
     movs r0, #{first}
     movs r1, #{n}
     movs r2, #0
@@ -315,7 +342,7 @@ def side_asm():
     cmp r1, #0
     beq vg_sv{g}
     mov r8, r0
-    movs r0, #{first}
+{'' if hat else label}    movs r0, #{first}
     movs r1, #{n}
     mov r2, sp
     bl ldtxt
@@ -1046,6 +1073,12 @@ vsget:
     str r1, [r0, #36]
     str r1, [r0, #40]
     str r1, [r0, #44]
+    add.w r2, r0, #{VS2 - VS}
+    movs r3, #16
+vg_z2:
+    str r1, [r2], #4
+    subs r3, #1
+    bne vg_z2
     bx lr
 
 velhook:
@@ -1068,6 +1101,8 @@ vh_kit:
     push {{r0, r1}}
     mov r2, r4
     bl lyset
+    ldr r0, [sp, #4]
+    bl hitbpm
     pop {{r0, r1}}
     cmp r1, #8
     bhs vh_grp
@@ -1091,6 +1126,156 @@ vh_grp:
 vh_out:
     mov r0, r4
     pop {{r4, pc}}
+
+now:
+    @ () -> timer ticks since power-on: 0x10006030 x 2000 + 0x1000602C (about 0.5 ms each)
+    push {{lr}}
+    {mov32('r1', SECS)}
+    ldr r1, [r1]
+    {mov32('r0', TICK)}
+    ldr r0, [r0]
+    movw r2, #2000
+    mla r0, r1, r2, r0
+    pop {{pc}}
+
+hitbpm:
+    @ (input): the hit of its group (pads 0..7, Ext1 8 for inputs 8 and 9, Ext2 9, Kick 10; the hi-hat none).
+    @ When the group's last hit is still within HITWIN, the tempo between the two, 120000 / ticks, is shown
+    @ if it is 30..300 BPM
+    push {{r4, r5, r6, lr}}
+    cmp r0, #12
+    bhs hb_out
+    mov r4, r0
+    cmp r0, #8
+    blo hb_g
+    {mov32('r1', VS2 + 55)}
+    subs r4, r0, #1
+    cmp r0, #10
+    bhs hb_g
+    strb r0, [r1]
+    movs r4, #8
+hb_g:
+    bl now
+    uxth r0, r0
+    {mov32('r5', VS2)}
+    add.w r6, r5, #44
+    ldrb r3, [r6, r4]
+    ldrh.w r1, [r5, r4, lsl #1]
+    strh.w r0, [r5, r4, lsl #1]
+    movs r2, #0
+    tst r3, #8
+    beq hb_set
+    subs r1, r0, r1
+    uxth r1, r1
+    cmp r1, #0
+    beq hb_set
+    {mov32('r3', 120000)}
+    {udiv('r2', 'r3', 'r1')}
+    cmp r2, #30
+    blo hb_zero
+    movw r3, #300
+    cmp r2, r3
+    bls hb_set
+hb_zero:
+    movs r2, #0
+hb_set:
+    add.w r1, r5, #22
+    strh.w r2, [r1, r4, lsl #1]
+    cmp r2, #0
+    ite ne
+    movne r3, #9
+    moveq r3, #8
+    strb r3, [r6, r4]
+hb_out:
+    pop {{r4, r5, r6, pc}}
+
+hitage:
+    @ (): groups whose last hit is HITWIN ticks old lose it (flags 0); run with the fade step
+    push {{r4, r5, r6, lr}}
+    bl now
+    uxth r6, r0
+    {mov32('r4', VS2)}
+    movs r5, #0
+ha_loop:
+    add.w r0, r4, #44
+    ldrb r1, [r0, r5]
+    tst r1, #8
+    beq ha_next
+    ldrh.w r1, [r4, r5, lsl #1]
+    subs r1, r6, r1
+    uxth r1, r1
+    movw r2, #{HITWIN}
+    cmp r1, r2
+    blo ha_next
+    movs r1, #0
+    strb r1, [r0, r5]
+ha_next:
+    adds r5, #1
+    cmp r5, #11
+    blo ha_loop
+    pop {{r4, r5, r6, pc}}
+
+bpmof:
+    @ (group) -> the value its first line shows on the right, or 0
+    push {{r4, lr}}
+    {mov32('r1', VS2)}
+    add.w r2, r1, #44
+    ldrb r2, [r2, r0]
+    tst r2, #1
+    beq bo_none
+    adds r1, #22
+    ldrh.w r0, [r1, r0, lsl #1]
+    pop {{r4, pc}}
+bo_none:
+    movs r0, #0
+    pop {{r4, pc}}
+
+pbpm:
+    @ (group, right x, y): its hit tempo right-aligned to the right x -> r0 = the right x left for the role
+    @ (4 px before the number, or the right x when none is shown)
+    push {{r4, r5, r6, lr}}
+    sub sp, #8
+    mov r5, r1
+    mov r6, r2
+    bl bpmof
+    cmp r0, #0
+    beq pb_none
+    movs r1, #100
+    {udiv('r2', 'r0', 'r1')}
+    mls r0, r2, r1, r0
+    movs r3, #0
+    cbz r2, pb_t
+    adds r2, #0x30
+    strb.w r2, [sp, r3]
+    adds r3, #1
+pb_t:
+    movs r1, #10
+    {udiv('r2', 'r0', 'r1')}
+    mls r0, r2, r1, r0
+    adds r2, #0x30
+    strb.w r2, [sp, r3]
+    adds r3, #1
+    adds r0, #0x30
+    strb.w r0, [sp, r3]
+    adds r3, #1
+    movs r0, #0
+    strb.w r0, [sp, r3]
+    movs r0, #0
+    movs r1, #200
+    mov r2, sp
+    bl ptext
+    sub.w r4, r5, r0
+    adds r0, r4, #1
+    mov r1, r6
+    mov r2, sp
+    bl ptext
+    sub.w r0, r4, #3
+    b pb_out
+pb_none:
+    mov r0, r5
+pb_out:
+    add sp, #8
+    pop {{r4, r5, r6, pc}}
 
 lyset:
     @ (VS, input, velocity): bit 'input' of VS + 45.. set when the hit plays layer B alone, as the stock
@@ -1373,6 +1558,9 @@ vl_nour:
     blo vl_nofade
     strh r0, [r4, #34]
     lsrs r2, r2, #4
+    push {{r2}}
+    bl hitage
+    pop {{r2}}
     movs r3, #8
 vl_fade:
     ldrb r1, [r4, r3]
@@ -1685,6 +1873,17 @@ vs_nnext:
     blo vs_name
     bl kitprog
     add.w r4, r0, r4, ror #27
+    movs r5, #0
+vs_bpm:
+    mov r0, r5
+    bl bpmof
+    add.w r4, r0, r4, ror #27
+    adds r5, #1
+    cmp r5, #11
+    blo vs_bpm
+    {mov32('r1', VS2 + 55)}
+    ldrb r1, [r1]
+    add.w r4, r1, r4, ror #27
 vs_fb2:
     {mov32('r2', FB)}
     movw r3, #900
@@ -1780,7 +1979,20 @@ vg_ltxt:
     bl pcentre
     b vg_bar
 vg_norm:
-    @ 'P1' and the sample name right-aligned on the first line, 'V:' and the velocity bar on the second
+    @ the drum role at x + 3 and the hit tempo right-aligned to x + 77 on the first line ('P1' when no
+    @ role), 'V:' and the velocity bar on the second
+    mov r0, r4
+    add.w r1, r5, #77
+    add.w r2, r6, #5
+    bl pbpm
+    mov r1, r0
+    mov r0, r4
+    add.w r2, r6, #5
+    add.w r3, r5, #3
+    orr r3, r3, #0x400
+    bl prole
+    cmp r0, #0
+    bne vg_named
     movs r0, #0x50
     add.w r1, r4, #0x31
     orr r0, r0, r1, lsl #8
@@ -1789,12 +2001,7 @@ vg_norm:
     add.w r1, r6, #5
     mov r2, sp
     bl ptext
-    @ the drum role and the layer that played, right-aligned to x + 77, from 4 px after 'P1' at most
-    adds r3, r0, #4
-    add.w r1, r5, #77
-    mov r0, r4
-    add.w r2, r6, #5
-    bl prole
+vg_named:
     movw r0, #0x3A56
     str r0, [sp]
     add.w r0, r5, #3
@@ -2167,14 +2374,16 @@ prole:
     @ the end) to fit from the left x. A card sample named <KIT>_<CODE>_<A|B>: the role for CODE from the
     @ table below (the code itself when it is not there, the whole name when it has no '_') of the layer
     @ the last hit played. A built-in sample: the stock name (the record at 0x35088). Mode 0x200 (kick
-    @ block): nothing. 0.3N dropped the layer letter.
+    @ 0x400: left-aligned at the left x instead. -> r0 = characters drawn. 0.3N dropped the layer letter,
+    @ 0.3O the kick-only mode.
     push {{r4, r5, r6, r7, r8, r9, r10, lr}}
     sub sp, #24
     mov r4, r0
     mov r5, r1
     mov r6, r2
     uxtb r7, r3
-    and r10, r3, #0x300
+    and r10, r3, #0x400
+    mov.w r9, #0
     bl sname
     cmp r0, #0
     beq pr_out
@@ -2190,8 +2399,6 @@ prole:
     add.w r0, r0, r1, lsl #1
     ldrb r9, [r0, #0xd]
     movs r3, #0
-    cmp.w r10, #0x200
-    beq pr_letter
     cmp r9, #0
     beq pr_name
     mov r0, r8
@@ -2280,10 +2487,14 @@ pr_fit:
 pr_draw:
     sub.w r0, r5, r0
     adds r0, #1
+    cmp.w r10, #0
+    it ne
+    movne r0, r7
     mov r1, r6
     mov r2, sp
     bl ptext
 pr_out:
+    mov r0, r9
     add sp, #24
     pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
 

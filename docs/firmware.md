@@ -597,7 +597,7 @@ label, in the proportional 5x7 font:
 - Pads and Ext1 / Ext2: the drum role and the layer the last hit played
   alone, e.g. `P1  Crash A`, `P7  Snare B`. A card sample's name is taken as
   `<KIT>_<CODE>_<A|B>` and the code looked up in a table in the patch
-  (`ROLES` in `forge_patch.py`: CRS Crash, RID/RDB Ride, SNR Snare, KCK Kick,
+  (`ROLES` in `forge_patch.py`: CRS Crash, CR2 Crash 2, RID/RDB Ride, SNR Snare, KCK Kick,
   RTM Rack Tom, FTM Floor Tom, TM1..TM3 Tom 1..3, HHO/HHC Hi-Hat, SPL Splash,
   CHN China, CWB Cowbell, STK Stick, CLP Clap). A code not in the table
   (`EXT1`, or one longer than 4 characters) is shown as it is; a name with no

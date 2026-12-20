@@ -424,8 +424,15 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   levels and for the click's level and CC7 (`0x2C788`, `0x2D796`). So the
   knob is most likely an analogue volume control after the sound engine.
   VOL stays a per-input offset.
-- Start-up screen: two lines, values in one column:
-  `Base:  LDSP V1.1.00 2025-02-27` and `Patch: HomeLab Forge 0.3I`. The base
+- Start-up screen: `Base:  LDSP V1.1.00 2025-02-27` and
+  `Patch: HomeLab Forge V0.3I`, with the values in one column, then
+  `Src:   HomeLab-Forge/samplepad-pro-tools`. The route is 33 characters,
+  too long for the stock font. So it is drawn in the patch's 5x7 font, which
+  gained lowercase for it (0x60..0x7F; g, j, p, q and y descend into row 7;
+  the grid still folds to capitals). It starts one stock space after `Src:`
+  (x 42), ends at x 238, and sits 4 px down the 16 px line. Starting at the
+  value column (x 54) it would run 12 px past the screen. The build's `adr`
+  check now skips the font bytes, some of which decode as `adr`. The base
   string is the stock one, left as it is, so the updater screen still shows
   it unchanged. The start-up routine `0x14206` clears the screen, selects
   font 2 (8 px per character, 16 px high), draws `Firmware` centred at y

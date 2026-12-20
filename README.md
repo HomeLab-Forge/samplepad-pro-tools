@@ -46,7 +46,7 @@ The 0.3J patch:
   sample's name, its last hit velocity (number and bar) and its sensitivity
   (battery). It is on after power-on and stays as the user leaves it: Left
   held then Down toggles it; Left and Right switch kits with it on; with the
-  metronome on, the kit cell shows `TEMPO: n BPM` and Up and Down change the
+  metronome on, the kit cell shows `BPM: n` and Up and Down change the
   tempo (the stock Up+Right still toggles the metronome, held opens its menu);
   arrows beside the kit number show where Left and Right can switch; while a
   kit loads, the kit cell says what is loading (Main Pads, Kick, Hi-Hat,

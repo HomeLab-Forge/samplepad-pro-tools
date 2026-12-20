@@ -17,7 +17,7 @@ What 0.3J does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: kit, and per pad the sample name, last velocity and sensitivity, in a
   3x3 grid. On once the home screen first draws; Left held then Down toggles it;
-  with it on and the metronome on, Up/Down step the tempo (TEMPO line in the kit cell).
+  with it on and the metronome on, Up/Down step the tempo (BPM line in the kit cell).
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
 - Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.3I" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
 
@@ -1457,18 +1457,18 @@ vg_kit:
     bl fill
     b vg_nofs
 vg_vol:
-    @ metronome on: "TEMPO: 120" under the name, an up arrow below 280 and a down arrow above 30
+    @ metronome on: "BPM: 120" under the name, an up arrow below 280 and a down arrow above 30
     {mov32('r0', METRO)}
     ldrb r0, [r0]
     cmp r0, #1
     bne vg_nofs
-    {mov32('r0', 0x504D4554)}
+    {mov32('r0', 0x3A4D5042)}
     str r0, [sp]
-    {mov32('r0', 0x00203A4F)}
-    str r0, [sp, #4]
+    movs r0, #0x20
+    strb.w r0, [sp, #4]
     {mov32('r0', TEMPO)}
     ldrh r7, [r0]
-    movs r3, #7
+    movs r3, #5
     mov r1, sp
     movs r2, #10
     cmp r7, #100
@@ -1494,12 +1494,9 @@ vg_t0:
     adds r0, r7, #0x30
     strb r0, [r1, r3]
     adds r3, #1
-    add r1, r3
-    {mov32('r0', 0x4D504220)}
-    str r0, [r1]
     movs r0, #0
-    strb r0, [r1, #4]
-    @ "TEMPO: 120 BPM" in proportional 5x7, centred with room for the arrows (2 px gap, 3 px)
+    strb r0, [r1, r3]
+    @ "BPM: 120" in proportional 5x7, centred with room for the arrows (2 px gap, 3 px)
     mov r0, sp
     movs r1, #30
     movs r2, #5

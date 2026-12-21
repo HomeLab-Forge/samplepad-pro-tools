@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3U)
+# Firmware notes and the patch (0.3V)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,9 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3U uses `0x38F00`..`0x3B788`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3V uses `0x38F00`..`0x3B86C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.3V: sends 44 bytes, `SARR` and the boost flags in the last 20, `0x1000FE6C`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -159,6 +159,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `Q` | once a `0x10006030` step while the metronome is on (0.3P) | clicks seen since the last `Q` | ticks between the last two clicks (0 since 0.3Q) |
 | `H` | the stock pedal state changed (0.3Q; 0.3N: our zone) | raw reading (`0x1000094D`) \| state << 8 (0 open, 1 mid, 2 closed) | smallest (0) \| largest raw seen << 8 |
 | `Z` | a pad in HAT mode played a hi-hat location, on a change (0.3R) | pad number | input (12..16) |
+| `A` | the sensitivity boost switched (0.3V) | 1 on, 0 off | 0 |
 | `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
@@ -923,6 +924,51 @@ Built-in sample names (`0x35088`) now read as roles: the first of HH
 Hi-Hat, Bd Kick, Sn Snare, Tm / Tom Tom, Cr Crash, Rd Ride, Spl Splash and
 Chn China found anywhere in the name; any other name is shown as it is
 (`Maracas`).
+
+### 0.3V
+
+A sensitivity boost: every input triggers as if its sensitivity were 3
+levels higher, at most 8.
+
+Where the stock keeps sensitivity, read off the disassembly:
+- The live value is a byte in the trigger parameter table in SDRAM,
+  `0xA0008CF0 + 8 x channel + 1` (17 channels; input i is channel
+  `*(0x345ED + i)`). It is `12 + 2 x level`: 14..28 for levels 1..8 (the
+  edits step by 2 between `0x10` and `0x1C`; the screen shows
+  `(raw - 12) / 2`).
+- The trigger scan reads it for its threshold (`0x2701E`, `0x271C2`: a table
+  at `0x34111` indexed by `(raw - 12) / 2`) and its velocity scaling
+  (`peak x raw >> 4`, 14 more reads in `0x27E64`..`0x28468`).
+- Kit loads (`0x18A72`, `0x18C2C`) write the table from the per-kit copy at
+  `0x10002AF8 + 17 x kit` (and `0x10002BA2`). The trigger-settings edits
+  change the table and copy it back. The save path (`0x2B384`) copies the
+  table into the per-kit copy, which is then written out.
+
+So the boost never touches the table. The scan reads a copy instead:
+- `SARR` (17 bytes, the tail of the USB send buffer, which now sends at most
+  44 bytes a transfer) holds per channel the table's value, or, while the
+  boost is on and the value is a level, that value + 6, at most 28.
+  `sbsync` refreshes it on every main-loop pass and at start-up, so a kit
+  switch or an edit reaches it within a pass, boosted.
+- The three literal pools of the scan's reads (`0x27388`, `0x28064`,
+  `0x28478`) are patched to `SARR - 1`, and the 16 `add.w Rd, Rn, Rm, lsl #3`
+  after them to `lsl #0`, so each `ldrb [Rd, #1]` reads `SARR[channel]`. The
+  pool at `0x2889C` (shared with writes, the pad-monitor path at `0x28500`)
+  and the save path's (`0x2B4A4`) are left alone.
+- The stock screens, edits and save read the table, so they show and store
+  the kit's own values.
+
+Toggle: Up+Down, either order. The dispatcher (`0x14D58`..`0x14F0E`) calls no
+page handler for Up with Down held or Down with Up held (type 2 or 4), so it
+is free on every page. `vkey` swallows it and arms `SBARM`; the main loop
+switches `SBON` once both keys are up and logs `A(on, 0)`. The firmware
+queues no click after a combination, so the tempo does not step. Down+Right
+(the stock Save) and Up+Right (metronome) are unchanged. `SBON` is cleared
+at every start-up (the banner hook) and with a fresh view state.
+
+Display: `S+` at the bottom left of the kit cell (x + 3 on the BPM line),
+drawn before the cell is inverted, so it shows white; not while the kit bar
+is on that line.
 
 ### Velocity
 

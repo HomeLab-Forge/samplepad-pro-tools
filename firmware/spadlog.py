@@ -9,6 +9,7 @@ Anything else (pad notes, clock) is printed as raw bytes.
 import sys, time, re
 
 TAGS = {
+    'A': 'sensitivity boost on=%d (%d) 0.3V',
     'B': 'boot        ver=%#06x drops=%d',
     'C': 'ORDER.TXT   cluster=%#x size=%d',
     'P': 'post start  status=%s kits=%d',

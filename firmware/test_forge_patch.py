@@ -449,6 +449,7 @@ check('boot: ...and comes on with the home screen', VS(m, 4), 1)
 def on(m):
     m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(44))
     m.mu.mem_write(B.VS2, bytes(64))             # what vsget zeroes with the rest
+    m.mu.mem_write(B.SBARM, bytes(2))            # 0.3V: and the boost flags
     return m
 # 10b. toggle
 m = on(M()); sample(m)
@@ -851,7 +852,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1302,6 +1303,68 @@ m = grid(); draw(m)
 check('built-in roles: 22AcBd1 Kick, 14AcSn1 Snare, AcTm1 / BrshTom1 Tom, 21AcRd Ride, AcCr1 Crash, 14AcHHCl Hi-Hat, Maracas kept',
       [shows(m, i, t)[1] for i, t in enumerate(['Kick', 'Snare', 'Tom', 'Tom', 'Ride', 'Crash', 'Hi-Hat', 'Maracas'])], [True] * 8)
 SAMPLE_NAMES[:] = save
+
+# 0.3V: the sensitivity boost. The trigger scan reads SARR (its three literal pools and their add.w patched), the
+# table SENSTAB + 8 x channel + 1 stays the stock's: screens, edits and the save path read it
+def u32(o): return struct.unpack_from('<I', app, o - B.BASE)[0]
+check('boost: scan literal pools point at SARR - 1; the pad monitor (0x2889C) and the save path (0x2B4A4) keep the table',
+      ([u32(l) for l in B.SCANLIT], u32(0x2889C), u32(0x2B4A4)), ([B.SARR - 1] * 3, B.SENSTAB, B.SENSTAB))
+import capstone
+md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+ins = [next(md.disasm(app[a - B.BASE:a - B.BASE + 4], a)) for v in B.SCANLIT.values() for a in v]
+check('boost: the 16 index adds lose their lsl #3', [(i.mnemonic, 'lsl' in i.op_str) for i in ins], [('add.w', False)] * 16)
+TABV = [14, 16, 18, 20, 22, 24, 26, 28, 20, 20, 20, 18, 0, 30, 22, 22, 22]   # levels 1..8, then two values that are no level
+def settab(m, vals=TABV):
+    for ch, v in enumerate(vals): m.mu.mem_write(B.SENSTAB + 8 * ch + 1, bytes([v]))
+def sarr(m): return list(m.mu.mem_read(B.SARR, 17))
+def scanread(m, start, stop, idxreg, ch, outreg):   # run one patched scan read on its own
+    m.mu.reg_write(REGS[idxreg], ch); m.mu.emu_start(start | 1, stop); return m.mu.reg_read(REGS[outreg])
+def boosted(v): return min(v + 6, 28) if 14 <= v <= 28 else v
+m = on(M()); sample(m); settab(m); loop(m, 1)
+check('boost off: SARR mirrors the table', sarr(m), TABV)
+check('boost off: the scan reads the table value (0x27E62: r6 for channel r2; 0x27018: r1)', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 7, 13)] + [scanread(m, 0x27018, 0x27020, 1, 5, 1)], [14, 28, 30, 24])
+def combo(m, first, second):
+    pressed = key(m, 2, second, first)
+    loop(m, 1); mid = m.mu.mem_read(B.SBON, 1)[0]
+    m.mu.mem_write(B.HELD, bytes([5])); loop(m, 1)
+    return pressed, mid, m.mu.mem_read(B.SBON, 1)[0]
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+check('boost: Down with Up held: swallowed, nothing while held, on once both are up', combo(m, UP, DOWN), (bytes([2, 0xFF]), 0, 1))
+check('boost on: +3 levels (6 raw), at most level 8 (28); values outside 14..28 untouched; the table unchanged',
+      (sarr(m), [m.mu.mem_read(B.SENSTAB + 8 * ch + 1, 1)[0] for ch in range(17)]), ([boosted(v) for v in TABV], TABV))
+check('boost on: the scan reads the boosted value', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 3, 7)] + [scanread(m, 0x28462, 0x2846A, 7, 1, 1)], [20, 26, 28, 22])
+check('boost: Up with Down held (the other order) turns it off', combo(m, DOWN, UP), (bytes([2, 0xFF]), 1, 0))
+check('boost: off again, SARR back to the table', sarr(m), TABV)
+m.flush_all()
+check('boost: A logged on each switch (1 on, 0 off)', [e[1:] for e in decode(m.sent) if e[1] == 'A'], [('A', 1, 0), ('A', 0, 0)])
+check('boost: a long hold (type 4) of Up+Down is swallowed too and switches on release', combo(m, UP, DOWN)[0], bytes([2, 0xFF]))
+check('boost: Down+Right (the stock Save, type 4) passes untouched; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
+m.mu.mem_write(B.HELD, bytes([5])); m.mu.mem_write(B.VS + 32, b'\0'); loop(m, 1)
+# a kit switch: the stock writes the new kit's values into the table; the boost stays on and follows them
+settab(m, [16] * 17); loop(m, 1)
+check('boost: a new kit\'s values (level 2) boosted to level 5, the boost still on', (sarr(m), m.mu.mem_read(B.SBON, 1)[0]), ([22] * 17, 1))
+# the stock save path (0x2B384..0x2B3AA) copies the table (input i at channel *(0x345ED + i)) into the kit's
+# sensitivities: the kit's own values
+settab(m); setkit(m, num=3)
+m.mu.mem_write(B.SBON, b'\1'); loop(m, 1)
+m.mu.reg_write(REGS[4], 0); m.mu.emu_start(0x2B384 | 1, 0x2B3AC)
+check('boost on: the save path stores the table, not the boosted values', list(m.mu.mem_read(0x10002AF8 + 3 * 17, 17)), [TABV[app[0x345ED - B.BASE + i]] for i in range(17)])
+# start-up: off, whatever RAM held
+m = M(); m.mu.mem_write(B.SBARM, b'\1\1'); settab(m); m.run(0x14206)
+check('boost: off at start-up, SARR filled from the table', (list(m.mu.mem_read(B.SBARM, 2)), sarr(m)), ([0, 0], TABV))
+m = M(); m.run(ENT['vdraw'])
+check('boost: a fresh view state starts with it off', list(m.mu.mem_read(B.SBARM, 2)), [0, 0])
+# 'S+' at the bottom left of the kit cell, drawn in the cell's text colour (white on the inverted cell)
+def kitcell(m): return [px(m, x, y) for y in range(GY + 1, GY + CH) for x in range(KX + 1, KX + CW)]
+m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); draw(m); off = kitcell(m)
+m.mu.mem_write(B.SBON, b'\1')
+check('S+: the boost redraws', draw(m), 0x7FFF)
+onc = kitcell(m)
+diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + GY + 1) for i, (a, b) in enumerate(zip(off, onc)) if a != b}
+check('S+: only pixels in the bottom-left corner change (number, name and BPM stay)', (min(x for x, y in diff), max(x for x, y in diff) < KX + 3 + pw('S+'), min(y for x, y in diff) >= GY + 19, max(y for x, y in diff) < GY + 26), (KX + 3, True, True, True))
+check('S+: drawn white on the inverted cell', cols(m, KX + 3, GY + 19, pw('S+')) == [~c & 0xFF for c in render('S+')], True)
+m2 = grid(); loading(m2, 3, 0, 5, 10); m2.mu.mem_write(B.SBON, b'\1'); draw(m2)
+check('S+: not drawn while the kit bar is on that line', px(m2, KX + 4, GY + 20), 0)
 
 m = grid(); layered(m, 0)
 hit(m, 0, 100)

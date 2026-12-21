@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3S)
+# Firmware notes and the patch (0.3T)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3S uses `0x38F00`..`0x3B588`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3T uses `0x38F00`..`0x3B618`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -860,6 +860,24 @@ draw the same lines at the same places.
   width).
 - Hi-hat tile: `Hi-Hat` and the field; `Pedal` and the progress where the
   pedal bar is. No OPN MID CLS and no ticks until the group is in.
+
+### 0.3T
+
+VER is 0x03F8: the version letter comes from bits 4..7, which ran out at S,
+so bit 3 adds one (`V0.3T`).
+
+- The loading field has a fixed width, that of `B.....` (`LFW`), and ends
+  where the tempo ends. On the cell the loader is on it holds the layer
+  letter at its left edge and a dot per 20 % of that layer's file
+  (`0x10000350` of `0x10000354` chunks while `0x10000370` is 4): `A` below
+  20 %, `A.` .. `A.....` at 100 %. The letter never moves.
+- A cell still waiting shows one 2x2 dot in the same field, stepping over
+  its left edge, middle and right edge every `WSTEP` (500 ticks, about
+  250 ms), the phase offset by the cell's first input so neighbours differ.
+- Cells already loaded keep their tempo field.
+- Redraws: the dot count (`ldots`) is in the redraw signature, and the
+  waiting step (`now / WSTEP`) only while the kit's load flag is 2, so a
+  loaded kit is not redrawn for time alone.
 
 ### Velocity
 

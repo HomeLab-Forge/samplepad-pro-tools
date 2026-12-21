@@ -772,18 +772,38 @@ def loading(m, cur, layer, done, total, b_present=True, state=4):
 def barw(m, cx, cy): return sum(bar(m, cx, cy))
 def txt(m, cx, cy): return min([x for x in range(2, 79) for y in range(7) if px(m, cx + x, cy + 5 + y)], default=None)
 def top(m, cx, cy): return any(px(m, cx + x, cy + 15 + y) for x in range(3, 10) for y in range(7))   # 'V:'
-def rf(m, cx, cy, t, right=77, y=5): return cols(m, cx + right - pw(t) + 1, cy + y, pw(t)) == render(t)   # right field
+def tnow(m): r = lambda a: struct.unpack('<I', m.mu.mem_read(a, 4))[0]; return r(B.SECS) * 2000 + r(B.TICK) + r(B.IRQTICK)
+LFW = B.LFW
+def lf(m, cx, cy, t, right=77, y=5):   # 0.3T: the loading field, LFW wide ending at the right x, the text from its left edge
+    return cols(m, cx + right - LFW + 1, cy + y, LFW) == render(t) + [0] * (LFW - pw(t))
+def wdot(m, cx, cy, first, right=77, y=5):   # 0.3T waiting: one 2x2 dot at the field's left edge, middle or right edge
+    ph = (tnow(m) // B.WSTEP + first) % 3; x = cx + right - LFW + 1 + ph * ((LFW - 2) // 2)
+    on = [(xx, yy) for xx in range(cx + right - LFW - 2, cx + right + 1) for yy in range(cy + y, cy + y + 7) if px(m, xx, yy)]
+    return on == [(x, cy + y + 5), (x, cy + y + 6), (x + 1, cy + y + 5), (x + 1, cy + y + 6)]
 m = grid(); loading(m, 3, 0, 5, 10)
 draw(m)
 check('load: earlier pads keep their cells', ([barw(m, *CELL[i]) for i in range(3)], [top(m, *CELL[i]) for i in range(3)]), ([87 * PB // 127, 31 * PB // 127, 0], [True] * 3))
 check('load: pad 4, layer A half in, B to come: 25% of the bar', barw(m, *CELL[3]), 5 * PB // 20)
-check('load: pad 4 (the loader is on it) reads A... in the tempo field', rf(m, *CELL[3], 'A...'), True)
+check('load: pad 4 (the loader is on it, its file 50 % in) reads A.. in the tempo field (0.3T)', lf(m, *CELL[3], 'A..'), True)
 check('load: pads still to load keep role and V: (same layout as loaded, 0.3S)', [top(m, *CELL[i]) for i in range(3, 8)], [True] * 5)
-check('load: pads still to load keep their role on line 1', [shows(m, i, t, right=77 - pw('A...' if i == 3 else '...') - 3) for i, t in ((3, 'Splash'), (4, 'TOM2'))], [drawn('Splash'), drawn('TOM2')])
+check('load: pads still to load keep their role on line 1', [shows(m, 3, 'Splash', right=77 - LFW - 3), shows(m, 4, 'TOM2', right=77 - LFW - 3)], [drawn('Splash'), drawn('TOM2')])
 check('load: later pads wait with an empty bar', [barw(m, *CELL[i]) for i in range(4, 8)], [0] * 4)
-check('load: later pads read ... in the tempo field (waiting)', [rf(m, *CELL[i], '...') for i in range(4, 8)], [True] * 4)
+check('load: later pads show the waiting dot, phase by pad (0.3T)', [wdot(m, *CELL[i], i) for i in range(4, 8)], [True] * 4)
+check('load: neighbours wait at different places', len({(tnow(m) // B.WSTEP + i) % 3 for i in range(4, 7)}), 3)
+for done, t in ((0, 'A'), (1, 'A'), (2, 'A.'), (4, 'A..'), (6, 'A...'), (8, 'A....'), (9, 'A....'), (10, 'A.....')):
+    mm = grid(); loading(mm, 3, 0, done, 10); draw(mm)
+    check(f'load: {done * 10} % of the file -> {t}', lf(mm, *CELL[3], t), True)
+mm = grid(); loading(mm, 3, 0, 5, 10, state=2); draw(mm)
+check('load: file not streaming yet -> the letter alone', lf(mm, *CELL[3], 'A'), True)
 m2 = grid(); loading(m2, 3, 1, 5, 10); draw(m2)
-check('load: layer B -> B..., bar past half (A done)', (rf(m2, *CELL[3], 'B...'), barw(m2, *CELL[3])), (True, 15 * PB // 20))
+check('load: layer B -> B.., bar past half (A done)', (lf(m2, *CELL[3], 'B..'), barw(m2, *CELL[3])), (True, 15 * PB // 20))
+m2.mu.mem_write(B.TICK, struct.pack('<I', (struct.unpack('<I', m2.mu.mem_read(B.TICK, 4))[0] + B.WSTEP) % 2000))
+if struct.unpack('<I', m2.mu.mem_read(B.TICK, 4))[0] < B.WSTEP: m2.mu.mem_write(B.SECS, struct.pack('<I', struct.unpack('<I', m2.mu.mem_read(B.SECS, 4))[0] + 1))
+check('load: a WSTEP later the waiting dots move and the grid redraws', (draw(m2), [wdot(m2, *CELL[i], i) for i in range(4, 8)]), (0x7FFF, [True] * 4))
+m2.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
+check('load: a new progress dot redraws (B... at 60 %), the letter in place', (draw(m2), lf(m2, *CELL[3], 'B...')), (0x7FFF, True))
+m2.mu.mem_write(KIT + 8, b'\3'); draw(m2); m2.mu.mem_write(B.SECS, struct.pack('<I', struct.unpack('<I', m2.mu.mem_read(B.SECS, 4))[0] + 1))
+check('load: once loaded, time alone does not redraw', draw(m2), 0)
 check('load: the bar is a solid fill from the left', bar(m, *CELL[3]), [1] * (5 * PB // 20) + [0] * (PB - 5 * PB // 20))
 m.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
 check('load: progress past a 4-pixel step redraws', draw(m), 0x7FFF)
@@ -831,7 +851,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1060,12 +1080,12 @@ def lbar(m, k):
     x0, y0, _ = STRIP[k]
     return sum(px(m, x0 + BX + i, y0 + 14) for i in range(HW)) if k == 'HHat' else sbar(m, k)
 LW_ = {'Ext1': SB, 'Ext2': SB, 'Kick': SB, 'HHat': HW}
-def l1(m, k, t): x0, y0, _ = STRIP[k]; return rf(m, x0, y0, t, right=115, y=3)
+def l1(m, k, t): x0, y0, _ = STRIP[k]; return lf(m, x0, y0, t, right=115, y=3)
 check('strips while loading: Ext1 (8 in, 9 A half) 75 %, the rest waiting at 0', [lbar(m, k) for k in ('Ext1', 'Ext2', 'Kick', 'HHat')], [75 * SB // 100, 0, 0, 0])
-check('strips while loading: Ext1 reads A..., the rest ...', [l1(m, 'Ext1', 'A...')] + [l1(m, k, '...') for k in ('Ext2', 'Kick', 'HHat')], [True] * 4)
+check('strips while loading: Ext1 reads A.. (50 %), the rest the waiting dot', [l1(m, 'Ext1', 'A..')] + [wdot(m, STRIP[k][0], STRIP[k][1], f, right=115, y=3) for k, f in (('Ext2', 10), ('Kick', 11), ('HHat', 12))], [True] * 4)
 check('strips while loading: line 2 labels and V: in place (Ext1, Ext2, Pedal, Pedal)', [any(px(m, x0 + 3 + x, y0 + 11 + y) for x in range(5) for y in range(7)) for x0, y0, _ in STRIP.values()], [True] * 4)
 check('strips while loading: the bar outlines where the loaded bars are', [(px(m, x0 + bx, y0 + 14), px(m, x0 + 116, y0 + 14)) for x0, y0, bx in [STRIP[k] for k in ('Ext1', 'Ext2', 'Kick')]] + [(px(m, HB, STRIP['HHat'][1] + 14), px(m, 116, STRIP['HHat'][1] + 14))], [(1, 1)] * 4)
-check('strips while loading: the hi-hat tile has no OPN MID CLS and no ticks', (any(px(m, x, STRIP['HHat'][1] + 3 + y) for x in range(LO, 116 - pw('...') - 4) for y in range(7)), any(px(m, x, STRIP['HHat'][1] + 18) for x in range(HB + 1, 116))), (False, False))
+check('strips while loading: the hi-hat tile has no OPN MID CLS and no ticks', (any(px(m, x, STRIP['HHat'][1] + 3 + y) for x in range(LO, 116 - LFW - 4) for y in range(7)), any(px(m, x, STRIP['HHat'][1] + 18) for x in range(HB + 1, 116))), (False, False))
 def l1left(m, k): x0, y0, _ = STRIP[k]; return cols(m, x0 + 3, y0 + 3, 45)
 before = [l1left(m, k) for k in STRIP]
 m.mu.mem_write(KIT + 8, b'\3'); draw(m)
@@ -1075,12 +1095,12 @@ m = grid(); loading(m, 9, 1, 5, 10)
 for i in range(8, 17): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')
 m.mu.mem_write(KIT + 0x1000 + 0x88 * 9 + 0x6C + 0x44 + 0x1D, b'\1'); draw(m)
 check('strips while loading: layer B -> B..., progress over present layers (8: 1 x 100, 9: 2 x 75) = 83 %',
-      (l1(m, 'Ext1', 'B...'), lbar(m, 'Ext1')), (True, (100 + 2 * 75) * SB // 300))
+      (l1(m, 'Ext1', 'B..'), lbar(m, 'Ext1')), (True, (100 + 2 * 75) * SB // 300))
 m = grid(); loading(m, 9, 0, 5, 10)
 m.mu.mem_write(KIT + 0x1000 + 0x88 * 9 + 0x6C + 0x1D, b'\1'); draw(m)
 check('strips while loading: an input with no layers does not count (8 empty, 9 A half) = 50 %', lbar(m, 'Ext1'), SB // 2)
 m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.VS + 40, bytes([127] * 4)); draw(m)
-check('strips: loaded -> the velocity bar in the same place, the tempo field back', (lbar(m, 'Ext1'), l1(m, 'Ext1', 'A...')), (SB, False))
+check('strips: loaded -> the velocity bar in the same place, the tempo field back', (lbar(m, 'Ext1'), l1(m, 'Ext1', 'A..')), (SB, False))
 
 # 0.3K: the name shows the layer the last hit played (stock 0x2B518: a layer plays when present, not failed
 # and the velocity is within its range at *(kit + 4) + 0x26 + 4 x input: A min, A max, B min, B max);

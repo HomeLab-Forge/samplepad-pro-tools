@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3Q changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3R changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,13 +13,14 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3Q does (details in docs/firmware.md):
+What 0.3R does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
   flashing when out of time), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
-  on top and the hi-hat pedal tile (CLS MID OPN as the stock pedal state, a bar of the pedal
-  position scaled to the largest reading seen) | Kick at the bottom.
+  on top and the hi-hat pedal tile (OPN MID CLS over their zones, the stock pedal state
+  inverted; a bar of how far the pedal is pressed with ticks where the stock switches) | Kick
+  at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell). Up+Right on home switches
   the metronome on/off, held opens its page.
@@ -64,6 +65,8 @@ sensitivity and the velocity number dropped from the view.
 0.3P: averaged hit tempo ('0' when none), offsets from the metronome's clicks and out-of-time flashes,
 new Ext/Kick strip lines, white grid lines between two inverted cells.
 0.3Q: the pedal tile's zone is the stock pedal state; its bar auto-scales; Y logs the Position Settings.
+0.3R: wider pedal tile, bar fills as the pedal is pressed, threshold ticks, labels over their zones;
+a pad in HAT mode shows the hi-hat location it played; roles HTM, HCF.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -80,7 +83,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03D0
+VER = 0x03E0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -97,7 +100,8 @@ VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Ki
                           # timer ticks mod 65536), +22 the value shown (11 halfwords: hit tempo in BPM), +44 flags (11 bytes:
                           # 1 value shown, 2 out of time (cell inverted), 4 value is an offset in ms, 8 hit within HITWIN),
                           # +55 the Ext1 input hit last (8 or 9); 0.3P: +56 last click time (word), +60 clicks since the
-                          # last Q log; 0.3Q: +61 the stock pedal state last logged, +62 the largest raw pedal reading; 64 bytes. The value at +22 is, with the
+                          # last Q log; 0.3Q: +61 the stock pedal state last logged, +62 the largest raw pedal reading;
+                          # 0.3R: +63 the pad in HAT mode + 1 | the hi-hat location it last played - 12 << 4; 64 bytes. The value at +22 is, with the
                           # metronome on, the offset in ms (flag 4), else the running mean of the hit intervals in ticks,
                           # averaged over up to 4 (flags bits 6-7: how many - 1)
 RING = 0x1000FEF0         # N packets of 4 bytes, to 0x10010000 (0.3O: 84 -> 68 for VS2)
@@ -152,7 +156,7 @@ KBAR = 68                    # kit-wide load bar width when full
 # drum roles by the code in a card sample's name (<KIT>_<CODE>_<A|B>): 4-byte code, 12-byte role
 ROLES = [('CRS', 'Crash'), ('CR2', 'Crash 2'), ('RID', 'Ride'), ('RDB', 'Ride'), ('SNR', 'Snare'), ('KCK', 'Kick'),
          ('RTM', 'Rack Tom'), ('FTM', 'Floor Tom'), ('TM1', 'Tom 1'), ('TM2', 'Tom 2'), ('TM3', 'Tom 3'),
-         ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
+         ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('HCF', 'Hi-Hat'), ('HTM', 'High Tom'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
          ('STK', 'Stick'), ('CLP', 'Clap')]
 ROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') for c, r in ROLES) + bytes(16)
 assert all(len(r) < 12 and len(c) <= 4 for c, r in ROLES)
@@ -216,8 +220,10 @@ def pw(t):
 
 PEDAL = 0x10000600 + 48 * 17 + 0x1D   # hi-hat pedal channel record (0x283A4 reads its state at +0x1C), +0x1D = last raw reading
 PSTATE = PEDAL - 1                    # +0x1C: the stock pedal state, 0 open, 1 mid, 2 closed (0x2724C; what 0x283A4 gives a hat hit)
+HSTATES = ('OPN', 'MID', 'CLS')       # 0.3R: left to right, as the bar fills while the pedal is pressed
 PSPAN = 36                            # 0.3Q: the bar's full scale starts at raw 36 (the unit's pedal, open) and grows with the largest seen
 HHSET = 0x10000455                    # Position Settings (0..127): +0 OPEN from (default 100), +1 CLOSE up to (default 20)
+EVSLOT = 0x10000460                   # hit events, 32 bytes per input slot (0x283A4); a pad's hit arrives in its own slot
 HHTHR = 0x1000045D                    # the raw thresholds 0x2724C derives from them: +0 open above, +1 closed below
 TICK = 0x1000602C                     # 0x15208: timer ticks, back to 0 past 2000 (one 0x10006030 step, about 1 s)
 FADEQ = 80                            # ticks between two fade steps (about 40 ms: at most 25 redraws a second from fading)
@@ -264,39 +270,113 @@ def side_asm():
         bx, vx = 13, 3                      # 'V:' at x0 + 3, bar outline from x0 + 13 to x0 + 116, 7 rows
         sbar = 113 - bx
         if hat:
-            px0 = SX[0]                     # the pedal bar starts under CLS
-            pbar = 113 - px0
-            loaded = f"""    @ pedal tile: the stock pedal state (PSTATE: 2 closed, 1 mid, 0 open) inverted among CLS MID OPN
-    {mov32('r0', PSTATE)}
-    ldrb.w r8, [r0]
-    {mov32('r0', int.from_bytes(b'CLS', 'little'))}
+            # 0.3R: the bar from after 'Pedal' to x0 + 116, OPN MID CLS spread over it (OPN at its left end, CLS at
+            # its right): the fill is how far the pedal is pressed, so its end sits under the zone
+            hb = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5
+            hw = 113 - hb
+            LW = [pw(t) for t in HSTATES]
+            bx = x0 + hb + 2                    # the fill's first column
+            lo, hi = x0 + 3 + pw('Hi-Hat') + 4, x0 + 117
+            def tpos(k, reg):
+                return f"""    {mov32('r0', HHTHR + k)}
+    ldrb r0, [r0]
+    cmp r0, r9
+    it hi
+    movhi r0, r9
+    sub.w r0, r9, r0
+    movs r1, #{hw}
+    muls r0, r1
+    {udiv(reg, 'r0', 'r9')}
+"""
+            word = lambda k, reg: f"""    {mov32('r0', int.from_bytes(HSTATES[k].encode(), 'little'))}
     str r0, [sp]
-    movs r0, #{x0 + SX[0]}
+    mov r0, {reg}
     movs r1, #{y0 + 3}
     mov r2, sp
     bl ptext
-    {mov32('r0', int.from_bytes(b'MID', 'little'))}
-    str r0, [sp]
-    movs r0, #{x0 + SX[1]}
-    movs r1, #{y0 + 3}
-    mov r2, sp
-    bl ptext
-    {mov32('r0', int.from_bytes(b'OPN', 'little'))}
-    str r0, [sp]
-    movs r0, #{x0 + SX[2]}
-    movs r1, #{y0 + 3}
-    mov r2, sp
-    bl ptext
-    movs r0, #{x0 + SX[1] - 2}
-    movs r2, #{SW[1] + 4}
-    cmp r8, #2
+"""
+            ticks = ''.join(f"""    @ a tick where the stock switches: raw threshold {nm} (HHTHR + {k}), when on the scale
+    {mov32('r0', HHTHR + k)}
+    ldrb r0, [r0]
+    cmp r0, r9
+    bhi vg_tk{k}
+    sub.w r0, r9, r0
+    movs r1, #{hw}
+    muls r0, r1
+    {udiv('r0', 'r0', 'r9')}
+    add.w r0, r0, #{bx}
+    push {{r0}}
+    movs r1, #{y0 + 12}
+    movs r2, #1
+    movs r3, #5
+    bl xfill
+    pop {{r0}}
+    movs r1, #{y0 + 18}
+    movs r2, #1
+    movs r3, #1
+    bl fill
+vg_tk{k}:
+""" for k, nm in ((0, 'open'), (1, 'closed')))
+            loaded = f"""    @ pedal tile (0.3R): the bar from after 'Pedal' to x0 + 116, filled as far as the pedal is pressed
+    @ (scale r9 = the largest raw seen, at least PSPAN), ticks at the stock's raw thresholds, and OPN MID CLS
+    @ each centred over its zone of the bar (OPN left of the open tick, MID between, CLS right of the closed
+    @ one), pushed apart and kept inside the tile; the stock pedal state (PSTATE) inverted
+    {mov32('r1', VS2 + 62)}
+    ldrb r1, [r1]
+    cmp r1, #{PSPAN}
+    it lo
+    movlo r1, #{PSPAN}
+    mov r9, r1
+{tpos(0, 'r4')}{tpos(1, 'r5')}    add.w r6, r4, r5
+    lsrs r6, r6, #1
+    add.w r6, r6, #{bx - LW[1] // 2}
+    lsr.w r10, r4, #1
+    add.w r10, r10, #{bx - LW[0] // 2}
+    sub.w r0, r6, #{5 + LW[0]}
+    cmp r10, r0
+    it gt
+    movgt r10, r0
+    add.w r5, r5, #{hw}
+    lsrs r5, r5, #1
+    add.w r5, r5, #{bx - LW[2] // 2}
+    add.w r0, r6, #{LW[1] + 5}
+    cmp r5, r0
+    it lt
+    movlt r5, r0
+    cmp r10, #{lo}
+    it lt
+    movlt r10, #{lo}
+    add.w r0, r10, #{LW[0] + 5}
+    cmp r6, r0
+    it lt
+    movlt r6, r0
+    add.w r0, r6, #{LW[1] + 5}
+    cmp r5, r0
+    it lt
+    movlt r5, r0
+    cmp r5, #{hi - LW[2]}
+    it gt
+    movgt r5, #{hi - LW[2]}
+    sub.w r0, r5, #{5 + LW[1]}
+    cmp r6, r0
+    it gt
+    movgt r6, r0
+    sub.w r0, r6, #{5 + LW[0]}
+    cmp r10, r0
+    it gt
+    movgt r10, r0
+{word(0, 'r10')}{word(1, 'r6')}{word(2, 'r5')}    {mov32('r1', PSTATE)}
+    ldrb r1, [r1]
+    sub.w r0, r6, #2
+    movs r2, #{LW[1] + 4}
+    cmp r1, #0
     itt eq
-    moveq r0, #{x0 + SX[0] - 2}
-    moveq r2, #{SW[0] + 4}
-    cmp r8, #0
+    subeq.w r0, r10, #2
+    moveq r2, #{LW[0] + 4}
+    cmp r1, #2
     itt eq
-    moveq r0, #{x0 + SX[2] - 2}
-    moveq r2, #{SW[2] + 4}
+    subeq.w r0, r5, #2
+    moveq r2, #{LW[2] + 4}
     movs r1, #{y0 + 2}
     movs r3, #9
     bl xfill
@@ -308,27 +388,21 @@ def side_asm():
     movs r1, #{y0 + 11}
     mov r2, sp
     bl ptext
-    {FA(x0 + px0, y0 + 11, 117 - px0, 1)}{FA(x0 + px0, y0 + 17, 117 - px0, 1)}{FA(x0 + px0, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
-    @ the bar: raw (VS + 33, higher = more open) over the largest raw seen (at least PSPAN), so its end
-    @ sits at the CLS end closed and the OPN end open
-    ldrb.w r2, [r11, #33]
-    {mov32('r1', VS2 + 62)}
-    ldrb r1, [r1]
-    cmp r1, #{PSPAN}
-    it lo
-    movlo r1, #{PSPAN}
-    cmp r2, r1
+    {FA(x0 + hb, y0 + 11, 117 - hb, 1)}{FA(x0 + hb, y0 + 17, 117 - hb, 1)}{FA(x0 + hb, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
+{ticks}    ldrb.w r2, [r11, #33]
+    cmp r2, r9
     it hi
-    movhi r2, r1
-    movs r0, #{pbar}
+    movhi r2, r9
+    sub.w r2, r9, r2
+    movs r0, #{hw}
     muls r2, r0
-    {udiv('r2', 'r2', 'r1')}
+    {udiv('r2', 'r2', 'r9')}
     cmp r2, #0
     beq vg_sd{g}
-    movs r0, #{x0 + px0 + 2}
+    movs r0, #{bx}
     movs r1, #{y0 + 13}
     movs r3, #3
-    bl fill
+    bl xfill
 """
         else:
             grp = {8: 8, 10: 9, 11: 10}[first]
@@ -1159,7 +1233,8 @@ vg_z2:
     bx lr
 
 velhook:
-    push {{r4, lr}}
+    push {{r4, r5, r6, lr}}
+    mov r5, r0
     bl #{VEL:#x}
     mov r4, r0
     bl vsget
@@ -1200,9 +1275,49 @@ vh_grp:
     subne r1, #1
     adds r0, #40
     strb r4, [r0, r1]
+    mov r0, r5
+    mov r1, r4
+    bl hatpad
 vh_out:
     mov r0, r4
-    pop {{r4, pc}}
+    pop {{r4, r5, r6, pc}}
+
+hatpad:
+    @ (event, velocity), 0.3R: a pad in HAT mode plays a hi-hat location (input 12..16) from its own event
+    @ slot (EVSLOT + 32 x pad). Its cell gets the velocity and the hit tempo, and VS2 + 63 = pad + 1 |
+    @ (input - 12) << 4 makes the cell show that location's role; a change logs Z(pad + 1, input)
+    push {{r4, r5, r6, lr}}
+    mov r6, r1
+    {mov32('r3', EVSLOT)}
+    subs r2, r0, r3
+    cmp r2, #256
+    bhs hp_out
+    tst r2, #31
+    bne hp_out
+    lsrs r4, r2, #5
+    {mov32('r1', PADP)}
+    ldr r1, [r1]
+    ldrb.w r5, [r1, #0x20c]
+    subs r5, #12
+    cmp r5, #5
+    bhs hp_out
+    {mov32('r0', VS + 8)}
+    strb r6, [r0, r4]
+    mov r0, r4
+    bl hitbpm
+    adds r1, r4, #1
+    orr r1, r1, r5, lsl #4
+    {mov32('r3', VS2 + 63)}
+    ldrb r0, [r3]
+    cmp r0, r1
+    beq hp_out
+    strb r1, [r3]
+    adds r1, r4, #1
+    add.w r2, r5, #12
+    movs r0, #0x5a
+    bl log
+hp_out:
+    pop {{r4, r5, r6, pc}}
 
 now:
     @ () -> timer ticks since power-on: 0x10006030 x 2000 + 0x1000602C (about 0.5 ms each)
@@ -2067,6 +2182,11 @@ vsig:
     {mov32('r2', VS2 + 62)}
     ldrb r1, [r2]
     add.w r4, r1, r4, ror #27
+    ldrb r1, [r2, #1]
+    add.w r4, r1, r4, ror #27
+    {mov32('r2', HHTHR)}
+    ldrh r1, [r2]
+    add.w r4, r1, r4, ror #27
     {mov32('r1', TEMPO)}
     ldrh r1, [r1]
     add.w r4, r1, r4, ror #27
@@ -2237,7 +2357,17 @@ vg_norm:
     add.w r2, r6, #5
     bl pbpm
     mov r1, r0
-    mov r0, r4
+    @ 0.3R: a pad in HAT mode shows the role of the hi-hat location it played (VS2 + 63)
+    {mov32('r0', VS2 + 63)}
+    ldrb r0, [r0]
+    and r2, r0, #15
+    subs r2, #1
+    cmp r2, r4
+    ite eq
+    addeq.w r0, r0, #0xC0
+    movne r0, r4
+    it eq
+    lsreq r0, r0, #4
     add.w r2, r6, #5
     add.w r3, r5, #3
     orr r3, r3, #0x400

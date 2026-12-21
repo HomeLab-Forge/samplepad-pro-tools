@@ -832,7 +832,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1006,22 +1006,51 @@ check('strips: no role (an empty card name) -> line 1 left blank', (m.mu.mem_wri
 PX0, PY0 = 0, GY + 3 * CH
 SW = [pw(t) for t in B.STATES]
 SX = [116 - SW[2] - 5 - SW[1] - 5 - SW[0], 116 - SW[2] - 5 - SW[1], 116 - SW[2]]
-def ptile(raw, st, top=0):
-    m = grid(); m.mu.mem_write(B.VS + 33, bytes([raw])); m.mu.mem_write(B.PSTATE, bytes([st])); m.mu.mem_write(B.VS2 + 62, bytes([top])); draw(m)
-    bar = sum(px(m, PX0 + SX[0] + 2 + i, PY0 + 14) for i in range(113 - SX[0]))
-    inv = [px(m, PX0 + SX[z] - 2, PY0 + 2) for z in range(3)]
+# 0.3R: 'Hi-Hat' then OPN MID CLS, each centred over its zone of the bar; 'Pedal' then the bar to x0 + 116;
+# fill = how far pressed; ticks at the stock's raw thresholds
+HB = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5; HW = 113 - HB; BX = HB + 2
+LW = [pw(t) for t in B.HSTATES]; LO, HI = 3 + pw('Hi-Hat') + 4, 117
+def tpos(thr, M): return (M - min(thr, M)) * HW // M
+def labels(to, tc, M):                       # the firmware's placement, in Python
+    t0, t1 = tpos(to, M), tpos(tc, M)
+    x1 = BX + (t0 + t1) // 2 - LW[1] // 2
+    x0 = min(BX + t0 // 2 - LW[0] // 2, x1 - 5 - LW[0])
+    x2 = max(BX + (t1 + HW) // 2 - LW[2] // 2, x1 + LW[1] + 5)
+    x0 = max(x0, LO); x1 = max(x1, x0 + LW[0] + 5); x2 = max(x2, x1 + LW[1] + 5)
+    x2 = min(x2, HI - LW[2]); x1 = min(x1, x2 - 5 - LW[1]); x0 = min(x0, x1 - 5 - LW[0])
+    return [x0, x1, x2]
+def ptile(raw, st, top=0, thr=(255, 255)):
+    m = grid(); m.mu.mem_write(B.VS + 33, bytes([raw])); m.mu.mem_write(B.PSTATE, bytes([st])); m.mu.mem_write(B.VS2 + 62, bytes([top]))
+    m.mu.mem_write(B.HHTHR, bytes(thr)); draw(m)
+    LX = labels(thr[0], thr[1], max(top, 36))
+    bar = sum(px(m, PX0 + BX + i, PY0 + 14) for i in range(HW))
+    inv = [px(m, PX0 + LX[z] - 2, PY0 + 2) for z in range(3)]
     return bar, inv
-PB = 113 - SX[0]
-check('pedal tile: stock state 2 (closed), raw 0 -> CLS inverted, empty bar', ptile(0, 2), (0, [1, 0, 0]))
-check('pedal tile: state 1 -> MID, raw 18 of 36 -> half bar', ptile(18, 1), (18 * PB // 36, [0, 1, 0]))
-check('pedal tile: state 0 (open), raw 36 -> OPN, full bar', ptile(36, 0), (PB, [0, 0, 1]))
-check('pedal tile: a larger raw seen (72) rescales: 36 -> half', ptile(36, 0, top=72)[0], 36 * PB // 72)
-check('pedal tile: raw past the scale is clamped to full', ptile(50, 0)[0], PB)
-check('pedal tile: the zone follows the stock state, not the raw (raw 36 with state 2 -> CLS)', ptile(36, 2)[1], [1, 0, 0])
-m = grid(); m.mu.mem_write(B.PSTATE, b'\2'); draw(m)
-check('pedal tile: words at their places, the bar outline under CLS..x0 + 116', [cols(m, PX0 + SX[z], PY0 + 3, SW[z]) == [~c & 0xFF for c in render(t)] if z == 0 else cols(m, PX0 + SX[z], PY0 + 3, SW[z]) == render(t) for z, t in enumerate(B.STATES)] + [px(m, PX0 + SX[0], PY0 + 14), px(m, PX0 + 116, PY0 + 14)], [True] * 5)
+check('pedal tile: state 0 (open) at rest (raw 36 of 36) -> OPN inverted, empty bar', ptile(36, 0), (0, [1, 0, 0]))
+check('pedal tile: state 1, raw 18 of 36 -> MID, half the bar', ptile(18, 1), (18 * HW // 36, [0, 1, 0]))
+check('pedal tile: state 2 (closed), raw 0 -> CLS, full bar', ptile(0, 2), (HW, [0, 0, 1]))
+check('pedal tile: the largest raw seen (142) is the scale: 71 -> half', ptile(71, 1, top=142)[0], 71 * HW // 142)
+check('pedal tile: raw past the scale counts as rest', ptile(50, 0)[0], 0)
+check('pedal tile: the zone follows the stock state, not the raw (raw 0 with state 0 -> OPN)', ptile(0, 0)[1], [1, 0, 0])
+def ticks(m): return [x - PX0 for x in range(PX0 + HB + 1, PX0 + 116) if px(m, x, PY0 + 18)]
+m = grid(); m.mu.mem_write(B.VS2 + 62, bytes([142])); m.mu.mem_write(B.HHTHR, bytes([135, 100])); draw(m)
+check('pedal tile: ticks under the bar at the raw thresholds 135 (open) and 100 (closed) of 142', ticks(m), [BX + tpos(135, 142), BX + tpos(100, 142)])
+x = PX0 + BX + tpos(100, 142)
+check('pedal tile: a tick inverts the bar inside, the outline kept (pressed: through the fill)', ([px(m, x, PY0 + y) for y in range(12, 17)], px(m, x, PY0 + 11), px(m, x, PY0 + 17)), ([1, 0, 0, 0, 1], 1, 1))
+m.mu.mem_write(B.VS + 33, bytes([142])); draw(m)
+check('pedal tile: ...and at rest (empty bar) a dark notch', [px(m, x, PY0 + y) for y in range(12, 17)], [1] * 5)
+def lab(m, to, tc, M): return [cols(m, PX0 + x, PY0 + 3, w) == render(t) or cols(m, PX0 + x, PY0 + 3, w) == [~c & 0xFF for c in render(t)] for x, w, t in zip(labels(to, tc, M), LW, B.HSTATES)]
+check('pedal tile: labels where the placement puts them (135 / 100 of 142: OPN at its limit, MID pushed right)', (lab(m, 135, 100, 142), labels(135, 100, 142)[0]), ([True] * 3, LO))
+m.mu.mem_write(B.HHTHR, bytes([100, 30])); draw(m)
+l = labels(100, 30, 142)
+check('pedal tile: wide zones (100 / 30 of 142): each label centred on its zone', (lab(m, 100, 30, 142), [abs(l[k] + LW[k] // 2 - c) <= 1 for k, c in enumerate([BX + tpos(100, 142) // 2, BX + (tpos(100, 142) + tpos(30, 142)) // 2, BX + (tpos(30, 142) + HW) // 2])]), ([True] * 3, [True] * 3))
+m.mu.mem_write(B.HHTHR, bytes([232, 100])); draw(m)
+check('pedal tile: a threshold past the scale (232 > 142) has no tick', ticks(m), [BX + tpos(100, 142)])
+check('pedal tile: labels stay apart, inside the tile, clear of Hi-Hat, for any thresholds', all(LO <= a and a + LW[0] + 5 <= b and b + LW[1] + 5 <= c and c + LW[2] <= HI for to in range(0, 256, 17) for tc in range(0, 256, 17) for M in (36, 142, 255) for a, b, c in [labels(to, tc, M)]), True)
+m = grid(); m.mu.mem_write(B.PSTATE, b'\0'); m.mu.mem_write(B.HHTHR, bytes([255, 255])); draw(m)
+check('pedal tile: the bar outline from HB to x0 + 116', (px(m, PX0 + HB, PY0 + 14), px(m, PX0 + 116, PY0 + 14)), (1, 1))
 check('pedal tile: no hat role or V: on line 2 (Pedal instead)', any(px(m, PX0 + 3 + x, PY0 + 11 + y) for x in range(5) for y in range(7)), True)
-check('pedal tile: a change of the raw reading or the stock state redraws', (draw(m), draw(m), (m.mu.mem_write(B.VS + 33, bytes([5])), draw(m))[1], (m.mu.mem_write(B.PSTATE, b'\1'), draw(m))[1]), (0, 0, 0x7FFF, 0x7FFF))
+check('pedal tile: a change of the raw reading or the stock state redraws (the thresholds too, 0.3R)', (draw(m), draw(m), (m.mu.mem_write(B.VS + 33, bytes([5])), draw(m))[1], (m.mu.mem_write(B.PSTATE, b'\1'), draw(m))[1]), (0, 0, 0x7FFF, 0x7FFF))
 m = grid(); loading(m, 9, 0, 5, 10)
 for i in range(8, 17): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')
 m.mu.mem_write(B.VS + 40, bytes([127] * 4)); draw(m)
@@ -1113,6 +1142,33 @@ hitat(m, 0, 15125)
 check('tempo: past 4 the oldest weighs out: (1025 x 3 + 1025) / 4', rd(m.mu, B.VS2 + 22, '<H'), 1025)
 hitat(m, 0, 16625)
 check('tempo: 1500 (past 20 %) restarts: 80', (tempo(m, 0), rd(m.mu, B.VS2 + 44, '<B') >> 6), (80, 0))
+
+# 0.3R: a pad in HAT mode plays a hi-hat location (12..16) from its own event slot; its cell takes the velocity,
+# the tempo and the role of the location, and Z(pad + 1, input) logs the mapping when it changes
+def hathit(m, pad, inp, v=90, t=None, ev=None):
+    if t is not None: at(m, t)
+    m.mu.mem_write(B.PADP, struct.pack('<I', PADS)); m.mu.mem_write(PADS + 0x20C, bytes([inp]))
+    m.vel_ret = v; m.run(ENT['vel'], regs={0: B.EVSLOT + 32 * pad if ev is None else ev})
+m = grid(); m.mu.mem_write(KIT + 8, b'\3')
+named(m, 13, b'SM_HHM_A'); named(m, 14, b'SM_HCF_A')
+for i in (13, 14): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+hathit(m, 5, 14, t=10000)
+check('hat pad: pad 6 (slot 5) playing input 14 -> its velocity, the mapping 6 | 2 << 4', (VS(m, 8 + 5), rd(m.mu, B.VS2 + 63, '<B'), VS(m, 43)), (90, 6 | 2 << 4, 90))
+draw(m)
+check('hat pad: its cell shows the role of input 14 (HCF: Hi-Hat)', shows(m, 5, 'Hi-Hat'), drawn('Hi-Hat'))
+hathit(m, 5, 13, t=11000); draw(m)
+check('hat pad: 1000 ticks later on input 13 -> tempo 120 on pad 6, role of 13 (HHM, no table entry)', (tempo(m, 5), rd(m.mu, B.VS2 + 63, '<B'), shows(m, 5, 'HHM', right=77 - pw('120') - 4)), (120, 6 | 1 << 4, drawn('HHM')))
+hathit(m, 5, 13, t=12000)
+m.flush_all()
+check('hat pad: Z(pad + 1, input) on each change of the mapping only', [e[1:] for e in decode(m.sent) if e[1] == 'Z'], [('Z', 6, 14), ('Z', 6, 13)])
+m = grid(); hathit(m, 5, 14, ev=B.EVSLOT + 32 * 5 + 4)
+check('hat pad: an event pointer off the slot grid is left alone', (VS(m, 8 + 5), rd(m.mu, B.VS2 + 63, '<B')), (SAMPLE_VEL[5], 0))
+m = grid(); hathit(m, 9, 14)
+check('hat pad: a slot past the pads is left alone', rd(m.mu, B.VS2 + 63, '<B'), 0)
+m = grid(); hathit(m, 5, 5)
+check('hat pad: a pad playing its own input is not a hat pad', rd(m.mu, B.VS2 + 63, '<B'), 0)
+check('roles: HTM High Tom, HCF Hi-Hat', [r for c, r in B.ROLES if c in ('HTM', 'HCF')], ['Hi-Hat', 'High Tom'])
 
 # 0.3P: the metronome's sequencer callback (MCLICK) starts with b.w mclick, which notes a click when the callback
 # will send one, then runs the callback's first instruction and goes on at MCLICK + 4

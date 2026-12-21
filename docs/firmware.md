@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3Q)
+# Firmware notes and the patch (0.3R)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3Q uses `0x38F00`..`0x3B56C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3R uses `0x38F00`..`0x3B740`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -158,6 +158,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `M` | the sample loader moved on while the flag is 2 (0.3E) | input \| layer << 8 | chunks in the file now loading (`0x10000354`) |
 | `Q` | once a `0x10006030` step while the metronome is on (0.3P) | clicks seen since the last `Q` | ticks between the last two clicks (0 since 0.3Q) |
 | `H` | the stock pedal state changed (0.3Q; 0.3N: our zone) | raw reading (`0x1000094D`) \| state << 8 (0 open, 1 mid, 2 closed) | smallest (0) \| largest raw seen << 8 |
+| `Z` | a pad in HAT mode played a hi-hat location, on a change (0.3R) | pad number | input (12..16) |
 | `Y` | once a boot, when the default view comes on (0.3Q) | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127) | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
@@ -805,6 +806,40 @@ holds. `Y` (once a boot) and `H` (every state change) show which.
 
 RAM: the Q gap (`VS2 + 62`) gave way to the largest raw reading;
 `VS2 + 61` keeps the state last logged.
+
+### 0.3R
+
+On the unit, 0.3Q showed the stock state correctly. Y read OPEN 100 and
+CLOSE 20 (raw thresholds 232 / 100), and the pedal read about 140 at rest
+and 0 pressed, so the stock stuck at closed after the first press (140 is
+never above 232). Settings of OPEN 32..63 and CLOSE 1..31 give thresholds
+135 / 100.
+
+- The pedal tile uses its whole width. Line 1 is `Hi-Hat`, then `OPN MID
+  CLS`. Line 2 is `Pedal`, then a bar from just after it to x0 + 116.
+- The fill is how far the pedal is pressed: (scale - raw) / scale, where
+  the scale is the largest raw seen since boot, at least 36. At rest the bar
+  is empty; fully pressed it is full.
+- Ticks mark the stock's raw thresholds (`0x1000045D` open, `0x1000045E`
+  closed) on the same scale. Each is an inverted column inside the bar plus
+  a dot under it. A threshold above the scale (already passed at rest) has
+  no tick. The thresholds are in the redraw signature.
+- Each label is centred on its zone of the bar: OPN left of the open tick,
+  MID between the ticks, CLS right of the closed tick. The labels are then
+  pushed 5 px apart and kept between `Hi-Hat` and the tile's edge. A narrow
+  zone moves its neighbours. The stock state picks which label is inverted.
+- A pad in HAT mode: the stock sends its hit through the hat branch
+  (`0x2B9EE`), which sets `*(0x100009A8) + 0x20C` to 12/13/14 from the pedal
+  position, so the velocity hook sees a hi-hat location, not the pad.
+  `hatpad` takes the pad from the event pointer the hook gets. Hit events
+  sit at `0x10000460 + 32 x slot` (`0x283A4`), and a pad's slot is its
+  number - 1. When the pointer is on that grid with a slot under 8 and the
+  input is 12..16, the pad's cell gets the velocity and the tempo.
+  `VS2 + 63` = pad + 1 | (input - 12) << 4 makes the cell show that
+  location's role, and `Z` logs a change.
+- Not checked on the unit: that a HAT-mode pad's event arrives in its own
+  slot. If it does not, nothing changes and no `Z` appears.
+- Roles: HTM High Tom, HCF Hi-Hat (the pedal chick sample).
 
 ### Velocity
 

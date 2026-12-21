@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3P changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3Q changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,12 +13,13 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3P does (details in docs/firmware.md):
+What 0.3Q does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
   flashing when out of time), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
-  on top and the hi-hat pedal tile (CLS MID OPN, live pedal bar) | Kick at the bottom.
+  on top and the hi-hat pedal tile (CLS MID OPN as the stock pedal state, a bar of the pedal
+  position scaled to the largest reading seen) | Kick at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell). Up+Right on home switches
   the metronome on/off, held opens its page.
@@ -62,6 +63,7 @@ sensitivity and the velocity number dropped from the view.
 0.3O: roles left-aligned in place of P<n> and the strip labels, hit tempo on the right.
 0.3P: averaged hit tempo ('0' when none), offsets from the metronome's clicks and out-of-time flashes,
 new Ext/Kick strip lines, white grid lines between two inverted cells.
+0.3Q: the pedal tile's zone is the stock pedal state; its bar auto-scales; Y logs the Position Settings.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -78,7 +80,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03C0
+VER = 0x03D0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -95,7 +97,7 @@ VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Ki
                           # timer ticks mod 65536), +22 the value shown (11 halfwords: hit tempo in BPM), +44 flags (11 bytes:
                           # 1 value shown, 2 out of time (cell inverted), 4 value is an offset in ms, 8 hit within HITWIN),
                           # +55 the Ext1 input hit last (8 or 9); 0.3P: +56 last click time (word), +60 clicks since the
-                          # last Q log, +62 ticks between the last two clicks; 64 bytes in all. The value at +22 is, with the
+                          # last Q log; 0.3Q: +61 the stock pedal state last logged, +62 the largest raw pedal reading; 64 bytes. The value at +22 is, with the
                           # metronome on, the offset in ms (flag 4), else the running mean of the hit intervals in ticks,
                           # averaged over up to 4 (flags bits 6-7: how many - 1)
 RING = 0x1000FEF0         # N packets of 4 bytes, to 0x10010000 (0.3O: 84 -> 68 for VS2)
@@ -213,7 +215,10 @@ def pw(t):
     return last
 
 PEDAL = 0x10000600 + 48 * 17 + 0x1D   # hi-hat pedal channel record (0x283A4 reads its state at +0x1C), +0x1D = last raw reading
-PCLS, POPN = 0x1E, 0xA0               # the stock pedal routine 0x2781C: raw below 0x1E closes (chick), above 0xA0 reopens; CLS, MID, OPN zones
+PSTATE = PEDAL - 1                    # +0x1C: the stock pedal state, 0 open, 1 mid, 2 closed (0x2724C; what 0x283A4 gives a hat hit)
+PSPAN = 36                            # 0.3Q: the bar's full scale starts at raw 36 (the unit's pedal, open) and grows with the largest seen
+HHSET = 0x10000455                    # Position Settings (0..127): +0 OPEN from (default 100), +1 CLOSE up to (default 20)
+HHTHR = 0x1000045D                    # the raw thresholds 0x2724C derives from them: +0 open above, +1 closed below
 TICK = 0x1000602C                     # 0x15208: timer ticks, back to 0 past 2000 (one 0x10006030 step, about 1 s)
 FADEQ = 80                            # ticks between two fade steps (about 40 ms: at most 25 redraws a second from fading)
 STATES = ('CLS', 'MID', 'OPN')
@@ -261,8 +266,9 @@ def side_asm():
         if hat:
             px0 = SX[0]                     # the pedal bar starts under CLS
             pbar = 113 - px0
-            loaded = f"""    @ pedal tile: the zone of the stored position (VS + 33, 255 = closed) inverted among CLS MID OPN
-    ldrb.w r8, [r11, #33]
+            loaded = f"""    @ pedal tile: the stock pedal state (PSTATE: 2 closed, 1 mid, 0 open) inverted among CLS MID OPN
+    {mov32('r0', PSTATE)}
+    ldrb.w r8, [r0]
     {mov32('r0', int.from_bytes(b'CLS', 'little'))}
     str r0, [sp]
     movs r0, #{x0 + SX[0]}
@@ -283,14 +289,14 @@ def side_asm():
     bl ptext
     movs r0, #{x0 + SX[1] - 2}
     movs r2, #{SW[1] + 4}
-    cmp r8, #{255 - PCLS}
-    itt hi
-    movhi r0, #{x0 + SX[0] - 2}
-    movhi r2, #{SW[0] + 4}
-    cmp r8, #{255 - POPN}
-    itt lo
-    movlo r0, #{x0 + SX[2] - 2}
-    movlo r2, #{SW[2] + 4}
+    cmp r8, #2
+    itt eq
+    moveq r0, #{x0 + SX[0] - 2}
+    moveq r2, #{SW[0] + 4}
+    cmp r8, #0
+    itt eq
+    moveq r0, #{x0 + SX[2] - 2}
+    moveq r2, #{SW[2] + 4}
     movs r1, #{y0 + 2}
     movs r3, #9
     bl xfill
@@ -303,10 +309,21 @@ def side_asm():
     mov r2, sp
     bl ptext
     {FA(x0 + px0, y0 + 11, 117 - px0, 1)}{FA(x0 + px0, y0 + 17, 117 - px0, 1)}{FA(x0 + px0, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
-    adds r2, r8, #1
+    @ the bar: raw (VS + 33, higher = more open) over the largest raw seen (at least PSPAN), so its end
+    @ sits at the CLS end closed and the OPN end open
+    ldrb.w r2, [r11, #33]
+    {mov32('r1', VS2 + 62)}
+    ldrb r1, [r1]
+    cmp r1, #{PSPAN}
+    it lo
+    movlo r1, #{PSPAN}
+    cmp r2, r1
+    it hi
+    movhi r2, r1
     movs r0, #{pbar}
     muls r2, r0
-    lsrs r2, r2, #8
+    {udiv('r2', 'r2', 'r1')}
+    cmp r2, #0
     beq vg_sd{g}
     movs r0, #{x0 + px0 + 2}
     movs r1, #{y0 + 13}
@@ -1483,10 +1500,7 @@ mc_pos:
 mc_hit:
     bl now
     {mov32('r4', VS2)}
-    ldr r1, [r4, #56]
     str r0, [r4, #56]
-    subs r1, r0, r1
-    strh r1, [r4, #62]
     ldrb r1, [r4, #60]
     adds r1, #1
     strb r1, [r4, #60]
@@ -1790,30 +1804,25 @@ vl_fade:
     moveq r3, #40
     cmp r3, #44
     blo vl_fade
-    @ the pedal: 255 - raw (closed = 255) into VS + 33 when it moved by 4 or more or changed zone; a zone
-    @ change logs H(raw, zone 0 CLS / 1 MID / 2 OPN)
+    @ the pedal: the raw reading into VS + 33, the largest seen into VS2 + 62; a change of the stock state
+    @ (PSTATE, kept at VS2 + 61) logs H(raw | state << 8, smallest 0 | largest << 8)
     {mov32('r0', PEDAL)}
-    ldrb r0, [r0]
-    rsb r5, r0, #255
-    ldrb r0, [r4, #33]
-    bl pzone
-    mov r3, r0
-    mov r0, r5
-    bl pzone
-    ldrb r1, [r4, #33]
-    subs r2, r5, r1
-    it mi
-    rsbmi r2, r2, #0
-    cmp r0, r3
-    bne vl_plog
-    cmp r2, #4
-    blo vl_nofade
+    ldrb r5, [r0]
+    ldrb r1, [r0, #-1]
     strb r5, [r4, #33]
-    b vl_nofade
-vl_plog:
-    strb r5, [r4, #33]
-    mov r2, r0
-    rsb r1, r5, #255
+    {mov32('r3', VS2)}
+    ldrb r2, [r3, #62]
+    cmp r5, r2
+    bls vl_pmax
+    strb r5, [r3, #62]
+vl_pmax:
+    ldrb r2, [r3, #61]
+    cmp r1, r2
+    beq vl_nofade
+    strb r1, [r3, #61]
+    ldrb r2, [r3, #62]
+    lsls r2, r2, #8
+    orr r1, r5, r1, lsl #8
     movs r0, #0x48
     bl log
 vl_nofade:
@@ -1831,7 +1840,7 @@ vl_nofade:
     bne vl_noq
     {mov32('r3', VS2)}
     ldrb r1, [r3, #60]
-    ldrh r2, [r3, #62]
+    movs r2, #0
     movs r0, #0
     strb r0, [r3, #60]
     movs r0, #0x51
@@ -1850,6 +1859,17 @@ vl_noq:
     movs r0, #1
     strb r0, [r4, #4]
     strb r0, [r4, #7]
+    @ 0.3Q: once a boot, Y(the Position Settings OPEN | CLOSE << 8, the raw thresholds open | closed << 8)
+    {mov32('r3', HHSET)}
+    ldrb r1, [r3]
+    ldrb r2, [r3, #1]
+    orr r1, r1, r2, lsl #8
+    {mov32('r3', HHTHR)}
+    ldrb r2, [r3]
+    ldrb r0, [r3, #1]
+    orr r2, r2, r0, lsl #8
+    movs r0, #0x59
+    bl log
 vl_diag:
     ldrb r0, [r4, #4]
     cmp r0, #1
@@ -1951,19 +1971,6 @@ vl_go:
 vl_out:
     pop {{r4, r5, pc}}
 
-pzone:
-    @ (pedal position, 255 = closed) -> 0 CLS (raw below 0x1E), 2 OPN (raw above 0xA0), else 1 MID
-    push {{lr}}
-    movs r1, #1
-    cmp r0, #{255 - PCLS}
-    it hi
-    movhi r1, #0
-    cmp r0, #{255 - POPN}
-    it lo
-    movlo r1, #2
-    mov r0, r1
-    pop {{pc}}
-
 vstage:
     push {{r4, lr}}
     bl vsget
@@ -2053,6 +2060,12 @@ vsig:
     ldr r1, [r0, #44]
     eor.w r4, r4, r1, ror #13
     ldrb r1, [r0, #33]
+    add.w r4, r1, r4, ror #27
+    {mov32('r2', PSTATE)}
+    ldrb r1, [r2]
+    add.w r4, r1, r4, ror #27
+    {mov32('r2', VS2 + 62)}
+    ldrb r1, [r2]
     add.w r4, r1, r4, ror #27
     {mov32('r1', TEMPO)}
     ldrh r1, [r1]

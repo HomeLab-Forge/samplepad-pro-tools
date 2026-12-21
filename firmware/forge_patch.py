@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3S changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3T changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3S does (details in docs/firmware.md):
+What 0.3T does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
@@ -69,6 +69,8 @@ new Ext/Kick strip lines, white grid lines between two inverted cells.
 a pad in HAT mode shows the hi-hat location it played; roles HTM, HCF.
 0.3S: one layout loading or loaded: the role, 'A...' / 'B...' / '...' in the tempo field and the
 load progress in the velocity bar; the kit cell keeps number and name, the kit bar on the BPM line.
+0.3T (VER 0x03F8): a fixed loading field: the layer letter and a dot per 20 % of its file; cells waiting
+to load show a dot stepping across the field every ~250 ms.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -85,9 +87,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03F0
+VER = 0x03F8
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
+VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF) + ((VER >> 3) & 1))}'   # 0x03F8: 0.3T (past 0.3S, the last letter the nibble gives)
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
 SRCX = 2 + 4 * 8 + 8                          # 'Src:' in the stock font, then one stock space
 assert SRCX + 6 * len(SRC) - 2 <= 239
@@ -227,6 +229,7 @@ HHSET = 0x10000455                    # Position Settings (0..127): +0 OPEN from
 EVSLOT = 0x10000460                   # hit events, 32 bytes per input slot (0x283A4); a pad's hit arrives in its own slot
 HHTHR = 0x1000045D                    # the raw thresholds 0x2724C derives from them: +0 open above, +1 closed below
 TICK = 0x1000602C                     # 0x15208: timer ticks, back to 0 past 2000 (one 0x10006030 step, about 1 s)
+WSTEP = 500                           # 0.3T: ticks per step of the waiting dot (about 250 ms)
 FADEQ = 80                            # ticks between two fade steps (about 40 ms: at most 25 redraws a second from fading)
 STATES = ('CLS', 'MID', 'OPN')
 
@@ -557,6 +560,7 @@ FONT += bytes.fromhex(
     'fc24242418' '18242424fc' '7c08040408' '4854545420' '043f444020' '3c4040207c' '1c2040201c' '3c4030403c'
     '4428102844' '1ca0a0a07c' '4464544c44' '0008364100' '00007f0000' '0041360800' '1008081008' '0000000000')
 assert len(FONT) == 96 * 5
+LFW = max(pw('A.....'), pw('B.....'))   # 0.3T: the loading field's fixed width
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
 
 ASM = f"""
@@ -2258,6 +2262,19 @@ vs_nnext:
     blo vs_name
     bl kitprog
     add.w r4, r0, r4, ror #27
+    @ 0.3T: the progress dots, and while the kit loads the waiting dot's step
+    bl ldots
+    add.w r4, r0, r4, ror #27
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq vs_nw
+    ldrb r0, [r0, #8]
+    cmp r0, #2
+    bne vs_nw
+    bl wphase
+    add.w r4, r0, r4, ror #27
+vs_nw:
     movs r5, #0
 vs_bpm:
     mov r0, r5
@@ -2694,12 +2711,16 @@ lw_out:
     pop {{r4, pc}}
 
 ldfld:
-    @ 0.3S: (first input, inputs, right x, y): 'A...' / 'B...' while the loader is on one of them (layer at
-    @ *(0x100009A8) + 0x20D), else '...', right-aligned to the right x -> r0 = the right x left for the role
-    push {{r4, r5, r6, lr}}
-    sub sp, #8
+    @ (first input, inputs, right x, y) -> r0 = the right x left for the role. 0.3T: a fixed field LFW wide
+    @ (the width of 'B.....') ending at the right x, like the tempo. The loader on one of them: its layer
+    @ letter at the field's left edge and a dot per 20 % of that layer's file after it ('A', 'A.' ..
+    @ 'A.....'); otherwise (waiting) one 2x2 dot stepping over three places across the field (left edge,
+    @ middle, right edge), one step per WSTEP ticks, the phase offset by the first input so neighbours differ
+    push {{r4, r5, r6, r7, lr}}
+    sub sp, #12
     mov r5, r2
     mov r6, r3
+    mov r7, r0
     {mov32('r3', PADP)}
     ldr r3, [r3]
     cmp r3, #0
@@ -2715,28 +2736,75 @@ ldfld:
     ite ls
     addls r4, #0x41
     movhi r4, #0x3f
-    {mov32('r3', 0x2E2E2E00)}
-    orrs r3, r4
-    str r3, [sp]
-    movs r3, #0
-    str r3, [sp, #4]
-    b lf_draw
-lf_wait:
-    {mov32('r3', 0x002E2E2E)}
-    str r3, [sp]
-lf_draw:
-    movs r0, #0
-    movs r1, #200
-    mov r2, sp
-    bl ptext
-    sub.w r4, r5, r0
-    adds r0, r4, #1
+    strb.w r4, [sp]
+    bl ldots
+    movs r1, #1
+    movs r2, #0x2e
+lf_dot:
+    cmp r0, #0
+    beq lf_end
+    strb.w r2, [sp, r1]
+    adds r1, #1
+    subs r0, #1
+    b lf_dot
+lf_end:
+    movs r2, #0
+    strb.w r2, [sp, r1]
+    sub.w r0, r5, #{LFW - 1}
     mov r1, r6
     mov r2, sp
     bl ptext
-    sub.w r0, r4, #3
-    add sp, #8
-    pop {{r4, r5, r6, pc}}
+    sub.w r0, r5, #{LFW + 3}
+    add sp, #12
+    pop {{r4, r5, r6, r7, pc}}
+lf_wait:
+    bl wphase
+    add r0, r7
+    movs r1, #3
+    {udiv('r2', 'r0', 'r1')}
+    mls r0, r2, r1, r0
+    movs r1, #{(LFW - 2) // 2}
+    muls r0, r1
+    add r0, r5
+    subs r0, #{LFW - 1}
+    adds r1, r6, #5
+    movs r2, #2
+    movs r3, #2
+    bl fill
+    sub.w r0, r5, #{LFW + 3}
+    add sp, #12
+    pop {{r4, r5, r6, r7, pc}}
+
+ldots:
+    @ () -> 0..5: a dot per 20 % of the file the loader streams (0x10000350 of 0x10000354 chunks while
+    @ 0x10000370 is 4; 0 otherwise)
+    {mov32('r0', LDSTATE)}
+    ldrb r0, [r0]
+    cmp r0, #4
+    bne ld_zero
+    {mov32('r0', LDTOTAL)}
+    ldr r1, [r0]
+    cmp r1, #0
+    beq ld_zero
+    {mov32('r0', LDDONE)}
+    ldr r0, [r0]
+    cmp r0, r1
+    it hi
+    movhi r0, r1
+    add.w r0, r0, r0, lsl #2
+    {udiv('r0', 'r0', 'r1')}
+    bx lr
+ld_zero:
+    movs r0, #0
+    bx lr
+
+wphase:
+    @ () -> now() / WSTEP (0.3T: the waiting dot's step)
+    push {{lr}}
+    bl now
+    movw r1, #{WSTEP}
+    {udiv('r0', 'r0', 'r1')}
+    pop {{pc}}
 
 prole:
     @ (input, right x, y, left x | mode): what the input plays, right-aligned to the right x and cut (from

@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3W changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3X changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3W does (details in docs/firmware.md):
+What 0.3X does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
@@ -77,6 +77,8 @@ once it is 60 or more), Y on each change; built-in sample names read as roles.
 by the trigger scan only; 'S+' in the kit cell while on; off at every start-up.
 0.3W (VER 0x03FF): the pedal is the channel 0x2724C runs on (VARIABLE), else channel 17 (SWITCH); the
 tile shows OPN / CLS and a two-state bar in SWITCH; log F on a mode change.
+0.3X (VER 0x0400, named through VERNAMES): the pedal bar and thresholds from its steady rest reading
+(spikes ignored); Up+Down read from the key scanner's raw bits, switched at once, one switch per press.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -93,9 +95,11 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03FF
+VER = 0x0400
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF) + {0: 0, 8: 1, 0xC: 2, 0xE: 3, 0xF: 4}[VER & 0xF])}'   # past 0.3S (the last letter the nibble gives): 0x03F8 0.3T, 0x03FC 0.3U, 0x03FE 0.3V, 0x03FF 0.3W
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X'}   # past 0.3S the nibble ran out:
+# from 0x0400 VER is only the build number the boot log carries, and the label comes from this table
+VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
 SRCX = 2 + 4 * 8 + 8                          # 'Src:' in the stock font, then one stock space
 assert SRCX + 6 * len(SRC) - 2 <= 239
@@ -104,7 +108,7 @@ PATCHNAME = f'HomeLab Forge V{VERSION}'   # start-up screen: 'Base:  LDSP V1.1.0
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x33474F4C       # 'LOG3' (0.3O: the ring moved and shrank)
 SENDBUF = LS + 0x20       # 64 bytes; 0.3V sends at most SENDN of them a time and keeps the rest for SARR
-SENDN = 40
+SENDN = 36
 VS = 0x1000FE80           # play view state, 48 bytes
 VMAGIC = 0x34574956       # 'VIW4' (0.3V: the sensitivity boost after VS2)
 VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Kick): +0 last hit time (11 halfwords,
@@ -116,11 +120,15 @@ VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Ki
                           # metronome on, the offset in ms (flag 4), else the running mean of the hit intervals in ticks,
                           # averaged over up to 4 (flags bits 6-7: how many - 1)
 SARR = SENDBUF + SENDN    # 0.3V: the sensitivity the trigger scan uses, one byte per table channel (17), then
-SBARM = SARR + 17         # Up+Down seen, acted on once both keys are up
+SBARM = SARR + 17         # Up+Down switched: counts down from SBHOLD once both keys are up (0.3X)
 SBON = SARR + 18          # the boost is on; zeroed at a fresh view state and at every start-up
 HHMODE = SARR + 19        # 0.3W: bits 0-4 count down from HHLIVE after each 0x2724C call (non-zero: the rear switch is on
                           # VARIABLE), bit 5 a mode was logged, bit 6 the mode logged (1 variable)
 HHOFF = SARR + 20         # 0.3W: halfword, the state byte 0x2724C last ran on - 0x10000600 (the pedal's channel record + 0x1C)
+HHCAND = SARR + 22        # 0.3X: the previous pedal sample
+HHCCNT = SARR + 23        # 0.3X: samples (fade steps) in a row each within HHSTEADY of the one before (25..250 once past 250)
+HHLOW = SARR + 24         # 0.3X: the lowest steady reading (0xFF until one below half the rest was seen)
+HHSTEADY, HHSTABLE = 4, 5 # 0.3X: 5 samples in a row (about 200 ms), each within +-4 of the one before, is steady
 HHLIVE = 25               # fade steps (about 40 ms each) after the last 0x2724C call that still count as VARIABLE
 RING = 0x1000FEF0         # N packets of 4 bytes, to 0x10010000 (0.3O: 84 -> 68 for VS2)
 N = 68
@@ -163,6 +171,8 @@ PUSH = 0x10A7E            # sends the dirty bands of the framebuffer to the LCD
 SCRREQ = 0x14576          # screen command (0, 0, 0): staged full redraw of the home screen
 FB = 0xA0000000           # 240x120, 15 bands of 240 bytes, bit 0 = top row of the band
 DIRTY = 0x10000188        # dirty band mask, bit n = band n
+KEYS = 0x100027D4         # key scanner's raw state, bit k = key k down (0x149A0 / 0x14AB4)
+SBHOLD = 200              # vloop passes Up/Down stay swallowed after both are up
 HELD = 0x100001A4         # key held first, 5 = none (key scanner 0x14856 / 0x14912)
 KITP = 0x100001E0         # current kit
 PADP = 0x100009A8         # pad state; byte +0x20C = pad being handled
@@ -312,13 +322,9 @@ def side_asm():
             def tpos(k, reg):
                 return f"""    {mov32('r0', HHTHR + k)}
     ldrb r0, [r0]
-    cmp r0, r9
-    it hi
-    movhi r0, r9
-    sub.w r0, r9, r0
     movs r1, #{hw}
-    muls r0, r1
-    {udiv(reg, 'r0', 'r9')}
+    bl pfill
+    mov {reg}, r0
 """
             word = lambda k, reg: f"""    {mov32('r0', int.from_bytes(HSTATES[k].encode(), 'little'))}
     str r0, [sp]
@@ -327,15 +333,16 @@ def side_asm():
     mov r2, sp
     bl ptext
 """
-            ticks = ''.join(f"""    @ a tick where the stock switches: raw threshold {nm} (HHTHR + {k}), when on the scale
+            ticks = ''.join(f"""    @ a tick where the stock switches: raw threshold {nm} (HHTHR + {k}), when inside the bar (0.3X: not in the
+    @ dead zone at rest, not at or past full)
     {mov32('r0', HHTHR + k)}
     ldrb r0, [r0]
-    cmp r0, r9
-    bhi vg_tk{k}
-    sub.w r0, r9, r0
     movs r1, #{hw}
-    muls r0, r1
-    {udiv('r0', 'r0', 'r9')}
+    bl pfill
+    cmp r0, #0
+    beq vg_tk{k}
+    cmp r0, #{hw}
+    bhs vg_tk{k}
     add.w r0, r0, #{bx}
     push {{r0}}
     movs r1, #{y0 + 12}
@@ -397,15 +404,9 @@ vg_tk{k}:
 vg_hv{g}:
 """
             loaded = sw + f"""    @ pedal tile (0.3R): the bar from after 'Pedal' to x0 + 116, filled as far as the pedal is pressed
-    @ (scale r9 = the largest raw seen, at least PSPAN), ticks at the stock's raw thresholds, and OPN MID CLS
+    @ (0.3X: pfill, from the steady rest reference with a 4 % dead zone), ticks at the stock's raw thresholds, and OPN MID CLS
     @ each centred over its zone of the bar (OPN left of the open tick, MID between, CLS right of the closed
     @ one), pushed apart and kept inside the tile; the stock pedal state (PSTATE) inverted
-    {mov32('r1', VS2 + 62)}
-    ldrb r1, [r1]
-    cmp r1, #{PSPAN}
-    it lo
-    movlo r1, #{PSPAN}
-    mov r9, r1
 {tpos(0, 'r4')}{tpos(1, 'r5')}    add.w r6, r4, r5
     lsrs r6, r6, #1
     add.w r6, r6, #{bx - LW[1] // 2}
@@ -459,15 +460,10 @@ vg_hv{g}:
     movs r1, #{y0 + 2}
     movs r3, #9
     bl xfill
-{pedal}{ticks}    ldrb.w r2, [r11, #33]
-    cmp r2, r9
-    it hi
-    movhi r2, r9
-    sub.w r2, r9, r2
-    movs r0, #{hw}
-    muls r2, r0
-    {udiv('r2', 'r2', 'r9')}
-    cmp r2, #0
+{pedal}{ticks}    ldrb.w r0, [r11, #33]
+    movs r1, #{hw}
+    bl pfill
+    movs r2, r0
     beq vg_sd{g}
     movs r0, #{bx}
     movs r1, #{y0 + 13}
@@ -1351,6 +1347,9 @@ vg_z2:
     strh r1, [r2]
     strb r1, [r2, #2]
     strh r1, [r2, #3]
+    strh r1, [r2, #5]
+    movs r3, #0xFF
+    strb r3, [r2, #7]
     bx lr
 
 velhook:
@@ -1712,8 +1711,8 @@ hhcal:
     @ after the stock has written its raw thresholds from the Position Settings and before it compares.
     @ 0.3W: 0x2724C runs only for a pedal on VARIABLE, on whichever channel record that is (not 17, as the
     @ unit showed), so: its state byte's offset into HHOFF and HHMODE's count back to HHLIVE; the largest raw
-    @ seen goes to VS2 + 62, and once that is HHCMIN or more the thresholds become ours: open = 80 % of it,
-    @ closed = 35 %. Then the replaced ldrb.w ip, [r1] and back. r1 is left as it came; no bl in here: lr is
+    @ 0.3X: once the rest reference (VS2 + 62, see hhrest) is HHCMIN or more the thresholds are ours: open =
+    @ 85 % of it, closed = 35 %. Then the replaced ldrb.w ip, [r1] and back. r1 is left as it came; no bl in here: lr is
     @ left alone, its stack slot carries the return address
     push {{r0, r2, r3, lr}}
     {mov32('r3', HHOFF)}
@@ -1724,20 +1723,15 @@ hhcal:
     and r0, r0, #0xE0
     orr r0, r0, #{HHLIVE}
     strb r0, [r3, #-1]
+    @ 0.3X: the thresholds from the rest reference (VS2 + 62, steady readings only, set by the main loop)
     {mov32('r3', VS2 + 62)}
     ldrb r0, [r3]
-    cmp r2, #255
-    bhi hc_max
-    cmp r2, r0
-    bls hc_max
-    strb r2, [r3]
-    mov r0, r2
-hc_max:
     cmp r0, #{HHCMIN}
     blo hc_out
     {mov32('r3', HHTHR)}
-    lsls r2, r0, #2
-    mov.w ip, #5
+    movs r2, #85
+    muls r2, r0
+    mov.w ip, #100
     {udiv('r2', 'r2', 'r12')}
     strb r2, [r3]
     movs r2, #7
@@ -1751,6 +1745,99 @@ hc_out:
     pop {{r0, r2, r3}}
     ldrb.w ip, [r1]
     pop {{pc}}
+
+hhrest:
+    @ 0.3X: (raw sample, one per fade step) the rest reference in VS2 + 62 from steady readings only: a run of
+    @ HHSTABLE samples, each within HHSTEADY of the one before (HHCAND keeps the last), is steady, so one spike
+    @ breaks the run instead of setting the scale. A steady reading above the
+    @ reference becomes it; one below it by 7 or more but within an eighth of it lowers it by 1 a second
+    @ (every 25 steady samples); one below half of it is a press and lowers HHLOW. Changes r0..r3, ip
+    {mov32('r3', HHCAND)}
+    ldrb r1, [r3]
+    ldrb r2, [r3, #1]
+    strb r0, [r3]
+    subs.w ip, r0, r1
+    it lt
+    rsblt ip, ip, #0
+    cmp ip, #{HHSTEADY}
+    bls hr_same
+    movs r2, #0
+    strb r2, [r3, #1]
+    bx lr
+hr_same:
+    adds r2, #1
+    cmp r2, #250
+    it hi
+    movhi r2, #25
+    strb r2, [r3, #1]
+    cmp r2, #{HHSTABLE}
+    blo hr_out
+    {mov32('r1', VS2 + 62)}
+    ldrb ip, [r1]
+    cmp r0, ip
+    bls hr_low
+    strb r0, [r1]
+    bx lr
+hr_low:
+    add.w r3, r0, #6
+    cmp r3, ip
+    bhs hr_press
+    sub.w r3, ip, ip, lsr #3
+    cmp r0, r3
+    blo hr_press
+    movs r3, #25
+    {udiv('r1', 'r2', 'r3')}
+    mls r1, r1, r3, r2
+    cbnz r1, hr_out
+    sub.w ip, ip, #1
+    {mov32('r1', VS2 + 62)}
+    strb ip, [r1]
+    bx lr
+hr_press:
+    cmp r0, ip, lsr #1
+    bhs hr_out
+    {mov32('r3', HHLOW)}
+    ldrb r1, [r3]
+    cmp r0, r1
+    it lo
+    movlo r1, r0
+    strb r1, [r3]
+hr_out:
+    bx lr
+
+pfill:
+    @ 0.3X: (raw, full width) -> r0 = the pedal bar's fill: 0 from the rest reference less 4 % (at least PSPAN as
+    @ the reference) up, full at the lowest steady reading (HHLOW, 0 until one was seen) and below, linear
+    @ between. Changes r0..r3
+    push {{r4, lr}}
+    {mov32('r2', VS2 + 62)}
+    ldrb r2, [r2]
+    cmp r2, #{PSPAN}
+    it lo
+    movlo r2, #{PSPAN}
+    movs r3, #25
+    {udiv('r3', 'r2', 'r3')}
+    subs r2, r2, r3
+    {mov32('r3', HHLOW)}
+    ldrb r3, [r3]
+    cmp r3, r2
+    it hs
+    movhs r3, #0
+    cmp r0, r2
+    bhs pf_zero
+    cmp r0, r3
+    bls pf_full
+    subs r4, r2, r0
+    muls r4, r1
+    subs r2, r2, r3
+    {udiv('r0', 'r4', 'r2')}
+    pop {{r4, pc}}
+pf_zero:
+    movs r0, #0
+    pop {{r4, pc}}
+pf_full:
+    mov r0, r1
+    pop {{r4, pc}}
 
 hhptr:
     @ 0.3W: () -> r0 = the pedal's state byte (+1: its raw reading): the record 0x2724C last ran on while
@@ -1892,28 +1979,21 @@ vkey:
     movs r6, #0
     strb r6, [r5, #5]
 vk_main:
-    @ 0.3V: Up+Down, either order, on any page (the dispatcher calls no handler for it, 0x14D58..0x14F0E):
-    @ armed and swallowed here, the boost switched once both keys are up (vloop)
-    cmp r1, #2
-    beq vk_ud
-    cmp r1, #4
-    bne vk_nud
-vk_ud:
-    cmp r2, #{K_UP}
-    bne vk_ud1
-    cmp r3, #{K_DOWN}
-    beq vk_udok
-    b vk_nud
-vk_ud1:
+    @ 0.3X: Up+Down is read from the scanner's raw key bits (KEYS, bit k = key k down), not from
+    @ HELD: on home Up/Down need not be "held" keys, so the stock queues no combination event for
+    @ them (0.3V armed on one and never fired on the unit). The boost is switched in vloop on the
+    @ edge; here every Up/Down event is swallowed while both are down and until SBARM has run out
     cmp r2, #{K_DOWN}
-    bne vk_nud
-    cmp r3, #{K_UP}
-    bne vk_nud
-vk_udok:
+    bhi vk_nud
     {mov32('r0', SBARM)}
-    movs r6, #1
-    strb r6, [r0]
-    b vk_swallow
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne vk_swallow
+    {mov32('r0', KEYS)}
+    ldrb r0, [r0]
+    and r0, r0, #3
+    cmp r0, #3
+    beq vk_swallow
 vk_nud:
     @ Up+Right on home, view on or off (0.3M; the stock has no such shortcut: it arrives as type 2, the
     @ second key while the other is held, and the pages ignore it). Short: armed here, the metronome is
@@ -2093,22 +2173,32 @@ vl_urlog:
     movs r0, #0x55
     bl log
 vl_nour:
-    @ 0.3V: Up+Down armed: once both keys are up, the boost on or off, A(on, 0); then SARR from the table
+    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): switch the boost once, A(on, 0), and hold
+    @ SBARM at SBHOLD; it counts down only once both keys are up, so one press is one switch and the
+    @ release clicks the scanner queues are still swallowed by vkey
     {mov32('r0', SBARM)}
-    ldrb r1, [r0]
-    cbz r1, vl_nosb
-    {mov32('r1', HELD)}
+    {mov32('r1', KEYS)}
     ldrb r1, [r1]
-    cmp r1, #{NOKEY}
-    bne vl_nosb
-    movs r1, #0
-    strb r1, [r0]
+    and r1, r1, #3
+    cmp r1, #3
+    bne vl_sbup
+    ldrb r1, [r0]
+    movs r2, #{SBHOLD}
+    strb r2, [r0]
+    cbnz r1, vl_nosb
     ldrb r1, [r0, #1]
     eor r1, r1, #1
     strb r1, [r0, #1]
     movs r2, #0
     movs r0, #0x41
     bl log
+    b vl_nosb
+vl_sbup:
+    cbnz r1, vl_nosb
+    ldrb r1, [r0]
+    cbz r1, vl_nosb
+    subs r1, #1
+    strb r1, [r0]
 vl_nosb:
     bl sbsync
     @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)
@@ -2145,16 +2235,15 @@ vl_fade:
     @ (PSTATE, kept at VS2 + 61) logs H(raw | state << 8, smallest 0 | largest << 8)
     bl hhptr
     ldrb r5, [r0, #1]
-    ldrb r1, [r0]
     strb r5, [r4, #33]
+    mov r0, r5
+    bl hhrest
+    bl hhptr
+    ldrb r1, [r0]
     {mov32('r3', VS2)}
-    ldrb r2, [r3, #62]
-    cmp r5, r2
-    bls vl_pmax
-    strb r5, [r3, #62]
 vl_pmax:
-    @ 0.3U: Y(0xFF00 | the largest raw, open | closed << 8) each time it gives new thresholds (HHCMIN or more;
-    @ VS + 38 keeps the one last logged)
+    @ 0.3U: Y(0xFF00 | the rest reference, open | closed << 8) each time it gives new thresholds (HHCMIN or more;
+    @ VS + 38 keeps the one last logged); 0.3X: 85 % / 35 % of the rest
     ldrb r2, [r3, #62]
     cmp r2, #{HHCMIN}
     blo vl_noy
@@ -2164,8 +2253,9 @@ vl_pmax:
     strb r2, [r4, #38]
     push {{r1, r3}}
     orr r1, r2, #0xFF00
-    lsls r0, r2, #2
-    movs r3, #5
+    movs r0, #85
+    muls r0, r2
+    movs r3, #100
     {udiv('r0', 'r0', 'r3')}
     movs r3, #7
     muls r2, r3
@@ -3359,6 +3449,13 @@ banner:
     strh r1, [r0]
     strb r1, [r0, #2]
     strh r1, [r0, #3]
+    strh r1, [r0, #5]
+    movs r2, #0xFF
+    strb r2, [r0, #7]
+    {mov32('r0', VS2 + 62)}
+    strb r1, [r0]
+    {mov32('r0', VS + 38)}
+    strb r1, [r0]
     bl sbsync
     {mov32('r0', FONTST)}
     movs r1, #0

@@ -449,7 +449,7 @@ check('boot: ...and comes on with the home screen', VS(m, 4), 1)
 def on(m):
     m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(44))
     m.mu.mem_write(B.VS2, bytes(64))             # what vsget zeroes with the rest
-    m.mu.mem_write(B.SBARM, bytes(5))            # 0.3V: and the boost flags, 0.3W the pedal mode
+    m.mu.mem_write(B.SBARM, bytes(7) + b'\xff')   # 0.3V: and the boost flags, 0.3W the pedal mode, 0.3X its calibration
     return m
 # 10b. toggle
 m = on(M()); sample(m)
@@ -695,10 +695,10 @@ def pedal(m, raw, t, st=None):
     tick(m, t); return VS(m, 33)
 check('pedal: sampled every FADEQ ticks', [pedal(m, 20, 40), pedal(m, 20, 80)], [0, 20])
 check('pedal: every move is taken', [pedal(m, 21, 160), pedal(m, 12, 240)], [21, 12])
-check('pedal: the largest raw seen is kept', (pedal(m, 40, 320), pedal(m, 30, 400), rd(m.mu, B.VS2 + 62, '<B')), (40, 30, 40))
+check('pedal (0.3X): single samples do not set the rest reference', (pedal(m, 40, 320), pedal(m, 30, 400), rd(m.mu, B.VS2 + 62, '<B')), (40, 30, 0))
 pedal(m, 0, 480, st=2); pedal(m, 5, 560, st=2); pedal(m, 36, 640, st=0)
 m.flush_all()
-check('pedal: H(raw | state << 8, largest << 8) on each change of the stock state only', [e[1:] for e in decode(m.sent) if e[1] == 'H'], [('H', 0 | 2 << 8, 40 << 8), ('H', 36, 40 << 8)])
+check('pedal: H(raw | state << 8, rest << 8) on each change of the stock state only', [e[1:] for e in decode(m.sent) if e[1] == 'H'], [('H', 0 | 2 << 8, 0), ('H', 36, 0)])
 check('pedal: the stock state sits just before the raw reading', B.PSTATE, B.PEDAL - 1)
 check('pedal: channel record 17 + 0x1D', B.PEDAL, 0x10000600 + 48 * 17 + 0x1D)
 
@@ -852,7 +852,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1030,9 +1030,11 @@ SX = [116 - SW[2] - 5 - SW[1] - 5 - SW[0], 116 - SW[2] - 5 - SW[1], 116 - SW[2]]
 # fill = how far pressed; ticks at the stock's raw thresholds
 HB = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5; HW = 113 - HB; BX = HB + 2
 LW = [pw(t) for t in B.HSTATES]; LO, HI = 3 + pw('Hi-Hat') + 4, 117
-def tpos(thr, M): return (M - min(thr, M)) * HW // M
-def labels(to, tc, M):                       # the firmware's placement, in Python
-    t0, t1 = tpos(to, M), tpos(tc, M)
+def tpos(thr, M, low=0xFF):                  # 0.3X: pfill: 0 from rest - 4 % up, full at the lowest steady reading (0 unseen)
+    R = max(M, 36); dead = R - R // 25; lo = low if low < dead else 0
+    return 0 if thr >= dead else HW if thr <= lo else (dead - thr) * HW // (dead - lo)
+def labels(to, tc, M, low=0xFF):              # the firmware's placement, in Python
+    t0, t1 = tpos(to, M, low), tpos(tc, M, low)
     x1 = BX + (t0 + t1) // 2 - LW[1] // 2
     x0 = min(BX + t0 // 2 - LW[0] // 2, x1 - 5 - LW[0])
     x2 = max(BX + (t1 + HW) // 2 - LW[2] // 2, x1 + LW[1] + 5)
@@ -1049,9 +1051,9 @@ def ptile(raw, st, top=0, thr=(255, 255)):
     inv = [px(m, PX0 + LX[z] - 2, PY0 + 2) for z in range(3)]
     return bar, inv
 check('pedal tile: state 0 (open) at rest (raw 36 of 36) -> OPN inverted, empty bar', ptile(36, 0), (0, [1, 0, 0]))
-check('pedal tile: state 1, raw 18 of 36 -> MID, half the bar', ptile(18, 1), (18 * HW // 36, [0, 1, 0]))
+check('pedal tile: state 1, raw 18 of rest 36 -> MID, (35 - 18) / 35 of the bar (4 % dead zone)', ptile(18, 1), (tpos(18, 36), [0, 1, 0]))
 check('pedal tile: state 2 (closed), raw 0 -> CLS, full bar', ptile(0, 2), (HW, [0, 0, 1]))
-check('pedal tile: the largest raw seen (142) is the scale: 71 -> half', ptile(71, 1, top=142)[0], 71 * HW // 142)
+check('pedal tile: the rest reference (142) is the scale: 71 -> (137 - 71) / 137', ptile(71, 1, top=142)[0], tpos(71, 142))
 check('pedal tile: raw past the scale counts as rest', ptile(50, 0)[0], 0)
 check('pedal tile: the zone follows the stock state, not the raw (raw 0 with state 0 -> OPN)', ptile(0, 0)[1], [1, 0, 0])
 def ticks(m): return [x - PX0 for x in range(PX0 + HB + 1, PX0 + 116) if px(m, x, PY0 + 18)]
@@ -1274,19 +1276,19 @@ def hhrun(m, raw, ch=17):
 def thr(m): return tuple(m.mu.mem_read(B.HHTHR, 2))
 ZN = ['OPN', 'MID', 'CLS']
 m = grid(); m.mu.mem_write(B.HHSET, bytes([40, 20])); m.mu.mem_write(B.PSTATE, b'\2'); m.mu.mem_write(B.VS2 + 62, b'\0')
-hhrun(m, 30)
-check('hh auto: below HHCMIN the stock thresholds stay (OPEN 40, CLOSE 20 -> 135 / 100)', thr(m), (135, 100))
-m.mu.mem_write(B.PSTATE, b'\2')
+hhrun(m, 130)
+check('hh auto: no rest reference yet (below HHCMIN): the stock thresholds stay (OPEN 40, CLOSE 20 -> 135 / 100)', thr(m), (135, 100))
+m.mu.mem_write(B.PSTATE, b'\2'); m.mu.mem_write(B.VS2 + 62, bytes([130]))      # the rest reference, as the main loop sets it
 seq = [(130, 'rest'), (130, 'rest'), (70, 'half'), (30, 'pressed'), (70, 'release half'), (130, 'released')]   # 130: below the stock 135, the 0.3T case
 got = [(w, ZN[hhrun(m, r)]) for r, w in seq]
-check('hh auto: thresholds from the largest raw (130): 104 / 45', thr(m), (130 * 4 // 5, 130 * 7 // 20))
+check('hh auto (0.3X): thresholds from the rest reference (130): 85 % / 35 % = 110 / 45', thr(m), (130 * 85 // 100, 130 * 7 // 20))
 check('hh auto: sweep from a stuck CLS: rest -> OPN, half -> MID, pressed -> CLS, release -> MID -> OPN', [z for _, z in got], ['OPN', 'OPN', 'MID', 'CLS', 'MID', 'OPN'])
-check('hh auto: the largest raw is kept in VS2 + 62', VS(m, 0x30 + 62), 130)
+check('hh auto (0.3X): 0x2724C leaves the rest reference alone', VS(m, 0x30 + 62), 130)
 check('hh auto: the raw reading still stored by the stock (+0x1D)', m.mu.mem_read(B.PEDAL, 1)[0], 130)
 m2 = grid(); m2.mu.mem_write(B.HHSET, bytes([40, 20])); m2.mu.mem_write(B.VS2 + 62, bytes([142]))
 st16 = B.PSTATE - 48
 m2.mu.mem_write(st16, b'\2'); m2.run(0x2724C, regs={0: 140, 1: 16})
-check('hh auto (0.3W): any channel 0x2724C runs on is the pedal: ours, from its max; HHOFF names it; VARIABLE', (thr(m2), VS(m2, 0x30 + 62), rd(m2.mu, B.HHOFF, '<H'), m2.mu.mem_read(B.HHMODE, 1)[0] & 0x1F), ((113, 49), 142, 0x1C + 48 * 16, B.HHLIVE))
+check('hh auto (0.3W): any channel 0x2724C runs on is the pedal: ours, from its max; HHOFF names it; VARIABLE', (thr(m2), VS(m2, 0x30 + 62), rd(m2.mu, B.HHOFF, '<H'), m2.mu.mem_read(B.HHMODE, 1)[0] & 0x1F), ((120, 49), 142, 0x1C + 48 * 16, B.HHLIVE))
 r = m.run(0x2724C, regs={0: 140, 1: 17, 4: 0x44, 5: 0x55, 6: 0x66, 7: 0x77, 8: 0x88, 9: 0x99, 10: 0xAA, 11: 0xBB})
 check('hh auto: callee-saved registers come back', r[4:12], [0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB])
 
@@ -1300,17 +1302,35 @@ def fstep(m, n=1):
 def hbar(m): return sum(px(m, BX + i, PY0 + 14) for i in range(HW))
 m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.HHSET, bytes([100, 20]))
 m.mu.mem_write(B.PEDAL, bytes([247])); m.mu.mem_write(B.PSTATE, b'\0')       # channel 17: stale at rest
-got = []
-for raw in (255, 247, 0, 128, 247):
-    m.run(0x2724C, regs={0: raw, 1: 16}); fstep(m); draw(m)
-    got.append((VS(m, 33), m.mu.mem_read(B.PSTATE - 48, 1)[0], hbar(m)))
-check('pedal on channel 16 (0.3W): the view follows its raw and state, max 255: 247 -> ~3 %, 0 -> full, 128 -> half',
-      [(r, st) for r, st, _ in got], [(255, 0), (247, 0), (0, 2), (128, 1), (247, 0)])
-def want(raw, M=255):
-    w = (M - raw) * HW // M; t = [tpos(204, M), tpos(89, M)]      # the fill, the ticks inverting it inside
+def feed(m, raws, ch=16):                     # one 0x2724C call and one fade step (one sample) per raw
+    out = []
+    for raw in raws:
+        m.run(0x2724C, regs={0: raw, 1: ch}); fstep(m); draw(m)
+        out.append((VS(m, 33), ZN[m.mu.mem_read(B.PSTATE + 48 * (ch - 17), 1)[0]], hbar(m)))
+    return out
+REST = [214, 216, 218, 217, 219, 216, 215, 218, 217, 216] * 3                  # rest jitter, a few counts a sample
+got = feed(m, REST[:12] + [255] + REST[12:])                          # the unit's 0.3W log: rest 208..221, one spike to 255
+check('rest (0.3X): a spike to 255 among rest readings 214..219 does not set the scale', VS(m, 0x30 + 62) in range(214, 220), True)
+rest = VS(m, 0x30 + 62)
+check('rest: the view follows channel 16 (0.3W), at rest OPN and an empty bar every sample (4 % dead zone)', ({st for _, st, _ in got[-10:]}, {b for _, _, b in got[-10:]}), ({"OPN"}, {2}))  # 2 = the two tick columns, no fill
+check('rest: thresholds 85 % / 35 % of the rest reference, Y-logged values', thr(m), (rest * 85 // 100, rest * 7 // 20))
+sweep = feed(m, [150, 150, 60, 20, 0, 0, 0, 0, 0, 0, 100, 150, 215, 215])
+check('rest: sweep from rest: MID, CLS, then back MID and OPN', [st for _, st, _ in sweep], ['MID', 'MID', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'MID', 'MID', 'OPN', 'OPN'])
+def want(raw, R, low=0xFF):
+    w = tpos(raw, R, low); t = [tpos(R * 85 // 100, R, low), tpos(R * 7 // 20, R, low)]   # the ticks invert the fill inside
+    t = [x for x in t if 0 < x < HW]
     return w - sum(1 for x in t if x < w) + sum(1 for x in t if x >= w)
-check('pedal bar with max 255 at raw 255 / 247 / 0 / 128: proportional (ticks at 204 / 89 included)', [b for _, _, b in got], [want(r) for r in (255, 247, 0, 128, 247)])
-check('pedal tile: the zone label follows channel 16\'s state (CLS at raw 0)', (lambda mm: (m.run(0x2724C, regs={0: 0, 1: 16}), fstep(m), draw(m), [px(m, x - 2, PY0 + 2) for x in labels(204, 89, 255)])[3])(m), [0, 0, 1])
+check('rest: the bar proportional between rest - 4 % and full at 0 (ticks included)', [b for (_, _, b), r in zip(sweep, [150, 150, 60, 20, 0])], [want(r, rest) for r in [150, 150, 60, 20, 0]])
+check('rest: a steady full press (0) is the lowest reading', m.mu.mem_read(B.HHLOW, 1)[0], 0)
+check('pedal tile: the zone label follows channel 16\'s state (CLS at raw 0)', (lambda mm: (m.run(0x2724C, regs={0: 0, 1: 16}), fstep(m), draw(m), [px(m, x - 2, PY0 + 2) for x in labels(rest * 85 // 100, rest * 7 // 20, rest, 0)])[3])(m), [0, 0, 1])
+# drift: a rest that settles 10 lower comes down 1 a second; a held half press does not move it
+m2 = var(grid(), 16); m2.mu.mem_write(KIT + 8, b'\3'); m2.mu.mem_write(B.VS2 + 62, bytes([220]))
+feed(m2, [210] * (5 + 25 * 4 - 1))
+check('rest: settled 10 below: down 1 per second (4 s -> 216)', VS(m2, 0x30 + 62), 216)
+feed(m2, [120] * 100)
+check('rest: a held half press leaves it', VS(m2, 0x30 + 62), 216)
+feed(m2, [240] + [228] * 6)
+check('rest: a higher steady reading raises it at once, a lone higher sample not', VS(m2, 0x30 + 62), 228)
 # mode: VARIABLE while 0x2724C keeps running, SWITCH HHLIVE fade steps after it stopped; N logged from 2 s on
 m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); m.mu.mem_write(B.TICK, struct.pack('<I', 0)); loop(m, 1)
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
@@ -1338,11 +1358,11 @@ check('switch mode: the thresholds stay the stock\'s', thr(m), (232, 100))
 m = M(); sample(m); m.mu.mem_write(B.HHSET, bytes([40, 20])); m.mu.mem_write(B.HHTHR, bytes([135, 100]))
 m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-for raw in (36, 50, 120, 120, 142, 100):
+for raw in [36] * 7 + [50] * 7 + [120] * 7 + [255] + [120] * 7 + [142] * 7 + [100] * 7:
     m.mu.mem_write(B.PEDAL, bytes([raw])); m.mu.mem_write(B.TICK, struct.pack('<I', (rd(m.mu, B.TICK) + 100) % 2000)); loop(m, 1)
 m.flush_all()
-check('Y: logged on each new max from HHCMIN (120, 142), not below or repeated', [e[1:] for e in decode(m.sent) if e[1] == 'Y' and e[2] >> 8 == 0xFF],
-      [('Y', 0xFF00 | 120, 96 | 42 << 8), ('Y', 0xFF00 | 142, 113 | 49 << 8)])
+check('Y: logged on each new steady rest from HHCMIN (120, 142; not the lone 255, not below or repeated), 85 % / 35 %', [e[1:] for e in decode(m.sent) if e[1] == 'Y' and e[2] >> 8 == 0xFF],
+      [('Y', 0xFF00 | 120, 102 | 42 << 8), ('Y', 0xFF00 | 142, 120 | 49 << 8)])
 # 0.3U: built-in samples read as roles (first pattern found in the stock name)
 save = SAMPLE_NAMES[:]
 SAMPLE_NAMES[:] = [0, 12, 32, 39, 78, 83, 90, 113]
@@ -1370,21 +1390,38 @@ def boosted(v): return min(v + 6, 28) if 14 <= v <= 28 else v
 m = on(M()); sample(m); settab(m); loop(m, 1)
 check('boost off: SARR mirrors the table', sarr(m), TABV)
 check('boost off: the scan reads the table value (0x27E62: r6 for channel r2; 0x27018: r1)', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 7, 13)] + [scanread(m, 0x27018, 0x27020, 1, 5, 1)], [14, 28, 30, 24])
-def combo(m, first, second):
-    pressed = key(m, 2, second, first)
-    loop(m, 1); mid = m.mu.mem_read(B.SBON, 1)[0]
-    m.mu.mem_write(B.HELD, bytes([5])); loop(m, 1)
-    return pressed, mid, m.mu.mem_read(B.SBON, 1)[0]
+# 0.3X: Up+Down is read from the scanner's raw key bits (B.KEYS, bit k = key k down), whatever HELD says and
+# whether or not the stock queues an event for it (on home it queued none: 0.3V never fired on the unit)
+def keys(m, *ks): m.mu.mem_write(B.KEYS, bytes([sum(1 << k for k in ks)]))
+def sbon(m): return m.mu.mem_read(B.SBON, 1)[0]
+def combo(m, first, second, typ=2, held=None, event=True):
+    keys(m, first); loop(m, 1)
+    keys(m, first, second)
+    pressed = key(m, typ, second, first if held is None else held) if event else None
+    loop(m, 1); mid = sbon(m)
+    loop(m, 3); keys(m, first); loop(m, 2)
+    still = sbon(m)                                # held on, then one key up: no second switch
+    keys(m); m.mu.mem_write(B.HELD, bytes([5])); loop(m, 1)
+    click = key(m, 1, first, 5)                    # the release click the scanner queues: swallowed
+    loop(m, B.SBHOLD)
+    return pressed, mid, still, click, m.mu.mem_read(B.SBARM, 1)[0]
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-check('boost: Down with Up held: swallowed, nothing while held, on once both are up', combo(m, UP, DOWN), (bytes([2, 0xFF]), 0, 1))
+check('boost: Down with Up held: swallowed, on at once, once per press, release click swallowed, re-armed after', combo(m, UP, DOWN), (bytes([2, 0xFF]), 1, 1, bytes([1, 0xFF]), 0))
 check('boost on: +3 levels (6 raw), at most level 8 (28); values outside 14..28 untouched; the table unchanged',
       (sarr(m), [m.mu.mem_read(B.SENSTAB + 8 * ch + 1, 1)[0] for ch in range(17)]), ([boosted(v) for v in TABV], TABV))
 check('boost on: the scan reads the boosted value', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 3, 7)] + [scanread(m, 0x28462, 0x2846A, 7, 1, 1)], [20, 26, 28, 22])
-check('boost: Up with Down held (the other order) turns it off', combo(m, DOWN, UP), (bytes([2, 0xFF]), 1, 0))
+check('boost: Up with Down held (the other order) turns it off', combo(m, DOWN, UP), (bytes([2, 0xFF]), 0, 0, bytes([1, 0xFF]), 0))
 check('boost: off again, SARR back to the table', sarr(m), TABV)
 m.flush_all()
 check('boost: A logged on each switch (1 on, 0 off)', [e[1:] for e in decode(m.sent) if e[1] == 'A'], [('A', 1, 0), ('A', 0, 0)])
-check('boost: a long hold (type 4) of Up+Down is swallowed too and switches on release', combo(m, UP, DOWN)[0], bytes([2, 0xFF]))
+check('boost: a long hold (type 4) of Up+Down is swallowed too', combo(m, UP, DOWN, typ=4)[:2], (bytes([4, 0xFF]), 1))
+# the unit's 0.3V log: 0x0102 (Down second) with HELD left at Left, 0x0002 (Up second) with HELD at Right; both keys
+# physically Up+Down must switch the boost, never the view (V) or the metronome (U)
+nv, nu = VS(m, 4), VS(m, 32)
+check('boost: log sequence 0x0102 with a stale HELD (Left): the boost, not the view', combo(m, UP, DOWN, held=LEFT)[:3] + (VS(m, 4),), (bytes([2, 0xFF]), 0, 0, nv))
+check('boost: log sequence 0x0002 with a stale HELD (Right): the boost, not the metronome', combo(m, DOWN, UP, held=RIGHT)[:3] + (VS(m, 32),), (bytes([2, 0xFF]), 1, 1, nu))
+check('boost: no event at all (Up/Down not held keys on the page): still switched by the key bits', combo(m, UP, DOWN, event=False)[1:3], (0, 0))
+combo(m, UP, DOWN, event=False); keys(m)   # back on for the kit-switch checks
 check('boost: Down+Right (the stock Save, type 4) passes untouched; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
 m.mu.mem_write(B.HELD, bytes([5])); m.mu.mem_write(B.VS + 32, b'\0'); loop(m, 1)
 # a kit switch: the stock writes the new kit's values into the table; the boost stays on and follows them

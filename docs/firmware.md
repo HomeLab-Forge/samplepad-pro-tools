@@ -161,7 +161,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `Z` | a pad in HAT mode played a hi-hat location, on a change (0.3R) | pad number | input (12..16) |
 | `A` | the sensitivity boost switched (0.3V) | 1 on, 0 off | 0 |
 | `F` | the hi-hat pedal mode, 2 s after a fresh state and on each change (0.3W) | 1 VARIABLE, 0 SWITCH | the pedal's state byte - `0x10000600` |
-| `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw | raw thresholds open \| closed << 8 (`0x1000045D`) |
+| `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw; 0.3X: the steady rest reading | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
@@ -1008,6 +1008,45 @@ rather than from the stock's own flag.
 RAM: the USB log sends 40 bytes a transfer; `HHMODE` and `HHOFF` follow
 `SBON` in the send buffer's tail (`0x1000FE7B`..`0x1000FE7D`). Both are
 cleared at start-up.
+
+### 0.3X
+
+VER `0x0400`. The version nibble ran out at `0x03FF` (0.3W), so past 0.3S the
+start-up name comes from `VERNAMES` in `forge_patch.py` (`0x0400` -> `V0.3X`);
+a version missing there falls back to the old formula.
+
+Pedal calibration from the pedal at rest, not from its largest raw. On the unit
+a single 255 spike in 0.3W set the scale, so the bar showed slightly pressed at
+rest.
+
+- `hhrest` runs on every pedal sample in `vloop`. A sample within ±4 of the
+  previous one counts as steady (`HHCAND`, `HHCCNT`). Once 5 in a row are
+  steady (about 200 ms at the sampling rate), the value may move the rest
+  reference `REST` (`VS2 + 62`): up at once when it is higher; down by 1 every
+  25 steady samples when it sits between `REST - REST/8` and `REST - 6` (a
+  slow drift, never a half press). A steady value below `REST/2` lowers
+  `HHLOW`, the lowest stable reading (start 255 = none, then 0 is assumed).
+  A spike never repeats, so it never counts.
+- Bar (`pfill`): `R = max(REST, 36)`, dead zone `R - R/25` (4 %). Empty while
+  raw is at or above it, full at or below `HHLOW` (0 when none), linear
+  between.
+- Thresholds (`hhcal`, the hook at `0x27410`): open = 85 % of `REST`, closed =
+  35 % (rest 220 gives 187 / 77), once `REST` is 60 or more; otherwise the
+  stock values stay. `Y(0xFF00 | REST, open | closed << 8)` on a change.
+- Up+Down reads the key scanner's raw key bits (`0x100027D4`, bit k = key k
+  down; written by `0x149A0`, the edge test at `0x14AB4`) instead of `HELD`.
+  On home Up/Down are not "held" keys there, so the stock queued no
+  combination event and 0.3V never switched. `vloop` switches the boost on the
+  edge where both bits are set, logs `A`, and holds `SBARM` at 200 passes; it
+  counts down only once both keys are up. `vkey` swallows every Up/Down event
+  while both bits are set or `SBARM` is non-zero (the release clicks
+  included), before the Left+Down and Up+Right checks, so a stale `HELD`
+  (Left or Right, as in the unit's log) can no longer turn Up+Down into the
+  view or the metronome toggle.
+
+RAM: the USB log sends 36 bytes a transfer; `HHCAND`, `HHCCNT` and `HHLOW`
+follow `HHOFF` (`0x1000FE7A`..`0x1000FE7C`). All cleared at start-up
+(`HHLOW` to 255).
 
 ### Velocity
 

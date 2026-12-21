@@ -851,7 +851,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1263,6 +1263,45 @@ m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 for sec in (1, 2, 3, 4, 5): m.mu.mem_write(B.SECS, struct.pack('<I', sec)); loop(m, 1)
 m.flush_all()
 check('Y: logged once, with the defaults 100 / 20 and thresholds 232 / 100', [e[1:] for e in decode(m.sent) if e[1] == 'Y'], [('Y', 100 | 20 << 8, 232 | 100 << 8)])
+
+# 0.3U: the stock hi-hat state routine 0x2724C (raw, channel) runs for real; our b.w at HHCAL replaces its raw
+# thresholds for the pedal channel (17) once the largest raw seen is HHCMIN or more: open 80 %, closed 35 %
+def hhrun(m, raw, ch=17):
+    m.run(0x2724C, regs={0: raw, 1: ch}); return m.mu.mem_read(B.PSTATE + 48 * (ch - 17), 1)[0]
+def thr(m): return tuple(m.mu.mem_read(B.HHTHR, 2))
+ZN = ['OPN', 'MID', 'CLS']
+m = grid(); m.mu.mem_write(B.HHSET, bytes([40, 20])); m.mu.mem_write(B.PSTATE, b'\2'); m.mu.mem_write(B.VS2 + 62, b'\0')
+hhrun(m, 30)
+check('hh auto: below HHCMIN the stock thresholds stay (OPEN 40, CLOSE 20 -> 135 / 100)', thr(m), (135, 100))
+m.mu.mem_write(B.PSTATE, b'\2')
+seq = [(130, 'rest'), (130, 'rest'), (70, 'half'), (30, 'pressed'), (70, 'release half'), (130, 'released')]   # 130: below the stock 135, the 0.3T case
+got = [(w, ZN[hhrun(m, r)]) for r, w in seq]
+check('hh auto: thresholds from the largest raw (130): 104 / 45', thr(m), (130 * 4 // 5, 130 * 7 // 20))
+check('hh auto: sweep from a stuck CLS: rest -> OPN, half -> MID, pressed -> CLS, release -> MID -> OPN', [z for _, z in got], ['OPN', 'OPN', 'MID', 'CLS', 'MID', 'OPN'])
+check('hh auto: the largest raw is kept in VS2 + 62', VS(m, 0x30 + 62), 130)
+check('hh auto: the raw reading still stored by the stock (+0x1D)', m.mu.mem_read(B.PEDAL, 1)[0], 130)
+m2 = grid(); m2.mu.mem_write(B.HHSET, bytes([40, 20])); m2.mu.mem_write(B.VS2 + 62, bytes([142]))
+st16 = B.PSTATE - 48
+m2.mu.mem_write(st16, b'\2'); m2.run(0x2724C, regs={0: 140, 1: 16})
+check('hh auto: another channel (16) gets the stock thresholds and leaves the max', (thr(m2), VS(m2, 0x30 + 62)), ((135, 100), 142))
+r = m.run(0x2724C, regs={0: 140, 1: 17, 4: 0x44, 5: 0x55, 6: 0x66, 7: 0x77, 8: 0x88, 9: 0x99, 10: 0xAA, 11: 0xBB})
+check('hh auto: callee-saved registers come back', r[4:12], [0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB])
+# Y again each time the largest raw gives new thresholds (0xFF00 | max, open | closed << 8)
+m = M(); sample(m); m.mu.mem_write(B.HHSET, bytes([40, 20])); m.mu.mem_write(B.HHTHR, bytes([135, 100]))
+m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+for raw in (36, 50, 120, 120, 142, 100):
+    m.mu.mem_write(B.PEDAL, bytes([raw])); m.mu.mem_write(B.TICK, struct.pack('<I', (rd(m.mu, B.TICK) + 100) % 2000)); loop(m, 1)
+m.flush_all()
+check('Y: logged on each new max from HHCMIN (120, 142), not below or repeated', [e[1:] for e in decode(m.sent) if e[1] == 'Y' and e[2] >> 8 == 0xFF],
+      [('Y', 0xFF00 | 120, 96 | 42 << 8), ('Y', 0xFF00 | 142, 113 | 49 << 8)])
+# 0.3U: built-in samples read as roles (first pattern found in the stock name)
+save = SAMPLE_NAMES[:]
+SAMPLE_NAMES[:] = [0, 12, 32, 39, 78, 83, 90, 113]
+m = grid(); draw(m)
+check('built-in roles: 22AcBd1 Kick, 14AcSn1 Snare, AcTm1 / BrshTom1 Tom, 21AcRd Ride, AcCr1 Crash, 14AcHHCl Hi-Hat, Maracas kept',
+      [shows(m, i, t)[1] for i, t in enumerate(['Kick', 'Snare', 'Tom', 'Tom', 'Ride', 'Crash', 'Hi-Hat', 'Maracas'])], [True] * 8)
+SAMPLE_NAMES[:] = save
 
 m = grid(); layered(m, 0)
 hit(m, 0, 100)

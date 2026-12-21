@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3T)
+# Firmware notes and the patch (0.3U)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3T uses `0x38F00`..`0x3B618`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3U uses `0x38F00`..`0x3B788`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -159,7 +159,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `Q` | once a `0x10006030` step while the metronome is on (0.3P) | clicks seen since the last `Q` | ticks between the last two clicks (0 since 0.3Q) |
 | `H` | the stock pedal state changed (0.3Q; 0.3N: our zone) | raw reading (`0x1000094D`) \| state << 8 (0 open, 1 mid, 2 closed) | smallest (0) \| largest raw seen << 8 |
 | `Z` | a pad in HAT mode played a hi-hat location, on a change (0.3R) | pad number | input (12..16) |
-| `Y` | once a boot, when the default view comes on (0.3Q) | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127) | raw thresholds open \| closed << 8 (`0x1000045D`) |
+| `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
@@ -878,6 +878,51 @@ so bit 3 adds one (`V0.3T`).
 - Redraws: the dot count (`ldots`) is in the redraw signature, and the
   waiting step (`now / WSTEP`) only while the kit's load flag is 2, so a
   loaded kit is not redrawn for time alone.
+
+### 0.3U
+
+On the unit, 0.3T with OPEN 40 / CLOSE 20 (thresholds 135 / 100) still
+stayed at CLS with the pedal at rest. The coarse steps of the Position
+Settings (100, 135, 210, 232) cannot fit a pedal that reads 0..142.
+
+What the stock does, from `0x2724C` (raw, channel), which handles the
+variable hi-hat pedal:
+- It works out both raw thresholds from the settings on every call
+  (`0x272D8`..`0x2740C`). The steps: 1..31 -> 100, 32..63 -> 135,
+  64..95 -> 210, anything else -> 232. A setting of 0 falls through to 232.
+  Only then does it compare.
+- From open (0): raw < closed -> closed (2), else raw < open -> mid (1).
+- From mid (1): raw > open -> open, then raw < closed -> closed.
+- From closed (2): raw > open -> open, else raw > closed -> mid. So
+  CLOSED -> MID is in the stock; MID is reached on the way up whenever the
+  raw passes the closed threshold.
+- The raw it compares is the one it stores at `+0x1D` (what the tile shows).
+  With 135 / 100 and a rest reading between 100 and 135, the stock should
+  sit at MID, not CLS. If the unit still shows CLS at rest, either the
+  routine is not the one running for this pedal (the switch routines such as
+  `0x2781C` only set 0 or 2), or CLOSE is set to 0 (threshold 232). The `H`
+  and `Y` logs show which.
+
+Because the stock rewrites its thresholds on every call, writing them from
+the main loop would not reach its comparisons. 0.3U replaces the first
+instruction after the writes (`ldrb.w ip, [r1]` at `0x27410`) with a `b.w`
+to `hhcal`, as `mclick` does:
+- only for the hi-hat pedal's channel (`r1` = `0x1000094C`, channel 17);
+- it keeps the largest raw in `VS2 + 62` (the main loop does too);
+- once that is 60 (`HHCMIN`) or more, it writes open = max x 80 / 100 and
+  closed = max x 35 / 100 over the stock's values, so the sound and the
+  tile use them. Below 60 (no pedal, a switch pedal) the stock values stay;
+- it runs the replaced instruction and returns to `0x27414`, with no `bl`
+  so that `lr` is untouched.
+
+`Y` is logged again each time the largest raw gives new thresholds:
+`0xFF00 | max`, then open | closed << 8 (`VS + 38` holds the max last
+logged). The once-a-boot `Y` with the settings stays.
+
+Built-in sample names (`0x35088`) now read as roles: the first of HH
+Hi-Hat, Bd Kick, Sn Snare, Tm / Tom Tom, Cr Crash, Rd Ride, Spl Splash and
+Chn China found anywhere in the name; any other name is shown as it is
+(`Maracas`).
 
 ### Velocity
 

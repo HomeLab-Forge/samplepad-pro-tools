@@ -39,7 +39,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.3R patch:
+The 0.3S patch:
 
 - sorts card kits by `KITS/ORDER.TXT` (`NAME=PRIORITY` lines), then by name;
 - adds a play view: a 3x3 grid with the kit number and name, and per pad its
@@ -58,11 +58,12 @@ The 0.3R patch:
   tempo; Up+Right switches the metronome on or off on the home page, held
   opens the metronome page;
   arrows beside the kit number show where Left and Right can switch; while a
-  kit loads, the kit cell shows `Loading...` over one bar for the whole kit, the
-  strips show `LOADING A...` / `LOADING...` with their own bars, and pads show `LOADING A...`,
-  `LOADING B...` or `LOADING...` with their own bars;
+  kit loads nothing moves: the kit cell keeps its number and name and shows one
+  bar for the whole kit on the BPM line, and every pad and strip keeps its role
+  and label, shows `A...`, `B...` (the layer loading now) or `...` (waiting) in
+  place of the tempo, and its load progress in the velocity bar;
 - sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
-- shows `Base: LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3R` and `Src: HomeLab-Forge/samplepad-pro-tools` at start-up.
+- shows `Base: LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3S` and `Src: HomeLab-Forge/samplepad-pro-tools` at start-up.
 
 To install, copy `out/LDSP_UPD.DAT` and `out/LDSP2UPD.DAT` to the SD card's
 root, hold Up + Left while switching the unit on, and press an arrow key when
@@ -72,7 +73,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.3R is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
+0.3S is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
 
 Run the emulator tests with `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. How the firmware and

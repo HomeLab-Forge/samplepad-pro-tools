@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3R changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3S changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3R does (details in docs/firmware.md):
+What 0.3S does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
@@ -67,6 +67,8 @@ new Ext/Kick strip lines, white grid lines between two inverted cells.
 0.3Q: the pedal tile's zone is the stock pedal state; its bar auto-scales; Y logs the Position Settings.
 0.3R: wider pedal tile, bar fills as the pedal is pressed, threshold ticks, labels over their zones;
 a pad in HAT mode shows the hi-hat location it played; roles HTM, HCF.
+0.3S: one layout loading or loaded: the role, 'A...' / 'B...' / '...' in the tempo field and the
+load progress in the velocity bar; the kit cell keeps number and name, the kit bar on the BPM line.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -83,7 +85,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03E0
+VER = 0x03F0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
 VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -162,7 +164,6 @@ ROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') fo
 assert all(len(r) < 12 and len(c) <= 4 for c, r in ROLES)
 ROLES_ASM = '    .byte ' + ', '.join(str(b) for b in ROLES_BIN)
 # strip blocks in VS + 40.. order: (label, first input, inputs, left x, top line y, hi-hat)
-SLBAR = 110                  # strip load bar fill width (outline x0 + 3 .. x0 + 116)
 SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 120, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('Hi-Hat', 12, 5, 0, GY + 3 * CH, 1)]
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
 MAXKIT = 0x62             # Right stops at kit number 99 (0x158C0)
@@ -317,6 +318,19 @@ def side_asm():
     bl fill
 vg_tk{k}:
 """ for k, nm in ((0, 'open'), (1, 'closed')))
+            pedal = f"""    {mov32('r0', int.from_bytes(b'Peda', 'little'))}
+    str r0, [sp]
+    movs r0, #0x6c
+    str r0, [sp, #4]
+    movs r0, #{x0 + vx}
+    movs r1, #{y0 + 11}
+    mov r2, sp
+    bl ptext
+    {FA(x0 + hb, y0 + 11, 117 - hb, 1)}{FA(x0 + hb, y0 + 17, 117 - hb, 1)}{FA(x0 + hb, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
+"""
+            # 0.3S: while loading, the right field and the load bar where the pedal bar is (no ticks, no zones)
+            lwidth, lfill = hw, bx
+            loading = f"""{pedal}"""
             loaded = f"""    @ pedal tile (0.3R): the bar from after 'Pedal' to x0 + 116, filled as far as the pedal is pressed
     @ (scale r9 = the largest raw seen, at least PSPAN), ticks at the stock's raw thresholds, and OPN MID CLS
     @ each centred over its zone of the bar (OPN left of the open tick, MID between, CLS right of the closed
@@ -380,16 +394,7 @@ vg_tk{k}:
     movs r1, #{y0 + 2}
     movs r3, #9
     bl xfill
-    {mov32('r0', int.from_bytes(b'Peda', 'little'))}
-    str r0, [sp]
-    movs r0, #0x6c
-    str r0, [sp, #4]
-    movs r0, #{x0 + vx}
-    movs r1, #{y0 + 11}
-    mov r2, sp
-    bl ptext
-    {FA(x0 + hb, y0 + 11, 117 - hb, 1)}{FA(x0 + hb, y0 + 17, 117 - hb, 1)}{FA(x0 + hb, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
-{ticks}    ldrb.w r2, [r11, #33]
+{pedal}{ticks}    ldrb.w r2, [r11, #33]
     cmp r2, r9
     it hi
     movhi r2, r9
@@ -430,13 +435,37 @@ vg_tk{k}:
 {inp}    movs r2, #{y0 + 3}
     movw r3, #{(x0 + 3) | 0x400}
     bl prole
+    cbnz r0, vg_rn{g}
+    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
+    str r0, [sp]
+    movs r0, #0
+    str r0, [sp, #4]
+    movs r0, #{x0 + 3}
+    movs r1, #{y0 + 3}
+    mov r2, sp
+    bl ptext
+vg_rn{g}:
 """
-            loaded = f"""    @ line 1: the role of the input hit last at x0 + 3 (Kick: the label), the hit tempo or offset right-aligned
-    @ to x0 + 115; line 2: the label (Kick: Pedal), 'V:' and the bar, aligned with the pedal tile's
+            lwidth, lfill = pbar2, x0 + SX[0] + 2
+            loading = None
+            loaded = f"""    @ line 1: the role of the input hit last at x0 + 3 (Kick: the label; Ext: the label when the role is not
+    @ known), the hit tempo or offset right-aligned to x0 + 115 (0.3S: while loading 'A...' / 'B...' / '...');
+    @ line 2: the label (Kick: Pedal), 'V:' and the bar, aligned with the pedal tile's: the velocity, or
+    @ while loading the group's progress
+    cmp.w r9, #0
+    bne vg_sl{g}
     movs r0, #{grp}
     movs r1, #{x0 + 115}
     movs r2, #{y0 + 3}
     bl pbpm
+    b vg_sr{g}
+vg_sl{g}:
+    movs r0, #{first}
+    movs r1, #{n}
+    movs r2, #{x0 + 115}
+    movs r3, #{y0 + 3}
+    bl ldfld
+vg_sr{g}:
 {line1}    {mov32('r0', int.from_bytes(l2[:4], 'little'))}
     str r0, [sp]
     {mov32('r0', int.from_bytes(l2[4:], 'little'))}
@@ -452,14 +481,8 @@ vg_tk{k}:
     mov r2, sp
     bl ptext
     {FA(x0 + SX[0], y0 + 11, 117 - SX[0], 1)}{FA(x0 + SX[0], y0 + 17, 117 - SX[0], 1)}{FA(x0 + SX[0], y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
-    movs r0, #{first}
-    movs r1, #{n}
-    ldrb.w r2, [r11, #{40 + g}]
-    movs r3, #{pbar2}
-    bl sidelvl
-    cmp r0, #0
+    movs r2, r8
     beq vg_sd{g}
-    mov r2, r0
     movs r0, #{x0 + SX[0] + 2}
     movs r1, #{y0 + 13}
     movs r3, #3
@@ -482,35 +505,37 @@ vg_nf{g}:
     bl ptext
     adds r7, r0, #4
 """
-        out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
-{label if hat else ''}    @ still to load: '<label> LOADING A...' (B..., or LOADING... while waiting) and one bar of the progress
+        if hat:
+            body = f"""    cmp.w r9, #0
+    beq vg_sv{g}
+    @ 0.3S: still to load: 'A...' / 'B...' / '...' where OPN MID CLS go, the load bar where the pedal bar is
     movs r0, #{first}
     movs r1, #{n}
-    movs r2, #0
-    movs r3, #{SLBAR}
-    bl sidelvl
-    cmp r1, #0
-    beq vg_sv{g}
-    mov r8, r0
-{'' if hat else label}    movs r0, #{first}
-    movs r1, #{n}
-    mov r2, sp
-    bl ldtxt
-    mov r0, r7
-    movs r1, #{y0 + 3}
-    mov r2, sp
-    bl ptext
-    {FA(x0 + 3, y0 + 11, SLBAR + 4, 1)}{FA(x0 + 3, y0 + 17, SLBAR + 4, 1)}{FA(x0 + 3, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
-    mov r2, r8
-    cmp r2, #0
+    movs r2, #{x0 + 115}
+    movs r3, #{y0 + 3}
+    bl ldfld
+{loading}    movs r2, r8
     beq vg_sd{g}
-    movs r0, #{x0 + 5}
+    movs r0, #{lfill}
     movs r1, #{y0 + 13}
     movs r3, #3
     bl fill
     b vg_sd{g}
 vg_sv{g}:
-{loaded}vg_sd{g}:
+{loaded}"""
+        else:
+            body = loaded
+        out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
+{label if hat else ''}    @ 0.3S: the same two lines loading or loaded: r8 = the bar (the group's load progress while any of it is
+    @ still to load, else the velocity), r9 = 1 while loading
+    movs r0, #{first}
+    movs r1, #{n}
+    {'movs r2, #0' if hat else f'ldrb.w r2, [r11, #{40 + g}]'}
+    movs r3, #{lwidth}
+    bl sidelvl
+    mov r8, r0
+    mov r9, r1
+{body}vg_sd{g}:
 {'' if hat else flash}""")
     return ''.join(out)
 
@@ -532,9 +557,6 @@ FONT += bytes.fromhex(
     'fc24242418' '18242424fc' '7c08040408' '4854545420' '043f444020' '3c4040207c' '1c2040201c' '3c4030403c'
     '4428102844' '1ca0a0a07c' '4464544c44' '0008364100' '00007f0000' '0041360800' '1008081008' '0000000000')
 assert len(FONT) == 96 * 5
-# kit cell while a kit loads
-LDNAMES = [b'Loading...']
-LDNAMES_ASM = '    .byte ' + ', '.join(str(c) for n in LDNAMES for c in n.ljust(16, b'\0'))
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
 
 ASM = f"""
@@ -2307,55 +2329,27 @@ vg_pad:
     movs r1, #{CH}
     mul r6, r2, r1
     adds r6, #{GY}
+    @ 0.3S: one layout loading or loaded. r7 = lstate's bar width (-1 once the pad's sample is in); the
+    @ right field is the hit tempo, or while loading 'A...' / 'B...' (the loader on it) / '...' (waiting)
     mov r0, r4
     bl lstate
-    adds r3, r0, #1
-    beq vg_norm
     mov r7, r0
-    cmp r1, #0
-    beq vg_ldw
-    @ the pad the loader is on: 'LOADING A...' or 'LOADING B...' (layer at *(0x100009A8) + 0x20D)
-    {mov32('r0', 0x44414F4C)}
-    str r0, [sp]
-    {mov32('r0', 0x20474E49)}
-    str r0, [sp, #4]
-    {mov32('r0', PADP)}
-    ldr r0, [r0]
-    ldrb.w r0, [r0, #0x20d]
-    cmp r0, #1
-    ite ls
-    addls r0, #0x41
-    movhi r0, #0x3f
-    strb.w r0, [sp, #8]
-    movs r0, #0x2e
-    strb.w r0, [sp, #9]
-    strb.w r0, [sp, #10]
-    strb.w r0, [sp, #11]
-    movs r0, #0
-    strb.w r0, [sp, #12]
-    b vg_ltxt
-vg_ldw:
-    {mov32('r0', 0x44414F4C)}
-    str r0, [sp]
-    {mov32('r0', 0x2E474E49)}
-    str r0, [sp, #4]
-    {mov32('r0', 0x2E2E)}
-    str r0, [sp, #8]
-vg_ltxt:
-    mov r0, sp
-    add.w r1, r6, #5
-    movs r2, #0
-    add.w r3, r5, #1
-    orr r3, r3, #{(CW - 1) << 8}
-    bl pcentre
-    b vg_bar
+    adds r0, r7, #1
+    beq vg_norm
+    mov r0, r4
+    movs r1, #1
+    add.w r2, r5, #77
+    add.w r3, r6, #5
+    bl ldfld
+    b vg_role
 vg_norm:
     @ the drum role at x + 3 and the hit tempo right-aligned to x + 77 on the first line ('P1' when no
-    @ role), 'V:' and the velocity bar on the second
+    @ role), 'V:' and the bar on the second
     mov r0, r4
     add.w r1, r5, #77
     add.w r2, r6, #5
     bl pbpm
+vg_role:
     mov r1, r0
     @ 0.3R: a pad in HAT mode shows the role of the hi-hat location it played (VS2 + 63)
     {mov32('r0', VS2 + 63)}
@@ -2389,6 +2383,8 @@ vg_named:
     add.w r1, r6, #15
     mov r2, sp
     bl ptext
+    adds r0, r7, #1
+    bne vg_bar
     add.w r0, r11, #8
     ldrb r7, [r0, r4]
     cmp r7, #127
@@ -2427,8 +2423,8 @@ vg_nofl:
     bhs vg_kit
     b vg_pad
 vg_kit:
-    @ kit cell, three 5x7 lines at y + 3, 11, 19. Loaded: number with the Left / Right arrows, name, 'BPM: 96' while the
-    @ metronome is on. Loading: '16 SMDRUMS', 'Loading...', the kit-wide bar
+    @ kit cell, three 5x7 lines at y + 3, 11, 19: the number (with the Left / Right arrows once loaded), the name,
+    @ then 'BPM: 96' while the metronome is on, or (0.3S) the kit-wide load bar while the kit loads
     bl kitprog
     mov r10, r0
     {mov32('r0', KITP)}
@@ -2468,8 +2464,6 @@ vg_lend:
     mls r9, r2, r1, r0
     {udiv('r3', 'r2', 'r1')}
     mls r8, r3, r1, r2
-    cmp r10, #0
-    bge vg_ld
     add.w r2, r8, #0x30
     movs r0, #{KX + 34}
     movs r1, #{GY + 3}
@@ -2480,6 +2474,8 @@ vg_lend:
     movs r1, #{GY + 3}
     movs r3, #1
     bl glyph
+    cmp r10, #0
+    bge vg_nor
     @ arrows where Left / Right can switch: Left while the number is above 1, Right while
     @ a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
     add.w r0, r7, #0x7000
@@ -2527,6 +2523,8 @@ vg_nor:
     mov r3, r5
     bl text
 vg_bpm:
+    cmp r10, #0
+    bge vg_kbar
     @ metronome on: "BPM: 120" on the third line, an up arrow below 280 and a down arrow above 30
     {mov32('r0', METRO)}
     ldrb r0, [r0]
@@ -2591,49 +2589,16 @@ vg_noup:
     movs r3, #3
     bl arrow
     b vg_out
-vg_ld:
-    @ loading: "16 SMDRUMS" on the first line
-    mov r1, sp
-    add.w r0, r8, #0x30
-    strb r0, [r1]
-    add.w r0, r9, #0x30
-    strb r0, [r1, #1]
-    movs r0, #0x20
-    strb r0, [r1, #2]
-    movs r3, #3
-    movs r2, #0
-vg_lc:
-    cmp r2, r5
-    bhs vg_lcd
-    ldrb r0, [r6, r2]
-    strb r0, [r1, r3]
-    adds r2, #1
-    adds r3, #1
-    b vg_lc
-vg_lcd:
-    movs r0, #0
-    strb r0, [r1, r3]
-    mov r0, sp
-    movs r1, #{GY + 3}
-    movs r2, #0
-    movw r3, #{(KX + 1) | (CW - 1) << 8}
-    bl pcentre
-    @ the kit-wide bar on the third line
+vg_kbar:
+    @ 0.3S: loading: the kit-wide bar on the third line, where 'BPM: 96' goes
     {FA(KX + 4, GY + 19, KBAR + 4, 1)}{FA(KX + 4, GY + 25, KBAR + 4, 1)}{FA(KX + 4, GY + 19, 1, 7)}{FA(KX + KBAR + 7, GY + 19, 1, 7)}
     mov r2, r10
     cmp r2, #0
-    beq vg_st
+    beq vg_out
     movs r0, #{KX + 6}
     movs r1, #{GY + 21}
     movs r3, #3
     bl fill
-vg_st:
-    @ 'Loading...': the strips and pads say what is loading
-    adr r0, ldnames
-    movs r1, #{GY + 11}
-    movs r2, #0
-    movw r3, #{(KX + 1) | (CW - 1) << 8}
-    bl pcentre
 vg_out:
     movs r0, #{KX + 1}
     movs r1, #{GY + 1}
@@ -2728,41 +2693,50 @@ lw_out:
     mov r0, r4
     pop {{r4, pc}}
 
-ldtxt:
-    @ (first input, inputs, buffer): 'LOADING A...' / 'LOADING B...' while the loader is on one of them
-    @ (layer at *(0x100009A8) + 0x20D), else 'LOADING...'
-    push {{r4, lr}}
-    {mov32('r3', 0x44414F4C)}
-    str r3, [r2]
+ldfld:
+    @ 0.3S: (first input, inputs, right x, y): 'A...' / 'B...' while the loader is on one of them (layer at
+    @ *(0x100009A8) + 0x20D), else '...', right-aligned to the right x -> r0 = the right x left for the role
+    push {{r4, r5, r6, lr}}
+    sub sp, #8
+    mov r5, r2
+    mov r6, r3
     {mov32('r3', PADP)}
     ldr r3, [r3]
     cmp r3, #0
-    beq lt_wait
+    beq lf_wait
     ldrb.w r4, [r3, #0x20c]
     cmp r4, r0
-    blo lt_wait
+    blo lf_wait
     add r1, r0
     cmp r4, r1
-    bhs lt_wait
+    bhs lf_wait
     ldrb.w r4, [r3, #0x20d]
     cmp r4, #1
     ite ls
     addls r4, #0x41
     movhi r4, #0x3f
-    {mov32('r3', 0x20474E49)}
-    str r3, [r2, #4]
     {mov32('r3', 0x2E2E2E00)}
     orrs r3, r4
-    str r3, [r2, #8]
+    str r3, [sp]
     movs r3, #0
-    str r3, [r2, #12]
-    pop {{r4, pc}}
-lt_wait:
-    {mov32('r3', 0x2E474E49)}
-    str r3, [r2, #4]
-    movw r3, #0x2E2E
-    str r3, [r2, #8]
-    pop {{r4, pc}}
+    str r3, [sp, #4]
+    b lf_draw
+lf_wait:
+    {mov32('r3', 0x002E2E2E)}
+    str r3, [sp]
+lf_draw:
+    movs r0, #0
+    movs r1, #200
+    mov r2, sp
+    bl ptext
+    sub.w r4, r5, r0
+    adds r0, r4, #1
+    mov r1, r6
+    mov r2, sp
+    bl ptext
+    sub.w r0, r4, #3
+    add sp, #8
+    pop {{r4, r5, r6, pc}}
 
 prole:
     @ (input, right x, y, left x | mode): what the input plays, right-aligned to the right x and cut (from
@@ -3145,9 +3119,6 @@ pcentre:
     bl ptext
     pop {{r4, r5, r6, r7, r8, pc}}
 
-    .align 2
-ldnames:
-{LDNAMES_ASM}
     .align 2
 
 arrow:

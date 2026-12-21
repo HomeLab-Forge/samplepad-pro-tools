@@ -852,7 +852,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1030,8 +1030,8 @@ SX = [116 - SW[2] - 5 - SW[1] - 5 - SW[0], 116 - SW[2] - 5 - SW[1], 116 - SW[2]]
 # fill = how far pressed; ticks at the stock's raw thresholds
 HB = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5; HW = 113 - HB; BX = HB + 2
 LW = [pw(t) for t in B.HSTATES]; LO, HI = 3 + pw('Hi-Hat') + 4, 117
-def tpos(thr, M, low=0xFF):                  # 0.3X: pfill: 0 from rest - 4 % up, full at the lowest steady reading (0 unseen)
-    R = max(M, 36); dead = R - R // 25; lo = low if low < dead else 0
+def tpos(thr, M, low=0xFF):                  # 0.3Y: pfill: 0 from rest - PJIT up, full at the lowest steady reading (0 unseen)
+    R = max(M, 36); dead = R - B.PJIT; lo = low if low < dead else 0
     return 0 if thr >= dead else HW if thr <= lo else (dead - thr) * HW // (dead - lo)
 def labels(to, tc, M, low=0xFF):              # the firmware's placement, in Python
     t0, t1 = tpos(to, M, low), tpos(tc, M, low)
@@ -1274,21 +1274,23 @@ check('Y: logged once, with the defaults 100 / 20 and thresholds 232 / 100', [e[
 def hhrun(m, raw, ch=17):
     m.run(0x2724C, regs={0: raw, 1: ch}); return m.mu.mem_read(B.PSTATE + 48 * (ch - 17), 1)[0]
 def thr(m): return tuple(m.mu.mem_read(B.HHTHR, 2))
+def hthr(rest, o=100, c=20, low=0):            # 0.3Y: the Position Settings as points of the travel low..rest (0..127)
+    return (low + o * (rest - low) // 127, low + c * (rest - low) // 127)
 ZN = ['OPN', 'MID', 'CLS']
 m = grid(); m.mu.mem_write(B.HHSET, bytes([40, 20])); m.mu.mem_write(B.PSTATE, b'\2'); m.mu.mem_write(B.VS2 + 62, b'\0')
 hhrun(m, 130)
 check('hh auto: no rest reference yet (below HHCMIN): the stock thresholds stay (OPEN 40, CLOSE 20 -> 135 / 100)', thr(m), (135, 100))
-m.mu.mem_write(B.PSTATE, b'\2'); m.mu.mem_write(B.VS2 + 62, bytes([130]))      # the rest reference, as the main loop sets it
-seq = [(130, 'rest'), (130, 'rest'), (70, 'half'), (30, 'pressed'), (70, 'release half'), (130, 'released')]   # 130: below the stock 135, the 0.3T case
+m.mu.mem_write(B.PSTATE, b'\2'); m.mu.mem_write(B.VS2 + 62, bytes([130])); m.mu.mem_write(B.HHSET, bytes([100, 20]))   # the rest reference, as the main loop sets it
+seq = [(130, 'rest'), (130, 'rest'), (70, 'half'), (10, 'pressed'), (70, 'release half'), (130, 'released')]   # 130: below the stock 135, the 0.3T case
 got = [(w, ZN[hhrun(m, r)]) for r, w in seq]
-check('hh auto (0.3X): thresholds from the rest reference (130): 85 % / 35 % = 110 / 45', thr(m), (130 * 85 // 100, 130 * 7 // 20))
+check('hh auto (0.3Y): the defaults 100 / 20 as points of the travel 0..130: 102 / 20', thr(m), hthr(130))
 check('hh auto: sweep from a stuck CLS: rest -> OPN, half -> MID, pressed -> CLS, release -> MID -> OPN', [z for _, z in got], ['OPN', 'OPN', 'MID', 'CLS', 'MID', 'OPN'])
 check('hh auto (0.3X): 0x2724C leaves the rest reference alone', VS(m, 0x30 + 62), 130)
 check('hh auto: the raw reading still stored by the stock (+0x1D)', m.mu.mem_read(B.PEDAL, 1)[0], 130)
 m2 = grid(); m2.mu.mem_write(B.HHSET, bytes([40, 20])); m2.mu.mem_write(B.VS2 + 62, bytes([142]))
 st16 = B.PSTATE - 48
 m2.mu.mem_write(st16, b'\2'); m2.run(0x2724C, regs={0: 140, 1: 16})
-check('hh auto (0.3W): any channel 0x2724C runs on is the pedal: ours, from its max; HHOFF names it; VARIABLE', (thr(m2), VS(m2, 0x30 + 62), rd(m2.mu, B.HHOFF, '<H'), m2.mu.mem_read(B.HHMODE, 1)[0] & 0x1F), ((120, 49), 142, 0x1C + 48 * 16, B.HHLIVE))
+check('hh auto (0.3W): any channel 0x2724C runs on is the pedal: ours, from its max; HHOFF names it; VARIABLE', (thr(m2), VS(m2, 0x30 + 62), rd(m2.mu, B.HHOFF, '<H'), m2.mu.mem_read(B.HHMODE, 1)[0] & 0x1F), (hthr(142, 40, 20), 142, 0x1C + 48 * 16, B.HHLIVE))
 r = m.run(0x2724C, regs={0: 140, 1: 17, 4: 0x44, 5: 0x55, 6: 0x66, 7: 0x77, 8: 0x88, 9: 0x99, 10: 0xAA, 11: 0xBB})
 check('hh auto: callee-saved registers come back', r[4:12], [0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB])
 
@@ -1312,25 +1314,49 @@ REST = [214, 216, 218, 217, 219, 216, 215, 218, 217, 216] * 3                  #
 got = feed(m, REST[:12] + [255] + REST[12:])                          # the unit's 0.3W log: rest 208..221, one spike to 255
 check('rest (0.3X): a spike to 255 among rest readings 214..219 does not set the scale', VS(m, 0x30 + 62) in range(214, 220), True)
 rest = VS(m, 0x30 + 62)
-check('rest: the view follows channel 16 (0.3W), at rest OPN and an empty bar every sample (4 % dead zone)', ({st for _, st, _ in got[-10:]}, {b for _, _, b in got[-10:]}), ({"OPN"}, {2}))  # 2 = the two tick columns, no fill
-check('rest: thresholds 85 % / 35 % of the rest reference, Y-logged values', thr(m), (rest * 85 // 100, rest * 7 // 20))
+check('rest: the view follows channel 16 (0.3W), at rest OPN and an empty bar every sample (0.3Y: the 2-step jitter zone)', ({st for _, st, _ in got[-10:]}, {b for _, _, b in got[-10:]}), ({"OPN"}, {2}))  # 2 = the two tick columns, no fill
+check('rest (0.3Y): thresholds 100 / 20 of the travel 0..rest', thr(m), hthr(rest))
 sweep = feed(m, [150, 150, 60, 20, 0, 0, 0, 0, 0, 0, 100, 150, 215, 215])
-check('rest: sweep from rest: MID, CLS, then back MID and OPN', [st for _, st, _ in sweep], ['MID', 'MID', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'MID', 'MID', 'OPN', 'OPN'])
+check('rest: sweep from rest: MID, CLS, then back MID and OPN', [st for _, st, _ in sweep], ['MID', 'MID', 'MID', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'CLS', 'MID', 'MID', 'OPN', 'OPN'])
 def want(raw, R, low=0xFF):
-    w = tpos(raw, R, low); t = [tpos(R * 85 // 100, R, low), tpos(R * 7 // 20, R, low)]   # the ticks invert the fill inside
+    w = tpos(raw, R, low); t = [tpos(x, R, low) for x in hthr(R)]   # the ticks invert the fill inside
     t = [x for x in t if 0 < x < HW]
     return w - sum(1 for x in t if x < w) + sum(1 for x in t if x >= w)
-check('rest: the bar proportional between rest - 4 % and full at 0 (ticks included)', [b for (_, _, b), r in zip(sweep, [150, 150, 60, 20, 0])], [want(r, rest) for r in [150, 150, 60, 20, 0]])
+check('rest: the bar proportional between rest - PJIT and full at 0 (ticks included)', [b for (_, _, b), r in zip(sweep, [150, 150, 60, 20, 0])], [want(r, rest) for r in [150, 150, 60, 20, 0]])
 check('rest: a steady full press (0) is the lowest reading', m.mu.mem_read(B.HHLOW, 1)[0], 0)
-check('pedal tile: the zone label follows channel 16\'s state (CLS at raw 0)', (lambda mm: (m.run(0x2724C, regs={0: 0, 1: 16}), fstep(m), draw(m), [px(m, x - 2, PY0 + 2) for x in labels(rest * 85 // 100, rest * 7 // 20, rest, 0)])[3])(m), [0, 0, 1])
+check('pedal tile: the zone label follows channel 16\'s state (CLS at raw 0)', (lambda mm: (m.run(0x2724C, regs={0: 0, 1: 16}), fstep(m), draw(m), [px(m, x - 2, PY0 + 2) for x in labels(*hthr(rest), rest, 0)])[3])(m), [0, 0, 1])
 # drift: a rest that settles 10 lower comes down 1 a second; a held half press does not move it
-m2 = var(grid(), 16); m2.mu.mem_write(KIT + 8, b'\3'); m2.mu.mem_write(B.VS2 + 62, bytes([220]))
+m2 = var(grid(), 16); m2.mu.mem_write(KIT + 8, b'\3'); m2.mu.mem_write(B.VS2 + 62, bytes([220])); m2.mu.mem_write(B.HHTOP, bytes([B.HHDRIFT]))   # 0.3Y: the 30 s guard already run out
 feed(m2, [210] * (5 + 25 * 4 - 1))
 check('rest: settled 10 below: down 1 per second (4 s -> 216)', VS(m2, 0x30 + 62), 216)
 feed(m2, [120] * 100)
 check('rest: a held half press leaves it', VS(m2, 0x30 + 62), 216)
 feed(m2, [240] + [228] * 6)
 check('rest: a higher steady reading raises it at once, a lone higher sample not', VS(m2, 0x30 + 62), 228)
+# 0.3Y: the Position Settings set the switch points on the pedal's own travel (low 0 .. rest 127)
+m3 = var(grid(), 16); m3.mu.mem_write(KIT + 8, b'\3'); m3.mu.mem_write(B.HHSET, bytes([100, 20]))
+m3.mu.mem_write(B.VS2 + 62, bytes([220])); m3.mu.mem_write(B.HHLOW, b'\xff'); m3.mu.mem_write(B.HHTOP, b'\0')
+feed(m3, [220] * 6)
+check('travel (0.3Y): defaults 100 / 20, rest 220: open above 173, closed below 34', thr(m3), (173, 34))
+CLUSTER = [205] * 2 + [206] + [207] * 2 + [208] * 5 + [209] + [210] * 3 + [211, 212, 214, 216, 217] + [220] * 2
+got = [feed(m3, [r] * 8)[-1] for r in CLUSTER]
+check('travel (0.3Y): the unit\'s release readings 205..220 (rest 220) all OPN', {st for _, st, _ in got}, {'OPN'})
+check('travel (0.3Y): their bar a small fill, growing as the reading drops, empty at 218..220', [b for _, _, b in got], [want(r, 220) for r in CLUSTER])
+check('travel (0.3Y): 205 fills a little (under a tenth)', 0 < tpos(205, 220) < HW // 10, True)
+t0 = ticks(m3)
+m3.mu.mem_write(B.HHSET, bytes([120, 20])); feed(m3, [220])
+check('travel (0.3Y): OPEN MIN 120 moves the open point to 207 at once, and its tick with it', (thr(m3), ticks(m3), t0), ((207, 34), [BX + tpos(207, 220), BX + tpos(34, 220)], [BX + tpos(173, 220), BX + tpos(34, 220)]))
+check('travel (0.3Y): with it 205 is MID, 210 OPN', [feed(m3, [r] * 8)[-1][1] for r in (205, 210)], ['MID', 'OPN'])
+m3.mu.mem_write(B.HHSET, bytes([100, 20])); m3.mu.mem_write(B.HHLOW, bytes([40])); feed(m3, [220] * 8)
+check('travel (0.3Y): a lowest steady reading (40) is the 0 end: 40 + 100 x 180 / 127, 40 + 20 x 180 / 127', thr(m3), hthr(220, low=40))
+# 0.3Y: settling lower with a steady reading in the top 3 % now and then never lowers the rest reference
+m3.mu.mem_write(B.HHLOW, b'\xff'); feed(m3, ([208] * 200 + [217] * 8) * 5)
+check('rest (0.3Y): 40 s at 208 with a short 217 every 8 s: the reference stays 220', VS(m3, 0x30 + 62), 220)
+m2 = var(grid(), 16); m2.mu.mem_write(KIT + 8, b'\3'); m2.mu.mem_write(B.VS2 + 62, bytes([220])); m2.mu.mem_write(B.HHTOP, b'\0')
+feed(m2, [210] * (5 + 25 * B.HHDRIFT - 1))
+check('rest (0.3Y): settled 10 below for 30 s without a top-3 % reading: not lowered yet', VS(m2, 0x30 + 62), 220)
+feed(m2, [210] * (25 * 4))
+check('rest (0.3Y): then down 1 per second (4 s -> 216)', VS(m2, 0x30 + 62), 216)
 # mode: VARIABLE while 0x2724C keeps running, SWITCH HHLIVE fade steps after it stopped; N logged from 2 s on
 m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); m.mu.mem_write(B.TICK, struct.pack('<I', 0)); loop(m, 1)
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
@@ -1361,8 +1387,8 @@ m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 for raw in [36] * 7 + [50] * 7 + [120] * 7 + [255] + [120] * 7 + [142] * 7 + [100] * 7:
     m.mu.mem_write(B.PEDAL, bytes([raw])); m.mu.mem_write(B.TICK, struct.pack('<I', (rd(m.mu, B.TICK) + 100) % 2000)); loop(m, 1)
 m.flush_all()
-check('Y: logged on each new steady rest from HHCMIN (120, 142; not the lone 255, not below or repeated), 85 % / 35 %', [e[1:] for e in decode(m.sent) if e[1] == 'Y' and e[2] >> 8 == 0xFF],
-      [('Y', 0xFF00 | 120, 102 | 42 << 8), ('Y', 0xFF00 | 142, 120 | 49 << 8)])
+check('Y (0.3Y): rest | low << 8, open | closed << 8 on each change from HHCMIN (120, 142; not the lone 255, not below or repeated)',
+      [e[1:] for e in decode(m.sent) if e[1] == 'Y' and e[2] != 40 | 20 << 8], [('Y', 120, 135 | 100 << 8), ('Y', 142, 135 | 100 << 8)])
 # 0.3U: built-in samples read as roles (first pattern found in the stock name)
 save = SAMPLE_NAMES[:]
 SAMPLE_NAMES[:] = [0, 12, 32, 39, 78, 83, 90, 113]

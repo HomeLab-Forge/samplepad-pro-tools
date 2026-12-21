@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3X changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3Y changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3X does (details in docs/firmware.md):
+What 0.3Y does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
@@ -79,6 +79,9 @@ by the trigger scan only; 'S+' in the kit cell while on; off at every start-up.
 tile shows OPN / CLS and a two-state bar in SWITCH; log F on a mode change.
 0.3X (VER 0x0400, named through VERNAMES): the pedal bar and thresholds from its steady rest reading
 (spikes ignored); Up+Down read from the key scanner's raw bits, switched at once, one switch per press.
+0.3Y (VER 0x0401): VARIABLE thresholds from the Position Settings as points of the pedal's own travel (low = 0,
+rest = 127), applied at once; the bar moves from 2 raw steps below rest; the rest drifts down only after
+30 s without a steady reading in its top 3 %.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -95,9 +98,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0400
+VER = 0x0401
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -126,8 +129,11 @@ HHMODE = SARR + 19        # 0.3W: bits 0-4 count down from HHLIVE after each 0x2
                           # VARIABLE), bit 5 a mode was logged, bit 6 the mode logged (1 variable)
 HHOFF = SARR + 20         # 0.3W: halfword, the state byte 0x2724C last ran on - 0x10000600 (the pedal's channel record + 0x1C)
 HHCAND = SARR + 22        # 0.3X: the previous pedal sample
-HHCCNT = SARR + 23        # 0.3X: samples (fade steps) in a row each within HHSTEADY of the one before (25..250 once past 250)
+HHCCNT = SARR + 23        # 0.3X: samples (fade steps) in a row each within HHSTEADY of the one before (226..250 once past 250, 0.3Y: the count mod 25 kept)
 HHLOW = SARR + 24         # 0.3X: the lowest steady reading (0xFF until one below half the rest was seen)
+HHTOP = SARR + 25         # 0.3Y: seconds of steady readings below the top 3 % of the rest reference (to HHDRIFT)
+HHDRIFT = 30              # 0.3Y: the rest reference drifts down only after this many
+PJIT = 2                  # 0.3Y: the bar's dead zone, raw steps below the rest reference (jitter only)
 HHSTEADY, HHSTABLE = 4, 5 # 0.3X: 5 samples in a row (about 200 ms), each within +-4 of the one before, is steady
 HHLIVE = 25               # fade steps (about 40 ms each) after the last 0x2724C call that still count as VARIABLE
 RING = 0x1000FEF0         # N packets of 4 bytes, to 0x10010000 (0.3O: 84 -> 68 for VS2)
@@ -1350,6 +1356,7 @@ vg_z2:
     strh r1, [r2, #5]
     movs r3, #0xFF
     strb r3, [r2, #7]
+    strb r1, [r2, #8]
     bx lr
 
 velhook:
@@ -1711,8 +1718,8 @@ hhcal:
     @ after the stock has written its raw thresholds from the Position Settings and before it compares.
     @ 0.3W: 0x2724C runs only for a pedal on VARIABLE, on whichever channel record that is (not 17, as the
     @ unit showed), so: its state byte's offset into HHOFF and HHMODE's count back to HHLIVE; the largest raw
-    @ 0.3X: once the rest reference (VS2 + 62, see hhrest) is HHCMIN or more the thresholds are ours: open =
-    @ 85 % of it, closed = 35 %. Then the replaced ldrb.w ip, [r1] and back. r1 is left as it came; no bl in here: lr is
+    @ 0.3X: once the rest reference (VS2 + 62, see hhrest) is HHCMIN or more the thresholds are ours (0.3Y: the
+    @ Position Settings as points of the travel between the lowest steady reading and the rest). Then the replaced ldrb.w ip, [r1] and back. r1 is left as it came; no bl in here: lr is
     @ left alone, its stack slot carries the return address
     push {{r0, r2, r3, lr}}
     {mov32('r3', HHOFF)}
@@ -1728,17 +1735,30 @@ hhcal:
     ldrb r0, [r3]
     cmp r0, #{HHCMIN}
     blo hc_out
-    {mov32('r3', HHTHR)}
-    movs r2, #85
-    muls r2, r0
-    mov.w ip, #100
-    {udiv('r2', 'r2', 'r12')}
-    strb r2, [r3]
-    movs r2, #7
-    muls r2, r0
-    mov.w ip, #20
-    {udiv('r2', 'r2', 'r12')}
-    strb r2, [r3, #1]
+    @ 0.3Y: the Position Settings as points of the pedal's own travel: low (HHLOW below half the rest, else
+    @ 0) = 0, rest = 127; open above low + OPEN * span / 127, closed below low + CLOSE * span / 127. Read
+    @ on every call, so an edit on the Position Settings screen applies at once
+    {mov32('r3', HHLOW)}
+    ldrb r2, [r3]
+    cmp.w r2, r0, lsr #1
+    it hs
+    movhs r2, #0
+    subs r0, r0, r2
+    push {{r1}}
+    {mov32('r3', HHSET)}
+    ldrb r1, [r3]
+    ldrb r3, [r3, #1]
+    muls r1, r0
+    muls r3, r0
+    mov.w ip, #127
+    {udiv('r1', 'r1', 'r12')}
+    {udiv('r3', 'r3', 'r12')}
+    add r1, r2
+    add r3, r2
+    {mov32('r2', HHTHR)}
+    strb r1, [r2]
+    strb r3, [r2, #1]
+    pop {{r1}}
 hc_out:
     {mov32('r0', (HHCAL + 4) | 1)}
     str r0, [sp, #12]
@@ -1768,7 +1788,7 @@ hr_same:
     adds r2, #1
     cmp r2, #250
     it hi
-    movhi r2, #25
+    movhi r2, #226          @ 0.3Y: 251 -> 226 keeps the count mod 25, so a second is 25 samples
     strb r2, [r3, #1]
     cmp r2, #{HHSTABLE}
     blo hr_out
@@ -1777,8 +1797,20 @@ hr_same:
     cmp r0, ip
     bls hr_low
     strb r0, [r1]
+    {mov32('r3', HHTOP)}
+    movs r1, #0
+    strb r1, [r3]
     bx lr
 hr_low:
+    @ 0.3Y: a steady reading in the top 3 % of the reference restarts HHTOP (seconds without one)
+    sub.w r3, ip, ip, lsr #5
+    cmp r0, r3
+    blo hr_nottop
+    {mov32('r3', HHTOP)}
+    movs r1, #0
+    strb r1, [r3]
+    bx lr
+hr_nottop:
     add.w r3, r0, #6
     cmp r3, ip
     bhs hr_press
@@ -1789,6 +1821,14 @@ hr_low:
     {udiv('r1', 'r2', 'r3')}
     mls r1, r1, r3, r2
     cbnz r1, hr_out
+    @ 0.3Y: lowered only after HHDRIFT seconds of steady readings without one in the top 3 %
+    {mov32('r3', HHTOP)}
+    ldrb r1, [r3]
+    cmp r1, #{HHDRIFT}
+    itt lo
+    addlo r1, #1
+    strblo r1, [r3]
+    blo hr_out
     sub.w ip, ip, #1
     {mov32('r1', VS2 + 62)}
     strb ip, [r1]
@@ -1806,7 +1846,7 @@ hr_out:
     bx lr
 
 pfill:
-    @ 0.3X: (raw, full width) -> r0 = the pedal bar's fill: 0 from the rest reference less 4 % (at least PSPAN as
+    @ 0.3X: (raw, full width) -> r0 = the pedal bar's fill: 0 from the rest reference less PJIT (0.3Y; 0.3X: 4 %; at least PSPAN as
     @ the reference) up, full at the lowest steady reading (HHLOW, 0 until one was seen) and below, linear
     @ between. Changes r0..r3
     push {{r4, lr}}
@@ -1815,9 +1855,7 @@ pfill:
     cmp r2, #{PSPAN}
     it lo
     movlo r2, #{PSPAN}
-    movs r3, #25
-    {udiv('r3', 'r2', 'r3')}
-    subs r2, r2, r3
+    subs r2, r2, #{PJIT}
     {mov32('r3', HHLOW)}
     ldrb r3, [r3]
     cmp r3, r2
@@ -2242,28 +2280,34 @@ vl_fade:
     ldrb r1, [r0]
     {mov32('r3', VS2)}
 vl_pmax:
-    @ 0.3U: Y(0xFF00 | the rest reference, open | closed << 8) each time it gives new thresholds (HHCMIN or more;
-    @ VS + 38 keeps the one last logged); 0.3X: 85 % / 35 % of the rest
+    @ 0.3Y: Y(rest | low << 8, open | closed << 8) each time the thresholds hhcal wrote change (HHCMIN or
+    @ more; VS + 38 keeps a check byte of the values last logged)
     ldrb r2, [r3, #62]
     cmp r2, #{HHCMIN}
     blo vl_noy
-    ldrb r0, [r4, #38]
-    cmp r0, r2
-    beq vl_noy
-    strb r2, [r4, #38]
     push {{r1, r3}}
-    orr r1, r2, #0xFF00
-    movs r0, #85
-    muls r0, r2
-    movs r3, #100
-    {udiv('r0', 'r0', 'r3')}
-    movs r3, #7
-    muls r2, r3
-    movs r3, #20
-    {udiv('r2', 'r2', 'r3')}
-    orr r2, r0, r2, lsl #8
+    {mov32('r3', HHTHR)}
+    ldrb r0, [r3]
+    ldrb.w ip, [r3, #1]
+    orr r0, r0, ip, lsl #8
+    {mov32('r3', HHLOW)}
+    ldrb r3, [r3]
+    cmp.w r3, r2, lsr #1
+    it hs
+    movhs r3, #0
+    orr r1, r2, r3, lsl #8
+    add.w r3, r1, r0
+    add.w r3, r3, r3, lsr #8
+    add.w r3, r3, r0, lsr #5
+    uxtb r3, r3
+    ldrb.w ip, [r4, #38]
+    cmp ip, r3
+    beq vl_ysame
+    strb r3, [r4, #38]
+    mov r2, r0
     movs r0, #0x59
     bl log
+vl_ysame:
     pop {{r1, r3}}
 vl_noy:
     @ 0.3W: HHMODE counts down a step per fade step; from 2 s after a fresh state, F(1 VARIABLE / 0 SWITCH,
@@ -3452,6 +3496,7 @@ banner:
     strh r1, [r0, #5]
     movs r2, #0xFF
     strb r2, [r0, #7]
+    strb r1, [r0, #8]
     {mov32('r0', VS2 + 62)}
     strb r1, [r0]
     {mov32('r0', VS + 38)}

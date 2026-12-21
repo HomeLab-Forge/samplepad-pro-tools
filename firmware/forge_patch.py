@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3T changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3U changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3T does (details in docs/firmware.md):
+What 0.3U does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
@@ -71,6 +71,8 @@ a pad in HAT mode shows the hi-hat location it played; roles HTM, HCF.
 load progress in the velocity bar; the kit cell keeps number and name, the kit bar on the BPM line.
 0.3T (VER 0x03F8): a fixed loading field: the layer letter and a dot per 20 % of its file; cells waiting
 to load show a dot stepping across the field every ~250 ms.
+0.3U (VER 0x03FC): hi-hat thresholds from the pedal's own range (open 80 %, closed 35 % of the largest raw,
+once it is 60 or more), Y on each change; built-in sample names read as roles.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -87,9 +89,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03F8
+VER = 0x03FC
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF) + ((VER >> 3) & 1))}'   # 0x03F8: 0.3T (past 0.3S, the last letter the nibble gives)
+VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF) + ((VER & 0xF) // 4 - 1 if VER & 0xF else 0))}'   # past 0.3S (the last letter the nibble gives): 0x03F8 0.3T, 0x03FC 0.3U
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
 SRCX = 2 + 4 * 8 + 8                          # 'Src:' in the stock font, then one stock space
 assert SRCX + 6 * len(SRC) - 2 <= 239
@@ -111,6 +113,8 @@ VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Ki
 RING = 0x1000FEF0         # N packets of 4 bytes, to 0x10010000 (0.3O: 84 -> 68 for VS2)
 N = 68
 FLASH = 300               # ticks (about 150 ms) an out-of-time cell stays inverted
+HHCAL = 0x27410           # 0.3U: in 0x2724C, the first instruction after it writes the raw thresholds, before it compares
+HHCMIN = 60               # 0.3U: the largest raw pedal reading from which the thresholds are ours
 MCLICK = 0x2C758          # the metronome's sequencer callback: sends the click note (0x91) to the synth
 MSTATE = 0x1000E70C       # metronome state (+4: skip the first click)
 MSEQ = 0x10000A44         # metronome counters (+4: sequencer ticks per click)
@@ -165,6 +169,11 @@ ROLES = [('CRS', 'Crash'), ('CR2', 'Crash 2'), ('RID', 'Ride'), ('RDB', 'Ride'),
 ROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') for c, r in ROLES) + bytes(16)
 assert all(len(r) < 12 and len(c) <= 4 for c, r in ROLES)
 ROLES_ASM = '    .byte ' + ', '.join(str(b) for b in ROLES_BIN)
+# 0.3U: built-in sample names (0x35088) -> role, the first pattern found anywhere in the name ('14AcHHOp', '22AcBd1')
+BROLES = [('HH', 'Hi-Hat'), ('Bd', 'Kick'), ('Sn', 'Snare'), ('Tm', 'Tom'), ('Tom', 'Tom'), ('Cr', 'Crash'), ('Rd', 'Ride'),
+          ('Spl', 'Splash'), ('Chn', 'China')]
+BROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') for c, r in BROLES) + bytes(16)
+BROLES_ASM = '    .byte ' + ', '.join(str(b) for b in BROLES_BIN)
 # strip blocks in VS + 40.. order: (label, first input, inputs, left x, top line y, hi-hat)
 SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 120, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('Hi-Hat', 12, 5, 0, GY + 3 * CH, 1)]
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
@@ -576,6 +585,7 @@ ASM = f"""
     b.w vloop
     b.w banner
     b.w mclick
+    b.w hhcal
 
 capture:
     cmp r5, #3
@@ -1612,6 +1622,45 @@ mclick:
     {mov32('ip', (MCLICK + 4) | 1)}
     bx ip
 
+hhcal:
+    @ 0.3U: entered by b.w from HHCAL inside 0x2724C (r1 = the channel's state byte, r2 = the raw reading),
+    @ after the stock has written its raw thresholds from the Position Settings and before it compares. For
+    @ the hi-hat pedal (r1 = PSTATE) the largest raw seen goes to VS2 + 62, and once that is HHCMIN or more the
+    @ thresholds become ours: open = 80 % of it, closed = 35 %. Then the replaced ldrb.w ip, [r1] and back.
+    @ No bl in here: lr is left alone, its stack slot carries the return address
+    push {{r0, r2, r3, lr}}
+    {mov32('r0', PSTATE)}
+    cmp r1, r0
+    bne hc_out
+    {mov32('r3', VS2 + 62)}
+    ldrb r0, [r3]
+    cmp r2, #255
+    bhi hc_max
+    cmp r2, r0
+    bls hc_max
+    strb r2, [r3]
+    mov r0, r2
+hc_max:
+    cmp r0, #{HHCMIN}
+    blo hc_out
+    {mov32('r3', HHTHR)}
+    lsls r2, r0, #2
+    movs r1, #5
+    {udiv('r2', 'r2', 'r1')}
+    strb r2, [r3]
+    movs r2, #7
+    muls r2, r0
+    movs r1, #20
+    {udiv('r2', 'r2', 'r1')}
+    strb r2, [r3, #1]
+    {mov32('r1', PSTATE)}
+hc_out:
+    {mov32('r0', (HHCAL + 4) | 1)}
+    str r0, [sp, #12]
+    pop {{r0, r2, r3}}
+    ldrb.w ip, [r1]
+    pop {{pc}}
+
 mcheck:
     @ (slot, sequencer slot): does this call send the click? As the callback decides: with the first-click flag
     @ (+0x13), when MSTATE + 4 is clear; otherwise when the position (+0xC x +0xE + +8) is a multiple of the
@@ -1957,6 +2006,29 @@ vl_fade:
     bls vl_pmax
     strb r5, [r3, #62]
 vl_pmax:
+    @ 0.3U: Y(0xFF00 | the largest raw, open | closed << 8) each time it gives new thresholds (HHCMIN or more;
+    @ VS + 38 keeps the one last logged)
+    ldrb r2, [r3, #62]
+    cmp r2, #{HHCMIN}
+    blo vl_noy
+    ldrb r0, [r4, #38]
+    cmp r0, r2
+    beq vl_noy
+    strb r2, [r4, #38]
+    push {{r1, r3}}
+    orr r1, r2, #0xFF00
+    lsls r0, r2, #2
+    movs r3, #5
+    {udiv('r0', 'r0', 'r3')}
+    movs r3, #7
+    muls r2, r3
+    movs r3, #20
+    {udiv('r2', 'r2', 'r3')}
+    orr r2, r0, r2, lsl #8
+    movs r0, #0x59
+    bl log
+    pop {{r1, r3}}
+vl_noy:
     ldrb r2, [r3, #61]
     cmp r1, r2
     beq vl_nofade
@@ -2837,7 +2909,7 @@ prole:
     ldrb r9, [r0, #0xd]
     movs r3, #0
     cmp r9, #0
-    beq pr_name
+    beq pr_bi
     mov r0, r8
 pr_us:
     ldrb r1, [r0], #1
@@ -2877,6 +2949,36 @@ pr_tl:
     b pr_tl
 pr_hit:
     add.w r8, r0, #4
+    b pr_name
+pr_bi:
+    @ 0.3U: a built-in name: the role of the first BROLES pattern found in it, else the name
+    adr r0, broles
+pr_bl:
+    ldrb r1, [r0]
+    cbz r1, pr_bnone
+    mov r2, r8
+pr_bp:
+    ldrb r1, [r2]
+    cbz r1, pr_bnext
+    movs r3, #0
+pr_bc:
+    ldrb r1, [r0, r3]
+    cbz r1, pr_bhit
+    ldrb.w ip, [r2, r3]
+    cmp r1, ip
+    bne pr_bmis
+    adds r3, #1
+    b pr_bc
+pr_bmis:
+    adds r2, #1
+    b pr_bp
+pr_bnext:
+    adds r0, #16
+    b pr_bl
+pr_bhit:
+    add.w r8, r0, #4
+pr_bnone:
+    movs r3, #0
 pr_name:
     @ copy from r8 up to NUL (card: or '_'), 15 characters at most, trailing spaces cut
     cmp r3, #15
@@ -3516,6 +3618,8 @@ font:
     .align 2
 roles:
 {ROLES_ASM}
+broles:
+{BROLES_ASM}
 
 """
 
@@ -3543,7 +3647,7 @@ def fix_abs_calls(code, base):
     assert set(want) <= set(ABS), [hex(t) for t in set(want) - set(ABS)]
     code = bytearray(code)
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
-    data = [(code.find(t), len(t)) for t in (FONT, ROLES_BIN)]
+    data = [(code.find(t), len(t)) for t in (FONT, ROLES_BIN, BROLES_BIN)]
     def indata(a): return any(o <= a - base < o + n for o, n in data)
     got = [i for i in md.disasm(bytes(code), base) if i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) < CODE and not indata(i.address)]
     assert len(got) == len(want), (len(got), len(want))
@@ -3554,7 +3658,7 @@ def fix_abs_calls(code, base):
 
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
          'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
-         'banner': CODE + 40, 'mclick': CODE + 44}
+         'banner': CODE + 40, 'mclick': CODE + 44, 'hhcal': CODE + 48}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -3572,15 +3676,15 @@ def assemble():
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
     # adr reaches only so far: check that every adr lands on the data it names
-    data = [(code.find(FONT), len(FONT)), (code.find(ROLES_BIN), len(ROLES_BIN))]
+    data = [(code.find(FONT), len(FONT)), (code.find(ROLES_BIN), len(ROLES_BIN)), (code.find(BROLES_BIN), len(BROLES_BIN))]
     assert all(o > 0 for o, _ in data)
     for i in ins:
         if any(o <= i.address - CODE < o + n for o, n in data):
             continue                       # table bytes that happen to decode as instructions
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi'), ('adr', hex(i.address), hex(t))
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick'):
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi'), ('adr', hex(i.address), hex(t))
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -3611,6 +3715,7 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
 
 JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)
     (MCLICK, bytes.fromhex('2de9f041'), 'mclick'),   # push.w {r4-r8, lr}
+    (HHCAL, bytes.fromhex('91f800c0'), 'hhcal'),     # ldrb.w ip, [r1] (0.3U)
 ]
 
 def load_official(path):

@@ -31,7 +31,7 @@ TAGS = {
     'Q': 'metronome   clicks=%d %d (clicks since the last Q; once a 0x10006030 step while it is on) 0.3P',
     'H': 'hh pedal    raw|state<<8=%#06x min|max<<8=%#06x (state: 0 open, 1 mid, 2 closed; on a change) 0.3Q',
     'Z': 'hat pad     pad=%d plays input=%d (a pad in HAT mode; on a change) 0.3R',
-    'Y': 'hh settings OPEN|CLOSE<<8=%#06x raw thresholds open|closed<<8=%#06x (once a boot) 0.3Q',
+    'Y': 'hh settings OPEN|CLOSE<<8=%#06x (0.3U: 0xffNN = auto from the largest raw NN) raw thresholds open|closed<<8=%#06x 0.3Q',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
           0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}

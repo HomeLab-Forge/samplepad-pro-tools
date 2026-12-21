@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3V)
+# Firmware notes and the patch (0.3W)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,9 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3V uses `0x38F00`..`0x3B86C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3W uses `0x38F00`..`0x3B9C0`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.3V: sends 44 bytes, `SARR` and the boost flags in the last 20, `0x1000FE6C`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.3W: sends 40 bytes, `SARR`, the boost flags and the pedal mode in the last 24, `0x1000FE68`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -160,6 +160,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `H` | the stock pedal state changed (0.3Q; 0.3N: our zone) | raw reading (`0x1000094D`) \| state << 8 (0 open, 1 mid, 2 closed) | smallest (0) \| largest raw seen << 8 |
 | `Z` | a pad in HAT mode played a hi-hat location, on a change (0.3R) | pad number | input (12..16) |
 | `A` | the sensitivity boost switched (0.3V) | 1 on, 0 off | 0 |
+| `F` | the hi-hat pedal mode, 2 s after a fresh state and on each change (0.3W) | 1 VARIABLE, 0 SWITCH | the pedal's state byte - `0x10000600` |
 | `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
@@ -969,6 +970,44 @@ at every start-up (the banner hook) and with a fresh view state.
 Display: `S+` at the bottom left of the kit cell (x + 3 on the BPM line),
 drawn before the cell is inverted, so it shows white; not while the kit bar
 is on that line.
+
+### 0.3W
+
+On the unit, 0.3V with the rear switch on VARIABLE played the pedal, but the
+tile's bar stayed empty. The log showed only two `H` entries (record 17's
+state never changed again), and the once-a-boot `Y` read the stock
+thresholds 232 / 100: `hhcal` never wrote them. `0x2724C` was running, but on
+another channel record than 17, so record 17's raw stayed at rest (247) and
+the bar near empty. The emulator reproduces it with 0.3V when `0x2724C` runs
+on record 16. The earlier sticking at CLS (0.3Q..0.3T) fits the rear switch
+on SWITCH then: the switch routines (`0x2781C` and variants) close below
+`0x1E` and reopen only above `0xA0`, which a pedal reading 0..142 never
+reaches.
+
+How the record is found: `0x2724C` runs only for a pedal on VARIABLE, so
+`hhcal` (now for any record) stores which record it ran on (`HHOFF`, the
+state byte's offset from `0x10000600`) and sets `HHMODE`'s count to
+`HHLIVE` (25). The main loop counts it down once per fade step (about 40 ms),
+so it reads VARIABLE while `0x2724C` keeps running and SWITCH about 1 s after
+it stops. `hhptr` gives the pedal's state byte: the record `0x2724C` ran on
+in VARIABLE, record 17 in SWITCH. The raw sample (`VS + 33`), the largest raw,
+`H`, the redraw signature and the tile read it. The function pointers that
+pick `0x2724C` or the switch routines per record are not referenced as
+literals anywhere in the image, so the mode is detected from the calls
+rather than from the stock's own flag.
+
+- VARIABLE: the tile as in 0.3R: OPN MID CLS over their zones, ticks, the
+  proportional bar, the auto thresholds.
+- SWITCH: `Hi-Hat`, `OPN` at the left and `CLS` at the right, the stock
+  state's inverted; `Pedal` and a two-state bar, empty when open and full
+  when closed; no ticks. `hhcal` does not run in this mode, so the stock
+  thresholds stay.
+- `F(1 VARIABLE / 0 SWITCH, offset)` is logged 2 s after a fresh state, then
+  on each change.
+
+RAM: the USB log sends 40 bytes a transfer; `HHMODE` and `HHOFF` follow
+`SBON` in the send buffer's tail (`0x1000FE7B`..`0x1000FE7D`). Both are
+cleared at start-up.
 
 ### Velocity
 

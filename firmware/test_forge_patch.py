@@ -449,7 +449,7 @@ check('boot: ...and comes on with the home screen', VS(m, 4), 1)
 def on(m):
     m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(44))
     m.mu.mem_write(B.VS2, bytes(64))             # what vsget zeroes with the rest
-    m.mu.mem_write(B.SBARM, bytes(2))            # 0.3V: and the boost flags
+    m.mu.mem_write(B.SBARM, bytes(5))            # 0.3V: and the boost flags, 0.3W the pedal mode
     return m
 # 10b. toggle
 m = on(M()); sample(m)
@@ -852,7 +852,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1039,8 +1039,10 @@ def labels(to, tc, M):                       # the firmware's placement, in Pyth
     x0 = max(x0, LO); x1 = max(x1, x0 + LW[0] + 5); x2 = max(x2, x1 + LW[1] + 5)
     x2 = min(x2, HI - LW[2]); x1 = min(x1, x2 - 5 - LW[1]); x0 = min(x0, x1 - 5 - LW[0])
     return [x0, x1, x2]
+def var(m, ch=17):                           # 0.3W: the rear switch on VARIABLE: 0x2724C ran lately, on channel ch
+    m.mu.mem_write(B.HHMODE, bytes([B.HHLIVE]) + struct.pack('<H', 0x1C + 48 * ch)); return m
 def ptile(raw, st, top=0, thr=(255, 255)):
-    m = grid(); m.mu.mem_write(B.VS + 33, bytes([raw])); m.mu.mem_write(B.PSTATE, bytes([st])); m.mu.mem_write(B.VS2 + 62, bytes([top]))
+    m = var(grid()); m.mu.mem_write(B.VS + 33, bytes([raw])); m.mu.mem_write(B.PSTATE, bytes([st])); m.mu.mem_write(B.VS2 + 62, bytes([top]))
     m.mu.mem_write(B.HHTHR, bytes(thr)); draw(m)
     LX = labels(thr[0], thr[1], max(top, 36))
     bar = sum(px(m, PX0 + BX + i, PY0 + 14) for i in range(HW))
@@ -1053,7 +1055,7 @@ check('pedal tile: the largest raw seen (142) is the scale: 71 -> half', ptile(7
 check('pedal tile: raw past the scale counts as rest', ptile(50, 0)[0], 0)
 check('pedal tile: the zone follows the stock state, not the raw (raw 0 with state 0 -> OPN)', ptile(0, 0)[1], [1, 0, 0])
 def ticks(m): return [x - PX0 for x in range(PX0 + HB + 1, PX0 + 116) if px(m, x, PY0 + 18)]
-m = grid(); m.mu.mem_write(B.VS2 + 62, bytes([142])); m.mu.mem_write(B.HHTHR, bytes([135, 100])); draw(m)
+m = var(grid()); m.mu.mem_write(B.VS2 + 62, bytes([142])); m.mu.mem_write(B.HHTHR, bytes([135, 100])); draw(m)
 check('pedal tile: ticks under the bar at the raw thresholds 135 (open) and 100 (closed) of 142', ticks(m), [BX + tpos(135, 142), BX + tpos(100, 142)])
 x = PX0 + BX + tpos(100, 142)
 check('pedal tile: a tick inverts the bar inside, the outline kept (pressed: through the fill)', ([px(m, x, PY0 + y) for y in range(12, 17)], px(m, x, PY0 + 11), px(m, x, PY0 + 17)), ([1, 0, 0, 0, 1], 1, 1))
@@ -1067,7 +1069,7 @@ check('pedal tile: wide zones (100 / 30 of 142): each label centred on its zone'
 m.mu.mem_write(B.HHTHR, bytes([232, 100])); draw(m)
 check('pedal tile: a threshold past the scale (232 > 142) has no tick', ticks(m), [BX + tpos(100, 142)])
 check('pedal tile: labels stay apart, inside the tile, clear of Hi-Hat, for any thresholds', all(LO <= a and a + LW[0] + 5 <= b and b + LW[1] + 5 <= c and c + LW[2] <= HI for to in range(0, 256, 17) for tc in range(0, 256, 17) for M in (36, 142, 255) for a, b, c in [labels(to, tc, M)]), True)
-m = grid(); m.mu.mem_write(B.PSTATE, b'\0'); m.mu.mem_write(B.HHTHR, bytes([255, 255])); draw(m)
+m = var(grid()); m.mu.mem_write(B.PSTATE, b'\0'); m.mu.mem_write(B.HHTHR, bytes([255, 255])); draw(m)
 check('pedal tile: the bar outline from HB to x0 + 116', (px(m, PX0 + HB, PY0 + 14), px(m, PX0 + 116, PY0 + 14)), (1, 1))
 check('pedal tile: no hat role or V: on line 2 (Pedal instead)', any(px(m, PX0 + 3 + x, PY0 + 11 + y) for x in range(5) for y in range(7)), True)
 check('pedal tile: a change of the raw reading or the stock state redraws (the thresholds too, 0.3R)', (draw(m), draw(m), (m.mu.mem_write(B.VS + 33, bytes([5])), draw(m))[1], (m.mu.mem_write(B.PSTATE, b'\1'), draw(m))[1]), (0, 0, 0x7FFF, 0x7FFF))
@@ -1087,7 +1089,7 @@ check('strips while loading: Ext1 reads A.. (50 %), the rest the waiting dot', [
 check('strips while loading: line 2 labels and V: in place (Ext1, Ext2, Pedal, Pedal)', [any(px(m, x0 + 3 + x, y0 + 11 + y) for x in range(5) for y in range(7)) for x0, y0, _ in STRIP.values()], [True] * 4)
 check('strips while loading: the bar outlines where the loaded bars are', [(px(m, x0 + bx, y0 + 14), px(m, x0 + 116, y0 + 14)) for x0, y0, bx in [STRIP[k] for k in ('Ext1', 'Ext2', 'Kick')]] + [(px(m, HB, STRIP['HHat'][1] + 14), px(m, 116, STRIP['HHat'][1] + 14))], [(1, 1)] * 4)
 check('strips while loading: the hi-hat tile has no OPN MID CLS and no ticks', (any(px(m, x, STRIP['HHat'][1] + 3 + y) for x in range(LO, 116 - LFW - 4) for y in range(7)), any(px(m, x, STRIP['HHat'][1] + 18) for x in range(HB + 1, 116))), (False, False))
-def l1left(m, k): x0, y0, _ = STRIP[k]; return cols(m, x0 + 3, y0 + 3, 45)
+def l1left(m, k): x0, y0, _ = STRIP[k]; return cols(m, x0 + 3, y0 + 3, 33)
 before = [l1left(m, k) for k in STRIP]
 m.mu.mem_write(KIT + 8, b'\3'); draw(m)
 check('strips while loading: line 1 left (role or label) the same as once loaded', ([any(c) for c in before], [l1left(m, k) for k in STRIP]), ([True] * 4, before))
@@ -1284,9 +1286,54 @@ check('hh auto: the raw reading still stored by the stock (+0x1D)', m.mu.mem_rea
 m2 = grid(); m2.mu.mem_write(B.HHSET, bytes([40, 20])); m2.mu.mem_write(B.VS2 + 62, bytes([142]))
 st16 = B.PSTATE - 48
 m2.mu.mem_write(st16, b'\2'); m2.run(0x2724C, regs={0: 140, 1: 16})
-check('hh auto: another channel (16) gets the stock thresholds and leaves the max', (thr(m2), VS(m2, 0x30 + 62)), ((135, 100), 142))
+check('hh auto (0.3W): any channel 0x2724C runs on is the pedal: ours, from its max; HHOFF names it; VARIABLE', (thr(m2), VS(m2, 0x30 + 62), rd(m2.mu, B.HHOFF, '<H'), m2.mu.mem_read(B.HHMODE, 1)[0] & 0x1F), ((113, 49), 142, 0x1C + 48 * 16, B.HHLIVE))
 r = m.run(0x2724C, regs={0: 140, 1: 17, 4: 0x44, 5: 0x55, 6: 0x66, 7: 0x77, 8: 0x88, 9: 0x99, 10: 0xAA, 11: 0xBB})
 check('hh auto: callee-saved registers come back', r[4:12], [0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB])
+
+# 0.3W: on the unit (rear switch on VARIABLE) 0x2724C ran on another channel record than 17, so channel 17's raw
+# stayed at rest and the bar empty. Now the record 0x2724C last ran on is the pedal: raw, state, max and the bar
+def fstep(m, n=1):
+    for _ in range(n):
+        t = (rd(m.mu, B.TICK) + B.FADEQ) % 2000
+        if t < B.FADEQ: m.mu.mem_write(B.SECS, struct.pack('<I', rd(m.mu, B.SECS) + 1))
+        m.mu.mem_write(B.TICK, struct.pack('<I', t)); loop(m, 1)
+def hbar(m): return sum(px(m, BX + i, PY0 + 14) for i in range(HW))
+m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.HHSET, bytes([100, 20]))
+m.mu.mem_write(B.PEDAL, bytes([247])); m.mu.mem_write(B.PSTATE, b'\0')       # channel 17: stale at rest
+got = []
+for raw in (255, 247, 0, 128, 247):
+    m.run(0x2724C, regs={0: raw, 1: 16}); fstep(m); draw(m)
+    got.append((VS(m, 33), m.mu.mem_read(B.PSTATE - 48, 1)[0], hbar(m)))
+check('pedal on channel 16 (0.3W): the view follows its raw and state, max 255: 247 -> ~3 %, 0 -> full, 128 -> half',
+      [(r, st) for r, st, _ in got], [(255, 0), (247, 0), (0, 2), (128, 1), (247, 0)])
+def want(raw, M=255):
+    w = (M - raw) * HW // M; t = [tpos(204, M), tpos(89, M)]      # the fill, the ticks inverting it inside
+    return w - sum(1 for x in t if x < w) + sum(1 for x in t if x >= w)
+check('pedal bar with max 255 at raw 255 / 247 / 0 / 128: proportional (ticks at 204 / 89 included)', [b for _, _, b in got], [want(r) for r in (255, 247, 0, 128, 247)])
+check('pedal tile: the zone label follows channel 16\'s state (CLS at raw 0)', (lambda mm: (m.run(0x2724C, regs={0: 0, 1: 16}), fstep(m), draw(m), [px(m, x - 2, PY0 + 2) for x in labels(204, 89, 255)])[3])(m), [0, 0, 1])
+# mode: VARIABLE while 0x2724C keeps running, SWITCH HHLIVE fade steps after it stopped; N logged from 2 s on
+m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); m.mu.mem_write(B.TICK, struct.pack('<I', 0)); loop(m, 1)
+m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+for i in range(60):
+    m.run(0x2724C, regs={0: 200, 1: 16}); fstep(m)
+    if i % 8 == 7: m.flush_all()
+mode1 = m.mu.mem_read(B.HHMODE, 1)[0] & 0x1F
+for i in range(B.HHLIVE + 1): fstep(m); m.flush_all()
+mode2 = m.mu.mem_read(B.HHMODE, 1)[0] & 0x1F
+m.flush_all()
+check('mode: VARIABLE while 0x2724C runs, SWITCH once it stopped for HHLIVE steps', (mode1 > 0, mode2), (True, 0))
+check('mode: F(1, channel 16\'s offset) once 2 s in, then F(0) on the change, nothing between', [e[1:] for e in decode(m.sent) if e[1] == 'F'], [('F', 1, 0x1C + 48 * 16), ('F', 0, 0x1C + 48 * 16)])
+# SWITCH: 'OPN' and 'CLS' only, the state's inverted, a two-state bar, no ticks; thresholds left to the stock
+def swtile(st, raw):
+    m = grid(); m.mu.mem_write(B.PSTATE, bytes([st])); m.mu.mem_write(B.VS + 33, bytes([raw])); m.mu.mem_write(B.VS2 + 62, bytes([142])); m.mu.mem_write(B.HHTHR, bytes([135, 100])); draw(m); return m
+SWX = [LO, HI - LW[2]]
+def swlab(m): return [cols(m, PX0 + x, PY0 + 3, w) in (render(t), [~c & 0xFF for c in render(t)]) for x, w, t in ((SWX[0], LW[0], 'OPN'), (SWX[1], LW[2], 'CLS'))]
+mo, mc = swtile(0, 140), swtile(2, 0)
+check('switch tile: OPN at the left, CLS at the right, no MID', (swlab(mo), any(cols(mo, PX0 + x, PY0 + 3, 1)[0] for x in range(SWX[0] + LW[0] + 3, SWX[1] - 3))), ([True, True], False))
+check('switch tile: the stock state inverted (open: OPN, closed: CLS)', ([px(mo, PX0 + SWX[0] - 2, PY0 + 2), px(mo, PX0 + SWX[1] - 2, PY0 + 2)], [px(mc, PX0 + SWX[0] - 2, PY0 + 2), px(mc, PX0 + SWX[1] - 2, PY0 + 2)]), ([1, 0], [0, 1]))
+check('switch tile: two-state bar, empty open (whatever the raw), full closed, no ticks', (hbar(swtile(0, 0)), hbar(mc), ticks(mc)), (0, HW, []))
+m = on(M()); sample(m); m.mu.mem_write(B.HHTHR, bytes([232, 100])); m.mu.mem_write(B.VS2 + 62, bytes([142])); loop(m, 3)
+check('switch mode: the thresholds stay the stock\'s', thr(m), (232, 100))
 # Y again each time the largest raw gives new thresholds (0xFF00 | max, open | closed << 8)
 m = M(); sample(m); m.mu.mem_write(B.HHSET, bytes([40, 20])); m.mu.mem_write(B.HHTHR, bytes([135, 100]))
 m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)

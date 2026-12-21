@@ -10,6 +10,7 @@ import sys, time, re
 
 TAGS = {
     'A': 'sensitivity boost on=%d (%d) 0.3V',
+    'F': 'hh pedal mode variable=%d (0 switch) state byte offset=%#x 0.3W',
     'B': 'boot        ver=%#06x drops=%d',
     'C': 'ORDER.TXT   cluster=%#x size=%d',
     'P': 'post start  status=%s kits=%d',

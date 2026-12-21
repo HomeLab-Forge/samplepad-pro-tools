@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3U changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3V changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3U does (details in docs/firmware.md):
+What 0.3V does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
@@ -73,6 +73,8 @@ load progress in the velocity bar; the kit cell keeps number and name, the kit b
 to load show a dot stepping across the field every ~250 ms.
 0.3U (VER 0x03FC): hi-hat thresholds from the pedal's own range (open 80 %, closed 35 % of the largest raw,
 once it is 60 or more), Y on each change; built-in sample names read as roles.
+0.3V (VER 0x03FE): Up+Down (either order, on release) toggles a +3 sensitivity boost for every input, read
+by the trigger scan only; 'S+' in the kit cell while on; off at every start-up.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -89,9 +91,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x03FC
+VER = 0x03FE
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF) + ((VER & 0xF) // 4 - 1 if VER & 0xF else 0))}'   # past 0.3S (the last letter the nibble gives): 0x03F8 0.3T, 0x03FC 0.3U
+VERSION = f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF) + {0: 0, 8: 1, 0xC: 2, 0xE: 3}[VER & 0xF])}'   # past 0.3S (the last letter the nibble gives): 0x03F8 0.3T, 0x03FC 0.3U, 0x03FE 0.3V
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
 SRCX = 2 + 4 * 8 + 8                          # 'Src:' in the stock font, then one stock space
 assert SRCX + 6 * len(SRC) - 2 <= 239
@@ -99,9 +101,10 @@ PATCHNAME = f'HomeLab Forge V{VERSION}'   # start-up screen: 'Base:  LDSP V1.1.0
 
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x33474F4C       # 'LOG3' (0.3O: the ring moved and shrank)
-SENDBUF = LS + 0x20       # 64 bytes
+SENDBUF = LS + 0x20       # 64 bytes; 0.3V sends at most SENDN of them a time and keeps the rest for SARR
+SENDN = 44
 VS = 0x1000FE80           # play view state, 48 bytes
-VMAGIC = 0x33574956       # 'VIW3' (0.3O: VS2 added)
+VMAGIC = 0x34574956       # 'VIW4' (0.3V: the sensitivity boost after VS2)
 VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Kick): +0 last hit time (11 halfwords,
                           # timer ticks mod 65536), +22 the value shown (11 halfwords: hit tempo in BPM), +44 flags (11 bytes:
                           # 1 value shown, 2 out of time (cell inverted), 4 value is an offset in ms, 8 hit within HITWIN),
@@ -110,8 +113,18 @@ VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Ki
                           # 0.3R: +63 the pad in HAT mode + 1 | the hi-hat location it last played - 12 << 4; 64 bytes. The value at +22 is, with the
                           # metronome on, the offset in ms (flag 4), else the running mean of the hit intervals in ticks,
                           # averaged over up to 4 (flags bits 6-7: how many - 1)
+SARR = SENDBUF + SENDN    # 0.3V: the sensitivity the trigger scan uses, one byte per table channel (17), then
+SBARM = SARR + 17         # Up+Down seen, acted on once both keys are up
+SBON = SARR + 18          # the boost is on (+1 spare byte); zeroed at a fresh view state and at every start-up
 RING = 0x1000FEF0         # N packets of 4 bytes, to 0x10010000 (0.3O: 84 -> 68 for VS2)
 N = 68
+SENSTAB = 0xA0008CF0      # trigger parameters, 8 bytes per channel; +1 the sensitivity, raw 12 + 2 x level (14..28)
+SBOOST, SMAX = 6, 28      # 0.3V: +3 levels, at most level 8
+# the trigger scan's reads of SENSTAB + 8 x channel + 1, by literal pool word: each pool word becomes SARR - 1 and each
+# add.w Rd, Rn, Rm, lsl #3 after it lsl #0, so they read SARR[channel]. Left alone: 0x2889C (shared with writes and
+# the pad monitor) and 0x2B4A4 (0x2B388, the save path copying the table into the kits' sensitivities)
+SCANLIT = {0x27388: (0x2701A, 0x271BE), 0x28064: (0x27E64, 0x27E98, 0x27ED6, 0x27F1E, 0x27F86, 0x27FBA, 0x27FF4),
+           0x28478: (0x28090, 0x280CA, 0x2810A, 0x282F4, 0x28376, 0x2841E, 0x28464)}
 FLASH = 300               # ticks (about 150 ms) an out-of-time cell stays inverted
 HHCAL = 0x27410           # 0.3U: in 0x2724C, the first instruction after it writes the raw thresholds, before it compares
 HHCMIN = 60               # 0.3U: the largest raw pedal reading from which the thresholds are ours
@@ -714,7 +727,7 @@ fl_send:
 fl_copy:
     cmp r4, r5
     beq fl_go
-    cmp r3, #64
+    cmp r3, #{SENDN}
     bhs fl_go
     {mov32('r0', RING)}
     ldr.w r0, [r0, r4, lsl #2]
@@ -1239,6 +1252,34 @@ p_none:
     movs r0, #255
     pop {{r4, r5, r6, r7, pc}}
 
+sbsync:
+    @ 0.3V: SARR[channel] = the table's sensitivity (SENSTAB + 8 x channel + 1), plus SBOOST at most SMAX while
+    @ the boost is on and the value is a level (14..28); the scan reads SARR, the stock screens and the
+    @ save path the table, which is never written here
+    push {{r4, lr}}
+    {mov32('r0', SENSTAB + 1)}
+    {mov32('r1', SARR)}
+    {mov32('r2', SBON)}
+    ldrb r4, [r2]
+    movs r2, #0
+sb_l:
+    ldrb.w r3, [r0, r2, lsl #3]
+    cbz r4, sb_st
+    cmp r3, #14
+    blo sb_st
+    cmp r3, #{SMAX}
+    bhi sb_st
+    adds r3, #{SBOOST}
+    cmp r3, #{SMAX}
+    it hi
+    movhi r3, #{SMAX}
+sb_st:
+    strb r3, [r1, r2]
+    adds r2, #1
+    cmp r2, #17
+    blo sb_l
+    pop {{r4, pc}}
+
 vsget:
     {mov32('r0', VS)}
     ldr r1, [r0]
@@ -1266,6 +1307,8 @@ vg_z2:
     str r1, [r2], #4
     subs r3, #1
     bne vg_z2
+    {mov32('r2', SBARM)}
+    strh r1, [r2]
     bx lr
 
 velhook:
@@ -1786,6 +1829,29 @@ vkey:
     movs r6, #0
     strb r6, [r5, #5]
 vk_main:
+    @ 0.3V: Up+Down, either order, on any page (the dispatcher calls no handler for it, 0x14D58..0x14F0E):
+    @ armed and swallowed here, the boost switched once both keys are up (vloop)
+    cmp r1, #2
+    beq vk_ud
+    cmp r1, #4
+    bne vk_nud
+vk_ud:
+    cmp r2, #{K_UP}
+    bne vk_ud1
+    cmp r3, #{K_DOWN}
+    beq vk_udok
+    b vk_nud
+vk_ud1:
+    cmp r2, #{K_DOWN}
+    bne vk_nud
+    cmp r3, #{K_UP}
+    bne vk_nud
+vk_udok:
+    {mov32('r0', SBARM)}
+    movs r6, #1
+    strb r6, [r0]
+    b vk_swallow
+vk_nud:
     @ Up+Right on home, view on or off (0.3M; the stock has no such shortcut: it arrives as type 2, the
     @ second key while the other is held, and the pages ignore it). Short: armed here, the metronome is
     @ switched when both keys are up (vloop), so that holding on is not a switch too. Held (type 4):
@@ -1964,6 +2030,24 @@ vl_urlog:
     movs r0, #0x55
     bl log
 vl_nour:
+    @ 0.3V: Up+Down armed: once both keys are up, the boost on or off, A(on, 0); then SARR from the table
+    {mov32('r0', SBARM)}
+    ldrb r1, [r0]
+    cbz r1, vl_nosb
+    {mov32('r1', HELD)}
+    ldrb r1, [r1]
+    cmp r1, #{NOKEY}
+    bne vl_nosb
+    movs r1, #0
+    strb r1, [r0]
+    ldrb r1, [r0, #1]
+    eor r1, r1, #1
+    strb r1, [r0, #1]
+    movs r2, #0
+    movs r0, #0x41
+    bl log
+vl_nosb:
+    bl sbsync
     @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)
     @ fall by one per 16 ticks, 127 to 0 in about 1 s, and the hi-hat pedal is sampled. Both change the redraw
     @ signature, so fading and the pedal redraw the grid at most once per FADEQ ticks
@@ -2289,6 +2373,9 @@ vsig:
     ldrh r1, [r1]
     add.w r4, r1, r4, ror #27
     {mov32('r1', METRO)}
+    ldrb r1, [r1]
+    add.w r4, r1, r4, ror #27
+    {mov32('r1', SBON)}
     ldrb r1, [r1]
     add.w r4, r1, r4, ror #27
     {mov32('r2', SENS)}
@@ -2689,6 +2776,19 @@ vg_kbar:
     movs r3, #3
     bl fill
 vg_out:
+    @ 0.3V: 'S+' at the bottom left of the kit cell while the boost is on (not while the kit bar is there)
+    {mov32('r0', SBON)}
+    ldrb r0, [r0]
+    cbz r0, vg_nosb
+    cmp r10, #0
+    bge vg_nosb
+    movw r0, #0x2B53
+    str r0, [sp]
+    movs r0, #{KX + 3}
+    movs r1, #{GY + 19}
+    mov r2, sp
+    bl ptext
+vg_nosb:
     movs r0, #{KX + 1}
     movs r1, #{GY + 1}
     movs r2, #{CW - 1}
@@ -3148,9 +3248,14 @@ kp_none:
 
 banner:
     @ replaces the start-up screen's 'bl 0x10D0A' for the version line (0x142B2, string in r3):
-    @ two left-aligned lines, labels at x 2 and values at x 54 (8 px per character)
+    @ two left-aligned lines, labels at x 2 and values at x 54 (8 px per character).
+    @ 0.3V: the sensitivity boost starts off at every start-up, and SARR is filled
     push {{r4, lr}}
     mov r4, r3
+    {mov32('r0', SBARM)}
+    movs r1, #0
+    strh r1, [r0]
+    bl sbsync
     {mov32('r0', FONTST)}
     movs r1, #0
     strb r1, [r0, #5]
@@ -3762,6 +3867,19 @@ def build(official):
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
             assert i.mnemonic == 'b.w' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
+        for lit, adds in SCANLIT.items():          # 0.3V: the scan reads SARR
+            o = lit - BASE
+            assert bytes(app[o:o + 4]) == SENSTAB.to_bytes(4, 'little'), hex(lit)
+            app[o:o + 4] = (SARR - 1).to_bytes(4, 'little')
+            for ad in adds:
+                o = ad - BASE
+                md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+                i = next(md.disasm(bytes(app[o:o + 4]), ad))
+                assert i.mnemonic == 'add.w' and i.op_str.endswith('lsl #3'), (hex(ad), i.op_str)
+                assert app[o + 2] & 0xC0 == 0xC0 and app[o + 3] & 0x70 == 0, hex(ad)
+                app[o + 2] &= 0x3F
+                i = next(md.disasm(bytes(app[o:o + 4]), ad))
+                assert i.mnemonic == 'add.w' and 'lsl' not in i.op_str, (hex(ad), i.op_str)
         assert bytes(app).count(b'LDSP V1.1.00 2025-02-27\0') == 2   # the base version stays as it is
         b = sppack.pack(hdr, bytes(app), data, tail)
         assert sppack.pack(*sppack.split(b)) == b

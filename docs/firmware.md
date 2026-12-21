@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3R)
+# Firmware notes and the patch (0.3S)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3R uses `0x38F00`..`0x3B740`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3S uses `0x38F00`..`0x3B588`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -840,6 +840,26 @@ never above 232). Settings of OPEN 32..63 and CLOSE 1..31 give thresholds
 - Not checked on the unit: that a HAT-mode pad's event arrives in its own
   slot. If it does not, nothing changes and no `Z` appears.
 - Roles: HTM High Tom, HCF Hi-Hat (the pedal chick sample).
+
+### 0.3S
+
+The cells no longer jump when a kit finishes loading: loading and loaded
+draw the same lines at the same places.
+
+- Kit cell: line 1 the number at the same x (the Left / Right arrows only
+  once loaded), line 2 the name, line 3 `BPM: 96` with the metronome on, or
+  while the kit loads the kit-wide bar (`kitprog`). `Loading...` is gone.
+- Pads: line 1 the role (from the kit's sample names, there before the
+  samples load; `P<n>` when none), and in the tempo field `A...` or `B...`
+  on the pad the loader is on (layer at `*(0x100009A8) + 0x20D`) or `...` on
+  one still waiting (`ldfld`, right-aligned to where the tempo ends). Line 2
+  `V:` and the bar, filled to the pad's load progress (`lstate`).
+- Ext1, Ext2, Kick: the same, per group: the role (Ext: the label when the
+  input has no role, also once loaded), the field, then the label, `V:` and
+  the bar showing the group's progress (`sidelvl`, now with the loaded bar's
+  width).
+- Hi-hat tile: `Hi-Hat` and the field; `Pedal` and the progress where the
+  pedal bar is. No OPN MID CLS and no ticks until the group is in.
 
 ### Velocity
 

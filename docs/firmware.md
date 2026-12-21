@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3P)
+# Firmware notes and the patch (0.3Q)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3P uses `0x38F00`..`0x3B528`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3Q uses `0x38F00`..`0x3B56C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
@@ -156,8 +156,9 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `X` | follows `W` | dirty mask as the last check found it | first framebuffer byte \| latch << 8 |
 | `L` | the kit's load flag (`*kit + 8`: 2 loading, 3 done) changed (0.3E) | old \| new << 8 | kit number |
 | `M` | the sample loader moved on while the flag is 2 (0.3E) | input \| layer << 8 | chunks in the file now loading (`0x10000354`) |
-| `Q` | once a `0x10006030` step while the metronome is on (0.3P) | clicks seen since the last `Q` | ticks between the last two clicks |
-| `H` | the hi-hat pedal changed zone (0.3N) | raw reading (`0x1000094D`) | zone: 0 CLS, 1 MID, 2 OPN |
+| `Q` | once a `0x10006030` step while the metronome is on (0.3P) | clicks seen since the last `Q` | ticks between the last two clicks (0 since 0.3Q) |
+| `H` | the stock pedal state changed (0.3Q; 0.3N: our zone) | raw reading (`0x1000094D`) \| state << 8 (0 open, 1 mid, 2 closed) | smallest (0) \| largest raw seen << 8 |
+| `Y` | once a boot, when the default view comes on (0.3Q) | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127) | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
@@ -757,6 +758,53 @@ multiple of the ticks per click (`0x10000A44 + 4`). Both of its branches
 - RAM stays at the 64 bytes of 0.3O: the value slot holds the mean interval
   or the offset, and the flags carry the count. No interval list is kept,
   so the log ring stays at 68 packets.
+
+### 0.3Q
+
+On the unit, a variable hi-hat pedal read raw 0 and 12 pressed and 36
+released. 0.3N's fixed zones (below `0x1E` CLS, above `0xA0` OPN) showed MID
+released and never OPN.
+
+How the stock decides, from the variable-pedal routine `0x2724C`:
+
+- Options -> Hi-Hat -> Position Settings holds two values on a 0..127 scale.
+  `0x10000455` is where OPEN starts (default 100); HALF OPEN runs from
+  `0x10000456` to it; CLOSE runs from 0 up to `0x10000456` (default 20). The
+  page draws them at `0x13AD8`/`0x13B6A`. They are saved with the settings
+  (`0x1000F9AC + 0xA/0xB`, `0x2C46A`/`0x2F8A2`), and the defaults are set at
+  `0x2F9D2` and `0x2C476`.
+- `0x2724C` turns each value into a raw threshold in four steps:
+
+  | Setting | Raw threshold |
+  |---|---|
+  | 1..31 | 100 |
+  | 32..63 | 135 |
+  | 64..95 (open value: 65..95) | 210 |
+  | otherwise | 232 |
+
+  The open threshold goes to `0x1000045D` and the closed one to `0x1000045E`.
+  The defaults give open above 232 and closed below 100.
+- The state at the pedal record's `+0x1C` (`0x1000094C`) moves like this.
+  From open: raw below the closed threshold goes to 2 (closed), raw below the
+  open threshold goes to 1 (mid). From mid: raw above the open threshold
+  goes to 0; raw below the closed threshold goes to 2. From closed: raw above
+  the open threshold goes to 0; raw above the closed threshold goes to 1.
+  Higher raw means more open. `0x283A4` copies this state into a hat hit
+  (`+0x19`), so it is what the sound uses.
+- The switch-pedal routines (`0x2781C` and its variants) only set 0 or 2.
+
+0.3Q shows the state itself: 2 CLS, 1 MID, 0 OPN. The tile therefore
+matches the sound whatever the pedal type or settings. The bar is the raw
+reading over the largest raw seen since boot, at least 36, so it fills from
+the CLS end as the pedal opens.
+
+A pedal reading 0..36 never gets above the lowest raw threshold the
+settings allow (100). With the stock settings it therefore plays and shows
+closed, unless the stock scales this pedal differently from what `+0x1D`
+holds. `Y` (once a boot) and `H` (every state change) show which.
+
+RAM: the Q gap (`VS2 + 62`) gave way to the largest raw reading;
+`VS2 + 61` keeps the state last logged.
 
 ### Velocity
 

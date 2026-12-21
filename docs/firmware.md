@@ -161,7 +161,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `Z` | a pad in HAT mode played a hi-hat location, on a change (0.3R) | pad number | input (12..16) |
 | `A` | the sensitivity boost switched (0.3V) | 1 on, 0 off | 0 |
 | `F` | the hi-hat pedal mode, 2 s after a fresh state and on each change (0.3W) | 1 VARIABLE, 0 SWITCH | the pedal's state byte - `0x10000600` |
-| `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw; 0.3X: the steady rest reading | raw thresholds open \| closed << 8 (`0x1000045D`) |
+| `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw; 0.3X: the steady rest reading; 0.3Y: rest \| low << 8 | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
@@ -1047,6 +1047,41 @@ rest.
 RAM: the USB log sends 36 bytes a transfer; `HHCAND`, `HHCCNT` and `HHLOW`
 follow `HHOFF` (`0x1000FE7A`..`0x1000FE7C`). All cleared at start-up
 (`HHLOW` to 255).
+
+### 0.3Y
+
+VER `0x0401` (`V0.3Y` through `VERNAMES`).
+
+The hi-hat pedal is adjustable on the unit, in VARIABLE mode. The two
+editable Position Settings fields (Options > Hi-Hat > Position Settings) no
+longer go through the stock's four coarse steps. They are points on the
+pedal's own travel:
+
+- The travel runs from the lowest steady reading (`HHLOW`; 0 until one below
+  half the rest was seen) = 0 to the rest reference (0.3X, the top steady
+  reading) = 127. Position p = (raw - low) x 127 / (rest - low).
+- OPEN MIN (`0x10000455`, default 100) is the open point: open above
+  low + OPEN x (rest - low) / 127. CLOSE MAX (`0x10000456`, default 20) is
+  the closed point: closed below low + CLOSE x (rest - low) / 127. With rest
+  220 and the defaults that is 173 / 34; OPEN MIN 120 gives 207.
+- `hhcal` writes these raw thresholds into `0x1000045D` / `0x1000045E` on
+  every `0x2724C` call, so the sound follows, and an edit on the Position
+  Settings screen applies at once (thresholds, ticks and labels on the next
+  redraw).
+- Higher OPEN MIN: the pedal leaves OPN sooner (less travel before MID).
+  Lower CLOSE MAX: it has to be pressed further before CLS.
+- The bar is (rest - raw) / (rest - low) of its width, with only a 2-step
+  jitter zone below rest (`PJIT`), so it moves as soon as the foot presses.
+  The ticks sit at the two points.
+- The rest reference drifts down (1 per second) only after 30 s of steady
+  readings with none in its top 3 % (`HHTOP`, `HHDRIFT`), so a pedal that
+  often settles a few steps lower does not pull it down. `HHCCNT` wraps
+  from 250 to 226, so a second is exactly 25 samples.
+- `Y(rest | low << 8, open | closed << 8)` each time one of them changes
+  (from rest 60 up); the once-a-boot `Y` of 0.3Q stays.
+- SWITCH mode stays stock.
+
+RAM: `HHTOP` at `0x1000FE7D`, cleared at start-up.
 
 ### Velocity
 

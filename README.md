@@ -52,6 +52,14 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | ![Metronome](docs/img/metronome.png)<br>Metronome on | ![S+](docs/img/boost.png)<br>Sensitivity boost |
 | ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
 
+### Animations
+
+| | |
+|---|---|
+| ![Kit loading](docs/img/anim-loading.gif)<br>Kit loading | ![Hits](docs/img/anim-hits.gif)<br>Hits, hit tempo |
+| ![Metronome](docs/img/anim-metronome.gif)<br>Metronome: offsets, Up held | ![Pedal](docs/img/anim-pedal.gif)<br>Hi-hat pedal sweep |
+| ![Kit switch](docs/img/anim-kits.gif)<br>Kit switch: Left / Right | |
+
 ### Hotkeys
 
 | Keys | Before | After |

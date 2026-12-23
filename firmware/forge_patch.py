@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3Y changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.3Z changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.3Y does (details in docs/firmware.md):
+What 0.3Z does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
@@ -82,6 +82,10 @@ tile shows OPN / CLS and a two-state bar in SWITCH; log F on a mode change.
 0.3Y (VER 0x0401): VARIABLE thresholds from the Position Settings as points of the pedal's own travel (low = 0,
 rest = 127), applied at once; the bar moves from 2 raw steps below rest; the rest drifts down only after
 30 s without a steady reading in its top 3 %.
+0.3Z (VER 0x0402): pedal readings of 250 or more (no pedal, or the rear switch on SWITCH) are never calibrated
+on nor drawn as travel; the rest drifts down after 5 s; a change of the pedal's mode starts the calibration
+again. The home screen's SENS field shows the boosted level and a '+' while the boost is on. A card input
+with neither sample layer reads N/A in the play view.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -98,9 +102,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0401
+VER = 0x0402
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
 SRC = 'HomeLab-Forge/samplepad-pro-tools'   # the third start-up line, in the 5x7 font
@@ -111,7 +115,7 @@ PATCHNAME = f'HomeLab Forge V{VERSION}'   # start-up screen: 'Base:  LDSP V1.1.0
 LS = 0x1000FE20           # log state: magic, wr, rd, seq, drops, flags; CAP at +0x0C
 LMAGIC = 0x33474F4C       # 'LOG3' (0.3O: the ring moved and shrank)
 SENDBUF = LS + 0x20       # 64 bytes; 0.3V sends at most SENDN of them a time and keeps the rest for SARR
-SENDN = 36
+SENDN = 32                # 0.3Z: 36 -> 32, four bytes more for the tempo repeat state
 VS = 0x1000FE80           # play view state, 48 bytes
 VMAGIC = 0x34574956       # 'VIW4' (0.3V: the sensitivity boost after VS2)
 VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Kick): +0 last hit time (11 halfwords,
@@ -132,7 +136,14 @@ HHCAND = SARR + 22        # 0.3X: the previous pedal sample
 HHCCNT = SARR + 23        # 0.3X: samples (fade steps) in a row each within HHSTEADY of the one before (226..250 once past 250, 0.3Y: the count mod 25 kept)
 HHLOW = SARR + 24         # 0.3X: the lowest steady reading (0xFF until one below half the rest was seen)
 HHTOP = SARR + 25         # 0.3Y: seconds of steady readings below the top 3 % of the rest reference (to HHDRIFT)
-HHDRIFT = 30              # 0.3Y: the rest reference drifts down only after this many
+HHDRIFT = 5               # 0.3Y: the rest reference drifts down only after this many (0.3Z: 5, was 30)
+HHPMODE = SARR + 26       # 0.3Z: the pedal mode last seen: 0 none yet, 1 SWITCH, 2 VARIABLE; a change restarts the calibration
+RPTS = SARR + 27          # 0.3Z: tempo repeat: 0 idle, else the lone Up (1) / Down (2) held, bit 7 a repeat has stepped
+RPTN = SARR + 28          # 0.3Z: halfword, now() & 0xFFFF of the next step (or, once released, of the end of the wait for its click)
+RPTC = SARR + 30          # 0.3Z: repeat steps so far (to RPTFASTN)
+RPTDLY, RPTIV, RPTIVF, RPTFASTN = 800, 180, 80, 18   # 0.3Z: timer ticks (0.5 ms): first step after 400 ms, then every 90 ms, every 40 ms after 18 (about 2 s)
+RPTEXP = 400              # 0.3Z: ticks after the release during which the release click is still swallowed
+HHNOPED = 250             # 0.3Z: a raw reading this high is no pedal (unplugged, or the rear switch on SWITCH reads 255)
 PJIT = 2                  # 0.3Y: the bar's dead zone, raw steps below the rest reference (jitter only)
 HHSTEADY, HHSTABLE = 4, 5 # 0.3X: 5 samples in a row (about 200 ms), each within +-4 of the one before, is steady
 HHLIVE = 25               # fade steps (about 40 ms each) after the last 0x2724C call that still count as VARIABLE
@@ -146,6 +157,10 @@ SBOOST, SMAX = 6, 28      # 0.3V: +3 levels, at most level 8
 SCANLIT = {0x27388: (0x2701A, 0x271BE), 0x28064: (0x27E64, 0x27E98, 0x27ED6, 0x27F1E, 0x27F86, 0x27FBA, 0x27FF4),
            0x28478: (0x28090, 0x280CA, 0x2810A, 0x282F4, 0x28376, 0x2841E, 0x28464)}
 FLASH = 300               # ticks (about 150 ms) an out-of-time cell stays inverted
+HOMELR = 0x157C0          # 0.3Z: installs the home page's Right / Left click handlers (+0x20 / +0x24) for the cursor field
+FIELD = 0x100001E8        # 0.3Z: the home page's cursor field: 0 the kit (Left/Right switch kits), 4 the sample, others none
+SENSDRAW = 0x11590        # 0.3Z: the home screen's SENS field: 'SENS: 0n' at x 0, y 0x58, from the table ((raw - 12) / 2)
+SENSTEXT = 0x11644        # 0.3Z: its bl 0x10D0A
 HHCAL = 0x27410           # 0.3U: in 0x2724C, the first instruction after it writes the raw thresholds, before it compares
 HHCMIN = 60               # 0.3U: the largest raw pedal reading from which the thresholds are ours
 MCLICK = 0x2C758          # the metronome's sequencer callback: sends the click note (0x91) to the synth
@@ -228,7 +243,7 @@ K_UP, K_RIGHT = 0, 2
 METROSTART = 0x166A0      # metronome page SWITCH field, one way: off -> queue the start (0x2D50A(3, ...))
 METROSTOP = 0x15E1C       # the other way: on -> queue the stop (0x2D50A(8, ...)); the engine's answer sets 0x1000E378
 METROPAGE = 0x1678A       # Options -> Metronome: the stock entry of the metronome page
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART, METROSTOP, METROPAGE)
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART, METROSTOP, METROPAGE, SENSDRAW, HOMELR)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
@@ -641,6 +656,7 @@ ASM = f"""
     b.w banner
     b.w mclick
     b.w hhcal
+    b.w senstext
 
 capture:
     cmp r5, #3
@@ -1357,6 +1373,11 @@ vg_z2:
     movs r3, #0xFF
     strb r3, [r2, #7]
     strb r1, [r2, #8]
+    strb r1, [r2, #9]
+    strb r1, [r2, #10]
+    strb r1, [r2, #11]
+    strb r1, [r2, #12]
+    strb r1, [r2, #13]
     bx lr
 
 velhook:
@@ -1771,8 +1792,15 @@ hhrest:
     @ HHSTABLE samples, each within HHSTEADY of the one before (HHCAND keeps the last), is steady, so one spike
     @ breaks the run instead of setting the scale. A steady reading above the
     @ reference becomes it; one below it by 7 or more but within an eighth of it lowers it by 1 a second
-    @ (every 25 steady samples); one below half of it is a press and lowers HHLOW. Changes r0..r3, ip
+    @ (every 25 steady samples); one below half of it is a press and lowers HHLOW. Changes r0..r3, ip.
+    @ 0.3Z: a reading of HHNOPED or more is no pedal: it breaks the steady run and is never a calibration point
     {mov32('r3', HHCAND)}
+    cmp r0, #{HHNOPED}
+    blo hr_live
+    movs r1, #0
+    strb r1, [r3, #1]
+    bx lr
+hr_live:
     ldrb r1, [r3]
     ldrb r2, [r3, #1]
     strb r0, [r3]
@@ -1848,8 +1876,10 @@ hr_out:
 pfill:
     @ 0.3X: (raw, full width) -> r0 = the pedal bar's fill: 0 from the rest reference less PJIT (0.3Y; 0.3X: 4 %; at least PSPAN as
     @ the reference) up, full at the lowest steady reading (HHLOW, 0 until one was seen) and below, linear
-    @ between. Changes r0..r3
+    @ between. 0.3Z: a reading of HHNOPED or more (no pedal) is no travel: 0. Changes r0..r3
     push {{r4, lr}}
+    cmp r0, #{HHNOPED}
+    bhs pf_zero
     {mov32('r2', VS2 + 62)}
     ldrb r2, [r2]
     cmp r2, #{PSPAN}
@@ -1891,6 +1921,188 @@ hhptr:
 hp_sw:
     {mov32('r0', PSTATE)}
     bx lr
+
+tempo_rpt:
+    @ 0.3Z: (r4 = VS) with the view on home and the metronome on, a lone Up or Down held (KEYS, no other key)
+    @ steps the tempo through the stock handlers RPTDLY ticks after the press, then every RPTIV, every RPTIVF
+    @ after RPTFASTN steps. Once one has stepped, the click the release queues is swallowed in vkey (until
+    @ RPTEXP after the release). Up+Down (the boost) and Up+Right never count: not lone. Changes r0..r3, ip
+    push {{r5, lr}}
+    {mov32('r5', RPTS)}
+    {mov32('r0', KEYS)}
+    ldrb r0, [r0]
+    and r0, r0, #0xF
+    cmp r0, #1
+    beq rp_key
+    cmp r0, #2
+    beq rp_key
+rp_none:
+    ldrb r2, [r5]
+    cmp r2, #0
+    beq rp_out
+    tst r2, #0x7F
+    beq rp_wait
+    ands r2, r2, #0x80
+    strb r2, [r5]
+    beq rp_out
+    bl now
+    add.w r0, r0, #{RPTEXP}
+    strh r0, [r5, #1]
+    pop {{r5, pc}}
+rp_wait:
+    bl now
+    ldrh r1, [r5, #1]
+    subs r0, r0, r1
+    sxth r0, r0
+    cmp r0, #0
+    blt rp_out
+    movs r0, #0
+    strb r0, [r5]
+    pop {{r5, pc}}
+rp_key:
+    ldrb r1, [r4, #4]
+    cmp r1, #1
+    bne rp_none
+    {mov32('r1', PAGE)}
+    ldrb r1, [r1]
+    cmp r1, #0
+    bne rp_none
+    {mov32('r1', METRO)}
+    ldrb r1, [r1]
+    cmp r1, #1
+    bne rp_none
+    {mov32('r1', SBARM)}
+    ldrb r1, [r1]
+    cmp r1, #0
+    bne rp_none
+    ldrb r2, [r5]
+    and r1, r2, #0x7F
+    cmp r1, r0
+    beq rp_held
+    strb r0, [r5]
+    movs r0, #0
+    strb r0, [r5, #3]
+    bl now
+    add.w r0, r0, #{RPTDLY}
+    strh r0, [r5, #1]
+    pop {{r5, pc}}
+rp_held:
+    bl now
+    ldrh r1, [r5, #1]
+    subs r1, r0, r1
+    sxth r1, r1
+    cmp r1, #0
+    blt rp_out
+    ldrb r1, [r5, #3]
+    cmp r1, #{RPTFASTN}
+    bhs rp_fast
+    adds r1, #1
+    strb r1, [r5, #3]
+    add.w r0, r0, #{RPTIV}
+    b rp_next
+rp_fast:
+    add.w r0, r0, #{RPTIVF}
+rp_next:
+    strh r0, [r5, #1]
+    ldrb r2, [r5]
+    orr r2, r2, #0x80
+    strb r2, [r5]
+    movs r0, #1
+    strb r0, [r4, #7]
+    and r2, r2, #0x7F
+    cmp r2, #1
+    bne rp_dn
+    bl #{TEMPOUP:#x}
+    pop {{r5, pc}}
+rp_dn:
+    bl #{TEMPODN:#x}
+rp_out:
+    pop {{r5, pc}}
+
+hhmchk:
+    @ 0.3Z: () the pedal's mode now (HHMODE counting: VARIABLE, else SWITCH) against the one last seen (HHPMODE); on a
+    @ change (not the first one seen) the calibration starts again: rest reference, steady run, lowest reading, HHTOP
+    @ and the Y check byte. Changes r0..r2
+    {mov32('r0', HHMODE)}
+    ldrb r1, [r0]
+    tst r1, #0x1F
+    ite eq
+    moveq r1, #1
+    movne r1, #2
+    {mov32('r0', HHPMODE)}
+    ldrb r2, [r0]
+    cmp r2, r1
+    it eq
+    bxeq lr
+    strb r1, [r0]
+    cmp r2, #0
+    it eq
+    bxeq lr
+    movs r1, #0
+    {mov32('r0', VS2 + 62)}
+    strb r1, [r0]
+    {mov32('r0', VS + 38)}
+    strb r1, [r0]
+    {mov32('r0', HHCAND)}
+    strb r1, [r0]
+    strb r1, [r0, #1]
+    strb r1, [r0, #3]
+    movs r1, #0xFF
+    strb r1, [r0, #2]
+    bx lr
+
+senstext:
+    @ 0.3Z: replaces the 'bl 0x10D0A' of the home screen's SENS field (SENSTEXT in 0x11590: x, right edge, y, r3 =
+    @ 'SENS: 0n' on the caller's stack, n = (table - 12) / 2). While the boost is on and n is a level (1..8) it
+    @ draws n + 3 at most 8 and a '+' after it; the table, the edits (0x17A64 and its siblings) and the save read
+    @ the table and never this text. Otherwise the cell after the number is drawn blank, not inverted, so a '+'
+    @ from before goes
+    push {{r4, r5, r6, r7, r8, lr}}
+    mov r4, r0
+    mov r5, r1
+    mov r6, r2
+    mov r7, r3
+    ldrb r0, [r7, #7]
+    subs r0, #0x30
+    {mov32('r1', SBON)}
+    ldrb r1, [r1]
+    cbz r1, st_plain
+    subs r1, r0, #1
+    cmp r1, #8
+    bhs st_plain
+    adds r0, #{SBOOST // 2}
+    cmp r0, #8
+    it hi
+    movhi r0, #8
+    adds r0, #0x30
+    strb r0, [r7, #7]
+    movs r0, #0x2B
+    strb r0, [r7, #8]
+    movs r0, #0
+    strb r0, [r7, #9]
+    b st_draw
+st_plain:
+    {mov32('r8', FONTST)}
+    ldrb r0, [r8, #4]
+    movs r1, #0x20
+    push {{r0, r1}}
+    movs r0, #0
+    strb r0, [r8, #4]
+    add.w r0, r4, #64
+    mov r1, r5
+    mov r2, r6
+    add r3, sp, #4
+    bl #{TEXT:#x}
+    ldr r0, [sp]
+    strb r0, [r8, #4]
+    add sp, #8
+st_draw:
+    mov r0, r4
+    mov r1, r5
+    mov r2, r6
+    mov r3, r7
+    bl #{TEXT:#x}
+    pop {{r4, r5, r6, r7, r8, pc}}
 
 mcheck:
     @ (slot, sequencer slot): does this call send the click? As the callback decides: with the first-click flag
@@ -2118,9 +2330,20 @@ vk_other:
     b vk_out
 vk_one:
     cmp r2, #2
-    bhs vk_out
+    bhs vk_lr
     cmp r1, #0
     beq vk_swallow
+    @ 0.3Z: a click after our own repeat stepped (the release, or a stock repeat while held) is swallowed, no step
+    {mov32('r0', RPTS)}
+    ldrb r6, [r0]
+    tst r6, #0x80
+    beq vk_norpt
+    tst r6, #0x7F
+    itt eq
+    moveq r6, #0
+    strbeq r6, [r0]
+    b vk_swallow
+vk_norpt:
     {mov32('r0', METRO)}
     ldrb r0, [r0]
     cmp r0, #1
@@ -2140,6 +2363,33 @@ vk_tlog:
     movs r0, #0x54
     bl log
     b vk_swallow
+vk_lr:
+    @ 0.3Z: Left / Right with the view on always switch kits: the home page acts on its cursor field (FIELD;
+    @ 0 the kit), so a click finds the cursor moved to the kit field and the kit handlers installed (HOMELR)
+    @ before the dispatcher reads them. Not while a kit loads (the stock has its no-ops installed then)
+    cmp r1, #1
+    bne vk_out
+    {mov32('r0', FIELD)}
+    ldrb r6, [r0]
+    cmp r6, #0
+    beq vk_out
+    {mov32('r6', KITP)}
+    ldr r6, [r6]
+    cmp r6, #0
+    beq vk_out
+    ldrb r6, [r6, #8]
+    cmp r6, #2
+    beq vk_out
+    ldrb r6, [r0]
+    strb r6, [r0, #1]
+    movs r6, #0
+    strb r6, [r0]
+    push {{r1, r2, r3}}
+    bl #{HOMELR:#x}
+    pop {{r1, r2, r3}}
+    movs r0, #1
+    strb r0, [r5, #7]
+    b vk_out
 vk_off:
     movs r6, #0
     strb r6, [r5, #4]
@@ -2230,6 +2480,13 @@ vl_nour:
     movs r2, #0
     movs r0, #0x41
     bl log
+    @ 0.3Z: on the home screen with the view off, the SENS field again, so it shows the switch at once
+    ldrb r0, [r4, #4]
+    cbnz r0, vl_nosb
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cbnz r0, vl_nosb
+    bl #{SENSDRAW:#x}
     b vl_nosb
 vl_sbup:
     cbnz r1, vl_nosb
@@ -2238,6 +2495,7 @@ vl_sbup:
     subs r1, #1
     strb r1, [r0]
 vl_nosb:
+    bl tempo_rpt
     bl sbsync
     @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)
     @ fall by one per 16 ticks, 127 to 0 in about 1 s, and the hi-hat pedal is sampled. Both change the redraw
@@ -2270,7 +2528,9 @@ vl_fade:
     cmp r3, #44
     blo vl_fade
     @ the pedal: the raw reading into VS + 33, the largest seen into VS2 + 62; a change of the stock state
-    @ (PSTATE, kept at VS2 + 61) logs H(raw | state << 8, smallest 0 | largest << 8)
+    @ (PSTATE, kept at VS2 + 61) logs H(raw | state << 8, smallest 0 | largest << 8). 0.3Z: a mode change first
+    @ restarts the calibration (hhmchk)
+    bl hhmchk
     bl hhptr
     ldrb r5, [r0, #1]
     strb r5, [r4, #33]
@@ -3233,16 +3493,32 @@ prole:
     cmp r0, #0
     beq pr_out
     mov r8, r0
-    ldrb r0, [r0]
-    cmp r0, #0
-    beq pr_out
     {mov32('r0', KITP)}
     ldr r0, [r0]
+    ldr r1, [r0, #4]
     ldr r0, [r0]
     adds r0, #0x12
-    rsb r1, r4, r4, lsl #3
-    add.w r0, r0, r1, lsl #1
+    rsb r2, r4, r4, lsl #3
+    add.w r0, r0, r2, lsl #1
     ldrb r9, [r0, #0xd]
+    cmp r9, #0
+    beq pr_named
+    @ 0.3Z: a card input with neither layer present (+0x1D of both layer records, set from the file's 0x80 / 0xA0
+    @ being 0xAA) reads N/A instead of a name
+    movs r2, #0x88
+    mla r1, r4, r2, r1
+    ldrb.w r2, [r1, #{0x6C + 0x1D}]
+    ldrb.w r1, [r1, #{0x6C + 0x44 + 0x1D}]
+    orrs r1, r2
+    bne pr_named
+    adr r0, na_text
+    mov r8, r0
+    movs r3, #0
+    b pr_name
+pr_named:
+    ldrb.w r0, [r8]
+    cmp r0, #0
+    beq pr_none
     movs r3, #0
     cmp r9, #0
     beq pr_bi
@@ -3368,6 +3644,9 @@ pr_draw:
     mov r1, r6
     mov r2, sp
     bl ptext
+    b pr_out
+pr_none:
+    mov.w r9, #0
 pr_out:
     mov r0, r9
     add sp, #24
@@ -3497,6 +3776,11 @@ banner:
     movs r2, #0xFF
     strb r2, [r0, #7]
     strb r1, [r0, #8]
+    strb r1, [r0, #9]
+    strb r1, [r0, #10]
+    strb r1, [r0, #11]
+    strb r1, [r0, #12]
+    strb r1, [r0, #13]
     {mov32('r0', VS2 + 62)}
     strb r1, [r0]
     {mov32('r0', VS + 38)}
@@ -3971,6 +4255,9 @@ roles:
 {ROLES_ASM}
 broles:
 {BROLES_ASM}
+    .align 2
+na_text:
+    .byte 0x4E, 0x2F, 0x41, 0, 0, 0, 0, 0
 
 """
 
@@ -4009,7 +4296,7 @@ def fix_abs_calls(code, base):
 
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
          'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
-         'banner': CODE + 40, 'mclick': CODE + 44, 'hhcal': CODE + 48}
+         'banner': CODE + 40, 'mclick': CODE + 44, 'hhcal': CODE + 48, 'senstext': CODE + 52}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -4034,8 +4321,8 @@ def assemble():
             continue                       # table bytes that happen to decode as instructions
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi'), ('adr', hex(i.address), hex(t))
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal'):
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0'), ('adr', hex(i.address), hex(t))
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -4062,6 +4349,7 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0xDDDE, SCRMGR, 'vloop'),    # main loop: the screen manager, then the view every EVERY passes
     (0x143D4, PUSH, 'vstage'),       # staged home-screen redraw push
     (0x142B2, TEXT, 'banner'),       # start-up screen: the version line
+    (SENSTEXT, TEXT, 'senstext'),    # 0.3Z: home screen SENS field: the boosted level while the boost is on
 ]
 
 JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)

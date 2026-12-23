@@ -403,7 +403,7 @@ def draw(m, entry='vdraw'):
 def fb(m): return bytes(m.mu.mem_read(B.FB, 3600))
 def px(m, x, y): return (m.mu.mem_read(B.FB + (y >> 3) * 240 + x, 1)[0] >> (y & 7)) & 1
 KIT = 0xA0100000
-def setkit(m, num=15, name=b'SMDRUMS', card=1):
+def setkit(m, num=15, name=b'SMDRUMS', card=1, present=True):
     m.mu.mem_write(B.KITP, struct.pack('<I', KIT))
     m.mu.mem_write(KIT + 0x7EC3, bytes([card, num]))
     m.mu.mem_write(KIT + 0x7EC6, name + b'\0')
@@ -418,6 +418,8 @@ def setkit(m, num=15, name=b'SMDRUMS', card=1):
         else:
             m.mu.mem_write(ent + 0xd, b'\1')
             m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x70, nm + b'\0')
+            if present:
+                m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')   # 0.3Z: layer A present (file 0x80 = 0xAA)
     for i, lv in enumerate(LEVELS):
         m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 2, bytes([lv]))
 LEVELS = [5, 10, 0, 3, 7, 9, 1, 8, 6, 4, 2, 10, 0, 5, 5, 5, 5]   # level byte +2 of the 17 inputs, 0..10
@@ -449,7 +451,7 @@ check('boot: ...and comes on with the home screen', VS(m, 4), 1)
 def on(m):
     m.mu.mem_write(B.VS, struct.pack('<I', B.VMAGIC) + bytes(44))
     m.mu.mem_write(B.VS2, bytes(64))             # what vsget zeroes with the rest
-    m.mu.mem_write(B.SBARM, bytes(7) + b'\xff')   # 0.3V: and the boost flags, 0.3W the pedal mode, 0.3X its calibration
+    m.mu.mem_write(B.SBARM, bytes(7) + b'\xff' + bytes(6))   # 0.3V: and the boost flags, 0.3W the pedal mode, 0.3X its calibration, 0.3Y/Z HHTOP, HHPMODE, the tempo repeat
     return m
 # 10b. toggle
 m = on(M()); sample(m)
@@ -600,7 +602,9 @@ check('role: pad 8 empty name -> P8 in its place (0.3O)', shows(m, 7, 'P8'), dra
 check('role: pad 4 built-in 89 reads the stock name, no layer', shows(m, 3, 'Splash'), drawn('Splash'))
 check('role: every pad has ink at the left', [any(px(m, CELL[i][0] + 3 + x, CELL[i][1] + 5 + y) for x in range(5) for y in range(7)) for i in range(8)], [True] * 8)
 check('role: the rows between the two lines stay clear (row 12 is for descenders: Splash)', [(cx, x, y) for cx, cy in CELL for x in range(1, 79) for y in (13, 14) if px(m, cx + x, cy + y)], [])
-def named(m, i, nm, layer=0): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x70 + 0x44 * layer, nm + b'\0')
+def named(m, i, nm, layer=0):                 # 0.3Z: with the layer's present byte (+0x1D), as a kit load sets it
+    m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x70 + 0x44 * layer, nm + b'\0')
+    m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x44 * layer + 0x1D, b'\1')
 m = grid()
 for i, nm in enumerate([b'SM_CRS_A', b'SM_FTM_B', b'K_XYZW_A', b'SM_EXT1_A', b'SM_HHCHK_A', b'SM_RDB_A', b'SM__A', b'SM_TM3']):
     named(m, i, nm); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
@@ -852,7 +856,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1350,8 +1354,8 @@ check('travel (0.3Y): with it 205 is MID, 210 OPN', [feed(m3, [r] * 8)[-1][1] fo
 m3.mu.mem_write(B.HHSET, bytes([100, 20])); m3.mu.mem_write(B.HHLOW, bytes([40])); feed(m3, [220] * 8)
 check('travel (0.3Y): a lowest steady reading (40) is the 0 end: 40 + 100 x 180 / 127, 40 + 20 x 180 / 127', thr(m3), hthr(220, low=40))
 # 0.3Y: settling lower with a steady reading in the top 3 % now and then never lowers the rest reference
-m3.mu.mem_write(B.HHLOW, b'\xff'); feed(m3, ([208] * 200 + [217] * 8) * 5)
-check('rest (0.3Y): 40 s at 208 with a short 217 every 8 s: the reference stays 220', VS(m3, 0x30 + 62), 220)
+m3.mu.mem_write(B.HHLOW, b'\xff'); feed(m3, ([208] * 100 + [217] * 8) * 10)
+check('rest (0.3Y, 0.3Z: 5 s): 40 s at 208 with a short 217 every 4 s: the reference stays 220', VS(m3, 0x30 + 62), 220)
 m2 = var(grid(), 16); m2.mu.mem_write(KIT + 8, b'\3'); m2.mu.mem_write(B.VS2 + 62, bytes([220])); m2.mu.mem_write(B.HHTOP, b'\0')
 feed(m2, [210] * (5 + 25 * B.HHDRIFT - 1))
 check('rest (0.3Y): settled 10 below for 30 s without a top-3 % reading: not lowered yet', VS(m2, 0x30 + 62), 220)
@@ -1496,6 +1500,162 @@ pattern = bytes(random.getrandbits(8) for _ in range(3600))
 m.mu.mem_write(B.FB, pattern); m.mu.mem_write(B.DIRTY, struct.pack('<H', 0x0123))
 mask = draw(m)
 check('view off: framebuffer untouched, mask as the stock left it', (fb(m) == pattern, mask, m.scrreq), (True, 0x0123, []))
+
+# ---- 0.3Z ----
+# pedal: a raw reading of HHNOPED (250) or more is no pedal (unplugged, or the rear switch on SWITCH reads 255):
+# never a calibration point, never travel
+def pz(rest=0, low=0xFF, pmode=2):
+    m = var(grid(), 16); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.HHSET, bytes([100, 20]))
+    m.mu.mem_write(B.VS2 + 62, bytes([rest])); m.mu.mem_write(B.HHLOW, bytes([low])); m.mu.mem_write(B.HHTOP, b'\0')
+    m.mu.mem_write(B.HHPMODE, bytes([pmode])); m.mu.mem_write(B.PEDAL, b'\xff'); return m
+m = pz()
+feed(m, [255] * 150)
+check('no pedal (0.3Z): 6 s of a steady 255 never become the rest reference', VS(m, 0x30 + 62), 0)
+feed(m, [250] * 30)
+check('no pedal (0.3Z): nor a steady 250', VS(m, 0x30 + 62), 0)
+feed(m, [215] * 8)
+check('no pedal (0.3Z): plugged in afterwards, the real rest (215) is taken at once', VS(m, 0x30 + 62), 215)
+b0 = feed(m, [215] * 3)[-1][2]
+got = feed(m, [255] * 40)
+check('no pedal (0.3Z): 255 with a calibrated rest leaves it (215) and draws no travel (the bar as at rest)', (VS(m, 0x30 + 62), {b for _, _, b in got}), (215, {b0}))
+m = pz(); feed(m, [249] * 8)
+check('no pedal (0.3Z): 249 is still a reading (the limit is 250)', VS(m, 0x30 + 62), 249)
+m = pz(rest=220); feed(m, [0] * 8)
+check('no pedal (0.3Z): the lowest steady reading still follows a full press', m.mu.mem_read(B.HHLOW, 1)[0], 0)
+feed(m, [255] * 30)
+check('no pedal (0.3Z): 255 never touches the lowest reading or the rest', (m.mu.mem_read(B.HHLOW, 1)[0], VS(m, 0x30 + 62)), (0, 220))
+# the rest drifts down after 5 s without the pedal reaching its top 3 % (was 30 s)
+check('drift (0.3Z): HHDRIFT is 5 s', B.HHDRIFT, 5)
+m = pz(rest=230); feed(m, [215] * (5 + 25 * 5 - 1))
+check('drift (0.3Z): 5 s steady 15 below: not lowered yet', VS(m, 0x30 + 62), 230)
+feed(m, [215] * (25 * 3))
+check('drift (0.3Z): then 1 a second (3 s -> 227)', VS(m, 0x30 + 62), 227)
+# a change of the pedal's mode (VARIABLE / SWITCH, 0.3W) restarts the calibration
+m = pz(rest=220, low=40); m.mu.mem_write(B.HHTOP, b'\3'); m.mu.mem_write(B.VS + 38, b'\x55')
+fstep(m, 2)
+check('mode (0.3Z): VARIABLE as before: the calibration stays', (VS(m, 0x30 + 62), m.mu.mem_read(B.HHLOW, 1)[0], m.mu.mem_read(B.HHPMODE, 1)[0]), (220, 40, 2))
+fstep(m, B.HHLIVE + 2)
+check('mode (0.3Z): 0x2724C stopped -> SWITCH: rest 0, lowest none, HHTOP and the Y check byte 0', (VS(m, 0x30 + 62), m.mu.mem_read(B.HHLOW, 1)[0], m.mu.mem_read(B.HHTOP, 1)[0], VS(m, 38), m.mu.mem_read(B.HHPMODE, 1)[0]), (0, 0xFF, 0, 0, 1))
+fstep(m, 150)
+check('mode (0.3Z): SWITCH reads 255 on record 17: nothing calibrated', VS(m, 0x30 + 62), 0)
+feed(m, [210] * 8)
+check('mode (0.3Z): back on VARIABLE: calibrated afresh from the pedal (210)', (VS(m, 0x30 + 62), m.mu.mem_read(B.HHPMODE, 1)[0]), (210, 2))
+m.mu.mem_write(B.VS2 + 62, bytes([200])); m.mu.mem_write(B.HHMODE, b'\0'); fstep(m, 1)
+check('mode (0.3Z): VARIABLE -> SWITCH again resets it', VS(m, 0x30 + 62), 0)
+m = pz(rest=220, low=40, pmode=0); fstep(m, 2)
+check('mode (0.3Z): the first mode seen (after start-up) only records it', (VS(m, 0x30 + 62), m.mu.mem_read(B.HHLOW, 1)[0], m.mu.mem_read(B.HHPMODE, 1)[0]), (220, 40, 2))
+
+# SENS on the home screen: the stock 0x11590 draws 'SENS: 0n' from the table; while the boost is on, n + 3
+# (at most 8) and a '+'; the table stays the kit's own
+def texts_of(m):
+    if not hasattr(m, 'texts'):
+        m.texts = []
+        def th(uc, a, sz, _):
+            p = uc.reg_read(UC_ARM_REG_R3)
+            m.texts.append((uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R2), bytes(uc.mem_read(p, 16)).split(b'\0')[0].decode()))
+        m.mu.hook_add(UC_HOOK_CODE, th, begin=B.TEXT, end=B.TEXT)
+    return m.texts
+PADIDX = 0xA00D10D0 + 0x20C
+def sensdraw(m, raw, on, pad=2, field=0):
+    ch = app[0x345ED - B.BASE + pad]
+    m.mu.mem_write(B.SENSTAB + 8 * ch + 1, bytes([raw])); m.mu.mem_write(PADIDX, bytes([pad]))
+    m.mu.mem_write(B.SBON, bytes([on])); m.mu.mem_write(B.FIELD, bytes([field]))
+    t = texts_of(m); del t[:]
+    m.run(B.SENSDRAW)
+    return [x for x in t], m.mu.mem_read(B.SENSTAB + 8 * ch + 1, 1)[0]
+m = on(M()); sample(m)
+check('SENS (0.3Z): boost on, level 2 -> "SENS: 05+", the table still 16', sensdraw(m, 16, 1), ([(0, 0x58, 'SENS: 05+')], 16))
+check('SENS (0.3Z): boost on, level 7 -> 8 (the cap), level 8 -> 8', [sensdraw(m, r, 1)[0][-1][2] for r in (26, 28)], ['SENS: 08+', 'SENS: 08+'])
+check('SENS (0.3Z): boost on, odd raw 15 (level 1) -> 4, as the scan reads it ((15 + 6 - 12) / 2)', sensdraw(m, 15, 1)[0][-1][2], 'SENS: 04+')
+check('SENS (0.3Z): boost off -> the base level, and the cell after it blanked', sensdraw(m, 16, 0), ([(64, 0x58, ' '), (0, 0x58, 'SENS: 02')], 16))
+check('SENS (0.3Z): boost on, raw 12 (level 0, no level) -> as it is', sensdraw(m, 12, 1)[0][-1][2], 'SENS: 00')
+sensdraw(m, 16, 1); plus = [px(m, x, y) for x in range(64, 72) for y in range(88, 100)]
+sensdraw(m, 16, 0); gone = [px(m, x, y) for x in range(64, 72) for y in range(88, 100)]
+check('SENS (0.3Z): the + is drawn, and gone after a redraw with the boost off', (any(plus), any(gone)), (True, False))
+sensdraw(m, 16, 0, field=6); gone = [px(m, x, y) for x in range(64, 72) for y in range(88, 100)]
+check('SENS (0.3Z): selected (inverted) and off: the blank cell is not inverted, the inversion comes back', (any(gone), m.mu.mem_read(B.FONTST + 4, 1)[0]), (False, 1))
+check('SENS (0.3Z): a trigger input (12, the hi-hat channel 0x10000454) the same way', (m.mu.mem_write(0x10000454, b'\5'), m.mu.mem_write(B.SENSTAB + 8 * 5 + 1, b'\x14'), m.mu.mem_write(PADIDX, b'\x0c'), m.mu.mem_write(B.SBON, b'\1'), texts_of(m).clear(), m.run(B.SENSDRAW), texts_of(m)[-1][2])[-1], 'SENS: 07+')
+# the stock edit (0x17A64: one level down) still reads and writes the table: the base value, boost or not
+m = on(M()); sample(m); setkit(m, num=3); m.mu.mem_write(B.KITP, struct.pack('<I', KIT))
+ch = app[0x345ED - B.BASE + 2]; m.mu.mem_write(B.SENSTAB + 8 * ch + 1, b'\x12'); m.mu.mem_write(PADIDX, b'\2')
+m.mu.mem_write(B.SBON, b'\1'); loop(m, 1)
+m.run(0x17A64)
+check('SENS (0.3Z): the stock edit with the boost on steps the table from the base (18 -> 16), SARR follows boosted', (m.mu.mem_read(B.SENSTAB + 8 * ch + 1, 1)[0], (loop(m, 1), sarr(m)[ch])[1]), (16, 22))
+check('SENS (0.3Z): ...and the drawn value follows the base: level 1 + 3', sensdraw(m, m.mu.mem_read(B.SENSTAB + 8 * ch + 1, 1)[0], 1)[0][-1][2], 'SENS: 05+')
+# Up+Down on the home screen with the view off redraws the SENS field at once
+m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\0'); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(PADIDX, b'\2')
+ch = app[0x345ED - B.BASE + 2]; m.mu.mem_write(B.SENSTAB + 8 * ch + 1, b'\x10'); m.mu.mem_write(B.FIELD, b'\0')
+t = texts_of(m); keys(m, UP, DOWN); loop(m, 1); keys(m)
+check('SENS (0.3Z): Up+Down with the view off on home: the boost on and SENS redrawn boosted', (sbon(m), [x[2] for x in t]), (1, ['SENS: 05+']))
+m = grid(); m.mu.mem_write(B.PAGE, b'\0'); t = texts_of(m); keys(m, UP, DOWN); loop(m, 1); keys(m)
+check('SENS (0.3Z): with the view on, no stock field is drawn over the grid', (sbon(m), [x for x in t if x[2].startswith('SENS')]), (1, []))
+
+# N/A: a card input with neither layer present (both +0x1D 0, the file's 0x80 / 0xA0 = ff ff)
+def nolayers(m, i): rec = KIT + 0x1000 + 0x6C + 0x88 * i; m.mu.mem_write(rec + 0x1D, b'\0'); m.mu.mem_write(rec + 0x44 + 0x1D, b'\0')
+m = grid(); named(m, 0, b'SM_CRS_A'); nolayers(m, 0); draw(m)
+check('N/A (0.3Z): a card pad with no layer -> N/A, not the role its name gives', shows(m, 0, 'N/A'), drawn('N/A'))
+m = grid(); named(m, 0, b'SM_CRS_A'); nolayers(m, 0); m.mu.mem_write(KIT + 0x1000 + 0x6C + 0x44 + 0x1D, b'\1'); draw(m)
+check('N/A (0.3Z): layer B alone present -> its role as before', shows(m, 0, 'Crash'), drawn('Crash'))
+m = grid(); nolayers(m, 3); draw(m)
+check('N/A (0.3Z): a built-in sample (location 0, number 89) keeps its stock role whatever the layer bytes', shows(m, 3, 'Splash'), drawn('Splash'))
+m = grid()
+for i in (8, 9, 10, 11): named(m, i, b'SM_CR2_A'); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1'); nolayers(m, i)
+draw(m)
+check('N/A (0.3Z): Ext1 (inputs 8, 9) and Ext2 (10) with no samples -> N/A; the Kick strip keeps its label', [sshows(m, 'Ext1', 'N/A'), sshows(m, 'Ext2', 'N/A'), sshows(m, 'Kick', 'Kick')], [drawn('N/A'), drawn('N/A'), drawn('Kick')])
+
+# Left / Right on the grid switch kits whatever field the home page's cursor is on
+HTAB = 0x100029C4
+def kitlr(field=6, view=1, flag=3, typ=1, k=RIGHT):
+    m = grid(); m.mu.mem_write(KIT + 8, bytes([flag])); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.VS + 4, bytes([view]))
+    m.mu.mem_write(B.FIELD, bytes([field, 0])); m.mu.mem_write(HTAB + 0x20, struct.pack('<II', 0x153E3, 0x153E3)); draw(m)
+    m.mu.mem_write(B.VS + 7, b'\0')
+    ev = key(m, typ, k, 5)
+    return m, ev, m.mu.mem_read(B.FIELD, 2)[0], struct.unpack('<II', m.mu.mem_read(HTAB + 0x20, 8)), VS(m, 7)
+m, ev, f, h, rq = kitlr()
+check('kit L/R (0.3Z): view on, cursor on field 6: Right passes, the cursor to the kit field, the kit handlers in, a redraw asked',
+      (ev, f, h, rq, m.mu.mem_read(B.FIELD + 1, 1)[0]), (bytes([1, RIGHT]), 0, (0x1580F, 0x15673), 1, 6))
+check('kit L/R (0.3Z): the grid redraws', draw(m), 0x7FFF)
+check('kit L/R (0.3Z): Left the same', kitlr(field=4, k=LEFT)[1:4], (bytes([1, LEFT]), 0, (0x1580F, 0x15673)))
+check('kit L/R (0.3Z): already on the kit field: left alone', kitlr(field=0)[2:4], (0, (0x153E3, 0x153E3)))
+check('kit L/R (0.3Z): while a kit loads (flag 2) the stock no-ops stay', kitlr(flag=2)[1:4], (bytes([1, RIGHT]), 6, (0x153E3, 0x153E3)))
+check('kit L/R (0.3Z): the view off: the stock screen keeps its cursor', kitlr(view=0)[1:4], (bytes([1, RIGHT]), 6, (0x153E3, 0x153E3)))
+check('kit L/R (0.3Z): a press (type 0) moves nothing', kitlr(typ=0)[2:4], (6, (0x153E3, 0x153E3)))
+
+# tempo: a lone Up or Down held with the metronome on steps it: after 400 ms, every 90 ms, every 40 ms after 18
+def rptm(metro=1, t0=10000):
+    m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', 100))
+    m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.IRQTICK, bytes(4)); at(m, t0); loop(m, 1); return m
+def hold(m, ks, ticks, t0=10000, step=20):
+    keys(m, *ks)
+    for t in range(0, ticks + 1, step): at(m, t0 + t); loop(m, 1)
+    keys(m); at(m, t0 + ticks + step); loop(m, 1)
+def model(ticks, step=20):
+    n, nxt, c = 0, B.RPTDLY, 0
+    for t in range(0, ticks + 1, step):
+        if t >= nxt:
+            n += 1
+            if c < B.RPTFASTN: c += 1; nxt = t + B.RPTIV
+            else: nxt = t + B.RPTIVF
+    return n
+m = rptm(); hold(m, [UP], 2000)
+check('tempo repeat (0.3Z): Up held 1 s -> 7 steps (400, 490, ... 940 ms)', (m.tempo, rd(m.mu, B.TEMPO), model(2000)), (['+'] * 7, 107, 7))
+check('tempo repeat (0.3Z): the release click is swallowed, no extra step', (key(m, 1, UP, 5), rd(m.mu, B.TEMPO), len(m.tempo)), (bytes([1, 0xFF]), 107, 7))
+check('tempo repeat (0.3Z): the next click steps again', (key(m, 1, UP, 5), rd(m.mu, B.TEMPO)), (bytes([1, 0xFF]), 108))
+m = rptm(); hold(m, [DOWN], 8000)
+check('tempo repeat (0.3Z): Down held 4 s, faster after 18 steps', (len(m.tempo), set(m.tempo), rd(m.mu, B.TEMPO)), (model(8000), {'-'}, 100 - model(8000)))
+check('tempo repeat (0.3Z): ...faster: more steps in the last 2 s than in the first 2 s', model(8000) - model(4000) > model(4000), True)
+m = rptm(); hold(m, [UP], 600)
+check('tempo repeat (0.3Z): a 300 ms hold steps nothing; its click steps once', (len(m.tempo), key(m, 1, UP, 5), rd(m.mu, B.TEMPO)), (0, bytes([1, 0xFF]), 101))
+m = rptm(); hold(m, [UP, DOWN], 2000)
+check('tempo repeat (0.3Z): Up+Down held (the boost) never steps', (m.tempo, rd(m.mu, B.TEMPO), sbon(m)), ([], 100, 1))
+m = rptm(); hold(m, [UP, RIGHT], 2000)
+check('tempo repeat (0.3Z): Up+Right held never steps', (m.tempo, rd(m.mu, B.TEMPO)), ([], 100))
+m = rptm(metro=0); hold(m, [UP], 2000)
+check('tempo repeat (0.3Z): metronome off: nothing', m.tempo, [])
+m = rptm(); m.mu.mem_write(B.VS + 4, b'\0'); hold(m, [UP], 2000)
+check('tempo repeat (0.3Z): view off: nothing', m.tempo, [])
+m = rptm(); m.mu.mem_write(B.TEMPO, struct.pack('<H', B.TMAX - 2)); hold(m, [UP], 2000)
+check('tempo repeat (0.3Z): clamped by the stock handler at TMAX', rd(m.mu, B.TEMPO), B.TMAX)
 
 def writepng(m, path):
     import zlib

@@ -39,7 +39,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.3Y patch:
+The 0.3Z patch:
 
 - sorts card kits by `KITS/ORDER.TXT` (`NAME=PRIORITY` lines), then by name;
 - adds a play view: a 3x3 grid with the kit number and name, and per pad its
@@ -68,17 +68,26 @@ The 0.3Y patch:
   Settings OPEN MIN and CLOSE MAX become points on the pedal's own travel
   (lowest steady reading = 0, steady rest = 127; defaults 100 / 20), applied
   at once, the sound included; the pedal bar moves as soon as the foot presses,
-  with ticks at the two points;
+  with ticks at the two points; a reading of 250 or more (no pedal, or the rear
+  switch on SWITCH, which reads 255) is never taken as the pedal, the rest point
+  follows the pedal down after 5 s, and a change of the rear switch's mode
+  calibrates afresh;
 - follows the hi-hat pedal on whichever channel the stock runs it (the rear
   switch on VARIABLE: `OPN MID CLS` and a proportional bar; on SWITCH: `OPN` /
   `CLS` and a two-state bar);
 - Up+Down (either order) switches a sensitivity boost on or off: every input
   triggers as if its sensitivity were 3 levels higher (at most 8), `S+` shows in
   the kit cell while it is on, kit switches keep it, saves store the kit's own
-  values, and it is off after power-on;
+  values, and it is off after power-on; the home screen's `SENS:` shows the
+  boosted level with a `+` (`SENS: 05+`) while it is on, edits and saves still
+  change the kit's own value;
+- with the grid on, Left and Right always switch kits, wherever the home
+  screen's cursor was; with the metronome on, holding Up or Down keeps stepping
+  the tempo (after 400 ms, then every 90 ms, faster after about 2 s);
+- shows `N/A` in the grid for a card location with no sample on either layer;
 - names built-in samples by role (`22AcBd1` Kick, `14AcHHOp` Hi-Hat, ...);
 - sends a debug log as SysEx over USB MIDI (`firmware/spadlog.py` decodes it);
-- shows `Base: LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3Y` and `Src: HomeLab-Forge/samplepad-pro-tools` at start-up.
+- shows `Base: LDSP V1.1.00 2025-02-27`, `Patch: HomeLab Forge V0.3Z` and `Src: HomeLab-Forge/samplepad-pro-tools` at start-up.
 
 To install, copy `out/LDSP_UPD.DAT` and `out/LDSP2UPD.DAT` to the SD card's
 root, hold Up + Left while switching the unit on, and press an arrow key when
@@ -88,7 +97,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.3Y is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
+0.3Z is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
 
 Run the emulator tests with `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. How the firmware and

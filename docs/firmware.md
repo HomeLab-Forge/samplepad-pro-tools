@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3W)
+# Firmware notes and the patch (0.3Z)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,9 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3W uses `0x38F00`..`0x3B9C0`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3Z uses `0x38F00`..`0x3BD80`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.3W: sends 40 bytes, `SARR`, the boost flags and the pedal mode in the last 24, `0x1000FE68`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -1082,6 +1082,88 @@ pedal's own travel:
 - SWITCH mode stays stock.
 
 RAM: `HHTOP` at `0x1000FE7D`, cleared at start-up.
+
+### 0.3Z
+
+VER `0x0402` (`V0.3Z` through `VERNAMES`).
+
+**Pedal with no pedal.** On the unit, 0.3Y's rest reference locked onto 255:
+the hi-hat input reads a steady 255 when the pedal is unplugged or the rear
+switch is on SWITCH (real rest is about 205..221, fully pressed about 0). A
+steady 255 above the reference became it at once, and the real rest, more than
+an eighth below, then counted as a press and never pulled it down.
+
+- `hhrest`: a reading of `HHNOPED` (250) or more breaks the steady run and is
+  never a calibration point (rest or lowest reading).
+- `pfill`: such a reading is no travel (empty bar).
+- `HHDRIFT` 30 -> 5: the rest drifts down 1 a second after 5 s of steady
+  readings without one in its top 3 % (still only for readings within an
+  eighth of it, so a held half press does not pull it).
+- `hhmchk`, called on every pedal sample in `vloop` before the sample: the mode
+  now (`HHMODE` counting: VARIABLE, else SWITCH) against the one last seen
+  (`HHPMODE`, `0x1000FE7A`: 0 none, 1 SWITCH, 2 VARIABLE). On a change, not the
+  first one after start-up, the calibration starts again: rest reference
+  (`VS2 + 62`) 0, `HHLOW` 255, the steady run and `HHTOP` 0, and the `Y` check
+  byte (`VS + 38`) 0 so the new values are logged. Everything else of 0.3Y (the
+  Position Settings on the travel, ticks, OPN/MID/CLS) is unchanged.
+
+**SENS while S+ is on.** The home screen (page 0, `0x100029C5`) is the
+pad/trigger settings screen. Its SENS field is drawn by `0x11590`: `SENS:`,
+a space, `0` and `'0' + (table - 12) / 2`, from the trigger parameter table
+(`SENSTAB + 8 x channel + 1`; channel `*(0x345ED + input)`, or
+`*(0x10000454)` for the hi-hat inputs 12..14), then `bl 0x10D0A` at `0x11644`
+(x 0, right edge `0xEF`, y `0x58`, font 1: 8 x 12). LEV follows at x `0x4C` on
+the same line, so the cell at x 64..71 is free.
+
+- `0x11644` now calls `senstext` (a `HOOKS` entry). With `SBON` set and the
+  digit a level (1..8): digit + 3, at most 8, and a `+` after it
+  (`SENS: 05+`), the same value `SARR` gives the scan. Otherwise it first draws
+  a space at x + 64 with the inversion flag (`FONTST + 4`) cleared and then
+  restored, so a `+` left from before goes without an inverted box on the
+  selected field.
+- Only the text on the caller's stack changes. The edits (`0x17A64` and its
+  siblings at `0x17B74`, `0x17DB4`, `0x17E9C`) read and write the table, the
+  save path (`0x2B384`) copies the table: neither sees the drawn text, so they
+  stay on the kit's own value. The emulator runs `0x17A64` with the boost on:
+  18 -> 16 in the table, `SARR` 22.
+- On the Up+Down switch, with the view off on page 0, `vloop` calls `0x11590`
+  so the field shows the change at once (with the view on it is not drawn over
+  the grid; the stock redraws the whole home screen when the view closes).
+
+**N/A.** The kit loader sets a layer record's `+0x1D` from the file's layer
+marker (`0x2AE96`: block 2 `0x80` / `0xA0` == `0xAA`; the save path
+`0x2A64E` writes `0xAA` or `0xFF` back from it). `prole` now, for a card input
+(`+0x0D` of its settings entry non-zero), checks both layers' `+0x1D`
+(`*(kit + 4) + 0x6C + 0x88 x input + 0x1D` and `+ 0x44`): neither present
+reads `N/A`. A built-in input (`+0x0D` 0) keeps its stock name and role.
+This covers pads, Ext1/Ext2, Kick and the hi-hat locations.
+
+**Left/Right on the grid.** The home page installs its Right / Left click
+handlers (`0x100029C4 + 0x20` / `+ 0x24`) by its cursor field (`0x157C0`,
+field byte `0x100001E8`): field 0 the kit (`0x1580F` next, `0x15673`
+previous), field 4 the sample, any other field the no-op `0x153E3`. With the
+cursor elsewhere, Left/Right on the grid did nothing. The dispatcher
+(`0x14D40`) reads the handler after `KEYNEXT` (our `evlog`/`vkey`), so `vkey`,
+for a Left/Right click with the view on page 0 and the cursor not on the kit
+field, stores the field in `0x100001E9` (the previous field the stock redraw
+uses), sets it to 0 and calls `0x157C0`, then lets the click pass. Not while a
+kit loads (`*kit + 8` = 2: the stock's no-ops stay). The stock screens with the
+view off are unchanged; after the view closes the cursor is on the kit field.
+
+**Tempo repeat.** On home Up/Down are not "held" keys, so the stock queues no
+repeats for them. `tempo_rpt` (every `vloop` pass) reads the raw key bits
+(`KEYS`): with the view on, page 0, the metronome on and no boost hold
+(`SBARM`), a lone Up or Down (no other key down, so never Up+Down or Up+Right)
+steps the tempo through the stock `0x165E0` / `0x165AC` (clamped 30..280)
+`RPTDLY` (800 ticks, 400 ms) after the press, then every `RPTIV` (90 ms), every
+`RPTIVF` (40 ms) after 18 steps. Time is `now()` (0.5 ms ticks). Once a repeat
+has stepped, `vkey` swallows Up/Down clicks without a step while the key is
+held and the release click after it (up to `RPTEXP`, 200 ms after the release).
+
+RAM: the USB log sends 32 bytes a transfer (was 36); `SARR` moved to
+`0x1000FE60`. `HHPMODE` `0x1000FE7A`, `RPTS` `0x1000FE7B`, `RPTN`
+`0x1000FE7C` (halfword), `RPTC` `0x1000FE7E`; all cleared at start-up and with a
+fresh view state.
 
 ### Velocity
 

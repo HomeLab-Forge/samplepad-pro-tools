@@ -100,7 +100,10 @@ real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
 0.3Z is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
 
 Run the emulator tests with `pip install unicorn`, then
-`python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. How the firmware and
+`python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. Every screen, rendered
+by the emulator, and every key combination with the tiles it changes are in
+[docs/screens.md](docs/screens.md); `python3 firmware/render_docs.py
+out/LDSP_UPD.DAT` renders them again. How the firmware and
 the patch work is in [docs/firmware.md](docs/firmware.md). Every attempt so
 far, and what the unit did with it, is in [docs/history.md](docs/history.md);
 the git history holds the source of each build.

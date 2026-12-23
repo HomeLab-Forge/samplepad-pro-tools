@@ -1222,4 +1222,6 @@ loading cells, the level offset (messages sent, clamping, re-sending after a
 load, kit levels untouched), and the framebuffer left alone while the view is
 off. The sound engine's send routine `0x2918E` is stubbed and records the
 messages. With a second argument it
-renders the view with sample data to a PNG.
+renders the view with sample data to a PNG. `firmware/render_docs.py` imports
+the suite (it must pass) and renders the pictures in
+[screens.md](screens.md) to `docs/img/`.

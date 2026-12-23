@@ -6,7 +6,8 @@ Takes the image forge_patch.py wrote, runs the emulator test suite on it first
 (test_forge_patch.py, imported: it must pass), then reuses the suite's harness
 to set each screen state, runs the patch's own drawing code and writes the
 framebuffer as 1-bit PNGs, upscaled 3x with nearest neighbour. Tile crops come
-from the same renders. IMG_DIR defaults to docs/img next to this folder.
+from the same renders. With Pillow installed it also steps emulated time through the main-loop hook
+and writes animated GIFs (anim-*.gif). IMG_DIR defaults to docs/img next to this folder.
 Rerun it after a new build to bring the pictures up to date.
 """
 import contextlib, io, os, struct, sys, zlib
@@ -170,6 +171,113 @@ for on in (0, 1):
     m = T.on(T.M()); T.sample(m)
     m.mu.mem_write(B.FB, bytes(3600)); T.sensdraw(m, 16, on)
     png(m, f'key-ud-sens-{"on" if on else "off"}', (0, 86, 95, 101))
+
+# ---- animations: emulated time stepped through the main-loop hook, a frame drawn every so often ---------------
+# GIFs need Pillow; without it the stills above are still written.
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+    print('Pillow not installed: no animations')
+
+def frame(m):
+    """The framebuffer as a 1-bit palette image, ink black, scaled S times."""
+    f = bytes(m.mu.mem_read(B.FB, 3600))
+    data = bytes((f[(y >> 3) * 240 + x] >> (y & 7)) & 1 for y in range(120) for x in range(240))
+    im = Image.frombytes('P', (240, 120), data)
+    im.putpalette([255, 255, 255, 0, 0, 0])
+    return im.resize((240 * S, 120 * S), Image.NEAREST)
+
+def gif(name, frames):
+    """frames: (image, ms) pairs; identical neighbours are merged by Pillow, each frame cropped to what changed."""
+    path = os.path.join(OUT, name + '.gif')
+    frames[0][0].save(path, save_all=True, append_images=[f for f, _ in frames[1:]], duration=[d for _, d in frames],
+                      loop=0, optimize=False)
+    written.append(path)
+    return path
+
+def run(m, t0, dur, events=(), every=80, sub=20, out=None):
+    """Step time from t0 for dur ticks in sub-tick passes of the main-loop hook; events (tick, fn) fire at their
+    tick; a frame is drawn every `every` ticks (2000 ticks a second)."""
+    out = [] if out is None else out
+    ev = sorted(events, key=lambda e: e[0]); k = 0
+    m.mu.mem_write(B.HHSET, bytes([100, 20]))                # the pedal's Position Settings at their defaults
+    for t in range(t0, t0 + dur, sub):
+        while k < len(ev) and ev[k][0] <= t:
+            ev[k][1](ev[k][0]); k += 1
+        T.at(m, t); T.loop(m, 1)
+        if (t - t0) % every == 0:
+            m.run(0x2724C, regs={0: REST, 1: 16})            # the stock pedal routine, as the scanner runs it: at rest
+            T.draw(m); out.append((frame(m), every // 2))
+    return out
+
+def hits(m, *hs):
+    """(tick, input, velocity): through the patch's velocity hook, as the scanner's hit gives it."""
+    return [(t, lambda tt, i=i, v=v: T.hitat(m, i, tt, v)) for t, i, v in hs]
+
+if Image:
+    anims = []
+    # 1. kit loading: the loader's cursor, layer and file progress set by hand (the stock loader is not emulated);
+    #    the patch draws the waiting dots, the per-pad A / B progress and the kit bar from them
+    m = demo(); m.mu.mem_write(B.IRQTICK, bytes(4)); t = 10000; fr = []
+    def lstep(cur, layer, done, state=4, ms=60):
+        global t
+        T.loading(m, cur, layer, done, 10, state=state); T.at(m, t); T.draw(m); fr.append((frame(m), ms)); t += ms * 2
+    for _ in range(8): lstep(0, 0, 0, state=2, ms=100)           # opening the first file: every pad waits, dots moving
+    for cur in range(17):
+        for layer in ((0, 1) if cur < 8 else (0,)):
+            for done in ((0, 3, 6, 9) if cur < 8 else (0, 5)): lstep(cur, layer, done)
+    m.mu.mem_write(KIT + 8, b'\3'); T.at(m, t); T.draw(m); fr.append((frame(m), 2500))
+    anims.append(('anim-loading', fr))
+
+    # 2. hits: steady 120 BPM on Kick and Snare, a few others; the bars fall back over about a second
+    m = demo(); m.mu.mem_write(B.IRQTICK, bytes(4)); t0 = 10000; T.at(m, t0); T.loop(m, 1)
+    hs = [(t0 + 200 + 1000 * n, 11, 120) for n in range(4)] + [(t0 + 700 + 1000 * n, 2, 100 - 6 * n) for n in range(4)]
+    hs += [(t0 + 200, 0, 118), (t0 + 2200, 0, 110), (t0 + 1450, 6, 70), (t0 + 3200, 5, 90), (t0 + 3450, 8, 85)]
+    anims.append(('anim-hits', run(m, t0, 4200 + 2400, hits(m, *hs), every=120)))
+
+    # 3. metronome on at 96 BPM: the stock metronome is not emulated, so its click time (VS2 + 56) is set by hand
+    #    on each beat; hits in time show their offset, out of time (past 30 ms) invert the cell for ~150 ms.
+    #    Then Up held through the key scanner: the patch's repeat steps the tempo (the stock +1 routine stubbed).
+    m = demo(metro=1, bpm=96); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.IRQTICK, bytes(4))
+    t0 = 20000; T.at(m, t0); T.loop(m, 1)
+    clk = [(t0 + 1250 * n, lambda tt: m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt))) for n in range(8)]
+    e8 = 625
+    hs = [(t0 + 1 * e8 + 10, 11, 120), (t0 + 2 * e8 + 150, 2, 100), (t0 + 3 * e8 - 8, 11, 118), (t0 + 4 * e8 - 140, 0, 110),
+          (t0 + 5 * e8 + 20, 3, 90), (t0 + 6 * e8 + 170, 6, 80)]
+    keys = [(t0 + 4400, lambda tt: T.keys(m, UP)), (t0 + 7400, lambda tt: T.keys(m))]
+    anims.append(('anim-metronome', run(m, t0, 8600, hits(m, *hs) + clk + keys)))
+
+    # 4. hi-hat pedal on VARIABLE: the stock pedal routine 0x2724C run for real on each raw reading, the main loop
+    #    samples it every fade step; a first press calibrates the travel, the second is recorded
+    m = demo(); m.mu.mem_write(B.HHSET, bytes([100, 20])); m.mu.mem_write(B.IRQTICK, bytes(4)); T.at(m, 10000); T.loop(m, 1)
+    jit = [214, 216, 215, 217, 215, 216]
+    sweep = jit + [200, 180, 160, 140, 120, 100, 85, 70, 55, 40, 28, 16, 8, 3, 0] + [0] * 8 + \
+            [5, 14, 26, 40, 56, 72, 90, 110, 130, 150, 170, 190, 205, 214] + jit * 2
+    fr = []
+    for k, raw in enumerate(sweep * 2):
+        m.run(0x2724C, regs={0: raw, 1: 16}); T.fstep(m)
+        if k >= len(sweep): T.draw(m); fr.append((frame(m), 40))
+    anims.append(('anim-pedal', fr))
+
+    # 5. kit switch: Left / Right through the patch's key hook (it passes the click on); the stock kit handler is
+    #    stubbed, so the new kit is set by hand. The arrows go at the first and the last card kit.
+    m = demo(num=2, name=b'ROCK'); m.mu.mem_write(B.IRQTICK, bytes(4)); fr = []
+    NAMES = {0: b'ACOUSTIC', 1: b'JAZZ', 2: b'ROCK', 17: b'TR808', 18: b'TR909', 19: b'HIPHOP'}
+    def kit(num, k=None):
+        if k is not None: assert T.key(m, 1, k, 5) == bytes([1, k])
+        T.setkit(m, num=num, name=NAMES[num])
+        for i, c in enumerate(CODES):
+            T.named(m, i, b'SM_' + c.encode() + b'_A'); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
+        m.mu.mem_write(KIT + 8, b'\3'); T.draw(m); fr.append((frame(m), 700))
+    kit(2)
+    for num, k in ((1, LEFT), (0, LEFT), (1, RIGHT), (17, None), (18, RIGHT), (19, RIGHT), (18, LEFT)): kit(num, k)
+    fr[2] = (fr[2][0], 1400); fr[6] = (fr[6][0], 1400)
+    anims.append(('anim-kits', fr))
+
+    for name, fr in anims:
+        p = gif(name, fr)
+        print(f'{name}: {len(fr)} frames, {os.path.getsize(p) // 1024} KB')
 
 print(f'{len(written)} images from {B.PATCHNAME} in {os.path.relpath(OUT)}')
 print(f'Up held 1 s: 100 -> {t1} BPM')

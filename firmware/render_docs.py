@@ -1,4 +1,4 @@
-"""Render the HomeLab Forge screens for docs/screens.md with the emulator.
+"""Render the HomeLab Forge screens for the README with the emulator.
 
 Usage: python3 render_docs.py OUT_DIR/LDSP_UPD.DAT [IMG_DIR]
 

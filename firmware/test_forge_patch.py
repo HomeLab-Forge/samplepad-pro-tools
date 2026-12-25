@@ -856,7 +856,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1656,6 +1656,168 @@ m = rptm(); m.mu.mem_write(B.VS + 4, b'\0'); hold(m, [UP], 2000)
 check('tempo repeat (0.3Z): view off: nothing', m.tempo, [])
 m = rptm(); m.mu.mem_write(B.TEMPO, struct.pack('<H', B.TMAX - 2)); hold(m, [UP], 2000)
 check('tempo repeat (0.3Z): clamped by the stock handler at TMAX', rd(m.mu, B.TEMPO), B.TMAX)
+
+# ---- 0.4: kit lock ----
+# Left+Right (either order) switches it from the scanner's raw key bits, once per press, the combination
+# swallowed; never from a hold that began before the main loop ran (the stock factory reset at power-on)
+def lk(m): return m.mu.mem_read(B.LOCK, 1)[0] & 1
+def lkm(flag=3, view=1):
+    m = grid(); m.mu.mem_write(KIT + 8, bytes([flag])); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.VS + 4, bytes([view]))
+    m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+    keys(m); loop(m, 1); return m
+def lrc(m, first, second, typ=2, event=True):
+    keys(m, first); loop(m, 1)
+    keys(m, first, second)
+    pressed = key(m, typ, second, first) if event else None
+    loop(m, 1); mid = lk(m)
+    loop(m, 3); keys(m, first); loop(m, 2)
+    still = lk(m)
+    keys(m); m.mu.mem_write(B.HELD, bytes([5])); loop(m, 1)
+    click = key(m, 1, first, 5)
+    loop(m, B.LKHOLD)
+    return pressed, mid, still, click, m.mu.mem_read(B.LKARM, 1)[0]
+m = lkm()
+klog = []
+def lflush(m): m.flush_all(); klog.extend(e[1:] for e in decode(m.sent) if e[1] == 'k'); del m.sent[:]
+check('kit lock (0.4): Right with Left held: swallowed, locked at once, once per press, release click swallowed, re-armed after',
+      lrc(m, LEFT, RIGHT), (bytes([2, 0xFF]), 1, 1, bytes([1, 0xFF]), 0))
+m2 = lkm(); draw(m2); m2.mu.mem_write(B.LOCK, b'\3'); draw(m2); m2.mu.mem_write(B.LOCK, b'\3'); n2 = draw(m2); m2.mu.mem_write(B.LOCK, b'\2')
+check('kit lock (0.4): the redraw signature follows the lock (the grid redraws on a switch, not otherwise)', (n2, draw(m2)), (0, 0x7FFF))
+lflush(m)
+check('kit lock (0.4): Left with Right held (the other order) unlocks', lrc(m, RIGHT, LEFT), (bytes([2, 0xFF]), 0, 0, bytes([1, 0xFF]), 0))
+lflush(m)
+check('kit lock (0.4): no event at all: still switched by the key bits', lrc(m, LEFT, RIGHT, event=False)[1:3], (1, 1))
+lflush(m)
+check('kit lock (0.4): a long hold (type 4) of Left+Right is swallowed too, one switch', lrc(m, RIGHT, LEFT, typ=4)[:3], (bytes([4, 0xFF]), 0, 0))
+lflush(m)
+check('kit lock (0.4): k(locked, kit number) logged on each switch', klog, [('k', 1, 16), ('k', 0, 16), ('k', 1, 16), ('k', 0, 16)])
+check('kit lock (0.4): the boost (Up+Down) is not touched', sbon(m), 0)
+# start-up: off whatever RAM held; a Left+Right hold from power-on (factory reset) never switches and passes
+m = M(); m.mu.mem_write(B.LOCK, bytes([3, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); m.run(0x14206)
+check('kit lock (0.4): off and not ready after start-up, whatever RAM held', (m.mu.mem_read(B.LOCK, 4), (loop(m, 1), lk(m))[1]), (bytes(4), 0))
+m = M(); keys(m, LEFT, RIGHT); m.run(0x14206); on(m); sample(m); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.VS + 4, b'\1'); m.mu.mem_write(B.PAGE, b'\0')
+loop(m, 50)
+check('kit lock (0.4): Left+Right held since power-on: never locks, its events pass to the stock', (lk(m), key(m, 2, RIGHT, LEFT), key(m, 4, RIGHT, LEFT)), (0, bytes([2, RIGHT]), bytes([4, RIGHT])))
+keys(m); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+check('kit lock (0.4): ...released, then pressed again: locks', lrc(m, LEFT, RIGHT)[1], 1)
+m = M(); m.run(ENT['vdraw'])
+check('kit lock (0.4): a fresh view state starts it off', m.mu.mem_read(B.LOCK, 4), bytes(4))
+# while a kit loads Left+Right is the stock's (Right with Left held cancels the load): passes, no switch
+m = lkm(flag=2)
+p = lrc(m, LEFT, RIGHT)
+check('kit lock (0.4): while a kit loads: Right with Left held passes (the stock cancels), no switch', (p[0], p[1], p[2]), (bytes([2, RIGHT]), 0, 0))
+m = lkm(flag=2); keys(m, LEFT); loop(m, 1); keys(m, LEFT, RIGHT); loop(m, 1); m.mu.mem_write(KIT + 8, b'\3'); loop(m, 3)
+check('kit lock (0.4): the load ends while both are still held: no switch until a new press', (lk(m), key(m, 1, RIGHT, LEFT)), (0, bytes([1, RIGHT])))
+keys(m); loop(m, 1)
+check('kit lock (0.4): ...the next press locks', lrc(m, LEFT, RIGHT)[1], 1)
+
+# locked: every kit change does nothing. The grid's Left / Right clicks, the home kit field's (the page's
+# handler 0x1580F / 0x15673), and the stock kit request state machine (0x1A7B6) and page handlers that step the kit
+def locked(flag=3, view=1):
+    m = lkm(flag, view); lrc(m, LEFT, RIGHT); assert lk(m) == 1; return m
+def kitkey(m, k, field, tab, typ=1):
+    m.mu.mem_write(B.FIELD, bytes([field, 0])); m.mu.mem_write(HTAB + 0x20, struct.pack('<II', *tab)); m.mu.mem_write(B.VS + 7, b'\0')
+    ev = key(m, typ, k, 5)
+    return ev, m.mu.mem_read(B.FIELD, 1)[0], struct.unpack('<II', m.mu.mem_read(HTAB + 0x20, 8))
+KH, NOH = (0x1580F, 0x15673), (0x153E3, 0x153E3)
+m = locked()
+check('kit lock (0.4): grid, cursor on field 6: Right / Left swallowed, the cursor and handlers left alone',
+      [kitkey(m, k, 6, NOH) for k in (RIGHT, LEFT)], [(bytes([1, 0xFF]), 6, NOH)] * 2)
+check('kit lock (0.4): grid, cursor on the kit field: swallowed', [kitkey(m, k, 0, KH)[0] for k in (RIGHT, LEFT)], [bytes([1, 0xFF])] * 2)
+m = locked(view=0)
+check('kit lock (0.4): stock home screen, kit field (handlers 0x1580F / 0x15673): Right / Left swallowed', [kitkey(m, k, 0, KH)[0] for k in (RIGHT, LEFT)], [bytes([1, 0xFF])] * 2)
+m.mu.mem_write(B.FIELD, b'\4'); m.run(B.HOMELR); SH = struct.unpack('<II', m.mu.mem_read(HTAB + 0x20, 8))   # the sample field's (4) handlers
+check('kit lock (0.4): stock home screen, the sample field: Left / Right pass (not a kit change)', [kitkey(m, k, 4, SH)[0] for k in (RIGHT, LEFT)], [bytes([1, RIGHT]), bytes([1, LEFT])])
+check('kit lock (0.4): a Left / Right press (type 0) passes; other pages\' handlers pass', (kitkey(m, LEFT, 0, KH, typ=0)[0], (m.mu.mem_write(B.PAGE, b'\3'), kitkey(m, RIGHT, 2, NOH)[0])[1]), (bytes([0, LEFT]), bytes([1, RIGHT])))
+m = locked()
+check('kit lock (0.4): Down+Right (Save, type 4) passes; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
+m.mu.mem_write(B.HELD, b'\5'); m.mu.mem_write(B.VS + 32, b'\0'); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 100))
+check('kit lock (0.4): Up click with the metronome on still steps the tempo', (key(m, 1, UP, 5), rd(m.mu, B.TEMPO)), (bytes([1, 0xFF]), 101))
+keys(m, UP, DOWN); loop(m, 1); keys(m); loop(m, B.SBHOLD + 1)
+check('kit lock (0.4): Up+Down still switches the boost, the lock stays', (sbon(m), lk(m)), (1, 1))
+m = lkm()
+check('kit lock (0.4): unlocked: Left / Right on the grid as in 0.3Z', kitkey(m, RIGHT, 6, NOH), (bytes([1, RIGHT]), 0, KH))
+def bl_target(site):
+    i = next(md.disasm(app[site - B.BASE:site - B.BASE + 4], site)); assert i.mnemonic == 'bl'; return int(i.op_str.lstrip('#'), 0)
+# the gates on the stock's own calls of the kit steps
+check('kit lock (0.4): the state machine\'s and page handlers\' calls go through the gates',
+      [bl_target(s) for s in (0x1A860, 0x1A866, 0x1A870, 0x191EC, 0x191F8)], [ENT['kgnext'], ENT['kgprev'], ENT['kgsel'], ENT['kgnext'], ENT['kgprev']])
+def kreq(m, mode, num=0):
+    got = []
+    def h(uc, a, sz, _): got.append((a, uc.reg_read(UC_ARM_REG_R0) if a == B.KITSEL else None)); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    hs = [m.mu.hook_add(UC_HOOK_CODE, h, begin=a, end=a) for a in (B.KITNEXT, B.KITPREV, B.KITSEL)]
+    m.mu.mem_write(0x100001FF, bytes([3, mode, num])); m.run(0x1A7B6)
+    for x in hs: m.mu.hook_del(x)
+    return got, m.mu.mem_read(0x100001FF, 1)[0]
+m = lkm()
+check('kit lock (0.4): unlocked: the kit request state machine steps next / previous / selects 7', [kreq(m, md, 7) for md in (0, 1, 2)],
+      [([(B.KITNEXT, None)], 4), ([(B.KITPREV, None)], 4), ([(B.KITSEL, 7)], 4)])
+lrc(m, LEFT, RIGHT)
+check('kit lock (0.4): locked: the state machine calls none of them (and finishes its request)', [kreq(m, md, 7) for md in (0, 1, 2)], [([], 4)] * 3)
+def gate(m, ent, r0=7):
+    got = []
+    def h(uc, a, sz, _): got.append(a); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    hs = [m.mu.hook_add(UC_HOOK_CODE, h, begin=a, end=a) for a in (B.KITNEXT, B.KITPREV, B.KITSEL)]
+    m.run(ENT[ent], regs={0: r0})
+    for x in hs: m.mu.hook_del(x)
+    return got
+check('kit lock (0.4): locked: the gates call nothing', [gate(m, e) for e in ('kgnext', 'kgprev', 'kgsel')], [[], [], []])
+lrc(m, LEFT, RIGHT)
+check('kit lock (0.4): unlocked: each gate calls its stock routine', [gate(m, e) for e in ('kgnext', 'kgprev', 'kgsel')], [[B.KITNEXT], [B.KITPREV], [B.KITSEL]])
+
+# the kit cell: arrows point in at the number (>12<) in the outward arrows' columns, both whatever the kit;
+# a 7x7 padlock at the bottom right, opposite S+; unlocked the cell is as before
+def acols(m, x0): return [sum(1 - px(m, x, y) for y in range(GY + 1, GY + 10)) for x in range(x0, x0 + 4)]
+def kc(num0=4, lock=0, metro=0, bpm=96, flag=3):
+    m = grid(); m.mu.mem_write(KIT + 0x7EC4, bytes([num0])); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(KIT + 8, bytes([flag]))
+    m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm))
+    m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); draw(m); return m
+u, l = kc(), kc(lock=1)
+check('kit cell (0.4): unlocked: outward arrows <12>', (acols(u, KX + 24), acols(u, KX + 52)), ([1, 3, 5, 7], [7, 5, 3, 1]))
+check('kit cell (0.4): locked: inward arrows >12< in the same columns', (acols(l, KX + 24), acols(l, KX + 52)), ([7, 5, 3, 1], [1, 3, 5, 7]))
+check('kit cell (0.4): locked: the number line\'s ink in the same columns as unlocked (nothing shifts)', kitnum(l), kitnum(u))
+check('kit cell (0.4): locked, first and last kit: both arrows', [(acols(kc(n, 1), KX + 24), acols(kc(n, 1), KX + 52)) for n in (0, 19)], [([7, 5, 3, 1], [1, 3, 5, 7])] * 2)
+LOCKGLYPH = [0x78, 0x7E, 0x79, 0x49, 0x79, 0x7E, 0x78]
+check('kit cell (0.4): locked: a 7x7 padlock at the bottom right (x + 71..77, the S+ line), white on the cell', cols(l, KX + 71, GY + 19, 7), [~c & 0xFF for c in LOCKGLYPH])
+check('kit cell (0.4): unlocked: no padlock', cols(u, KX + 71, GY + 19, 7), [0xFF] * 7)
+diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + GY + 1) for i, (a, b) in enumerate(zip(kitcell(u), kitcell(l))) if a != b}
+check('kit cell (0.4): locked vs unlocked: only the arrows\' and the padlock\'s pixels differ',
+      all((KX + 24 <= x <= KX + 27 or KX + 52 <= x <= KX + 55) and GY + 3 <= y <= GY + 9 or KX + 71 <= x <= KX + 77 and GY + 19 <= y <= GY + 25 for x, y in diff), True)
+check('kit cell (0.4): the rest of the grid is the same', [px(u, x, y) == px(l, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and GY < y < GY + CH)].count(False), 0)
+for bpm in (96, 120, B.TMAX):
+    lm = kc(lock=1, metro=1, bpm=bpm); um = kc(metro=1, bpm=bpm)
+    check(f'kit cell (0.4): locked, metronome on at {bpm}: BPM line as unlocked, the padlock clear of it', (max(tink(um)) < KX + 70, cols(lm, KX + 71, GY + 19, 7), [x for x in tink(lm) if x < KX + 70] == tink(um)), (True, [~c & 0xFF for c in LOCKGLYPH], True))
+sb = kc(lock=1); sb.mu.mem_write(B.SBON, b'\1'); draw(sb)
+check('kit cell (0.4): locked with S+: both corners', (cols(sb, KX + 3, GY + 19, pw('S+')) == [~c & 0xFF for c in render('S+')], cols(sb, KX + 71, GY + 19, 7)), (True, [~c & 0xFF for c in LOCKGLYPH]))
+def kload(lock):
+    m = grid(); loading(m, 3, 0, 5, 10); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); draw(m); return m
+lm, um = kload(1), kload(0)
+check('kit cell (0.4): locked while a kit loads: inward arrows (unlocked: none), no padlock over the kit bar', (acols(lm, KX + 24), acols(lm, KX + 52), acols(um, KX + 24), acols(um, KX + 52), [px(lm, x, y) == px(um, x, y) for x in range(KX + 60, KX + CW) for y in range(GY + 11, GY + CH)].count(False)), ([7, 5, 3, 1], [1, 3, 5, 7], [0] * 4, [0] * 4, 0))
+
+# the stock home screen (view off): its kit line 0x10EBE, run for real. A card kit's inverted 'C' right-aligned at
+# 0xEF becomes 'LC'; a built-in kit gets an inverted 'L' in the same place
+def kline(m, card=1, lock=0):
+    setkit(m, num=15, card=card); m.mu.mem_write(B.FIELD, b'\6')
+    m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8]))
+    m.mu.mem_write(B.FB, bytes(3600)); t = texts_of(m); del t[:]; m.run(B.KITLINE)
+    return [x for x in t], tuple(m.mu.mem_read(B.FONTST + 4, 2))
+m = on(M()); sample(m)
+check('home kit line (0.4): unlocked card kit: "16:", the name, "C" (as the stock)', kline(m)[0], [(0, 0, 'KIT 16:'), (0x38, 0, 'SMDRUMS'), (0x68, 0, 'C')])
+check('home kit line (0.4): locked card kit: "LC" in its place', kline(m, lock=1)[0][-1], (0x68, 0, 'LC'))
+def tr(m): return [x for x in range(200, 240) if any(px(m, x, y) for y in range(0, 16))]
+kline(m); c_ink = tr(m); kline(m, lock=1); lc_ink = tr(m)
+check('home kit line (0.4): the C box stays at the right edge; the L box adds 8 columns to its left', (max(lc_ink) == max(c_ink), min(c_ink) - min(lc_ink)), (True, 8))
+check('home kit line (0.4): unlocked built-in kit: no L, as the stock', kline(m, card=0), ([(0, 0, 'KIT 16:'), (0x38, 0, 'Internal')], (0, 1)))
+got = kline(m, card=0, lock=1)
+check('home kit line (0.4): locked built-in kit: an L, inverted and right-aligned left of the C place; the text state put back', (got[0][-1], got[1]), ((0x68, 0, 'L'), (0, 1)))
+check('home kit line (0.4): the built-in L in the columns of the card kit\'s L', min(tr(m)), min(lc_ink))
+m = lkm(view=0); setkit(m, num=15); t = texts_of(m); del t[:]
+lrc(m, LEFT, RIGHT)
+check('home kit line (0.4): locking with the view off on home draws the kit line again at once (LC)', [x[2] for x in t], ['KIT 16:', 'SMDRUMS', 'LC'])
+del t[:]; lrc(m, RIGHT, LEFT)
+check('home kit line (0.4): ...and unlocking (C)', [x[2] for x in t], ['KIT 16:', 'SMDRUMS', 'C'])
+m = lkm(view=1); t = texts_of(m); del t[:]; lrc(m, LEFT, RIGHT)
+check('home kit line (0.4): with the view on nothing stock is drawn over the grid', [x for x in t if x[2] in ('C', 'LC')], [])
 
 def writepng(m, path):
     import zlib

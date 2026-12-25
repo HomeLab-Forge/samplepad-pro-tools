@@ -39,8 +39,8 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.3Z patch adds a play view, kit sorting by `KITS/ORDER.TXT`, an
-adjustable hi-hat pedal, a sensitivity boost and a USB MIDI debug log.
+The 0.4 patch adds a play view, kit sorting by `KITS/ORDER.TXT`, an
+adjustable hi-hat pedal, a sensitivity boost, a kit lock and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
 ### Screens
@@ -70,6 +70,8 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | Up / Down: tempo ±1 (hold: repeat) | ![](docs/img/key-up-before.png) | ![](docs/img/key-up-after.png) |
 | Up + Down: sensitivity +3 | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
 | Up + Down, pad screen | ![](docs/img/key-ud-sens-off.png) | ![](docs/img/key-ud-sens-on.png) |
+| Left + Right: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
+| Left + Right, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
 
 ### Tiles
 
@@ -90,12 +92,13 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.3Z is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
+0.3Z and 0.4 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. Images:
 `python3 firmware/render_docs.py out/LDSP_UPD.DAT`. Build history:
-[docs/history.md](docs/history.md).
+[docs/history.md](docs/history.md). Versions: a feature bumps the number
+(0.4, 0.5), a fix adds a letter (0.4A).
 
 ## Credits and licence
 

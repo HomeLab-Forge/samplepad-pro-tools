@@ -172,6 +172,16 @@ for on in (0, 1):
     m.mu.mem_write(B.FB, bytes(3600)); T.sensdraw(m, 16, on)
     png(m, f'key-ud-sens-{"on" if on else "off"}', (0, 86, 95, 101))
 
+# Left+Right: the kit lock, from the scanner's key bits: the arrows point in, a padlock; Left / Right do nothing
+m = demo(num=15); T.keys(m); T.loop(m, 1); T.draw(m); png(m, 'key-lrlock-before', KITBOX)
+T.keys(m, LEFT, RIGHT); T.loop(m, 1); T.keys(m); assert T.lk(m) == 1
+assert T.key(m, 1, RIGHT, 5) == bytes([1, 0xFF])               # locked: the click is swallowed
+T.draw(m); png(m, 'key-lrlock-after', KITBOX)
+# ...and the stock home screen's kit line (the stock routine, run for real), view off: 'L' beside the card 'C'
+for lock in (0, 1):
+    m = T.on(T.M()); T.sample(m); T.kline(m, lock=lock)
+    png(m, f'key-lrlock-home-{"after" if lock else "before"}', (0, 0, 239, 15))
+
 # ---- animations: emulated time stepped through the main-loop hook, a frame drawn every so often ---------------
 # GIFs need Pillow; without it the stills above are still written.
 try:

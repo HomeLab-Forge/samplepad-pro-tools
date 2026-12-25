@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.3Z)
+# Firmware notes and the patch (0.4)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,9 +32,9 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.3Z uses `0x38F00`..`0x3BD80`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.4 uses `0x38F00`..`0x3C03C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 68 packets). The stack starts below `0x1000FE20` (the vector table's initial SP) |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -160,6 +160,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `H` | the stock pedal state changed (0.3Q; 0.3N: our zone) | raw reading (`0x1000094D`) \| state << 8 (0 open, 1 mid, 2 closed) | smallest (0) \| largest raw seen << 8 |
 | `Z` | a pad in HAT mode played a hi-hat location, on a change (0.3R) | pad number | input (12..16) |
 | `A` | the sensitivity boost switched (0.3V) | 1 on, 0 off | 0 |
+| `k` | the kit lock switched (0.4) | 1 locked, 0 unlocked | kit number (1-based) |
 | `F` | the hi-hat pedal mode, 2 s after a fresh state and on each change (0.3W) | 1 VARIABLE, 0 SWITCH | the pedal's state byte - `0x10000600` |
 | `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw; 0.3X: the steady rest reading; 0.3Y: rest \| low << 8 | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
@@ -167,7 +168,7 @@ Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
 
 A dump follows the first pass, every rebuild and every sort. Events queue in an
-68-packet ring (84 before 0.3O), so they are kept from before USB is up. When the ring is full,
+67-packet ring (84 before 0.3O, 68 before 0.4), so they are kept from before USB is up. When the ring is full,
 new events are dropped and counted. The first batch is lost if the host has
 not set up the USB connection yet.
 
@@ -1164,6 +1165,94 @@ RAM: the USB log sends 32 bytes a transfer (was 36); `SARR` moved to
 `0x1000FE60`. `HHPMODE` `0x1000FE7A`, `RPTS` `0x1000FE7B`, `RPTN`
 `0x1000FE7C` (halfword), `RPTC` `0x1000FE7E`; all cleared at start-up and with a
 fresh view state.
+
+### 0.4
+
+VER `0x0403` (`V0.4` through `VERNAMES`). New numbering from here: a feature
+bumps the number (0.4, 0.5, ...), a fix adds a letter (0.4A, 0.4B, ...). VER
+stays a build counter for the boot log.
+
+**Kit lock.** Left+Right, either order, toggles it; while it is on no kit
+change happens. RAM only: off at every start-up.
+
+State at `LOCK` = `0x1000FFFC` (the log ring gave up its last packet, 68 -> 67):
+`+0` flags (bit 0 locked, bit 1 ready, bit 2 press taken by the stock), `+1`
+`LKARM`, `+2` the halfword `LKMAGIC` (`'LK'`). `lkget` treats any other magic
+(power-on garbage) as unlocked and not ready. The banner hook and a fresh view
+state clear all four bytes.
+
+Toggle (`lkpoll`, every `vloop` pass), read from the scanner's raw key bits
+(`KEYS`, bits 2 and 3) as 0.3X does for Up+Down:
+
+- Both bits set, `ready`, `LKARM` 0 and no kit loading: bit 0 flips, `k(locked,
+  kit)` is logged and `LKARM` is held at `LKHOLD` (200 passes). It counts down
+  only once both keys are up, so one press is one switch.
+- `ready` is set only on a pass where the two keys are not both down. A
+  Left+Right hold from power-on (the stock factory reset; where the stock
+  checks it was not traced) therefore never switches the lock, and its events
+  pass to the stock.
+- `vkey` swallows every Left/Right event while both bits are set or `LKARM` is
+  non-zero, before any other Left/Right handling (the 0.3Z grid kit switch).
+- Loading: while the kit's flag (`*kit + 8`) is 2, a Left+Right press sets
+  flags bit 2 and is left to the stock: the load page's `+0x40` handler
+  (`0x1F960`, Right with Left held) still cancels the load. Bit 2 clears when
+  the keys are released, so a load that ends during the hold does not switch
+  the lock either.
+- With the view off on the home page (page 0), the toggle calls the stock kit
+  line `0x10EBE` so the `L` appears or goes at once. With the view on, the lock
+  is part of the redraw signature.
+
+Blocking, while bit 0 is set:
+
+- `vkey`: a Left/Right click or repeat (type 1) is swallowed when the view is
+  on and the page is home (Left/Right are the grid's kit keys), or when the
+  page's handler for it (`0x100029C4 + 0x20` Right / `+ 0x24` Left, which the
+  dispatcher reads after our hook) is the stock kit step `0x1580F` / `0x15673`.
+  That covers the home kit field (`0x157C0`) and the other pages that install
+  them (`0x183D2`, `0x190E0`). The sample field's Left/Right, menus, Save
+  (Down+Right), the metronome keys, tempo and S+ are untouched.
+- Gates on the stock's own calls of the kit routines: the kit request state
+  machine `0x1A7B6` (main loop, state byte `0x100001FF`; requests come from
+  `0x1693C` previous, `0x16968` next and `0x1A784` by number, the Program
+  Change path) calls `0x1580E` at `0x1A860`, `0x15672` at `0x1A866` and
+  `0x15968` at `0x1A870`; a page handler at `0x191E6` / `0x191F2` calls
+  `0x1580E` at `0x191EC` and `0x15672` at `0x191F8`. Each of these `bl` now goes
+  to `kgnext` / `kgprev` / `kgsel`, which return at once while locked and call
+  the stock routine otherwise. The state machine still finishes its request
+  (state 4).
+- Not blocked: the card-removal fallback `0x1E398` (a card kit whose card is
+  pulled goes to kit 1 by direct writes); the lock stays on.
+
+Drawing:
+
+- Kit cell (view on), locked: both arrows are drawn whatever the kit, pointing
+  in at the number, `>16<`: tip at `KX + 27` pointing right and at `KX + 52`
+  pointing left, the same four columns each as the outward arrows (tips at
+  `KX + 24` and `KX + 55`), so nothing moves. Also while a kit loads.
+- A 7x7 padlock (`padlock`: 3-wide shackle on two 2-high legs, 7x4 body, 1x2
+  keyhole) at `KX + 71..77`, `GY + 19..25`, the bottom right opposite `S+`,
+  drawn before the cell is inverted (white on black); not while the kit bar is
+  on that line. Unlocked, the grid is byte for byte as in 0.3Z.
+- Stock home screen: `0x10EBE` draws `KIT NN:` and the name in font 2, then
+  for a card kit `C` inverted and right-aligned at x `0xEF` (`bl 0x10D0A` at
+  `0x10F90`). That call now goes to `lctext`, which passes `LC` instead of `C`
+  while locked: the `C` box stays where it was and the `L` box sits just left
+  of it. For a built-in kit (no `C`) the name call at `0x11006` goes to
+  `lbtext`, which then, while locked, draws `L` inverted and right-aligned at
+  `0xE7`, the same columns as the card kit's `L`, and puts the text state's
+  inversion and alignment (`FONTST + 4`, `+ 5`) back. `0x10808` clears the line
+  from x `0x38` before each redraw, so the `L` goes with the next one.
+
+Tests: the toggle in both orders and as a long hold, once per press, the
+release click swallowed, the log; a hold from power-on (start-up `0x14206` run
+with both keys down) never locks and passes; Right with Left held during a load
+passes and does not lock; locked Left/Right on the grid and on the stock kit
+field swallowed, the sample field and other keys not; the state machine
+`0x1A7B6` run for real with the three kit routines stubbed; the gates; the kit
+cell (arrow columns, the number line unchanged, the padlock, only those pixels
+differ, BPM line clear of it, with `S+`, while loading); the stock `0x10EBE`
+run for real (texts and the `L` box columns). A one-off run also drew the grid
+in six states and the stock kit line with 0.3Z and 0.4 (unlocked): identical.
 
 ### Velocity
 

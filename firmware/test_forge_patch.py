@@ -31,9 +31,11 @@ class M:
         mu.mem_map(0, 0x40000); mu.mem_write(B.BASE, app)
         mu.mem_map(0x10000000, 0x10000)
         mu.mem_map(0xA0000000, 0x200000)
+        mu.mem_map(0x20000000, 0x1000)     # 0.5: the peripheral SRAM, the backlight state
         if garbage:
             random.seed(7)
             mu.mem_write(0x1000FE00, bytes(random.getrandbits(8) for _ in range(0x200)))
+            mu.mem_write(B.LB, bytes(random.getrandbits(8) for _ in range(56)))
         mu.mem_write(B.BUSY, bytes([busy]))
         mu.mem_write(B.DIRCTX + 0x218, struct.pack('<I', D))
         s.set_list(KITS, SLOTS)
@@ -667,22 +669,26 @@ check('diag: W(1 draw, 3 view calls), X(mask 5 seen, fb[0] 0xFF)', [e[1:] for e 
 check('diag: counters reset', (VS(m, 24, '<H'), VS(m, 26, '<H')), (0, 0))
 
 # 0.3N fade: once FADEQ timer ticks (0x1000602C, back to 0 past 2000) have gone by, every stored velocity falls
-# by one per 16 ticks; the pedal is sampled at the same moments
+# by one per VSTEP ticks (0.5: 24, so 127 to 0 in FADE_MS; 0.3N: 16), the ticks left over carried to the next step;
+# the pedal is sampled at the same moments
 def tick(m, t): m.mu.mem_write(B.TICK, struct.pack('<I', t)); loop(m, 1)
 m = on(M()); sample(m); tick(m, 0)          # the first pass sees a new kit and zeroes the pads
 m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); m.mu.mem_write(B.VS + 40, bytes([100, 50, 127, 10])); tick(m, B.FADEQ - 1)
 check('fade: nothing before FADEQ ticks', (list(m.mu.mem_read(B.VS + 8, 8)), list(m.mu.mem_read(B.VS + 40, 4))), (SAMPLE_VEL, [100, 50, 127, 10]))
+check('fade (0.5): 24 ticks a step, 127 to 0 in FADE_MS', (B.VSTEP, B.FADE_MS, B.FADE_TICKS, 127 * B.VSTEP), (24, 1500, 3000, 3048))
 tick(m, 80)
-check('fade: 80 ticks -> 5 off every pad and group velocity, none below 0', (list(m.mu.mem_read(B.VS + 8, 8)), list(m.mu.mem_read(B.VS + 40, 4)), VS(m, 34, '<H')),
-      ([max(0, v - 5) for v in SAMPLE_VEL], [95, 45, 122, 5], 80))
+check('fade: 80 ticks -> 3 off every pad and group velocity, none below 0, the 8 ticks over carried (step at 72)', (list(m.mu.mem_read(B.VS + 8, 8)), list(m.mu.mem_read(B.VS + 40, 4)), VS(m, 34, '<H')),
+      ([max(0, v - 3) for v in SAMPLE_VEL], [97, 47, 124, 7], 72))
+tick(m, 152)
+check('fade: the carried ticks count: 72 -> 152 is 80 ticks -> 3 more off, step at 144', (VS(m, 40), VS(m, 34, '<H')), (94, 144))
 m.mu.mem_write(B.VS + 34, struct.pack('<H', 1990)); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); tick(m, 100)
-check('fade: across the counter\'s wrap (1990 -> 100 is 111 ticks) -> 6 off', VS(m, 8), 121)
+check('fade: across the counter\'s wrap (1990 -> 100 is 111 ticks) -> 4 off, step at 85', (VS(m, 8), VS(m, 34, '<H')), (123, 85))
 m = on(M()); sample(m); t = 0; tick(m, 0)
 m.mu.mem_write(B.VS + 8, bytes([127] * 8)); m.mu.mem_write(B.VS + 40, bytes([127] * 4))
-for k in range(25): t = (t + 80) % 2001; tick(m, t)
-check('fade: 127 still shows after 25 steps of 80 ticks (2000 ticks, the 0x10006030 step: about 1 s)', VS(m, 8), 2)
+for k in range(38): t = (t + 80) % 2001; tick(m, t)
+check('fade: 127 still shows after 38 steps of 80 ticks (3040 ticks, about 1.5 s)', VS(m, 8), 1)
 t = (t + 80) % 2001; tick(m, t)
-check('fade: all bars at 0 after 26 steps (about 1 s)', (list(m.mu.mem_read(B.VS + 8, 8)), list(m.mu.mem_read(B.VS + 40, 3))), ([0] * 8, [0] * 3))
+check('fade: all bars at 0 after 39 steps (3120 ticks: 127 x 24 = 3048 to dark)', (list(m.mu.mem_read(B.VS + 8, 8)), list(m.mu.mem_read(B.VS + 40, 3))), ([0] * 8, [0] * 3))
 m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1\0\0\1'); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); tick(m, 0); cycle(m)
 m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); cycle(m)
 p0 = len(m.pushes); m.mu.mem_write(B.TICK, struct.pack('<I', 80)); cycle(m)
@@ -856,7 +862,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1943,6 +1949,162 @@ gotk = []
 def hk(uc, a, sz, _): gotk.append(uc.reg_read(UC_ARM_REG_R0)); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
 hh = m.mu.hook_add(UC_HOOK_CODE, hk, begin=B.KITSEL, end=B.KITSEL); m.run(0x1A7B6); m.mu.hook_del(hh)
 check('start-up kit (0.4): the state machine selects kit 11 through the gate (the lock is off until the load ends)', (gotk, lk(m)), ([11], 0))
+
+# 0.5 pad backlight. The timer 0 interrupt's LED scan (LEDSCAN) is a Python model of the stock one: pad p is lit on
+# a tick when the tick's place in the 8-tick period (LEDSTEP) is below LEDBUF[p]. ledisr, our hook in front of it,
+# writes our levels into LEDBUF; ledtap sits on the stock LED routine every hit path calls with (pad, 8, 1)
+LBSENT = bytes([0x55] * 8)
+def lbm(modes=None, t=10000):
+    m = on(M()); sample(m)
+    for i, md in enumerate(modes or [1] * 8): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xA, bytes([md]))
+    m.lit = []
+    def scan(uc, a, sz, _):
+        step = rd(uc, B.LEDSTEP, '<I'); lv = uc.mem_read(B.LEDBUF, 8)
+        m.lit.append([int(step < v) for v in lv])
+        uc.mem_write(B.LEDSTEP, struct.pack('<I', (step + 1) % 8)); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    m.mu.hook_add(UC_HOOK_CODE, scan, begin=B.LEDSCAN, end=B.LEDSCAN)
+    def usb(uc, a, sz, _): m.usb = True; uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    m.mu.hook_add(UC_HOOK_CODE, usb, begin=B.USBLED, end=B.USBLED)
+    at(m, t)
+    return m
+def lbloop(m, t=None):
+    if t is not None: at(m, t)
+    m.run(ENT['vloop'])
+def isr(m, n=1):
+    for _ in range(n): m.run(ENT['ledisr'])
+def duty(m, periods=4):              # on ticks per pad over whole periods, from a period's start
+    while rd(m.mu, B.LEDSTEP, '<I'): isr(m)
+    m.lit = []; isr(m, 8 * periods)
+    return [sum(l[p] for l in m.lit) for p in range(8)]
+def ledset(m, led, lvl=8, others=1): m.run(B.LEDSET, {0: led, 1: lvl, 2: others})
+def want(lb): return list(lb.mu.mem_read(B.LB + 16, 8))
+def lvl(e): return 0 if e >= B.FADE_TICKS else -(-B.LBMAX * (B.FADE_TICKS - e) ** 2 // B.FADE_TICKS ** 2)
+def bits(m, off): return m.mu.mem_read(B.LB + off, 1)[0]
+check('backlight (0.5): fade length, levels', (B.FADE_TICKS, B.LBMAX, B.LBMAX // 4), (3000, 32, 8))
+m = lbm(); m.mu.mem_write(B.LEDBUF, LBSENT); isr(m)
+check('backlight: power-on garbage, no main-loop pass yet -> the interrupt leaves the stock levels alone', (bytes(m.mu.mem_read(B.LEDBUF, 8)), m.lit[-1]), (LBSENT, [1] * 8))
+lbloop(m)
+check('backlight: the first main-loop pass -> magic, the interrupt owns the LEDs for LBOWN ticks, every pad wants 0', (rd(m.mu, B.LB, '<I'), rd(m.mu, B.LB + 4), want(m), bits(m, 6), bits(m, 7)), (B.LBMAGIC, B.LBOWN, [0] * 8, 0, 0))
+m.mu.mem_write(B.LEDBUF, bytes([1] * 8)); isr(m)
+check('backlight: idle dark: the stock\'s level 1 for every pad (0x15130(1)) never reaches the scan', (m.lit[-1], bytes(m.mu.mem_read(B.LEDBUF, 8)), rd(m.mu, B.LB + 4)), ([0] * 8, bytes(8), B.LBOWN - 1))
+check('backlight: idle -> dark over whole periods', duty(m), [0] * 8)
+T = 10000
+ledset(m, 2)
+check('backlight: a hit -> the stock routine still runs as before (pad 3 at 8, the others 1 in LEDBUF)', list(m.mu.mem_read(B.LEDBUF, 8)), [1, 1, 8, 1, 1, 1, 1, 1])
+check('backlight: ...and the hit is noted: its time, its fade bit', (rd(m.mu, B.LB + 32 + 4), bits(m, 7)), (T & 0xFFFF, 4))
+lbloop(m)
+check('backlight: hit -> pad 3 at full (32 of 32 ticks lit), the others dark', (want(m), duty(m)), ([0, 0, 32, 0, 0, 0, 0, 0], [0, 0, 32, 0, 0, 0, 0, 0]))
+got = []
+for e in range(0, B.FADE_TICKS + 81, 40):
+    lbloop(m, T + e); got.append(want(m)[2])
+check('backlight: the fade, every 40 ticks: from 32, never up, ceil(32 x r^2 / 3000^2)', got, [lvl(e) for e in range(0, B.FADE_TICKS + 81, 40)])
+check('backlight: still lit just before 1.5 s, dark from 1.5 s on (3000 ticks)', (got[B.FADE_TICKS // 40 - 1] > 0, got[B.FADE_TICKS // 40], bits(m, 7)), (True, 0, 0))
+m = lbm(); lbloop(m); ledset(m, 2)
+sample_e = [(0, 32), (750, 18), (1500, 8), (2250, 2), (2999, 1), (3000, 0)]
+res = []
+for e, w in sample_e:
+    lbloop(m, T + e); res.append((want(m)[2], duty(m)[2]))
+check('backlight: levels at 0, 0.375, 0.75, 1.125, 1.4995, 1.5 s, and the PWM lit ticks over 4 periods equal them (dithered)', res, [(w, w) for _, w in sample_e])
+m = lbm(); lbloop(m); ledset(m, 2); lbloop(m, T + 750)
+m.lit = []; isr(m, 32)
+check('backlight: level 18 dithers as PWM levels 4 and 5 (18 = 4 + 5 + 4 + 5)', sorted(set(sum(l[2] for l in m.lit[k:k + 8]) for k in range(0, 32, 8))), [4, 5])
+lbloop(m, T + 1500); ledset(m, 2); lbloop(m)
+check('backlight: a hit mid-fade -> full again, the fade restarts from it', (want(m)[2], (lbloop(m, T + 1500 + 1500), want(m)[2])[1]), (32, 8))
+m = lbm(); lbloop(m); ledset(m, 0); lbloop(m, T + 1000); ledset(m, 5); lbloop(m, T + 1500)
+check('backlight: pads fade on their own: pad 1 hit at 0, pad 6 at 0.5 s, seen at 0.75 s', want(m), [8, 0, 0, 0, 0, lvl(500), 0, 0])
+lbloop(m, T + 3000)
+check('backlight: ...pad 1 dark at 1.5 s, pad 6 still fading', (want(m)[0], want(m)[5], bits(m, 7)), (0, lvl(2000), 1 << 5))
+m = lbm(); lbloop(m); ledset(m, 2, 8, 0); ledset(m, 9); ledset(m, 3, 4, 1); lbloop(m)
+check('backlight: no hit from other calls: (pad, 8, 0) (the USB animation), a LED past 8, another level', (bits(m, 7), want(m)), (0, [0] * 8))
+m = lbm(); ledset(m, 2); lbloop(m)
+check('backlight: a hit before the first main-loop pass is not noted (no state yet)', want(m), [0] * 8)
+# loop mode
+LP = [1, 1, 1, 2, 1, 1, 2, 1]
+m = lbm(LP); lbloop(m)
+for _ in range(3): ledset(m, 3)
+lbloop(m)
+check('backlight loop: a hit on a LOOP pad (the stock lights it 3 times per hit) -> its loop bit once, full, no fade bit', (bits(m, 6), bits(m, 7), want(m)[3], duty(m)[3]), (8, 0, 32, 32))
+at(m, T + 30); ledset(m, 3); lbloop(m)
+check('backlight loop: a call 30 ticks after the toggle is the same hit (under LDEB)', (bits(m, 6), want(m)[3]), (8, 32))
+lbloop(m, T + 4000); lbloop(m, T + 20000)
+check('backlight loop: still full 2 s and 10 s later (no fade)', (want(m)[3], duty(m)[3]), (32, 32))
+at(m, T + 20200)
+for _ in range(3): ledset(m, 3)
+lbloop(m)
+check('backlight loop: the next hit stops it -> dark at once', (bits(m, 6), want(m)[3], duty(m)[3]), (0, 0, 0))
+at(m, T + 21000); ledset(m, 3); at(m, T + 21100); ledset(m, 6); ledset(m, 1); lbloop(m)
+check('backlight loop: two loops and a fading pad side by side', (bits(m, 6), want(m)), (8 | 64, [0, 32, 0, 32, 0, 0, 32, 0]))
+stop = []
+def hk(uc, a, sz, _): stop.append((uc.reg_read(UC_ARM_REG_R4), uc.reg_read(UC_ARM_REG_SP))); uc.emu_stop()
+h = m.mu.hook_add(UC_HOOK_CODE, hk, begin=B.SNDOFF + 4, end=B.SNDOFF + 4)
+m.run(B.SNDOFF); m.mu.hook_del(h); lbloop(m)
+check('backlight loop: all sound off (a STOP pad, a kit load) -> every loop dark, then the stock goes on (r4, its push)', (bits(m, 6), want(m), stop), (0, [0, 32, 0, 0, 0, 0, 0, 0], [(0x335D8, 0x1000F800 - 8)]))
+at(m, T + 22000); ledset(m, 6); lbloop(m); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 6 + 0xA, b'\1'); lbloop(m)
+check('backlight loop: a loop on a pad no longer in LOOP mode (kit or setting changed) goes dark', (bits(m, 6), want(m)[6]), (0, 0))
+# ownership
+m = lbm(); lbloop(m); ledset(m, 2); lbloop(m)
+m.mu.mem_write(B.LEDBUF, LBSENT); isr(m)
+check('backlight: stock writes between ticks (a load, a hit) are replaced on the next tick', bytes(m.mu.mem_read(B.LEDBUF, 8))[:4], bytes([0, 0, 8, 0]))
+isr(m, 500)
+check('backlight: the main loop stalls 250 ms -> the levels hold, still ours', (bytes(m.mu.mem_read(B.LEDBUF, 8))[:4], rd(m.mu, B.LB + 4)), (bytes([0, 0, 8, 0]), B.LBOWN - 501))
+m.mu.mem_write(B.LB + 4, struct.pack('<H', 2)); isr(m, 2); m.mu.mem_write(B.LEDBUF, LBSENT); isr(m, 3)
+check('backlight: LBOWN ticks without a main-loop pass -> the stock levels show again', bytes(m.mu.mem_read(B.LEDBUF, 8)), LBSENT)
+lbloop(m); isr(m)
+check('backlight: the main loop again -> ours again', bytes(m.mu.mem_read(B.LEDBUF, 8))[:4], bytes([0, 0, 8, 0]))
+m.usb = False; m.run(ENT['ledusb']); m.mu.mem_write(B.LEDBUF, LBSENT); isr(m)
+check('backlight: the USB storage loop -> the stock animation runs and owns the LEDs at once', (m.usb, rd(m.mu, B.LB + 4), bytes(m.mu.mem_read(B.LEDBUF, 8))), (True, 0, LBSENT))
+at(m, T + 5000); ledset(m, 4)
+check('backlight: a hit in the USB storage loop is the stock\'s alone (nothing noted)', (bits(m, 7) & 16, rd(m.mu, B.LB + 32 + 8), list(m.mu.mem_read(B.LEDBUF, 8))), (0, 0, [1, 1, 1, 1, 8, 1, 1, 1]))
+check('backlight: the velocity bars fade over the same time (127 x 24 = 3048 ticks against 3000)', abs(127 * B.VSTEP - B.FADE_TICKS) <= 60, True)
+m = lbm(); lbloop(m); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); m.mu.mem_write(B.VS + 34, struct.pack('<H', T % 2001)); ledset(m, 0)
+vb, lb2 = [], []
+for k in range(1, 40):
+    lbloop(m, T + 80 * k); vb.append(VS(m, 8)); lb2.append(want(m)[0])
+check('backlight: bar and light side by side: both lit at 1.44 s, both dark by 1.56 s', ((vb[17] > 0, lb2[17] > 0), (vb[-1], lb2[-1])), ((True, True), (0, 0)))
+
+# 0.5 fade length from the pad's hit tempo, in steps of FADE_STEP_BPM: one beat of the step, at most FADE_TICKS
+EDGES = [0, 39, 40, 79, 80, 119, 120, 159, 160, 199, 200, 239, 240, 279, 280, 300]
+check('backlight tempo: lengths in ticks at the step edges (2 a ms)', [B.fade_ticks(b) for b in EDGES],
+      [3000, 3000, 3000, 3000, 1500, 1500, 1000, 1000, 750, 750, 600, 600, 500, 500, 428, 428])
+def settempo(m, p, bpm, metro=False):     # the grid's running mean for pad p as hitbpm leaves it (0: none)
+    if bpm:
+        m.mu.mem_write(B.VS2 + 2 * p, struct.pack('<H', T & 0xFFFF))      # its last hit now, so hitage keeps it
+        m.mu.mem_write(B.VS2 + 22 + 2 * p, struct.pack('<H', 120000 // bpm)); m.mu.mem_write(B.VS2 + 44 + p, bytes([9 | (4 if metro else 0)]))
+    else: m.mu.mem_write(B.VS2 + 44 + p, b'\0')
+def flen(m, p): return rd(m.mu, B.LB + 56 + 2 * p)
+res = []
+for bpm in [0, 40, 79, 80, 119, 120, 240, 280]:
+    m = lbm(); lbloop(m); settempo(m, 2, bpm); ledset(m, 2); L = flen(m, 2)
+    lbloop(m, T + L - 1); a = want(m)[2]; lbloop(m, T + L); res.append((bpm, L, a, want(m)[2]))
+check('backlight tempo: a hit takes its length from the pad\'s tempo; lit 1 tick before it, dark at it',
+      res, [(b, B.fade_ticks(120000 // (120000 // b)) if b else 3000, 1, 0) for b in [0, 40, 79, 80, 119, 120, 240, 280]])
+m = lbm(); lbloop(m); settempo(m, 2, 240, metro=True); ledset(m, 2)
+check('backlight tempo: metronome on (the grid shows counts, no tempo) -> 1.5 s', flen(m, 2), 3000)
+m = lbm(); lbloop(m); settempo(m, 2, 120); ledset(m, 2); settempo(m, 2, 240); lbloop(m, T + 500)
+check('backlight tempo: the tempo changes mid-fade -> the running fade keeps the length its hit took', (flen(m, 2), want(m)[2]), (1000, 8))
+at(m, T + 600); ledset(m, 2); lbloop(m, T + 600 + 250)
+check('backlight tempo: ...the next hit takes the new one (240 BPM: 250 ms)', (flen(m, 2), want(m)[2]), (500, 8))
+res = []
+for bpm in (0, 120, 240):
+    m = lbm(); lbloop(m); settempo(m, 0, bpm); ledset(m, 0); L = flen(m, 0)
+    m.mu.mem_write(B.VS + 8, bytes([127] * 8)); m.mu.mem_write(B.VS + 34, struct.pack('<H', T % 2000))
+    bar = []
+    for k in range(1, 82): lbloop(m, T + 40 * k); bar.append((40 * k, VS(m, 8), want(m)[0]))
+    lit = max(t for t, v, w in bar if v > 0); dark = min(t for t, v, w in bar if v == 0 and w == 0)
+    res.append((bpm, L, lit >= L - 120, dark <= L + 120))
+check('backlight tempo: the pad\'s velocity bar fades over the same length (lit to within 60 ms of it, dark by 60 ms after)',
+      res, [(0, 3000, True, True), (120, 1000, True, True), (240, 500, True, True)])
+# modes: MONO 0, POLY 1, STOP 3, TMP 4, HAT 6 fade; LOOP 2 toggles; CLK 5 shows the metronome
+MD = [0, 1, 2, 3, 4, 5, 6, 1]
+m = lbm(MD); lbloop(m); m.mu.mem_write(B.METRO, b'\0')
+for p in (0, 1, 3, 4, 5, 6):
+    for _ in range(3 if p == 5 else 1): ledset(m, p)
+lbloop(m, T + 1500)
+check('backlight modes: MONO, POLY, STOP, TMP, HAT fade; a CLK hit with the metronome off stays dark', want(m), [8, 8, 0, 8, 8, 0, 8, 0])
+m.mu.mem_write(B.METRO, b'\1'); lbloop(m, T + 1600)
+check('backlight modes: the metronome on -> the CLK pad full, held (no fade)', (want(m)[5], (lbloop(m, T + 20000), want(m)[5])[1]), (32, 32))
+m.mu.mem_write(B.METRO, b'\0'); lbloop(m)
+check('backlight modes: the metronome off (any way: the pad, Up+Right, its page) -> the CLK pad dark', want(m)[5], 0)
 
 def writepng(m, path):
     import zlib

@@ -39,9 +39,9 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.4A patch adds a play view, kit sorting by `KITS/ORDER.TXT`, an
+The 0.5 patch adds a play view, kit sorting by `KITS/ORDER.TXT`, an
 adjustable hi-hat pedal, a sensitivity boost, a kit lock, the metronome count
-of each hit and a USB MIDI debug log.
+of each hit, pad backlights that follow hits and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
 ### Screens
@@ -59,7 +59,21 @@ Details are in [docs/firmware.md](docs/firmware.md).
 |---|---|
 | ![Kit loading](docs/img/anim-loading.gif)<br>Kit loading | ![Hits](docs/img/anim-hits.gif)<br>Hits, hit tempo |
 | ![Metronome](docs/img/anim-metronome.gif)<br>Metronome: counts, out-of-time flashes, Up held | ![Pedal](docs/img/anim-pedal.gif)<br>Hi-hat pedal sweep |
-| ![Kit switch](docs/img/anim-kits.gif)<br>Kit switch: Left / Right | |
+| ![Kit switch](docs/img/anim-kits.gif)<br>Kit switch: Left / Right | ![Backlight](docs/img/anim-backlight.gif)<br>Pad backlight (emulated PWM): hits fade, pad 8 in LOOP mode |
+
+### Pad backlight
+
+| Pad mode | Light |
+|---|---|
+| MONO, POLY, STOP, TMP, HAT | full on a hit, then fades to dark |
+| LOOP | full while its loop plays, dark when stopped |
+| CLK | full while the metronome runs |
+
+| Pad tempo | Fade (velocity bar too) |
+|---|---|
+| none, under 80 BPM, metronome on | 1.5 s |
+| 80-119 / 120-159 / 160-199 BPM | 750 / 500 / 375 ms |
+| 200-239 / 240-279 / 280+ BPM | 300 / 250 / 214 ms |
 
 ### Hotkeys
 
@@ -95,7 +109,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.3Z, 0.4 and 0.4A are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.3Z, 0.4, 0.4A and 0.5 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. Images:

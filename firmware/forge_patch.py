@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.4A changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.6 changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.5 does (details in docs/firmware.md):
+What 0.6 does (details in docs/firmware.md):
 - A line @LOCK=NAME in KITS/ORDER.TXT selects that kit at start-up and locks it. Card kits stay in the stock
   order (by file name); 0.2B..0.4A sorted them by NAME=PRIORITY lines, which 0.5 ignores.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
@@ -30,7 +30,12 @@ What 0.5 does (details in docs/firmware.md):
 - Pad backlight: dark at idle; a hit lights its pad full, fading to dark over one beat of the pad's hit tempo in
   40 BPM steps (at most 1.5 s); a LOOP pad stays full while its loop plays, a CLK pad shows the metronome.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
-- Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.3I" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
+- Control over MIDI (0.6): SysEx commands F0 7D 43 <cmd> ... F7 on USB MIDI or the 5-pin MIDI In, run
+  from the main loop, each answered with F0 7D 53 <seq> 'r' <cmd> <status> ... F7 on the port it came in on:
+  kit select (number or name) and lock, metronome, tempo and the stock Ext. Clock, S+ and the play view, the
+  home screen pad settings through the stock edit handlers, the Options page globals, Save Global, state and
+  metrics queries, a hit stream and state-change events. firmware/spadctl.py is the host side.
+- Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.6" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -116,9 +121,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0405
+VER = 0x0406
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -362,6 +367,101 @@ FADE_TICKS = 2 * FADE_MS              # in timer ticks (0.5 ms)
 VSTEP = round(FADE_TICKS / 127)       # ticks per velocity step: 127 x 24 = 3048 ticks, 1.52 s (0.3N: 16, about 1 s)
 assert LBMAX == 32 and FADE_TICKS < 4096 and (LBMAX * FADE_TICKS ** 2 + FADE_TICKS ** 2) < 1 << 32
 STATES = ('CLS', 'MID', 'OPN')
+
+# ---- 0.6: control over MIDI with SysEx ----------------------------------------------------------------------------
+# Commands come in as F0 7D 43 cmd data.. F7 (7D the non-commercial ID, 43 'C' for a command: never 53, so the unit's
+# own log and replies, which start F0 7D 53, are never taken as commands if a host loops them back), from USB and from
+# the 5-pin MIDI In. Replies, events and hits go out log-framed: F0 7D 53 seq tag .. F7 with the tags 'r', 'e', 'h'.
+USBPARSE = 0x1CD2A        # 0.6: the stock USB MIDI byte parser (struct, ring, write index, read index) -> read index
+USBSITE = 0x2D98A         # its one call (in 0x2D970, from the main loop: 0xDDD2 -> 0x2D992)
+DINPARSE = 0x1C3BC        # 0.6: the stock 5-pin MIDI In parser (0x10005C44): runs until the UART ring's read index
+DINSITE = 0x1C800         # meets the write index; its one call (in 0x1C7E4, from the main loop at 0xDDCA)
+DINRING = 0x100002C4      # pointer to the UART0 ring record: +0x14 write index (the UART interrupt 0xF0FA), +0x18 read
+                          # index, +0x1C the 2048-byte buffer
+DINOUT = 0x10005844       # the stock 5-pin MIDI Out queue (1024 bytes) the main loop (0x1C7E4) drains into the UART
+DINOW, DINOR = 0x10005CB8, 0x10005CBC   # its write and read index (0x10005C44 + 0x74 / + 0x78)
+MSEND = 0x2D50A           # 0.6: the stock metronome command (cmd, a, b, c): 0 sound b, 1 time signature (a/b), 3 start, 8 stop
+SHUTSET = 0x15EFA         # 0.6: applies the auto-shutdown time from 0x10002BF8
+FSSET = 0x16996           # 0.6: (slot): installs the footswitch action of slot 0..2 (0x1000DB18 + 8 x slot)
+GSAVE = 0x2F854           # 0.6: the stock Save Global Settings: the 20-byte record at 0x1000F9AC to internal flash 0xB000
+SCRQ = 0x10002354 + 0x208 # 0.6: the screen command queue's write index (0x10934 queues (page, a, b); 0x1435A draws
+                          # command n with page n's routine whatever page is shown)
+TIMER1 = 2                # 0.6: the NVIC number of timer 1, whose interrupt runs the trigger scan and the hits
+MTEMPOFN = 0x10000A4C     # 0.6: *(this) + 0x14: the metronome's time signature setter (beats, note)
+MPAGE = 2                 # 0.6: the metronome page's number (0x1678A sets 0x100029C5 = 2; command 2 draws it)
+TSIG = 0x100029C4 + 0x69  # 0.6: the time signature: beats 1..9, then the note 2, 4, 8, 16
+FSW = 0x1000DB18          # 0.6: footswitch 1, 2, simultaneous: a byte each 8 apart (0 STOP ALL, 1 NEXT KIT, 2 PREV KIT, 3 TEMPO, 4 CLICK)
+MSOUNDP = 0x1000E37C      # 0.6: pointer to the metronome sound byte (0 VOICE .. 5 BEEP)
+SHUT = 0x10002BF8         # 0.6: auto-shutdown: 0 OFF, 1 15 MIN, 2 60 MIN (the strings the stock Options page draws)
+RXCH, TXCH = 0x10005C46, 0x10005C47     # 0.6: MIDI receive channel 0..15, 16 ALL; send channel 0..15
+HHOPEN, HHCLOSE = 0x10000455, 0x10000456  # 0.6: Position Settings, 0..127, CLOSE never above OPEN
+HHCH = 0x10000454         # 0.6: the hi-hat inputs' (12..14) trigger channel, 10 = their own
+KITSENS = 0x10002AF8      # 0.6: per built-in kit (17 bytes each) the saved sensitivities
+LDTOT = 0x10000354
+MX = 0x20000100           # 0.6 state, MXSIZE bytes in the peripheral SRAM after the 0.5 backlight state
+MXMAGIC = 0x3630584D      # 'MX06'
+MXF = MX + 4              # flags: bit 0 hit stream, bit 1 events (on by default), bit 2 transport (FA/FB start, FC stop)
+MXBYP = MX + 5            # a kit asked for by SysEx: its number + 1, which the kit lock lets through (kgsel)
+MXSRC = MX + 6            # where the command being run came from: 0 USB, 1 5-pin (its replies go back there)
+MXHD = MX + 7             # hits dropped from the hit queue (full)
+MXRW, MXRR = MX + 8, MX + 10   # reply ring write and read index (packets)
+MXHW, MXHR = MX + 12, MX + 13  # hit queue write (the timer 1 interrupt) and read (main loop) index
+MXLF = MX + 14            # the kit's load flag (*kit + 8) at the last pass
+MXEP = MX + 15            # events primed (the last values hold the state)
+MXLT0 = MX + 0x10         # tick the current load started
+MXLT = MX + 0x14          # ticks the last completed load took
+MXLOADS, MXCMDS, MXNAKS, MXRD = MX + 0x18, MX + 0x1A, MX + 0x1C, MX + 0x1E   # counters (16 bit)
+MXEVL = MX + 0x20         # the last value sent of each event field 1..8 (halfwords from +0x22)
+MXP = MX + 0x40           # SysEx assembly, USB then 5-pin, PSZ bytes each: +0 state (0 idle, 1 ours, 2 ours, too long),
+PSZ = 0x48                # +1 length, +4.. up to PMAX bytes after F0
+PMAX = 64
+MXHQ = MX + 0xD0          # hit queue, HQN entries of 8 bytes: input, velocity, layer, flags (1 metronome count, 2 out of
+HQN = 16                  # time), the value (count << 10 | surplus) halfword
+MXMET = MX + 0x160        # metrics per input (17 x 16 bytes): +0 hits, +2 in time, +4 out of time (halfwords), +6 the
+                          # largest velocity, +8 the sum of velocities, +12 the sum of |surplus| in ms (words)
+MXRING = MX + 0x300       # reply ring, RN packets of 4 bytes, sent by flush after the log ring
+RN = 512
+MXRBUF = MX + 0xB00       # the message being built (RBMAX bytes), MXRLEN its length
+RBMAX = 92
+MXRLEN = MX + 0xB60
+MXSIZE = 0xB64
+MXCLR = 0x300             # bytes cleared at a fresh state (the ring's content needs none)
+PROTO = 1                 # protocol version in the hello reply
+EVMIN = 4                 # ring packets that must stay free for an event
+HQMIN = 32                # and for a hit message (replies keep the rest)
+# status codes
+ST_OK, ST_UNKNOWN, ST_LEN, ST_RANGE, ST_BUSY, ST_NOTFOUND, ST_UNSUP, ST_ITEM = 0, 1, 2, 3, 4, 5, 6, 0x7F
+# command bytes
+C_HELLO, C_STATE, C_KITS = 0x01, 0x02, 0x03
+C_KIT, C_KITNAME, C_KITNEXT, C_KITPREV, C_LOCK = 0x10, 0x11, 0x12, 0x13, 0x14
+C_METRO, C_TEMPO, C_TSTEP, C_MPAGE, C_TRANSPORT = 0x20, 0x21, 0x22, 0x23, 0x24
+C_BOOST, C_GRID = 0x30, 0x31
+C_GETPAD, C_SETPAD, C_GETGLOB, C_SETGLOB, C_SAVE = 0x40, 0x41, 0x42, 0x43, 0x44
+C_METRICS, C_MRESET, C_STREAM, C_EVENTS = 0x50, 0x51, 0x52, 0x53
+QUERY = 0x7F
+# per-input settings the stock home screen edits: (name, Left handler, Right handler, offset in the input's 14-byte record
+# at **0x100001E0 + 0x12 + 14 x input, signed, min, max); sensitivity (offset 0xFF) lives in the trigger table
+PADF = [('tune', 0x180BA, 0x18126, 4, 1, -4, 4), ('sens', 0x17A64, 0x17D92, 0xFF, 0, 1, 8),
+        ('level', 0x177EE, 0x17856, 2, 0, 0, 10), ('pan', 0x1798E, 0x179FA, 3, 1, -4, 4),
+        ('reverb', 0x178BE, 0x17926, 6, 0, 0, 10), ('note', 0x17726, 0x1778A, 7, 0, 0, 127),
+        ('mode', 0x17406, 0x17512, 0x0A, 0, 0, 6), ('mgroup', 0x16D16, 0x16F02, 0x0C, 0, 0, 16)]
+VELF = ['vel_a_min', 'vel_a_max', 'vel_b_min', 'vel_b_max']   # fields 9..12: *(kit + 4) + 0x26 + 4 x input, card samples only
+PADTAB_BIN = b'PADT' + b''.join(struct.pack('<IIBbbB', d | 1, i | 1, o, lo, hi, s) for _, d, i, o, s, lo, hi in PADF)
+# global settings (Options pages): (name, kind, apply, min, max, address). kind 0 a byte at the address, 1 a byte at kit +
+# the offset (*0x100001E0 + 0x7000 + ...), 2 the byte the pointer at the address points at, 3 the tempo halfword. apply:
+# 0 none, 1 sound (MSEND 0), 2 time signature (setter + MSEND 1), 3 auto-shutdown (SHUTSET), 4 footswitch (FSSET slot),
+# 5 OPEN (not below CLOSE), 6 CLOSE (not above OPEN), 7 the note (2, 4, 8, 16; + MSEND 1)
+GLOB = [('metro_sound', 2, 1, 0, 5, MSOUNDP), ('tempo', 3, 0, 0, 0, TEMPO), ('metro_level', 1, 0, 0, 10, 0x7ED3),
+        ('tsig_beats', 0, 2, 1, 9, TSIG), ('tsig_note', 0, 7, 2, 16, TSIG + 1),
+        ('footswitch1', 0, 4, 0, 4, FSW), ('footswitch2', 0, 4, 0, 4, FSW + 8), ('simultaneous', 0, 4, 0, 4, FSW + 16),
+        ('hh_open', 0, 5, 0, 127, HHOPEN), ('hh_close', 0, 6, 0, 127, HHCLOSE),
+        ('rx_channel', 0, 0, 0, 16, RXCH), ('tx_channel', 0, 0, 0, 15, TXCH),
+        ('rx_program', 1, 0, 0, 1, 0x7ED7), ('tx_program', 1, 0, 0, 1, 0x7ED8), ('ext_clock', 1, 0, 0, 2, 0x7ED9),
+        ('pad_curve', 1, 0, 0, 7, 0x7ED6), ('auto_shutdown', 0, 3, 0, 2, SHUT)]
+NGLOB = len(GLOB)
+GLOBTAB_BIN = b'GLBT' + b''.join(struct.pack('<BBBBI', k, a, lo, hi, ad) for _, k, a, lo, hi, ad in GLOB)
+ABS = ABS + (USBPARSE, DINPARSE, MSEND, SHUTSET, FSSET, GSAVE)
+EVFIELDS = ['kit', 'lock', 'boost', 'grid', 'metro', 'tempo', 'ext_clock', 'pedal_mode']
 
 def border_asm():
     """0.3P: a grid line between two inverted cells (the kit cell, a flashed pad or strip) is inverted too, so
@@ -711,9 +811,2083 @@ FONT += bytes.fromhex(
     '4428102844' '1ca0a0a07c' '4464544c44' '0008364100' '00007f0000' '0041360800' '1008081008' '0000000000')
 assert len(FONT) == 96 * 5
 LFW = max(pw('A.....'), pw('B.....'))   # 0.3T: the loading field's fixed width
+def lit(reg, v): return mov32(reg, v)
+
+def mx_asm(padtab, globtab):
+    """The 0.6 code, with the two tables' addresses (known after a first pass). Every branch is the wide form:
+    keystone does not widen a narrow branch whose label is out of its reach."""
+    import re
+    return re.sub(r'^(\s+)(b|beq|bne|blo|bhs|bhi|bls|blt|bgt|bge|ble)(\s+)([a-z_][a-z0-9_]*)$', r'\1\2.w\3\4',
+                  mx_asm0(padtab, globtab), flags=re.M)
+
+def mx_asm0(padtab, globtab):
+    vers = ''.join(f'    movs r0, #{ord(c)}\n    bl rbyte\n' for c in VERSION[:6])
+    return f"""
+mxget:
+    @ 0.6: r0 = MX; a state without MXMAGIC (power-on garbage, or cleared by the banner) is cleared: events on,
+    @ everything else off and empty. Only r0 changes
+    push {{r1, r2, r3, lr}}
+    {lit('r0', MX)}
+    ldr r1, [r0]
+    {lit('r2', MXMAGIC)}
+    cmp r1, r2
+    beq mg_out
+    movs r1, #0
+    movw r3, #{MXCLR}
+mg_z:
+    subs r3, #4
+    str r1, [r0, r3]
+    bne mg_z
+    str r2, [r0]
+    movs r1, #2
+    strb r1, [r0, #4]
+mg_out:
+    pop {{r1, r2, r3, pc}}
+
+rrfree:
+    @ 0.6: r0 = packets free in the reply ring (r1, r2 change)
+    push {{r4, lr}}
+    bl mxget
+    ldrh r1, [r0, #8]
+    ldrh r2, [r0, #10]
+    subs r0, r2, r1
+    subs r0, #1
+    ubfx r0, r0, #0, #9
+    pop {{r4, pc}}
+
+remit:
+    @ 0.6: (bytes, n): one whole message into the reply ring as USB-MIDI packets (as emit does for the log ring),
+    @ or nothing and the drop counted when it does not fit. r0 = 1 queued, 0 dropped
+    push {{r4, r5, r6, r7, lr}}
+    mov r4, r0
+    mov r5, r1
+    bl mxget
+    mov r7, r0
+    adds r0, r5, #2
+    movs r1, #171
+    mul r6, r0, r1
+    lsrs r6, r6, #9
+    bl rrfree
+    cmp r0, r6
+    bhs re_go
+    ldrh r0, [r7, #0x1e]
+    adds r0, #1
+    strh r0, [r7, #0x1e]
+    movs r0, #0
+    b re_out
+re_go:
+    ldrh r6, [r7, #8]
+re_loop:
+    cmp r5, #0
+    beq re_done
+    movs r3, #3
+    cmp r5, #3
+    it lo
+    movlo r3, r5
+    movs r2, #4
+    cmp r5, #3
+    it ls
+    addls r2, r2, r3
+    ldrb r0, [r4]
+    orr r2, r2, r0, lsl #8
+    cmp r3, #2
+    blo re_pk
+    ldrb r0, [r4, #1]
+    orr r2, r2, r0, lsl #16
+    cmp r3, #3
+    blo re_pk
+    ldrb r0, [r4, #2]
+    orr r2, r2, r0, lsl #24
+re_pk:
+    add.w r0, r7, #{MXRING - MX}
+    str.w r2, [r0, r6, lsl #2]
+    adds r6, #1
+    ubfx r6, r6, #0, #9
+    add r4, r3
+    subs r5, r5, r3
+    b re_loop
+re_done:
+    strh r6, [r7, #8]
+    movs r0, #1
+re_out:
+    pop {{r4, r5, r6, r7, pc}}
+
+rrcopy:
+    @ 0.6, from flush: reply-ring packets into the send buffer (r6, r3 bytes so far, r8 = MX) until it holds
+    @ SENDN bytes or the ring is empty, or (r0 = 1) a message ends. MX + 0x3E: the last packet sent left a message open
+    push {{r4, r5, r6, lr}}
+    mov r5, r0
+    ldrh r1, [r8, #10]
+    ldrh r2, [r8, #8]
+rc_l:
+    cmp r1, r2
+    beq rc_end
+    cmp r3, #{SENDN}
+    bhs rc_end
+    add.w r0, r8, #{MXRING - MX}
+    ldr.w r0, [r0, r1, lsl #2]
+    str r0, [r6, r3]
+    adds r3, #4
+    adds r1, #1
+    ubfx r1, r1, #0, #9
+    and r0, r0, #0xf
+    cmp r0, #4
+    ite eq
+    moveq r4, #1
+    movne r4, #0
+    strb.w r4, [r8, #0x3e]
+    cmp r5, #0
+    beq rc_l
+    cmp r4, #0
+    bne rc_l
+rc_end:
+    strh r1, [r8, #10]
+    pop {{r4, r5, r6, pc}}
+
+dinout:
+    @ 0.6: (bytes, n) into the stock 5-pin MIDI Out queue, whole or not at all (r0..r3 change)
+    push {{r4, r5, r6, lr}}
+    {lit('r2', DINOW)}
+    ldr r3, [r2]
+    ldr r4, [r2, #4]
+    subs r4, r4, r3
+    subs r4, #1
+    ubfx r4, r4, #0, #10
+    cmp r4, r1
+    blo do_out
+    {lit('r4', DINOUT)}
+do_l:
+    cmp r1, #0
+    beq do_st
+    ldrb r5, [r0], #1
+    strb r5, [r4, r3]
+    adds r3, #1
+    ubfx r3, r3, #0, #10
+    subs r1, #1
+    b do_l
+do_st:
+    str r3, [r2]
+do_out:
+    pop {{r4, r5, r6, pc}}
+
+rstart:
+    @ 0.6: (tag) starts a message in MXRBUF: F0 7D 53 seq tag, seq the replies' own (1..127, wrapping to 0)
+    push {{r4, lr}}
+    mov r4, r0
+    bl mxget
+    ldrb r3, [r0, #0x3f]
+    adds r3, #1
+    and r3, r3, #0x7f
+    strb r3, [r0, #0x3f]
+    {lit('r0', MXRBUF)}
+    movs r1, #0xf0
+    strb r1, [r0]
+    movs r1, #0x7d
+    strb r1, [r0, #1]
+    movs r1, #0x53
+    strb r1, [r0, #2]
+    strb r3, [r0, #3]
+    strb r4, [r0, #4]
+    movs r1, #5
+    strb.w r1, [r0, #{MXRLEN - MXRBUF}]
+    pop {{r4, pc}}
+
+rbyte:
+    @ 0.6: (v): appends v & 0x7F (r0..r2 change)
+    push {{r4, lr}}
+    {lit('r1', MXRBUF)}
+    ldrb.w r2, [r1, #{MXRLEN - MXRBUF}]
+    cmp r2, #{RBMAX}
+    bhs rb_out
+    and r0, r0, #0x7f
+    strb r0, [r1, r2]
+    adds r2, #1
+    strb.w r2, [r1, #{MXRLEN - MXRBUF}]
+rb_out:
+    pop {{r4, pc}}
+
+r14:
+    @ 0.6: (v): two bytes, bits 7-13 then 0-6
+    push {{r4, lr}}
+    mov r4, r0
+    ubfx r0, r4, #7, #7
+    bl rbyte
+    mov r0, r4
+    bl rbyte
+    pop {{r4, pc}}
+
+r21:
+    push {{r4, lr}}
+    mov r4, r0
+    ubfx r0, r4, #14, #7
+    bl rbyte
+    mov r0, r4
+    bl r14
+    pop {{r4, pc}}
+
+r28:
+    push {{r4, lr}}
+    mov r4, r0
+    ubfx r0, r4, #21, #7
+    bl rbyte
+    mov r0, r4
+    bl r21
+    pop {{r4, pc}}
+
+rname:
+    @ 0.6: (string or 0): 12 bytes, the name up to its NUL, then zeros
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    movs r5, #0
+    movs r6, #0
+rn_l:
+    cmp r4, #0
+    beq rn_z
+    cmp r6, #0
+    bne rn_z
+    ldrb r0, [r4, r5]
+    cmp r0, #0
+    it eq
+    moveq r6, #1
+    b rn_b
+rn_z:
+    movs r0, #0
+rn_b:
+    bl rbyte
+    adds r5, #1
+    cmp r5, #12
+    blo rn_l
+    pop {{r4, r5, r6, pc}}
+
+rsend:
+    @ 0.6: ends the message (F7) and sends it where the command came from: the reply ring (USB), or the 5-pin out
+    push {{r4, lr}}
+    movs r0, #0xf7
+    {lit('r1', MXRBUF)}
+    ldrb.w r2, [r1, #{MXRLEN - MXRBUF}]
+    strb r0, [r1, r2]
+    adds r2, #1
+    strb.w r2, [r1, #{MXRLEN - MXRBUF}]
+    {lit('r3', MXSRC)}
+    ldrb r3, [r3]
+    mov r0, r1
+    mov r1, r2
+    cmp r3, #1
+    bne rs_usb
+    bl dinout
+    b rs_out
+rs_usb:
+    bl remit
+rs_out:
+    pop {{r4, pc}}
+
+rack:
+    @ 0.6: (command, status): starts the reply 'r' command status; a status other than OK or ITEM counts as a NAK
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    mov r5, r1
+    movs r0, #0x72
+    bl rstart
+    mov r0, r4
+    bl rbyte
+    mov r0, r5
+    bl rbyte
+    cmp r5, #{ST_OK}
+    beq ra_out
+    cmp r5, #{ST_ITEM}
+    beq ra_out
+    bl mxget
+    ldrh r1, [r0, #0x1c]
+    adds r1, #1
+    strh r1, [r0, #0x1c]
+ra_out:
+    pop {{r4, r5, r6, pc}}
+
+nakmsg:
+    @ 0.6: (command, status): the whole reply, nothing after the status
+    push {{r4, lr}}
+    bl rack
+    bl rsend
+    pop {{r4, pc}}
+
+kitcount:
+    @ 0.6: r0 = kits there are: the 10 built-in ones and, with a card, its kits (to kit 99)
+    push {{r4, lr}}
+    movs r0, #10
+    {lit('r1', CARDIN)}
+    ldrb r1, [r1]
+    cmp r1, #0
+    beq kc_out
+    {lit('r1', DIRCTX)}
+    ldr.w r1, [r1, #0x218]
+    cmp r1, #0
+    beq kc_out
+    ldrh.w r1, [r1, #0x108]
+    cmp r1, #89
+    it hi
+    movhi r1, #89
+    add r0, r1
+kc_out:
+    pop {{r4, pc}}
+
+kitname:
+    @ 0.6: (kit number, 0-based) -> r0 its name (a built-in kit's from the stock table 0x34688 + 256 x n + 4, a card
+    @ kit's from its list entry + 0x0D: the stock list order, as kit numbers count), r1 = 1 for a card kit; r0 = 0 if none
+    push {{r4, r5, r6, lr}}
+    cmp r0, #10
+    bhs kn_card
+    lsls r0, r0, #8
+    {lit('r1', 0x34688 + 4)}
+    ldr r0, [r1, r0]
+    movs r1, #0
+    b kn_out
+kn_card:
+    subs r5, r0, #10
+    {lit('r0', DIRCTX)}
+    ldr.w r4, [r0, #0x218]
+    cmp r4, #0
+    beq kn_none
+    ldrh.w r1, [r4, #0x108]
+    cmp r5, r1
+    bhs kn_none
+    ldrh.w r0, [r4, #0x10e]
+    movs r6, #0
+kn_walk:
+    cmp r0, #1024
+    bhs kn_none
+    bl entry
+    cmp r6, r5
+    beq kn_hit
+    ldrh r0, [r0, #0x2a]
+    adds r6, #1
+    cmp r6, #128
+    blo kn_walk
+kn_none:
+    movs r0, #0
+    movs r1, #0
+    b kn_out
+kn_hit:
+    adds r0, #0xd
+    movs r1, #1
+kn_out:
+    pop {{r4, r5, r6, pc}}
+
+kitsel:
+    @ 0.6: (kit number, 0-based) -> r0 status. The stock select-by-number request (KITREQ: refused unless home, no
+    @ load and no request pending), the same the Program Change path makes; taken (KREQ = 1, 2, number): the number + 1
+    @ in MXBYP lets it through the kit lock's gate (kgsel), and the lock stays as it is
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    bl kitcount
+    cmp r4, r0
+    bhs ks_range
+    {lit('r5', KITP)}
+    ldr r5, [r5]
+    cmp r5, #0
+    beq ks_busy
+    add.w r0, r5, #0x7000
+    ldrb.w r0, [r0, #0xec4]
+    cmp r0, r4
+    beq ks_ok
+    {lit('r6', KREQ)}
+    ldrb r0, [r6]
+    cmp r0, #0
+    bne ks_busy
+    mov r0, r4
+    bl #{KITREQ:#x}
+    ldrb r0, [r6]
+    cmp r0, #1
+    bne ks_busy
+    ldrb r0, [r6, #1]
+    cmp r0, #2
+    bne ks_busy
+    ldrb r0, [r6, #2]
+    cmp r0, r4
+    bne ks_busy
+    bl mxget
+    adds r1, r4, #1
+    strb r1, [r0, #5]
+ks_ok:
+    movs r0, #{ST_OK}
+    b ks_out
+ks_range:
+    movs r0, #{ST_RANGE}
+    b ks_out
+ks_busy:
+    movs r0, #{ST_BUSY}
+ks_out:
+    pop {{r4, r5, r6, pc}}
+
+padrd:
+    @ 0.6: (input, field 1..12) -> r0 the value as the stock home screen shows it (signed for tune and pan): fields
+    @ 1..8 from the input's record (**KITP + 0x12 + 14 x input), sensitivity from the trigger table as 0x11590 reads
+    @ it, 9..12 the layers' velocity ranges (*(kit + 4) + 0x26 + 4 x input; 0 without the record)
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    mov r5, r1
+    cmp r5, #9
+    bhs pd_vel
+    cmp r5, #2
+    beq pd_sens
+    {lit('r2', KITP)}
+    ldr r2, [r2]
+    ldr r2, [r2]
+    adds r2, #0x12
+    rsb r3, r4, r4, lsl #3
+    add.w r6, r2, r3, lsl #1
+    {lit('r2', padtab + 4 - 12)}
+    movs r3, #12
+    mla r2, r5, r3, r2
+    ldrb r1, [r2, #8]
+    ldrb r3, [r2, #11]
+    cmp r3, #0
+    ite ne
+    ldrsbne r0, [r6, r1]
+    ldrbeq r0, [r6, r1]
+    b pd_out
+pd_sens:
+    {lit('r2', 0x345ED)}
+    ldrb r1, [r2, r4]
+    subs r2, r4, #12
+    cmp r2, #3
+    bhs pd_s2
+    {lit('r2', HHCH)}
+    ldrb r2, [r2]
+    cmp r2, #10
+    it ne
+    movne r1, r2
+pd_s2:
+    {lit('r2', SENSTAB + 1)}
+    ldrb.w r0, [r2, r1, lsl #3]
+    subs r0, #12
+    asrs r0, r0, #1
+    b pd_out
+pd_vel:
+    {lit('r2', KITP)}
+    ldr r2, [r2]
+    ldr r2, [r2, #4]
+    movs r0, #0
+    cmp r2, #0
+    beq pd_out
+    adds r2, #0x26
+    add.w r2, r2, r4, lsl #2
+    subs r1, r5, #9
+    ldrb r0, [r2, r1]
+pd_out:
+    pop {{r4, r5, r6, pc}}
+
+padstep:
+    @ 0.6: (input, field 1..8, value) -> r0 the value after: the stock home screen's own Left / Right handlers for the
+    @ field, called with the input made the one being edited (PADP + 0x20C, the pad hit last) until the value is reached,
+    @ stops moving, or 140 steps. Timer 1 (the hits, which set PADP + 0x20C) is held off meanwhile. The screen
+    @ commands the handlers queue are dropped while the play view is on, which redraws instead
+    push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
+    sub sp, #12
+    mov r4, r0
+    mov r5, r1
+    mov r6, r2
+    {lit('r7', padtab + 4 - 12)}
+    movs r0, #12
+    mla r7, r5, r0, r7
+    movs r0, #{TIMER1}
+    bl #{IRQOFF:#x}
+    {lit('r8', PADP)}
+    ldr r8, [r8]
+    ldrb.w r9, [r8, #0x20c]
+    strb.w r4, [r8, #0x20c]
+    {lit('r0', SCRQ)}
+    ldrb r10, [r0]
+    mov.w r11, #0
+ps_l:
+    mov r0, r4
+    mov r1, r5
+    bl padrd
+    cmp r0, r6
+    beq ps_done
+    cmp r11, #140
+    bhs ps_done
+    add r11, r11, #1
+    str r0, [sp]
+    cmp r0, r6
+    ite lt
+    ldrlt r1, [r7, #4]
+    ldrge r1, [r7]
+    blx r1
+    mov r0, r4
+    mov r1, r5
+    bl padrd
+    ldr r1, [sp]
+    cmp r0, r1
+    bne ps_l
+ps_done:
+    strb.w r9, [r8, #0x20c]
+    bl vsget
+    ldrb r1, [r0, #4]
+    cmp r1, #1
+    bne ps_q
+    movs r1, #1
+    strb r1, [r0, #7]
+    {lit('r0', SCRQ)}
+    strb r10, [r0]
+ps_q:
+    movs r0, #{TIMER1}
+    bl #{IRQON:#x}
+    mov r0, r4
+    mov r1, r5
+    bl padrd
+    add sp, #12
+    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+qfix:
+    @ 0.6: (page, saved queue index): the stock handler just called queued a redraw of that page; drop it unless that
+    @ page is the one shown (command n draws page n's fields whatever is on screen)
+    push {{r4, lr}}
+    {lit('r2', PAGE)}
+    ldrb r2, [r2]
+    cmp r2, r0
+    beq qf_out
+    {lit('r2', SCRQ)}
+    strb r1, [r2]
+qf_out:
+    pop {{r4, pc}}
+
+settempo:
+    @ 0.6: (BPM 30..280): through the stock tempo step (TEMPOUP from BPM - 1, or TEMPODN from 31), which clamps,
+    @ applies it ([*0x10000A4C + 0x10]) and queues the metronome page's field; T logged
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    {lit('r0', SCRQ)}
+    ldrb r5, [r0]
+    {lit('r1', TEMPO)}
+    cmp r4, #{TMIN}
+    bls st_dn
+    subs r0, r4, #1
+    strh r0, [r1]
+    bl #{TEMPOUP:#x}
+    b st_q
+st_dn:
+    movs r0, #{TMIN + 1}
+    strh r0, [r1]
+    bl #{TEMPODN:#x}
+st_q:
+    movs r0, #{MPAGE}
+    mov r1, r5
+    bl qfix
+    bl vsget
+    movs r1, #1
+    strb r1, [r0, #7]
+    {lit('r1', TEMPO)}
+    ldrh r1, [r1]
+    movs r2, #0
+    movs r0, #0x54
+    bl log
+    pop {{r4, r5, r6, pc}}
+
+globaddr:
+    @ 0.6: (id 1..NGLOB) -> r0 the byte's address (0 when there is none), r1 the table entry
+    push {{r4, lr}}
+    {lit('r1', globtab + 4 - 8)}
+    add.w r1, r1, r0, lsl #3
+    ldrb r2, [r1]
+    ldr r0, [r1, #4]
+    cmp r2, #1
+    bne ga_2
+    {lit('r3', KITP)}
+    ldr r3, [r3]
+    cmp r3, #0
+    ite eq
+    moveq r0, #0
+    addne r0, r0, r3
+    b ga_out
+ga_2:
+    cmp r2, #2
+    bne ga_out
+    ldr r0, [r0]
+    lsrs r2, r0, #28
+    cmp r2, #1
+    it ne
+    movne r0, #0
+ga_out:
+    pop {{r4, pc}}
+
+globrd:
+    @ 0.6: (id) -> r0 the setting (0x3FFF when it cannot be read)
+    push {{r4, lr}}
+    cmp r0, #2
+    bne gr_b
+    {lit('r0', TEMPO)}
+    ldrh r0, [r0]
+    b gr_out
+gr_b:
+    bl globaddr
+    cmp r0, #0
+    ite eq
+    movweq r0, #0x3fff
+    ldrbne r0, [r0]
+gr_out:
+    pop {{r4, pc}}
+
+globset:
+    @ 0.6: (id, value) -> r0 status: checked as the stock Options page's own Left / Right handlers bound it, written,
+    @ and applied the way those handlers do (no screen command: the page's own fields are not redrawn)
+    push {{r4, r5, r6, r7, lr}}
+    sub sp, #4
+    mov r4, r0
+    mov r5, r1
+    cmp r4, #2
+    bne gs_b
+    cmp r5, #{TMIN}
+    blo gs_range
+    cmp r5, #{TMAX}
+    bhi gs_range
+    mov r0, r5
+    bl settempo
+    b gs_ok
+gs_b:
+    bl globaddr
+    mov r6, r0
+    mov r7, r1
+    cmp r6, #0
+    beq gs_unsup
+    ldrb r0, [r7, #2]
+    cmp r5, r0
+    blo gs_range
+    ldrb r0, [r7, #3]
+    cmp r5, r0
+    bhi gs_range
+    ldrb r0, [r7, #1]
+    cmp r0, #7
+    bne gs_n7
+    sub r1, r5, #1
+    tst r1, r5
+    bne gs_range
+gs_n7:
+    cmp r0, #5
+    bne gs_n5
+    {lit('r1', HHCLOSE)}
+    ldrb r1, [r1]
+    cmp r5, r1
+    blo gs_range
+gs_n5:
+    cmp r0, #6
+    bne gs_n6
+    {lit('r1', HHOPEN)}
+    ldrb r1, [r1]
+    cmp r5, r1
+    bhi gs_range
+gs_n6:
+    strb r5, [r6]
+    ldrb r0, [r7, #1]
+    cmp r0, #1
+    bne gs_a2
+    movs r3, #0
+    mov r2, r5
+    movs r1, #0
+    movs r0, #0
+    bl #{MSEND:#x}
+    b gs_ok
+gs_a2:
+    cmp r0, #2
+    beq gs_ts
+    cmp r0, #7
+    bne gs_a3
+gs_ts:
+    {lit('r3', TSIG)}
+    ldrb r0, [r3]
+    ldrb r1, [r3, #1]
+    {lit('r3', MTEMPOFN)}
+    ldr r3, [r3]
+    ldr r2, [r3, #0x14]
+    blx r2
+    {lit('r3', TSIG)}
+    ldrb r2, [r3, #1]
+    ldrb r1, [r3]
+    movs r3, #1
+    movs r0, #1
+    bl #{MSEND:#x}
+    b gs_ok
+gs_a3:
+    cmp r0, #3
+    bne gs_a4
+    bl #{SHUTSET:#x}
+    b gs_ok
+gs_a4:
+    cmp r0, #4
+    bne gs_ok
+    {lit('r0', FSW)}
+    subs r0, r6, r0
+    lsrs r0, r0, #3
+    bl #{FSSET:#x}
+gs_ok:
+    movs r0, #{ST_OK}
+    b gs_out
+gs_range:
+    movs r0, #{ST_RANGE}
+    b gs_out
+gs_unsup:
+    movs r0, #{ST_UNSUP}
+gs_out:
+    add sp, #4
+    pop {{r4, r5, r6, r7, pc}}
+
+evval:
+    @ 0.6: (event field 1..8) -> r0 its value now: kit number (1-based), lock, S+, play view, metronome, tempo,
+    @ the stock Ext. Clock (0 off, 1 send, 2 receive), the pedal mode (0 none yet, 1 SWITCH, 2 VARIABLE)
+    push {{r4, lr}}
+    mov r4, r0
+    {lit('r3', KITP)}
+    ldr r3, [r3]
+    cmp r4, #1
+    bne ev_2
+    movs r0, #0
+    cmp r3, #0
+    beq ev_out
+    add.w r0, r3, #0x7000
+    ldrb.w r0, [r0, #0xec4]
+    adds r0, #1
+    b ev_out
+ev_2:
+    cmp r4, #2
+    bne ev_3
+    bl lkget
+    ldrb r0, [r0]
+    and r0, r0, #1
+    b ev_out
+ev_3:
+    cmp r4, #3
+    bne ev_4
+    {lit('r0', SBON)}
+    ldrb r0, [r0]
+    b ev_out
+ev_4:
+    cmp r4, #4
+    bne ev_5
+    bl vsget
+    ldrb r0, [r0, #4]
+    cmp r0, #1
+    ite eq
+    moveq r0, #1
+    movne r0, #0
+    b ev_out
+ev_5:
+    cmp r4, #5
+    bne ev_6
+    {lit('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    ite eq
+    moveq r0, #1
+    movne r0, #0
+    b ev_out
+ev_6:
+    cmp r4, #6
+    bne ev_7
+    {lit('r0', TEMPO)}
+    ldrh r0, [r0]
+    b ev_out
+ev_7:
+    cmp r4, #7
+    bne ev_8
+    movs r0, #0
+    cmp r3, #0
+    beq ev_out
+    add.w r0, r3, #0x7000
+    ldrb.w r0, [r0, #0xed9]
+    b ev_out
+ev_8:
+    {lit('r0', HHPMODE)}
+    ldrb r0, [r0]
+ev_out:
+    pop {{r4, pc}}
+
+mxhit:
+    @ 0.6, from velhook in the timer 1 interrupt: (input, velocity). Counts the hit in the metrics; with the
+    @ metronome's 16th count (VS2 + 44 flag 4, from hitbpm just before) in time or out of time and |surplus|; and with the
+    @ stream on queues it for mxpoll. Nothing here sends: the main loop does
+    push {{r4, r5, r6, r7, r8, r9, lr}}
+    {lit('r4', MX)}
+    ldr r2, [r4]
+    {lit('r3', MXMAGIC)}
+    cmp r2, r3
+    bne mh_out
+    cmp r0, #{NIN}
+    bhs mh_out
+    mov r5, r0
+    mov r6, r1
+    add.w r7, r4, #{MXMET - MX}
+    add.w r7, r7, r5, lsl #4
+    ldrh r0, [r7]
+    adds r0, #1
+    strh r0, [r7]
+    ldr r0, [r7, #8]
+    add r0, r6
+    str r0, [r7, #8]
+    ldrb r0, [r7, #6]
+    cmp r6, r0
+    bls mh_vm
+    strb r6, [r7, #6]
+mh_vm:
+    @ a branch, not an IT block: the test emulator carries a skipped IT condition into the next block
+    movs r8, #0
+    movs r9, #0
+    cmp r5, #12
+    bhs mh_ly
+    mov r0, r5
+    cmp r5, #8
+    blo mh_g
+    subs r0, r5, #1
+    cmp r5, #10
+    it lo
+    movlo r0, #8
+mh_g:
+    {lit('r1', VS2)}
+    adds r2, r1, r0
+    ldrb.w r2, [r2, #44]
+    tst r2, #4
+    beq mh_ly
+    add.w r3, r1, #22
+    ldrh.w r9, [r3, r0, lsl #1]
+    movs r8, #1
+    sbfx r0, r9, #0, #10
+    cmp r0, #0
+    it lt
+    rsblt r0, r0, #0
+    ldr r1, [r7, #12]
+    add r1, r0
+    str r1, [r7, #12]
+    tst r2, #2
+    beq mh_in
+    orr r8, r8, #2
+    ldrh r0, [r7, #4]
+    adds r0, #1
+    strh r0, [r7, #4]
+    b mh_ly
+mh_in:
+    ldrh r0, [r7, #2]
+    adds r0, #1
+    strh r0, [r7, #2]
+mh_ly:
+    @ the layer: bit 'input' of VS + 45.. (lyset): 1 B alone
+    {lit('r1', VS + 45)}
+    lsrs r0, r5, #3
+    ldrb r0, [r1, r0]
+    and r1, r5, #7
+    lsrs r0, r1
+    and r3, r0, #1
+    ldrb r0, [r4, #4]
+    tst r0, #1
+    beq mh_out
+    ldrb r0, [r4, #12]
+    ldrb r1, [r4, #13]
+    adds r2, r0, #1
+    and r2, r2, #{HQN - 1}
+    cmp r2, r1
+    bne mh_q
+    ldrb r0, [r4, #7]
+    cmp r0, #255
+    it lo
+    addlo r0, #1
+    strb r0, [r4, #7]
+    b mh_out
+mh_q:
+    add.w r1, r4, #{MXHQ - MX}
+    add.w r1, r1, r0, lsl #3
+    strb r5, [r1]
+    strb r6, [r1, #1]
+    strb r3, [r1, #2]
+    strb r8, [r1, #3]
+    strh r9, [r1, #4]
+    strb r2, [r4, #12]
+mh_out:
+    pop {{r4, r5, r6, r7, r8, r9, pc}}
+
+mxpoll:
+    @ 0.6, every vloop pass: the kit select bypass ends with its request; the load time; one event per pass for a
+    @ field whose value changed since it was last sent (events on); up to two queued hits (stream on). Events and
+    @ hits wait while the reply ring is short of room (EVMIN, HQMIN packets), so replies are never crowded out
+    push {{r4, r5, r6, r7, r8, lr}}
+    bl mxget
+    mov r4, r0
+    movs r0, #0
+    strb r0, [r4, #6]
+    ldrb r0, [r4, #5]
+    cmp r0, #0
+    beq mp_load
+    {lit('r1', KREQ)}
+    ldrb r1, [r1]
+    cmp r1, #0
+    beq mp_byp
+    cmp r1, #4
+    bne mp_load
+mp_byp:
+    movs r0, #0
+    strb r0, [r4, #5]
+mp_load:
+    {lit('r5', KITP)}
+    ldr r5, [r5]
+    cmp r5, #0
+    beq mp_ev
+    ldrb r6, [r5, #8]
+    ldrb r7, [r4, #14]
+    cmp r6, r7
+    beq mp_ev
+    strb r6, [r4, #14]
+    cmp r6, #2
+    bne mp_ld3
+    bl now
+    str r0, [r4, #0x10]
+    b mp_ev
+mp_ld3:
+    cmp r7, #2
+    bne mp_ev
+    cmp r6, #3
+    bne mp_ev
+    bl now
+    ldr r1, [r4, #0x10]
+    subs r0, r0, r1
+    str r0, [r4, #0x14]
+    ldrh r0, [r4, #0x18]
+    adds r0, #1
+    strh r0, [r4, #0x18]
+mp_ev:
+    @ events: primed once (the values at the first pass are not news); with events off the values are kept up to date
+    @ silently, so turning them on sends only what changes from then
+    movs r8, #0
+    bl rrfree
+    cmp r0, #{EVMIN}
+    it lo
+    movlo r8, #2
+    ldrb r0, [r4, #4]
+    tst r0, #2
+    it eq
+    moveq r8, #1
+    ldrb r0, [r4, #15]
+    cmp r0, #0
+    bne mp_e1
+    movs r0, #1
+    strb r0, [r4, #15]
+    movs r8, #1
+mp_e1:
+    movs r6, #1
+mp_el:
+    mov r0, r6
+    bl evval
+    mov r7, r0
+    add.w r1, r4, #0x20
+    ldrh.w r2, [r1, r6, lsl #1]
+    cmp r2, r7
+    beq mp_en
+    cmp r8, #2
+    beq mp_en
+    strh.w r7, [r1, r6, lsl #1]
+    cmp r8, #1
+    beq mp_en
+    movs r0, #0x65
+    bl rstart
+    mov r0, r6
+    bl rbyte
+    mov r0, r7
+    bl r14
+    bl rsend
+    movs r8, #2
+mp_en:
+    adds r6, #1
+    cmp r6, #{len(EVFIELDS) + 1}
+    blo mp_el
+    @ the hit stream
+    ldrb r0, [r4, #4]
+    tst r0, #1
+    bne mp_hs
+    ldrb r0, [r4, #12]
+    strb r0, [r4, #13]
+    b mp_out
+mp_hs:
+    movs r6, #2
+mp_hl:
+    ldrb r0, [r4, #13]
+    ldrb r1, [r4, #12]
+    cmp r0, r1
+    beq mp_out
+    bl rrfree
+    cmp r0, #{HQMIN}
+    blo mp_out
+    ldrb r0, [r4, #13]
+    add.w r7, r4, #{MXHQ - MX}
+    add.w r7, r7, r0, lsl #3
+    adds r0, #1
+    and r0, r0, #{HQN - 1}
+    strb r0, [r4, #13]
+    movs r0, #0x68
+    bl rstart
+    ldrb r0, [r7]
+    adds r0, #1
+    bl rbyte
+    ldrb r0, [r7, #1]
+    bl rbyte
+    ldrb r0, [r7, #2]
+    bl rbyte
+    ldrb r0, [r7, #3]
+    bl rbyte
+    ldrh r5, [r7, #4]
+    lsrs r0, r5, #10
+    bl rbyte
+    sbfx r0, r5, #0, #10
+    add.w r0, r0, #512
+    bl r14
+    bl rsend
+    subs r6, #1
+    bne mp_hl
+mp_out:
+    pop {{r4, r5, r6, r7, r8, pc}}
+
+usbrx:
+    @ 0.6: in place of the bl of the stock USB MIDI parser (r0 its record, r1 the byte ring, r2 the write index, r3
+    @ the read index): every byte it is about to take goes to mxbyte first (the main loop fills and drains this ring,
+    @ so it holds still), then the stock parser takes them as before
+    push {{r0, r1, r2, r3, r4, r5, r6, lr}}
+    mov r4, r1
+    mov r5, r2
+    mov r6, r3
+ur_l:
+    cmp r6, r5
+    beq ur_go
+    ldrb r1, [r4, r6]
+    movs r0, #0
+    bl mxbyte
+    adds r6, #1
+    ubfx r6, r6, #0, #11
+    b ur_l
+ur_go:
+    pop {{r0, r1, r2, r3}}
+    bl #{USBPARSE:#x}
+    pop {{r4, r5, r6, pc}}
+
+dinrx:
+    @ 0.6: in place of the bl of the stock 5-pin MIDI In parser (it runs until the UART ring is empty, while the UART
+    @ interrupt may still add to it): after it, the bytes it took (read index before to after) go to mxbyte
+    push {{r4, r5, r6, lr}}
+    {lit('r4', DINRING)}
+    ldr r4, [r4]
+    ldr r5, [r4, #0x18]
+    bl #{DINPARSE:#x}
+    ldr r6, [r4, #0x18]
+dr_l:
+    cmp r5, r6
+    beq dr_out
+    ldr r0, [r4, #0x1c]
+    ldrb r1, [r0, r5]
+    movs r0, #1
+    bl mxbyte
+    adds r5, #1
+    ubfx r5, r5, #0, #11
+    b dr_l
+dr_out:
+    pop {{r4, r5, r6, pc}}
+
+mxbyte:
+    @ 0.6: (source 0 USB / 1 5-pin, byte), main loop. F0 starts a message; the next two must be 7D 43 or it is not
+    @ ours and is ignored; F7 ends it and mxexec runs it. Another status byte drops it. More than PMAX bytes: the reply is
+    @ a NAK (length) at its F7. Realtime bytes (F8..FF) pass through a message; with the transport flag on, FA and FB
+    @ start the metronome and FC stops it
+    push {{r4, r5, r6, r7, lr}}
+    mov r7, r0
+    mov r5, r1
+    bl mxget
+    mov r6, r0
+    cmp r5, #0xf8
+    blo mb_nrt
+    ldrb r1, [r6, #4]
+    tst r1, #4
+    beq mb_out
+    {lit('r1', PAGE)}
+    ldrb r1, [r1]
+    cmp r1, #0
+    beq mb_tp
+    cmp r1, #{MPAGE}
+    bne mb_out
+mb_tp:
+    {lit('r1', METRO)}
+    ldrb r1, [r1]
+    cmp r5, #0xfc
+    beq mb_stop
+    cmp r5, #0xfa
+    beq mb_start
+    cmp r5, #0xfb
+    bne mb_out
+mb_start:
+    cmp r1, #1
+    beq mb_out
+    bl #{METROSTART:#x}
+    movs r1, #1
+    b mb_ulog
+mb_stop:
+    cmp r1, #1
+    bne mb_out
+    bl #{METROSTOP:#x}
+    movs r1, #0
+mb_ulog:
+    movs r2, #3
+    movs r0, #0x55
+    bl log
+    b mb_out
+mb_nrt:
+    movs r0, #{PSZ}
+    mla r4, r7, r0, r6
+    adds r4, #{MXP - MX}
+    ldrb r0, [r4]
+    cmp r5, #0xf0
+    bne mb_nf0
+    movs r1, #1
+    strb r1, [r4]
+    movs r1, #0
+    strb r1, [r4, #1]
+    b mb_out
+mb_nf0:
+    cmp r0, #0
+    beq mb_out
+    cmp r5, #0xf7
+    beq mb_end
+    tst r5, #0x80
+    bne mb_abort
+    cmp r0, #2
+    beq mb_out
+    ldrb r1, [r4, #1]
+    cmp r1, #{PMAX}
+    bhs mb_long
+    adds r2, r4, #4
+    strb r5, [r2, r1]
+    adds r1, #1
+    strb r1, [r4, #1]
+    cmp r1, #1
+    bne mb_n1
+    cmp r5, #0x7d
+    bne mb_abort
+    b mb_out
+mb_n1:
+    cmp r1, #2
+    bne mb_out
+    cmp r5, #0x43
+    bne mb_abort
+    b mb_out
+mb_long:
+    movs r0, #2
+    strb r0, [r4]
+    b mb_out
+mb_end:
+    movs r1, #0
+    strb r1, [r4]
+    ldrb r1, [r4, #1]
+    cmp r1, #2
+    blo mb_out
+    strb r7, [r6, #6]
+    ldrh r2, [r6, #0x1a]
+    adds r2, #1
+    strh r2, [r6, #0x1a]
+    cmp r0, #2
+    beq mb_toolong
+    cmp r1, #3
+    blo mb_none
+    mov r0, r4
+    bl mxexec
+    b mb_src
+mb_none:
+    movs r0, #0
+    movs r1, #{ST_LEN}
+    bl nakmsg
+    b mb_src
+mb_toolong:
+    ldrb r0, [r4, #6]
+    movs r1, #{ST_LEN}
+    bl nakmsg
+mb_src:
+    movs r0, #0
+    strb r0, [r6, #6]
+    b mb_out
+mb_abort:
+    movs r1, #0
+    strb r1, [r4]
+mb_out:
+    pop {{r4, r5, r6, r7, pc}}
+
+mxexec:
+    @ 0.6: runs the command in the record r0 (+1 its length, +4 7D 43 cmd args); every command gets a reply
+    push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
+    mov r4, r0
+    ldrb r5, [r4, #6]
+    add.w r6, r4, #7
+    ldrb r7, [r4, #1]
+    subs r7, #3
+    ldrb r8, [r6]
+    cmp r7, #0
+    it eq
+    moveq r8, #{QUERY}
+    cmp r5, #{C_HELLO}
+    beq x_hello
+    cmp r5, #{C_STATE}
+    beq x_state
+    cmp r5, #{C_KITS}
+    beq x_kits
+    cmp r5, #{C_KIT}
+    beq x_kit
+    cmp r5, #{C_KITNAME}
+    beq x_kitname
+    cmp r5, #{C_KITNEXT}
+    beq x_kitstep
+    cmp r5, #{C_KITPREV}
+    beq x_kitstep
+    cmp r5, #{C_LOCK}
+    beq x_lock
+    cmp r5, #{C_METRO}
+    beq x_metro
+    cmp r5, #{C_TEMPO}
+    beq x_tempo
+    cmp r5, #{C_TSTEP}
+    beq x_tstep
+    cmp r5, #{C_MPAGE}
+    beq x_mpage
+    cmp r5, #{C_TRANSPORT}
+    beq x_transport
+    cmp r5, #{C_BOOST}
+    beq x_boost
+    cmp r5, #{C_GRID}
+    beq x_grid
+    cmp r5, #{C_GETPAD}
+    beq x_getpad
+    cmp r5, #{C_SETPAD}
+    beq x_setpad
+    cmp r5, #{C_GETGLOB}
+    beq x_getglob
+    cmp r5, #{C_SETGLOB}
+    beq x_setglob
+    cmp r5, #{C_SAVE}
+    beq x_save
+    cmp r5, #{C_METRICS}
+    beq x_metrics
+    cmp r5, #{C_MRESET}
+    beq x_mreset
+    cmp r5, #{C_STREAM}
+    beq x_stream
+    cmp r5, #{C_EVENTS}
+    beq x_events
+    movs r1, #{ST_UNKNOWN}
+x_nak:
+    mov r0, r5
+    bl nakmsg
+    b x_out
+x_len:
+    movs r1, #{ST_LEN}
+    b x_nak
+x_range:
+    movs r1, #{ST_RANGE}
+    b x_nak
+x_busy:
+    movs r1, #{ST_BUSY}
+    b x_nak
+x_ack1:
+    @ an OK reply with one byte, r9
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    mov r0, r9
+    bl rbyte
+    bl rsend
+    b x_out
+
+x_hello:
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    movs r0, #{PROTO}
+    bl rbyte
+    movw r0, #{VER}
+    bl r14
+{vers}    bl rsend
+    b x_out
+
+x_state:
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    {lit('r9', KITP)}
+    ldr r9, [r9]
+    movs r10, #0
+    cmp r9, #0
+    beq xs_nokit
+    add.w r10, r9, #0x7000
+xs_nokit:
+    movs r0, #1
+    bl evval
+    bl rbyte
+    movs r0, #0
+    cmp r10, #0
+    beq xs_nc
+    ldrb.w r0, [r10, #0xec3]
+xs_nc:
+    bl rbyte
+    movs r0, #2
+    bl evval
+    bl rbyte
+    movs r0, #3
+    bl evval
+    bl rbyte
+    movs r0, #4
+    bl evval
+    bl rbyte
+    movs r0, #5
+    bl evval
+    bl rbyte
+    movs r0, #6
+    bl evval
+    bl r14
+    @ beats in the bar as hitbpm reads them
+    {lit('r0', MSTATE)}
+    ldrb r1, [r0, #3]
+    ldrb r0, [r0, #6]
+    cmp r1, #0
+    it ne
+    movne r0, #4
+    subs r1, r0, #1
+    cmp r1, #9
+    it hs
+    movhs r0, #4
+    bl rbyte
+    movs r0, #7
+    bl evval
+    bl rbyte
+    movs r0, #8
+    bl evval
+    bl rbyte
+    {lit('r0', PSTATE)}
+    ldrb r0, [r0]
+    bl rbyte
+    {lit('r0', PEDAL)}
+    ldrb r0, [r0]
+    bl r14
+    @ loading: flag, the input, the file's percentage
+    movs r11, #0
+    cmp r9, #0
+    beq xs_ld
+    ldrb r0, [r9, #8]
+    cmp r0, #2
+    it eq
+    moveq r11, #1
+xs_ld:
+    mov r0, r11
+    bl rbyte
+    movs r0, #0
+    cmp r11, #0
+    beq xs_li
+    {lit('r0', PADP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq xs_li
+    ldrb.w r0, [r0, #0x20c]
+xs_li:
+    bl rbyte
+    movs r0, #0
+    cmp r11, #0
+    beq xs_lp
+    {lit('r1', LDTOT)}
+    ldr r1, [r1]
+    cmp r1, #0
+    beq xs_lp
+    {lit('r0', LDDONE)}
+    ldr r0, [r0]
+    movs r2, #100
+    mul r0, r0, r2
+    {udiv('r0', 'r0', 'r1')}
+    cmp r0, #100
+    it hi
+    movhi r0, #100
+xs_lp:
+    bl rbyte
+    {lit('r0', CARDIN)}
+    ldrb r0, [r0]
+    bl rbyte
+    bl kitcount
+    subs r0, #10
+    bl rbyte
+    {lit('r0', PAGE)}
+    ldrb r0, [r0]
+    bl rbyte
+    {lit('r11', SK)}
+    ldrb r0, [r11]
+    bl rbyte
+    ldrb r0, [r11, #1]
+    adds r0, #1
+    bl rbyte
+    {lit('r0', SECS)}
+    ldr r0, [r0]
+    bl r21
+    bl mxget
+    ldrb r0, [r0, #4]
+    bl rbyte
+    movs r0, #0
+    cmp r10, #0
+    beq xs_nm
+    ldrb.w r0, [r10, #0xec4]
+    bl kitname
+xs_nm:
+    bl rname
+    @ the @LOCK kit's name while it is on its way or locked (SK states 1..4)
+    movs r0, #0
+    ldrb r1, [r11]
+    subs r1, #1
+    cmp r1, #4
+    bhs xs_sk
+    ldrb r0, [r11, #1]
+    bl kitname
+xs_sk:
+    bl rname
+    bl rsend
+    b x_out
+
+x_kits:
+    cmp r7, #2
+    bne x_len
+    bl kitcount
+    mov r10, r0
+    cmp r8, #0
+    beq x_range
+    cmp r8, r10
+    bhi x_range
+    ldrb r9, [r6, #1]
+    sub r0, r10, r8
+    adds r0, #1
+    cmp r9, r0
+    it hi
+    movhi r9, r0
+    cmp r9, #16
+    it hi
+    movhi r9, #16
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    mov r0, r10
+    bl rbyte
+    mov r0, r8
+    bl rbyte
+    mov r0, r9
+    bl rbyte
+    bl rsend
+xk_l:
+    cmp r9, #0
+    beq x_out
+    mov r0, r5
+    movs r1, #{ST_ITEM}
+    bl rack
+    mov r0, r8
+    bl rbyte
+    subs r0, r8, #1
+    bl kitname
+    mov r10, r0
+    mov r0, r1
+    bl rbyte
+    mov r0, r10
+    bl rname
+    bl rsend
+    adds r8, #1
+    subs r9, #1
+    b xk_l
+
+x_kit:
+    cmp r7, #1
+    bne x_len
+    cmp r8, #0
+    beq x_range
+    subs r0, r8, #1
+    mov r9, r8
+xk_sel:
+    bl kitsel
+    cmp r0, #{ST_OK}
+    bne xk_nak
+    b x_ack1
+xk_nak:
+    mov r1, r0
+    b x_nak
+
+x_kitstep:
+    cmp r7, #0
+    bne x_len
+    {lit('r0', KITP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq x_busy
+    add.w r0, r0, #0x7000
+    ldrb.w r0, [r0, #0xec4]
+    cmp r5, #{C_KITNEXT}
+    beq xk_next
+    cmp r0, #0
+    beq x_range
+    subs r0, #1
+    b xk_go
+xk_next:
+    adds r0, #1
+xk_go:
+    adds r9, r0, #1
+    b xk_sel
+
+x_kitname:
+    cmp r7, #0
+    beq x_len
+    cmp r7, #12
+    bhi x_len
+    bl kitcount
+    mov r10, r0
+    movs r9, #0
+xn_l:
+    cmp r9, r10
+    bhs xn_none
+    mov r0, r9
+    bl kitname
+    cmp r0, #0
+    beq xn_next
+    movs r2, #0
+xn_c:
+    ldrb r1, [r6, r2]
+    sub r3, r1, #0x61
+    cmp r3, #26
+    it lo
+    sublo r1, #0x20
+    ldrb r3, [r0, r2]
+    sub ip, r3, #0x61
+    cmp ip, #26
+    it lo
+    sublo r3, #0x20
+    cmp r1, r3
+    bne xn_next
+    adds r2, #1
+    cmp r2, r7
+    blo xn_c
+    cmp r2, #12
+    beq xn_hit
+    ldrb r3, [r0, r2]
+    cmp r3, #0
+    beq xn_hit
+xn_next:
+    adds r9, #1
+    b xn_l
+xn_none:
+    movs r1, #{ST_NOTFOUND}
+    b x_nak
+xn_hit:
+    mov r0, r9
+    adds r9, #1
+    b xk_sel
+
+x_lock:
+    bl lkget
+    mov r10, r0
+    ldrb r9, [r10]
+    and r9, r9, #1
+    cmp r8, #{QUERY}
+    beq x_ack1
+    cmp r8, #1
+    bhi x_range
+    cmp r8, r9
+    beq x_ack1
+    ldrb r0, [r10]
+    eor r0, r0, #1
+    strb r0, [r10]
+    mov r9, r8
+    movs r0, #1
+    bl evval
+    mov r2, r0
+    mov r1, r9
+    movs r0, #{LKTAG}
+    bl log
+    bl vsget
+    ldrb r0, [r0, #4]
+    cmp r0, #1
+    beq x_ack1
+    {lit('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne x_ack1
+    bl #{KITLINE:#x}
+    b x_ack1
+
+x_metro:
+    {lit('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    ite eq
+    moveq r9, #1
+    movne r9, #0
+    cmp r8, #{QUERY}
+    beq x_ack1
+    cmp r8, #1
+    bhi x_range
+    {lit('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    beq xm_ok
+    cmp r0, #{MPAGE}
+    bne x_busy
+xm_ok:
+    cmp r8, r9
+    beq x_ack1
+    mov r9, r8
+    cmp r8, #1
+    bne xm_stop
+    bl #{METROSTART:#x}
+    b xm_log
+xm_stop:
+    bl #{METROSTOP:#x}
+xm_log:
+    mov r1, r9
+    movs r2, #4
+    movs r0, #0x55
+    bl log
+    b x_ack1
+
+x_tempo:
+    cmp r7, #0
+    beq xt_rep
+    cmp r7, #2
+    bne x_len
+    ldrb r0, [r6, #1]
+    orr r0, r0, r8, lsl #7
+    cmp r0, #{TMIN}
+    blo x_range
+    cmp r0, #{TMAX}
+    bhi x_range
+    bl settempo
+xt_rep:
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    {lit('r0', TEMPO)}
+    ldrh r0, [r0]
+    bl r14
+    bl rsend
+    b x_out
+
+x_tstep:
+    cmp r7, #1
+    bne x_len
+    cmp r8, #1
+    bhi x_range
+    {lit('r0', SCRQ)}
+    ldrb r10, [r0]
+    cmp r8, #1
+    bne xts_dn
+    bl #{TEMPOUP:#x}
+    b xts_q
+xts_dn:
+    bl #{TEMPODN:#x}
+xts_q:
+    movs r0, #{MPAGE}
+    mov r1, r10
+    bl qfix
+    bl vsget
+    movs r1, #1
+    strb r1, [r0, #7]
+    b xt_rep
+
+x_mpage:
+    {lit('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne x_busy
+    {lit('r0', 0x10002AA4)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne x_busy
+    bl vsget
+    movs r1, #1
+    strb r1, [r0, #7]
+    bl fbclear
+    bl #{METROPAGE:#x}
+    movs r1, #2
+    movs r2, #4
+    movs r0, #0x55
+    bl log
+    movs r9, #1
+    b x_ack1
+
+x_transport:
+    movs r10, #4
+xf_flag:
+    @ a flag bit (r10) of MXF: query or set
+    bl mxget
+    mov r11, r0
+    ldrb r0, [r11, #4]
+    tst r0, r10
+    ite ne
+    movne r9, #1
+    moveq r9, #0
+    cmp r8, #{QUERY}
+    beq x_ack1
+    cmp r8, #1
+    bhi x_range
+    mov r9, r8
+    ldrb r0, [r11, #4]
+    bic r0, r0, r10
+    cmp r8, #0
+    it ne
+    orrne r0, r0, r10
+    strb r0, [r11, #4]
+    b x_ack1
+x_stream:
+    movs r10, #1
+    b xf_flag
+x_events:
+    movs r10, #2
+    b xf_flag
+
+x_boost:
+    {lit('r10', SBON)}
+    ldrb r9, [r10]
+    cmp r9, #0
+    it ne
+    movne r9, #1
+    cmp r8, #{QUERY}
+    beq x_ack1
+    cmp r8, #1
+    bhi x_range
+    cmp r8, r9
+    beq x_ack1
+    strb r8, [r10]
+    mov r9, r8
+    bl sbsync
+    mov r1, r9
+    movs r2, #4
+    movs r0, #0x41
+    bl log
+    bl vsget
+    ldrb r0, [r0, #4]
+    cmp r0, #1
+    beq x_ack1
+    {lit('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne x_ack1
+    bl #{SENSDRAW:#x}
+    b x_ack1
+
+x_grid:
+    bl vsget
+    mov r10, r0
+    ldrb r9, [r10, #4]
+    cmp r9, #1
+    ite eq
+    moveq r9, #1
+    movne r9, #0
+    cmp r8, #{QUERY}
+    beq x_ack1
+    cmp r8, #1
+    bhi x_range
+    cmp r8, r9
+    beq x_ack1
+    mov r9, r8
+    movs r0, #1
+    cmp r8, #0
+    beq xg_off
+    strb r0, [r10, #4]
+    strb r0, [r10, #7]
+    b xg_log
+xg_off:
+    strb r0, [r10, #6]
+    movs r0, #0
+    strb r0, [r10, #4]
+xg_log:
+    mov r1, r9
+    movs r2, #4
+    movs r0, #0x56
+    bl log
+    b x_ack1
+
+x_getpad:
+    cmp r7, #1
+    bne x_len
+    cmp r8, #0
+    beq x_range
+    cmp r8, #{NIN}
+    bhi x_range
+    {lit('r0', KITP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq x_busy
+    ldr r0, [r0]
+    cmp r0, #0
+    beq x_busy
+    sub r9, r8, #1
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    mov r0, r8
+    bl rbyte
+    movs r10, #1
+xg_l:
+    mov r0, r9
+    mov r1, r10
+    bl padrd
+    cmp r10, #1
+    it eq
+    addeq r0, #64
+    cmp r10, #4
+    it eq
+    addeq r0, #64
+    bl rbyte
+    adds r10, #1
+    cmp r10, #13
+    blo xg_l
+    @ the sample's location: 1 card, 0 built-in (the record's + 0x0D)
+    {lit('r0', KITP)}
+    ldr r0, [r0]
+    ldr r0, [r0]
+    adds r0, #0x12
+    rsb r1, r9, r9, lsl #3
+    add.w r0, r0, r1, lsl #1
+    ldrb r0, [r0, #0xd]
+    bl rbyte
+    bl rsend
+    b x_out
+
+x_setpad:
+    cmp r7, #3
+    bne x_len
+    cmp r8, #0
+    beq x_range
+    cmp r8, #{NIN}
+    bhi x_range
+    sub r9, r8, #1
+    ldrb r10, [r6, #1]
+    ldrb r11, [r6, #2]
+    cmp r10, #0
+    beq x_range
+    cmp r10, #12
+    bhi x_range
+    {lit('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne x_busy
+    bl kloading
+    cmp r0, #0
+    bne x_busy
+    {lit('r0', KITP)}
+    ldr r0, [r0]
+    cmp r0, #0
+    beq x_busy
+    ldr r1, [r0]
+    cmp r1, #0
+    beq x_busy
+    cmp r10, #9
+    bhs xp_vel
+    {lit('r2', padtab + 4 - 12)}
+    movs r3, #12
+    mla r2, r10, r3, r2
+    ldrb r3, [r2, #11]
+    cmp r3, #0
+    it ne
+    subne r11, r11, #64
+    ldrsb r3, [r2, #9]
+    cmp r11, r3
+    blt x_range
+    ldrsb r3, [r2, #10]
+    cmp r11, r3
+    bgt x_range
+    mov r0, r9
+    mov r1, r10
+    mov r2, r11
+    bl padstep
+    cmp r0, r11
+    bne x_busy
+    b xp_rep
+xp_vel:
+    @ velocity ranges: card samples only, each layer's min not above its max
+    adds r1, #0x12
+    rsb r2, r9, r9, lsl #3
+    add.w r1, r1, r2, lsl #1
+    ldrb r1, [r1, #0xd]
+    cmp r1, #1
+    bne xp_unsup
+    ldr r0, [r0, #4]
+    cmp r0, #0
+    beq xp_unsup
+    cmp r11, #127
+    bhi x_range
+    adds r0, #0x26
+    add.w r0, r0, r9, lsl #2
+    sub r1, r10, #9
+    and r2, r1, #2
+    tst r1, #1
+    bne xp_max
+    ldrb r3, [r0, r2]
+    add r3, r2, #1
+    ldrb r3, [r0, r3]
+    cmp r11, r3
+    bhi x_range
+    b xp_wr
+xp_max:
+    ldrb r3, [r0, r2]
+    cmp r11, r3
+    blo x_range
+xp_wr:
+    strb r11, [r0, r1]
+xp_rep:
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    mov r0, r8
+    bl rbyte
+    mov r0, r10
+    bl rbyte
+    mov r0, r9
+    mov r1, r10
+    bl padrd
+    cmp r10, #1
+    it eq
+    addeq r0, #64
+    cmp r10, #4
+    it eq
+    addeq r0, #64
+    bl rbyte
+    bl rsend
+    b x_out
+xp_unsup:
+    movs r1, #{ST_UNSUP}
+    b x_nak
+
+x_getglob:
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    movs r0, #{NGLOB}
+    bl rbyte
+    movs r9, #1
+xgg_l:
+    mov r0, r9
+    bl globrd
+    bl r14
+    adds r9, #1
+    cmp r9, #{NGLOB + 1}
+    blo xgg_l
+    bl rsend
+    b x_out
+
+x_setglob:
+    cmp r7, #3
+    bne x_len
+    cmp r8, #0
+    beq x_range
+    cmp r8, #{NGLOB}
+    bhi x_range
+    ldrb r1, [r6, #1]
+    ldrb r0, [r6, #2]
+    orr r1, r0, r1, lsl #7
+    mov r0, r8
+    bl globset
+    cmp r0, #{ST_OK}
+    bne xk_nak
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    mov r0, r8
+    bl rbyte
+    mov r0, r8
+    bl globrd
+    bl r14
+    bl rsend
+    b x_out
+
+x_save:
+    cmp r7, #1
+    bne x_len
+    cmp r8, #1
+    bne xsv_no
+    {lit('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne x_busy
+    bl kloading
+    cmp r0, #0
+    bne x_busy
+    bl #{GSAVE:#x}
+    movs r9, #1
+    b x_ack1
+xsv_no:
+    movs r1, #{ST_UNSUP}
+    b x_nak
+
+x_metrics:
+    bl mxget
+    mov r10, r0
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    ldrh r0, [r10, #0x18]
+    bl r21
+    ldr r0, [r10, #0x14]
+    lsrs r0, r0, #1
+    bl r21
+    ldrh r0, [r10, #0x1a]
+    bl r21
+    ldrh r0, [r10, #0x1c]
+    bl r21
+    bl lsget
+    ldrb r0, [r0, #9]
+    bl r14
+    ldrb r0, [r10, #7]
+    bl r14
+    ldrh r0, [r10, #0x1e]
+    bl r14
+    bl rsend
+    movs r9, #0
+    add.w r11, r10, #{MXMET - MX}
+xmt_l:
+    mov r0, r5
+    movs r1, #{ST_ITEM}
+    bl rack
+    adds r0, r9, #1
+    bl rbyte
+    ldrh r0, [r11]
+    bl r21
+    ldr r0, [r11, #8]
+    bl r28
+    ldrb r0, [r11, #6]
+    bl rbyte
+    ldrh r0, [r11, #2]
+    bl r21
+    ldrh r0, [r11, #4]
+    bl r21
+    ldr r0, [r11, #12]
+    bl r28
+    bl rsend
+    adds r11, #16
+    adds r9, #1
+    cmp r9, #{NIN}
+    blo xmt_l
+    b x_out
+
+x_mreset:
+    movs r0, #{TIMER1}
+    bl #{IRQOFF:#x}
+    bl mxget
+    movs r1, #0
+    strb r1, [r0, #7]
+    str r1, [r0, #0x14]
+    str r1, [r0, #0x18]
+    str r1, [r0, #0x1c]
+    add.w r2, r0, #{MXMET - MX}
+    movs r3, #{NIN * 16}
+xmr_l:
+    subs r3, #4
+    str r1, [r2, r3]
+    bne xmr_l
+    movs r0, #{TIMER1}
+    bl #{IRQON:#x}
+    movs r9, #1
+    b x_ack1
+
+x_out:
+    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+"""
+
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
 
-ASM = f"""
+ASM0 = f"""
     b.w capture
     b.w post
     b.w inshook
@@ -737,6 +2911,9 @@ ASM = f"""
     b.w ledtap
     b.w ledsoff
     b.w ledusb
+    b.w usbrx
+    b.w dinrx
+{{MXCODE}}
 
 capture:
     cmp r5, #3
@@ -824,7 +3001,7 @@ ih_out:
     pop {{r0, r1, r4, pc}}
 
 flush:
-    push {{r4, r5, r6, r7, lr}}
+    push {{r4, r5, r6, r7, r8, lr}}
     bl #{PKTICK:#x}
     bl lsget
     mov r7, r0
@@ -861,14 +3038,24 @@ fl_log:
     bne fl_out
     ldrh r4, [r7, #6]
     ldrh r5, [r7, #4]
-    cmp r4, r5
-    beq fl_out
 fl_send:
+    @ 0.6: a reply-ring message left open by the last transfer is finished first; then the log ring; then, once
+    @ that is empty, the reply ring. So messages of the two never interleave
     {mov32('r6', SENDBUF)}
     movs r3, #0
+    bl mxget
+    mov r8, r0
+    ldrb r0, [r8, #0x3e]
+    cmp r0, #0
+    beq fl_copy
+    movs r0, #1
+    bl rrcopy
+    ldrb r0, [r8, #0x3e]
+    cmp r0, #0
+    bne fl_go
 fl_copy:
     cmp r4, r5
-    beq fl_go
+    beq fl_rr
     cmp r3, #{SENDN}
     bhs fl_go
     {mov32('r0', RING)}
@@ -880,8 +3067,13 @@ fl_copy:
     it hs
     movhs r4, #0
     b fl_copy
+fl_rr:
+    movs r0, #0
+    bl rrcopy
 fl_go:
     strh r4, [r7, #6]
+    cmp r3, #0
+    beq fl_out
     mov r5, r3
     {mov32('r0', BUSY)}
     movs r1, #1
@@ -895,7 +3087,7 @@ fl_go:
     movs r0, #0x18
     bl #{IRQON:#x}
 fl_out:
-    pop {{r4, r5, r6, r7, pc}}
+    pop {{r4, r5, r6, r7, r8, pc}}
 
 dump:
     push {{r3, r4, r5, r6, lr}}
@@ -1597,6 +3789,9 @@ vh_kit:
     bl lyset
     ldr r0, [sp, #4]
     bl hitbpm
+    ldr r0, [sp, #4]
+    mov r1, r4
+    bl mxhit
     pop {{r0, r1}}
     cmp r1, #8
     bhs vh_grp
@@ -2931,12 +5126,22 @@ kg_p:
     pop {{r4, pc}}
 
 kgsel:
+    @ 0.6: while locked, only the kit a SysEx select asked for (MXBYP = its number + 1) passes; it is cleared then
     push {{r4, lr}}
     mov r4, r0
     bl lkget
     ldrb r0, [r0]
     tst r0, #1
+    beq kg_go
+    bl mxget
+    ldrb r1, [r0, #5]
+    adds r2, r4, #1
+    cmp r1, r2
     bne kg_s
+kg_go:
+    bl mxget
+    movs r1, #0
+    strb r1, [r0, #5]
     mov r0, r4
     bl #{KITSEL:#x}
 kg_s:
@@ -3361,6 +5566,7 @@ vl_nosb:
     bl tempo_rpt
     bl sbsync
     bl ledtick
+    bl mxpoll
     @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)
     @ fall by one per VSTEP ticks (0.5: 24, 127 to 0 in FADE_MS; 0.3N: 16, about 1 s; the ticks left over carry to
     @ the next step), and the hi-hat pedal is sampled. Both change the redraw signature, so fading and the pedal
@@ -4692,6 +6898,9 @@ banner:
     @ 0.4: the kit lock starts off and not ready (no LKMAGIC) at every start-up
     {mov32('r0', LOCK)}
     str r1, [r0]
+    @ 0.6: the SysEx state starts fresh (events on, everything else off, metrics zero)
+    {mov32('r0', MX)}
+    str r1, [r0]
     bl sbsync
     {mov32('r0', FONTST)}
     movs r1, #0
@@ -5165,7 +7374,12 @@ broles:
     .align 2
 na_text:
     .byte 0x4E, 0x2F, 0x41, 0, 0, 0, 0, 0
-
+    .align 2
+padtab:
+    .byte {', '.join(str(b) for b in PADTAB_BIN)}
+    .align 2
+globtab:
+    .byte {', '.join(str(b) for b in GLOBTAB_BIN)}
 """
 
 def bl(src, dst):
@@ -5192,7 +7406,7 @@ def fix_abs_calls(code, base):
     assert set(want) <= set(ABS), [hex(t) for t in set(want) - set(ABS)]
     code = bytearray(code)
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
-    data = [(code.find(t), len(t)) for t in (FONT, ROLES_BIN, BROLES_BIN)]
+    data = [(code.find(t), len(t)) for t in DATA]
     def indata(a): return any(o <= a - base < o + n for o, n in data)
     got = [i for i in md.disasm(bytes(code), base) if i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) < CODE and not indata(i.address)]
     assert len(got) == len(want), (len(got), len(want))
@@ -5205,11 +7419,25 @@ ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE +
          'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
          'banner': CODE + 40, 'mclick': CODE + 44, 'hhcal': CODE + 48, 'senstext': CODE + 52,
          'kgnext': CODE + 56, 'kgprev': CODE + 60, 'kgsel': CODE + 64, 'lctext': CODE + 68, 'lbtext': CODE + 72,
-         'ledisr': CODE + 76, 'ledtap': CODE + 80, 'ledsoff': CODE + 84, 'ledusb': CODE + 88}
+         'ledisr': CODE + 76, 'ledtap': CODE + 80, 'ledsoff': CODE + 84, 'ledusb': CODE + 88,
+         'usbrx': CODE + 92, 'dinrx': CODE + 96}
+DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN)   # tables in the code: skipped by the call checks
+
+def full_asm(padtab=CODE, globtab=CODE):
+    return ASM0.replace('{MXCODE}', mx_asm(padtab, globtab))
+ASM = full_asm()
 
 def assemble():
+    global ASM
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
+    # 0.6: two passes, the second with the tables' addresses (mov32 is always 8 bytes, so nothing moves)
+    ASM = full_asm()
     enc, _ = ks.asm(ASM, CODE)
+    first = bytes(enc)
+    pa, ga = (CODE + first.find(t) for t in (PADTAB_BIN, GLOBTAB_BIN))
+    ASM = full_asm(pa, ga)
+    enc, _ = ks.asm(ASM, CODE)
+    assert len(enc) == len(first) and bytes(enc).find(PADTAB_BIN) == pa - CODE and bytes(enc).find(GLOBTAB_BIN) == ga - CODE
     code = fix_abs_calls(bytes(enc), CODE)
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
     md.skipdata = True
@@ -5223,7 +7451,7 @@ def assemble():
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
     # adr reaches only so far: check that every adr lands on the data it names
-    data = [(code.find(FONT), len(FONT)), (code.find(ROLES_BIN), len(ROLES_BIN)), (code.find(BROLES_BIN), len(BROLES_BIN))]
+    data = [(code.find(t), len(t)) for t in DATA]
     assert all(o > 0 for o, _ in data)
     for i in ins:
         if any(o <= i.address - CODE < o + n for o, n in data):
@@ -5231,12 +7459,12 @@ def assemble():
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
             assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0'), ('adr', hex(i.address), hex(t))
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb'):
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx', 'dinrx'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
     for i in ins:
-        if i.mnemonic == 'bl':
+        if i.mnemonic == 'bl' and not any(o <= i.address - CODE < o + n for o, n in data):
             t = int(i.op_str.lstrip('#'), 0)
             if t in ABS:
                 continue
@@ -5268,6 +7496,8 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x11006, TEXT, 'lbtext'),       # 0.4: home kit line, built-in kit (the name): then an inverted 'L' at the right while locked
     (0xE592, LEDSCAN, 'ledisr'),     # 0.5: timer 0 interrupt: our pad levels into LEDBUF, then the stock LED and key scan
     (0x2F798, USBLED, 'ledusb'),     # 0.5: USB storage loop: the LEDs go back to the stock (its animation) at once
+    (USBSITE, USBPARSE, 'usbrx'),    # 0.6: USB MIDI bytes to the SysEx command parser, then the stock parser
+    (DINSITE, DINPARSE, 'dinrx'),    # 0.6: 5-pin MIDI In: the stock parser, then the bytes it took to the SysEx parser
 ]
 
 JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)

@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.5)
+# Firmware notes and the patch (0.6)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -36,6 +36,7 @@ way restores the stock firmware.
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.4: the start-up kit in its last word, `0x1000FE3C`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0x20000000`..`0x20000048` | Peripheral SRAM, unused by the firmware (no code, literal, pointer table or scatter-load region reaches it): 0.5's pad backlight state |
+| `0x20000100`..`0x20000C64` | Peripheral SRAM: 0.6's MIDI control state (SysEx buffers, reply ring, hit queue, metrics) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -1503,6 +1504,255 @@ SRAM is there (if not, the unit would hang at start-up: flash the official
 files to recover), that `P2.n` is pad `n + 1` (the stock lights the pad it
 plays, so the mapping is the stock's), how 1/32 steps look, and that the
 engine toggles a LOOP pad on each hit as the bit does.
+
+### 0.6
+
+VER `0x0406` (`V0.6`). Control over MIDI: SysEx commands on USB MIDI or the
+5-pin MIDI In select and lock kits, run the metronome, set the tempo and the
+stock Ext. Clock, switch S+ and the play view, read and edit the home screen
+pad settings and the Options page globals, and read state and metrics. A
+hit stream and state-change events report what happens on the unit.
+`firmware/spadctl.py` is the host side.
+
+**How the stock receives MIDI** (read off the disassembly).
+
+- USB: the OUT endpoint interrupt (`0xFB3C`) only queues the 4-byte USB-MIDI
+  packets (`0x1000E730`). The main loop (`0xDDD2` → `0x2D992`) unpacks them
+  by their code index into a 2048-byte byte ring (`0x1000EF74`: +0 write,
+  +4 read, +8 the bytes; CIN 4 and 7 three bytes, 6 two, 5 and 15 one; an
+  `F8` also calls the clock routines `0x1CA6E` and `0x1C32A`), then `0x2D970`
+  calls the parser `0x1CD2A(record 0x10005C4E, ring, write, read)` at
+  `0x2D98A`, which returns the new read index.
+- 5-pin: UART0 (`0x4000C000`, IRQ 5, handler `0xF0FA`) fills a 2048-byte ring
+  (the record `*0x100002C4`: +0x14 write, +0x18 read, +0x1C the buffer) and
+  calls `0x1CA6E` for an `F8` in the interrupt. The main loop (`0x1C7E4`, from
+  `0xDDCA`) calls the parser `0x1C3BC` at `0x1C800`, which reads until read
+  meets write. The same routine drains the 5-pin out queue (`0x10005844`,
+  1024 bytes, write `0x10005CB8`, read `0x10005CBC`) to the UART.
+- What the parser does: Note On/Off play the input the note is mapped to
+  (`0x2C404`, and light its pad, `0x150BC`); CC `0x78`/`0x7B` (all sound/notes
+  off) go to the engine; Program Change, when Receive Program Changes is YES
+  (`kit + 0x7ED7` = 0), stores the program (`kit + 0x7EDB`) and a flag
+  (`+0x7EDA`), and `0x153E4` hands it to the kit queue (`0x10005D0C`), which
+  `0x1A88E` turns into a kit request (`0x1A784`) after `0x7D0` ticks (1 s),
+  for programs under `0x63`. SysEx is collected up to `0x30` bytes and then
+  dropped: the stock does nothing with it. Clock (`F8`) is used only with
+  Ext. Clock RECEIVE (below); `FA`/`FB`/`FC` are ignored.
+- **A Program Change is blocked by the kit lock.** Its request goes through
+  the same state machine (`0x1A7B6`) whose kit select the 0.4 gate (`kgsel`)
+  holds while the lock is on. Test: a Program Change while locked loads nothing.
+
+**The stock Ext. Clock** (`kit + 0x7ED9`: 0 OFF, 1 SEND, 2 RECEIVE, the
+Options MIDI page). In RECEIVE, `0x1CA6E` times 30 clock intervals on the
+timer 0 tick count (`0x1000582C`, 0.5 ms), works out the BPM in floating
+point, rounds it, clamps it to 30..280, writes the tempo and sets a flag
+(`0x1000582C + 0x14`) that `0x1C32A` applies through the metronome's own
+setter (`[*0x10000A4C + 0x10]`). One reading per 30 clocks (1.25 beats) is
+already an average over 30 intervals, so jitter mostly cancels; there is no
+start/stop. In SEND it sends `F8` every 8 ticks. 0.6 does not add a clock
+follower of its own: `clock on` sets this setting to RECEIVE (global 15). What
+0.6 adds is the transport flag (off by default): with it on, `FA` (start) and
+`FB` (continue) start the metronome and `FC` stops it, through the stock
+start/stop the Up+Right hotkey uses, from USB or 5-pin. Tests: the stock
+follower run for real at 60, 96, 120, 174 and 280 BPM (read back within
+1 BPM), clamped at 20 and 400 BPM, and within 1 BPM with 1 ms of jitter per
+clock; transport start, continue, stop, and nothing while it is off.
+
+**Where 0.6 hooks.** Both parser calls (`0x2D98A`, `0x1C800`) go through a
+tap (`usbrx`, `dinrx`) that runs the stock parser first, unchanged, and then
+reads the same new bytes for our messages (USB: the bytes between the read
+index it was given and the one the parser returns; 5-pin: from where the read
+index was to where it ends up). Both run in the main loop, so commands run
+there too, never in an interrupt. Each port has its own assembly buffer: a
+message is ours only when it starts `F0 7D 43`; realtime bytes (`F8`..`FF`)
+inside it are skipped, any other status byte drops it unanswered, more than
+64 data bytes gets a length NAK at its `F7`. The stock parser still sees our
+SysEx and drops it as before.
+
+**Framing.** Manufacturer ID `0x7D` (non-commercial), all data 7-bit.
+
+| Direction | Bytes |
+|---|---|
+| host → unit | `F0 7D 43 cmd data... F7` |
+| unit → host, reply | `F0 7D 53 seq 72 cmd status data... F7` (`72` = `r`) |
+| unit → host, event | `F0 7D 53 seq 65 field v1 v0 F7` (`65` = `e`) |
+| unit → host, hit | `F0 7D 53 seq 68 loc vel layer flags count s1 s0 F7` (`68` = `h`) |
+
+`seq` counts replies, events and hits (0..127), apart from the log's own
+count. Numbers wider than 7 bits are sent high group first: u14 as 2 bytes,
+u21 as 3, u28 as 4. Names are 12 bytes, padded with zeros. The debug log
+(`F0 7D 53 seq tag` + 6 bytes) shares the port; its tags are never `r`, `e`
+or `h`. A reply goes back where the command came from: USB replies through
+the log's send path (`flush`, after the log ring is empty, a whole message at
+a time), 5-pin replies into the stock 5-pin out queue (dropped whole when it
+has no room).
+
+**Status codes**
+
+| Code | Meaning |
+|---|---|
+| 0 | OK |
+| 1 | Unknown command |
+| 2 | Wrong length |
+| 3 | Out of range |
+| 4 | Busy: not on the home page (the stock refuses the same there), a kit request pending or a kit loading |
+| 5 | Not found |
+| 6 | Not supported |
+| `7F` | One item of a multi-part reply (kits, metrics) |
+
+A NAK is a reply with that status and no data. Every command gets exactly
+one reply, or a summary (status 0) and its items (status `7F`).
+
+**Commands.** `?` is `7F` or no byte: a query.
+
+| Cmd | Name | Data | Reply data |
+|---|---|---|---|
+| `01` | hello | | protocol (1), VER u14, version text (`0.6`) |
+| `02` | state | | see below |
+| `03` | kits | start (1..), count (1..16) | total, start, count; then per kit (`7F`): number, card, name |
+| `10` | kit | number 1..total | number |
+| `11` | kit by name | 1..12 letters | number (case ignored, whole name) |
+| `12`, `13` | next, previous kit | | number (range at the ends) |
+| `14` | lock | 0, 1, ? | lock |
+| `20` | metronome | 0, 1, ? | on |
+| `21` | tempo | u14 30..280, or none | tempo u14 |
+| `22` | tempo step | 1 up, 0 down | tempo u14 |
+| `23` | metronome page | | 1 |
+| `24` | transport (`FA`/`FB`/`FC`) | 0, 1, ? | on |
+| `30` | S+ (sensitivity boost) | 0, 1, ? | on |
+| `31` | play view (grid) | 0, 1, ? | on |
+| `40` | get pad | location 1..17 | location, the 12 fields below, card sample |
+| `41` | set pad | location, field 1..12, value | location, field, value |
+| `42` | get globals | | count (17), 17 values u14 |
+| `43` | set global | id 1..17, value u14 | id, value u14 |
+| `44` | save | 1 globals (0 kit: not supported) | 1 |
+| `50` | metrics | | summary; then per location (`7F`) |
+| `51` | metrics reset | | none |
+| `52` | hit stream | 0, 1, ? | on |
+| `53` | events | 0, 1, ? | on |
+
+Kit select over SysEx works while the kit is locked: the host asked for that
+kit by name or number, so the lock lets that one request through (the kit
+number + 1 in `MX + 5`, which `kgsel` checks and clears) and stays on. The
+request is the stock one (`0x1A784`), as the hotkeys use. Kit 1..10 are the
+built-in kits, then the card kits in the stock (file name) order.
+
+The state reply: kit, card kit, lock, S+, view, metronome, tempo u14, beats in
+the bar, Ext. Clock (0 OFF, 1 SEND, 2 RECEIVE), pedal mode (0 none yet, 1
+SWITCH, 2 VARIABLE), pedal state (0 open, 1 mid, 2 closed), pedal raw u14,
+loading, the input loading, its percentage, card present, card kits, page,
+the `@LOCK` state (0 not read yet, 1 request pending, 2 taken, 3 selected,
+4 locked, 5 none, not found or gave up), the `@LOCK` kit (1-based), uptime in seconds u21, flags (bit 0 stream, bit 1
+events, bit 2 transport), the kit's name, the `@LOCK` kit's name.
+
+**Pad settings.** Locations 1..17 are the stock inputs: pads 1..8, Ext1 A/B,
+Ext2, Kick, hi-hat open, mid, closed, pedal, splash. The fields are what the
+stock home screen edits, written by stepping the stock Left/Right handlers
+(the field table at `0x19454`) with the input set to the one asked
+(`*(0x100009A8) + 0x20C`, put back after, timer 1 held off around it), so the
+sound engine is told, the stock limits hold and Save Kit stores it. With the
+play view on, the screen commands the handlers queue are taken back and the
+grid redraws; with it off on the home page the stock redraws its own fields.
+
+| Field | Name | Values | Stock handlers (dec / inc) |
+|---|---|---|---|
+| 1 | tune | -4..4, sent + 64 | `0x180BA` / `0x18126` |
+| 2 | sens | 1..8 | `0x17A64` / `0x17D92` |
+| 3 | level | 0..10 | `0x177EE` / `0x17856` |
+| 4 | pan | L4..R4 as -4..4, sent + 64 | `0x1798E` / `0x179FA` |
+| 5 | reverb | 0..10 | `0x178BE` / `0x17926` |
+| 6 | note | 0..127 | `0x17726` / `0x1778A` |
+| 7 | mode | 0 POLY, 1 MONO, 2 LOOP, 3 STOP, 4 TMP, 5 CLK, 6 HAT | `0x17406` / `0x17512` |
+| 8 | mute group | 0..16 | `0x16D16` / `0x16F02` |
+| 9..12 | velocity A min, A max, B min, B max | 0..127, A min ≤ A max, B min ≤ B max | written to `*(kit + 4) + 0x26 + 4 x input`; card samples only |
+
+Changing the sample itself is not offered: the stock picks a sample by
+browsing the card and loading it, which is not a field step. Set pad and save
+are busy off the home page and while a kit loads.
+
+**Globals** (the Options pages), id, name, values:
+
+| Id | Name | Values | Where |
+|---|---|---|---|
+| 1 | metro_sound | 0 VOICE, 1 METRONOME, 2 CLAVES, 3 STICKS, 4 COWBELL, 5 BEEP | `*(*0x1000E37C)`, the engine told (`0x2D50A(0, 0, v, 0)`) |
+| 2 | tempo | 30..280 | the stock tempo steps |
+| 3 | metro_level | 0..10 | `kit + 0x7ED3` |
+| 4, 5 | tsig_beats, tsig_note | 1..9; 2, 4, 8, 16 | `0x100029C4 + 0x69`, `+ 0x6A`; the setter `[*0x10000A4C + 0x14]` and `0x2D50A(1, beats, note, 1)` |
+| 6, 7, 8 | footswitch1, footswitch2, simultaneous | 0 STOP ALL, 1 NEXT KIT, 2 PREV KIT, 3 TEMPO, 4 CLICK | `0x1000DB18` + 0, 8, 16; `0x16996(slot)` installs the action |
+| 9, 10 | hh_open, hh_close | 0..127, CLOSE ≤ OPEN | `0x10000455`, `0x10000456` (Position Settings) |
+| 11, 12 | rx_channel, tx_channel | 0..15 (channel 1..16), rx 16 = ALL | `0x10005C46`, `0x10005C47` |
+| 13, 14 | rx_program, tx_program | 0 YES, 1 NO | `kit + 0x7ED7`, `+ 0x7ED8` |
+| 15 | ext_clock | 0 OFF, 1 SEND, 2 RECEIVE | `kit + 0x7ED9` |
+| 16 | pad_curve | 0..7 (curve 1..8) | `kit + 0x7ED6` |
+| 17 | auto_shutdown | 0 OFF, 1 15 MIN, 2 60 MIN | `0x10002BF8`; `0x15EFA` re-arms the timer |
+
+Save globals calls the stock Save Global Settings (`0x2F854`, which writes the
+record in internal flash at `0xB000`), only from the home page. Saving a kit
+writes the card through the stock Save/Copy menu's state machine, which 0.6
+does not drive: use the stock Save menu (Down + Right) for that.
+
+**Metrics.** Per location: hits, the sum and the largest velocity, and with
+the metronome on (the 0.4A count) hits in time, out of time and the sum of
+|surplus| in ms; hits while a kit loads are not counted. The summary: kit
+loads, the last load's time in ms, commands, NAKs, log messages dropped, hits
+dropped from the stream queue, our own replies dropped (u21, u21, u21, u21,
+u14, u14, u14). Item: location, hits u21, velocity sum u28, largest, in time
+u21, out of time u21, |surplus| sum u28. Reset with `51`.
+
+**Hit stream** (off by default): one message per hit: location 1..17,
+velocity, layer (0 A, 1 B alone), flags (bit 0 counted against the metronome,
+bit 1 out of time), the count (beat x 4 + 16th, as the play view's `2&`),
+surplus ms + 512 u14. The timer 1 interrupt queues the hit (16 entries, the
+rest dropped and counted); the main loop sends at most two a pass and only
+while the reply ring has 32 packets free.
+
+**Events** (on by default): `e field value` when a value changes, whatever
+changed it (a hotkey, a menu, a Program Change, the `@LOCK` start-up, SysEx):
+1 kit, 2 lock, 3 S+, 4 play view, 5 metronome, 6 tempo, 7 Ext. Clock, 8 pedal
+mode. The first pass after power-on takes the values as they are without
+sending. One event a pass, the others the next passes, and only while the
+reply ring has 4 packets free: an event waits rather than gets lost. They are
+small and rare, so they are on by default; `53 00` turns them off.
+
+**RAM.** The state is `0xB64` bytes at `0x20000100`, after 0.5's backlight
+state, starting with the magic `MX06` (power-on garbage reads as no state;
+the first main loop pass clears the first `0x300` bytes):
+
+| Offset | Use |
+|---|---|
+| `+0x04` | flags, the kit select bypass, the source port, hit drops, reply ring indexes, hit queue indexes, the load flag |
+| `+0x10` | load start and the last load's ticks, counters |
+| `+0x20` | the last value sent per event field |
+| `+0x40` | two SysEx assembly buffers (USB, 5-pin), 72 bytes each |
+| `+0xD0` | hit queue, 16 x 8 bytes |
+| `+0x160` | metrics, 17 x 16 bytes |
+| `+0x300` | reply ring, 512 packets of 4 bytes |
+| `+0xB00` | the reply being built (92 bytes) and its length |
+
+The new code ends at `0x3DC3C` (0.5 ended at `0x3C514`: 0.6 adds 5928 bytes), well below `0x40000`.
+
+Tests: the parser (a command split over three reads, other makers' and
+universal SysEx ignored, notes and clock untouched, realtime bytes inside a
+command, a status byte inside one, an empty command, 70 data bytes, 3000
+random bytes), 5-pin replies (to the 5-pin out queue, dropped whole when it
+is full), every command's reply and effect and its NAKs: kit select through
+the stock request run for real, while locked, while busy, by name; the lock
+and the stock kit line; metronome, tempo through the stock steps; S+ and the
+grid; pad settings through the real stock handlers (level, tune, pan, reverb,
+note, mute group, sensitivity's table steps, mode, the velocity ranges, every
+range NAK); globals (each kind, footswitch action and auto-shutdown setter
+run for real, the hi-hat order, channels); save; the stock clock follower;
+events from each source (SysEx, the hotkeys, the `@LOCK` start-up, a full
+ring); metrics with and without the metronome; the stream (counts, layers, the
+limit per pass, the queue's drops); flush keeping log messages and replies
+whole. `firmware/test_spadctl.py` checks the host tool's messages and parsing
+against the firmware tables.
+
+Not checked on the unit: everything above. In particular that the 5-pin
+path takes SysEx as the disassembly says, that the stock Save Global Settings
+is safe to call from the main loop between key events (it is what the Save
+menu calls, from the same loop), and how the stock Ext. Clock follows a real
+DAW clock.
 
 ### Velocity
 

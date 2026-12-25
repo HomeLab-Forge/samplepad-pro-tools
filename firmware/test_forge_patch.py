@@ -26,12 +26,17 @@ def E(i): return D + 0x158 + 44 * i
 def rd(mu, a, f='<H'): return struct.unpack(f, mu.mem_read(a, struct.calcsize(f)))[0]
 
 class M:
-    def __init__(s, order=ORDER, read_rc=0, garbage=True, busy=0):
+    def __init__(s, order=ORDER, read_rc=0, garbage=True, busy=0, probe=False):
         mu = s.mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         mu.mem_map(0, 0x40000); mu.mem_write(B.BASE, app)
         mu.mem_map(0x10000000, 0x10000)
         mu.mem_map(0xA0000000, 0x200000)
         mu.mem_map(0x20000000, 0x1000)     # 0.5: the peripheral SRAM, the backlight state
+        mu.mem_map(0x20098000, 0x1000)     # 0.7P: GPIO, IOCON (writes recorded in s.gpio)
+        mu.mem_map(0x4002C000, 0x1000)
+        s.gpio = []
+        if B.PROBE and not probe:          # 0.7P: every other test runs without the probe
+            mu.mem_write(B.PB, struct.pack('<I', B.PBOFF))
         if garbage:
             random.seed(7)
             mu.mem_write(0x1000FE00, bytes(random.getrandbits(8) for _ in range(0x200)))
@@ -98,6 +103,8 @@ class M:
         for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR, B.TEMPOUP, B.TEMPODN, B.METROSTART, B.METROSTOP, B.METROPAGE):
             mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
         def wr(uc, acc, addr, size, val, _):
+            if 0x20098000 <= addr < 0x20099000 or 0x4002C000 <= addr < 0x4002D000:
+                s.gpio.append((addr, val))
             if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
                 s.writes_outside.append(hex(addr))
             if addr >= 0x10010000 - 0 and addr < 0x10010100:
@@ -868,7 +875,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x04F7: '0.7P'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -2469,6 +2476,76 @@ check('0.6 flush: replies and log messages interleave only between messages: 17 
       (len([x for x in MXMSGS if x[4] == ord('r')]), tags(ev).count('I'), tags(ev).count('J')), (17, 27, 27))
 check('0.6 flush: a transfer holds at most SENDN bytes', max(len(b) for _, b in m.sent), B.SENDN)
 check('0.6 no stray writes in the main SRAM tail', m.writes_outside, [])
+
+# 0.7P light probe (FORGE_PROBE=1 builds only): steps applied and undone in turn on the main loop's clock
+if B.PROBE:
+    def pbv(m, off=0, f='<I'): return rd(m.mu, B.PB + off, f)
+    def pstep(m, t): at(m, t); m.gpio = []; m.run(ENT['vloop'])
+    def band14(m): return bytes(m.mu.mem_read(B.FB + 14 * 240, 240))
+    def setw(port, pin): return B.FIO + 0x20 * port + 0x18
+    random.seed(70)
+    IOC0 = bytes(random.getrandbits(8) & 0xFF for _ in range(0x300))
+    m = on(M(probe=True)); sample(m)
+    m.mu.mem_write(B.IOCON, IOC0)
+    m.mu.hook_add(UC_HOOK_CODE, lambda uc, a, sz, _: uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR)), begin=B.LEDSCAN, end=B.LEDSCAN)
+    T0 = 10000
+    pstep(m, T0)
+    check('0.7P probe: the first pass writes the magic and waits, nothing touched', (pbv(m), pbv(m, 6, '<B'), m.gpio), (B.PBMAGIC, 0, []))
+    pstep(m, T0 + B.PSTART - 1)
+    check('0.7P probe: still waiting 1 tick before PSTART', (pbv(m, 6, '<B'), m.gpio), (0, []))
+    fb0 = band14(m)
+    m.pushes = []
+    pstep(m, T0 + B.PSTART)
+    check('0.7P probe: step 1 applied at PSTART: P1.13 set (FIO1SET bit 13)', m.gpio, [(B.FIO + 0x20 + 0x18, 1 << 13)])
+    t1 = band14(m)
+    check('0.7P probe: its name on the bottom line, the band pushed', (t1 != fb0 and any(t1), bool(m.pushes) and bool(m.pushes[-1] & 0x4000)), (True, True))
+    m.flush_all(); ev = [e for e in decode(m.sent) if e[1] == 'b']
+    check('0.7P probe: log b(1, 1)', [e[2:] for e in ev], [(1, 1)])
+    pstep(m, T0 + B.PSTART + B.PTEST - 1)
+    check('0.7P probe: held for PTEST', m.gpio, [])
+    pstep(m, T0 + B.PSTART + B.PTEST)
+    check('0.7P probe: undone after PTEST: P1.13 cleared, the text says normal', (m.gpio, band14(m) != t1), ([(B.FIO + 0x20 + 0x1C, 1 << 13)], True))
+    m.sent = []; m.flush_all(); ev = [e for e in decode(m.sent) if e[1] == 'b']
+    check('0.7P probe: log b(1, 0)', [e[2:] for e in ev], [(1, 0)])
+    t = T0 + B.PSTART + B.PTEST
+    seen, isrw, bad = [], {}, []
+    for k in range(len(B.PROBE_STEPS)):
+        if k:
+            t += B.PREST; pstep(m, t); seen.append(('on', k, m.gpio))
+            m.gpio = []; m.run(ENT['ledisr']); isrw[k] = m.gpio
+            ioc = bytes(m.mu.mem_read(B.IOCON, 0x300))
+            t += B.PTEST; pstep(m, t); seen.append(('off', k, m.gpio))
+            st = B.PROBE_STEPS[k][1]
+            if st[0] == 'iocon':
+                _, pins, mask, val = st
+                offs = {0x80 * p + 4 * i for p, i in pins}
+                for o in range(0, 0x300, 4):
+                    w0, w1 = struct.unpack_from('<I', IOC0, o)[0], struct.unpack_from('<I', ioc, o)[0]
+                    if w1 != ((w0 & ~mask | val) if o in offs else w0): bad.append((k, hex(o), hex(w0), hex(w1)))
+                if bytes(m.mu.mem_read(B.IOCON, 0x300)) != IOC0: bad.append((k, 'not restored'))
+        else:
+            m.gpio = []; m.run(ENT['ledisr']); isrw[0] = m.gpio   # step 1 undone already: nothing
+    check('0.7P probe: the IOCON steps pull down exactly their pins and put every word back', bad, [])
+    check('0.7P probe: P2.9 set then cleared', [g for w, k, g in seen if k == 1], [[(B.FIO + 0x40 + 0x18, 1 << 9)], [(B.FIO + 0x40 + 0x1C, 1 << 9)]])
+    check('0.7P probe: P3.27 held low only while its step is applied (FIO3CLR after the stock scan)',
+          {k: v for k, v in isrw.items() if v}, {B.PISR: [(B.FIO + 0x60 + 0x1C, 1 << 27)]})
+    check('0.7P probe: the isr step writes nothing from the main loop', [g for w, k, g in seen if k == B.PISR], [[], []])
+    check('0.7P probe: P1.13/P1.15/P3.27 never driven by an IOCON step, no FIODIR write',
+          [a for w, k, g in seen for a, v in g if a < B.IOCON and (a - B.FIO) % 0x20 == 0], [])
+    t += B.PREST; pstep(m, t)
+    check('0.7P probe: round again: step 1 after the last', (pbv(m, 4, '<B'), pbv(m, 5, '<B'), m.gpio), (0, 1, [(B.FIO + 0x20 + 0x18, 1 << 13)]))
+    # timer wrap: now() past 2^32 still ends the step on time
+    m = on(M(probe=True)); sample(m)
+    tw = (1 << 32) - 3000
+    m.mu.mem_write(B.SECS, struct.pack('<I', tw // 2000)); m.mu.mem_write(B.TICK, struct.pack('<I', tw % 2000)); m.run(ENT['vloop'])
+    m.mu.mem_write(B.PB + 6, b'\1'); m.mu.mem_write(B.PB + 5, b'\1'); m.mu.mem_write(B.PB + 8, struct.pack('<I', tw))
+    def atw(m, x): x &= 0xFFFFFFFF; m.mu.mem_write(B.SECS, struct.pack('<I', x // 2000)); m.mu.mem_write(B.TICK, struct.pack('<I', x % 2000)); m.gpio = []; m.run(ENT['vloop'])
+    atw(m, tw + B.PTEST - 1); g1 = m.gpio
+    atw(m, tw + B.PTEST); g2 = m.gpio
+    check('0.7P probe: step timing across the tick counter wrap', (g1, g2), ([], [(B.FIO + 0x20 + 0x1C, 1 << 13)]))
+    check('0.7P probe: no stray writes', m.writes_outside, [])
+else:
+    check('no probe code in a release build', ('probe:' in B.ASM, B.PROBE), (False, False))
 
 def writepng(m, path):
     import zlib

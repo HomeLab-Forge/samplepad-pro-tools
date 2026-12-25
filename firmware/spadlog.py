@@ -13,6 +13,7 @@ import spadctl                          # 0.6 replies (r), events (e) and hits (
 
 TAGS = {
     'A': 'sensitivity boost on=%d (%d) 0.3V',
+    'b': 'light probe step=%d applied=%d 0.7P',
     'k': 'kit lock    locked=%d kit=%d 0.4',
     '@': 'start kit   found=%d (1 found, 2 not in the list) kit=%d 0.4',
     '#': 'start kit   result=%d (1 selected and locked, 0 gave up, 2 kit changed while loading) kit=%d 0.4',

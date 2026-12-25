@@ -5,6 +5,7 @@ Flashing modified firmware is at your own risk.
 
 Usage:
     python3 forge_patch.py alesis_samplepadpro_firmware1.1.00.zip OUT_DIR
+    FORGE_PROBE=1 python3 forge_patch.py ... OUT_DIR   (0.7P: the light probe, a diagnostic; see PROBE_STEPS)
 
 The zip is the official download from Alesis; its two update files are checked
 against known SHA-256 sums before anything is patched. OUT_DIR receives patched
@@ -122,8 +123,12 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 BASE = 0xA000
 CODE = 0x38F00
 VER = 0x0406
+# 0.7P: FORGE_PROBE=1 builds the light probe on top of this version (a diagnostic, not a release): see PROBE_STEPS
+PROBE = os.environ.get('FORGE_PROBE') == '1'
+if PROBE:
+    VER = 0x04F7
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x04F7: '0.7P'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -462,6 +467,198 @@ NGLOB = len(GLOB)
 GLOBTAB_BIN = b'GLBT' + b''.join(struct.pack('<BBBBI', k, a, lo, hi, ad) for _, k, a, lo, hi, ad in GLOB)
 ABS = ABS + (USBPARSE, DINPARSE, MSEND, SHUTSET, FSSET, GSAVE)
 EVFIELDS = ['kit', 'lock', 'boost', 'grid', 'metro', 'tempo', 'ext_clock', 'pedal_mode']
+
+# 0.7P light probe (FORGE_PROBE=1 only). The stock never drives the LCD backlight or the logo LED from a pin it
+# names for them (docs/firmware.md, 0.7): these are the outputs with no known job and the pins no code touches.
+# After PSTART ticks from the first main-loop pass, step k is applied for PTEST ticks ('PROBE k/N name' on the
+# bottom line, log 'b'(k, 1)), then undone for PREST ticks ('PROBE k/N normal', 'b'(k, 0)), then the next, round
+# and round. Kinds: ('set', port, pin) drives an output high and back low; 'isr' holds P3.27 (the pad LED row
+# enable) low after every stock LED scan; ('iocon', [(port, pin)], mask, value) rewrites those pins' IOCON
+# words and puts the saved ones back. Nothing is driven that the stock does not already drive: the pins no code
+# uses stay inputs and only their pull resistor changes.
+FIO = 0x20098000              # GPIO port n: +0x20 n, DIR +0, PIN +0x14, SET +0x18, CLR +0x1C
+IOCON = 0x4002C000            # pin (port, pin): + 0x80 port + 4 pin; bits 0-2 function, 3-4 mode (1 pull-down, 2 pull-up)
+PULLDN = (0x18, 0x08)
+UNUSED = {0: [2, 3, 5, 6, 7, 8, 9], 1: [0, 1, 4, 10] + list(range(16, 30)) + [31],
+          2: [10, 12, 13, 14, 15, 19, 21, 22, 23, 25, 26, 27, 30, 31], 3: [24, 25, 26, 31], 4: [26, 27, 28, 29], 5: [0, 1, 4]}
+PROBE_STEPS = [('P1.13 HIGH', ('set', 1, 13)), ('P2.9 HIGH', ('set', 2, 9)), ('P3.27 LOW', ('isr',)),
+               ('P0.13 USB LED OFF', ('iocon', [(0, 13)], 0x1F, 0x10))] + \
+              [(f'P{n} PULL DOWN', ('iocon', [(n, i) for i in UNUSED[n]], *PULLDN)) for n in range(6)]
+PISR = next(k for k, (_, st) in enumerate(PROBE_STEPS) if st[0] == 'isr')
+PB = MX + MXSIZE              # 0.7P state: +0 magic, +4 step, +5 phase (1 applied), +6 started, +8 phase start tick,
+PBMAGIC = 0x37425250          # +12 last draw tick, +16 the saved IOCON words ('PRB7')
+PBOFF = 0x46464F50            # 'POFF': the tests' marker for 'no probe'
+PSTART, PTEST, PREST, PDRAW = 40000, 10000, 6000, 500
+PBTAG = 0x62                  # log 'b' (step 1.., applied)
+assert max(len(st[1]) for _, st in PROBE_STEPS if st[0] == 'iocon') <= 32
+
+PSTR_BIN = b''.join(f'PROBE {k + 1}/{len(PROBE_STEPS)} {t}'.encode().ljust(32, b'\0')
+                   for k, (name, _) in enumerate(PROBE_STEPS) for t in (name, 'normal'))
+assert all(len(f'PROBE {k + 1}/{len(PROBE_STEPS)} {name}') <= 30 for k, (name, _) in enumerate(PROBE_STEPS))
+
+def probe_asm(pstrs=CODE):
+    if not PROBE:
+        return ''
+    n = len(PROBE_STEPS)
+    a = [f"""
+probe:
+    @ 0.7P: from vloop, every main-loop pass
+    push {{r4, r5, r6, lr}}
+    {mov32('r4', PB)}
+    ldr r0, [r4]
+    {mov32('r1', PBOFF)}
+    cmp r0, r1
+    beq.w pb_out
+    {mov32('r1', PBMAGIC)}
+    cmp r0, r1
+    beq pb_run
+    str r1, [r4]
+    movs r0, #0
+    str r0, [r4, #4]
+    bl now
+    str r0, [r4, #8]
+    b.w pb_out
+pb_run:
+    bl now
+    mov r5, r0
+    ldr r1, [r4, #8]
+    subs r1, r5, r1
+    ldrb r0, [r4, #6]
+    cbnz r0, pb_started
+    {mov32('r2', PSTART)}
+    cmp r1, r2
+    blo.w pb_out
+    movs r0, #1
+    strb r0, [r4, #6]
+    b pb_enter
+pb_started:
+    ldrb r0, [r4, #5]
+    cmp r0, #1
+    bne pb_rest
+    {mov32('r2', PTEST)}
+    cmp r1, r2
+    blo pb_redraw
+    ldrb r0, [r4, #4]
+    movs r1, #0
+    bl papply
+    movs r0, #0
+    strb r0, [r4, #5]
+    str r5, [r4, #8]
+    b pb_changed
+pb_rest:
+    {mov32('r2', PREST)}
+    cmp r1, r2
+    blo pb_redraw
+    ldrb r0, [r4, #4]
+    adds r0, #1
+    cmp r0, #{n}
+    it hs
+    movhs r0, #0
+    strb r0, [r4, #4]
+pb_enter:
+    ldrb r0, [r4, #4]
+    movs r1, #1
+    bl papply
+    movs r0, #1
+    strb r0, [r4, #5]
+    str r5, [r4, #8]
+pb_changed:
+    ldrb r1, [r4, #4]
+    adds r1, #1
+    ldrb r2, [r4, #5]
+    movs r0, #{PBTAG}
+    bl log
+    b pb_draw
+pb_redraw:
+    ldr r1, [r4, #12]
+    subs r1, r5, r1
+    cmp r1, #{PDRAW}
+    blo pb_out
+pb_draw:
+    str r5, [r4, #12]
+    {mov32('r0', FB + 14 * 240)}
+    movs r1, #0
+    movs r2, #60
+pb_clr:
+    str r1, [r0], #4
+    subs r2, #1
+    bne pb_clr
+    ldrb r0, [r4, #4]
+    ldrb r1, [r4, #5]
+    bl pstr
+    mov r2, r0
+    movs r1, #112
+    movs r0, #2
+    bl ptext
+    {mov32('r0', DIRTY)}
+    ldrh r1, [r0]
+    orr r1, r1, #0x4000
+    strh r1, [r0]
+    bl #{PUSH:#x}
+pb_out:
+    pop {{r4, r5, r6, pc}}
+
+prisr:
+    @ 0.7P: after the stock LED and key scan in the timer 0 interrupt: while step PISR is applied, P3.27 low
+    {mov32('r0', PB)}
+    ldr r1, [r0]
+    {mov32('r2', PBMAGIC)}
+    cmp r1, r2
+    bne pi_out
+    ldrh r1, [r0, #4]
+    movw r2, #{PISR | 0x100}
+    cmp r1, r2
+    bne pi_out
+    {mov32('r0', FIO + 3 * 0x20 + 0x1C)}
+    mov.w r1, #0x08000000
+    str r1, [r0]
+pi_out:
+    bx lr
+
+papply:
+    @ 0.7P: (step, 1 apply / 0 undo)
+    push {{r4, lr}}
+    {mov32('r4', PB + 16)}
+"""]
+    for k, (_, st) in enumerate(PROBE_STEPS):
+        on, off = [], []
+        if st[0] == 'set':
+            _, port, pin = st
+            for lst, reg in ((on, 0x18), (off, 0x1C)):
+                lst += [mov32('r2', FIO + 0x20 * port + reg), mov32('r3', 1 << pin), 'str r3, [r2]']
+        elif st[0] == 'iocon':
+            _, pins, mask, val = st
+            for i, (port, pin) in enumerate(pins):
+                ad = IOCON + 0x80 * port + 4 * pin
+                on += [mov32('r2', ad), 'ldr r3, [r2]', f'str r3, [r4, #{4 * i}]', f'bic r3, r3, #{mask}', f'orr r3, r3, #{val}', 'str r3, [r2]']
+                off += [mov32('r2', ad), f'ldr r3, [r4, #{4 * i}]', 'str r3, [r2]']
+        a.append(f"""    cmp r0, #{k}
+    bne.w pa_n{k}
+    cmp r1, #0
+    bne pa_on{k}
+    b.w pa_off{k}
+pa_on{k}:
+""" + ''.join(f'    {x}\n' for x in on) + f"""    b.w pa_out
+pa_off{k}:
+""" + ''.join(f'    {x}\n' for x in off) + f"""    b.w pa_out
+pa_n{k}:
+""")
+    a.append(f"""pa_out:
+    pop {{r4, pc}}
+
+pstr:
+    @ 0.7P: (step, applied) -> the bottom line's text: record 2 x step + (1 - applied) of PSTR_BIN, 32 bytes each
+    push {{lr}}
+    lsls r0, r0, #1
+    cmp r1, #0
+    it eq
+    addeq r0, #1
+    {mov32('r1', pstrs)}
+    add.w r0, r1, r0, lsl #5
+    pop {{pc}}
+""")
+    return ''.join(a)
+
 
 def border_asm():
     """0.3P: a grid line between two inverted cells (the kit cell, a flashed pad or strip) is inverted too, so
@@ -2914,6 +3111,7 @@ ASM0 = f"""
     b.w usbrx
     b.w dinrx
 {{MXCODE}}
+{{PROBECODE}}
 
 capture:
     cmp r5, #3
@@ -4203,7 +4401,7 @@ li_copy:
     str r2, [r3, #4]
 li_scan:
     bl #{LEDSCAN:#x}
-    pop {{r4, pc}}
+{{PROBEISR}}    pop {{r4, pc}}
 
 ledtap:
     @ 0.5: entered by b.w from LEDSET (r0 the LED, r1 its level, r2 the others' level). (pad, 8, 1) is how every
@@ -5484,7 +5682,7 @@ vloop:
     @ so the view is drawn after anything the manager drew, on every EVERY-th pass
     push {{r4, r5, lr}}
     bl #{SCRMGR:#x}
-    bl vsget
+{{PROBECALL}}    bl vsget
     mov r4, r0
     @ 0.3H cleared the latch only in vdraw, which stops running once the view is off: turning
     @ the view off with Left still held left it set, and the next Left+Down was swallowed
@@ -7422,9 +7620,16 @@ ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE +
          'ledisr': CODE + 76, 'ledtap': CODE + 80, 'ledsoff': CODE + 84, 'ledusb': CODE + 88,
          'usbrx': CODE + 92, 'dinrx': CODE + 96}
 DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN)   # tables in the code: skipped by the call checks
+if PROBE:
+    DATA += (PSTR_BIN,)
 
-def full_asm(padtab=CODE, globtab=CODE):
-    return ASM0.replace('{MXCODE}', mx_asm(padtab, globtab))
+def full_asm(padtab=CODE, globtab=CODE, pstrs=CODE):
+    a = ASM0.replace('{MXCODE}', mx_asm(padtab, globtab))
+    a = a.replace('{PROBECALL}', '    bl probe\n' if PROBE else '').replace('{PROBEISR}', '    bl prisr\n' if PROBE else '')
+    a = a.replace('{PROBECODE}', probe_asm(pstrs))
+    if PROBE:   # 0.7P: the text table last, after every call (data inside the code throws keystone's call targets off)
+        a += '    .align 2\n' + ''.join('    .byte ' + ', '.join(f'{b:#04x}' for b in PSTR_BIN[i:i + 16]) + '\n' for i in range(0, len(PSTR_BIN), 16))
+    return a
 ASM = full_asm()
 
 def assemble():
@@ -7435,9 +7640,11 @@ def assemble():
     enc, _ = ks.asm(ASM, CODE)
     first = bytes(enc)
     pa, ga = (CODE + first.find(t) for t in (PADTAB_BIN, GLOBTAB_BIN))
-    ASM = full_asm(pa, ga)
+    sa = CODE + first.find(PSTR_BIN) if PROBE else CODE
+    ASM = full_asm(pa, ga, sa)
     enc, _ = ks.asm(ASM, CODE)
     assert len(enc) == len(first) and bytes(enc).find(PADTAB_BIN) == pa - CODE and bytes(enc).find(GLOBTAB_BIN) == ga - CODE
+    assert not PROBE or bytes(enc).find(PSTR_BIN) == sa - CODE
     code = fix_abs_calls(bytes(enc), CODE)
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
     md.skipdata = True
@@ -7458,7 +7665,7 @@ def assemble():
             continue                       # table bytes that happen to decode as instructions
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0'), ('adr', hex(i.address), hex(t))
+            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0', b'PROBE'), ('adr', hex(i.address), hex(t))
     for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx', 'dinrx'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start

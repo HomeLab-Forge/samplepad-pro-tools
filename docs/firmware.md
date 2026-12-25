@@ -37,6 +37,7 @@ way restores the stock firmware.
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.4: the start-up kit in its last word, `0x1000FE3C`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0x20000000`..`0x20000048` | Peripheral SRAM, unused by the firmware (no code, literal, pointer table or scatter-load region reaches it): 0.5's pad backlight state |
 | `0x20000100`..`0x20000C64` | Peripheral SRAM: 0.6's MIDI control state (SysEx buffers, reply ring, hit queue, metrics) |
+| `0x20000C64`..`0x20000CF4` | Peripheral SRAM: the 0.7P light probe's state (step, timing, saved IOCON words); probe builds only |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -1753,6 +1754,75 @@ path takes SysEx as the disassembly says, that the stock Save Global Settings
 is safe to call from the main loop between key events (it is what the Save
 menu calls, from the same loop), and how the stock Ext. Clock follows a real
 DAW clock.
+
+### 0.7 (in progress): screen and logo lights
+
+Wanted: the LCD backlight and the blue logo LED go dark after 15 minutes
+without a hit, a key or MIDI, and come back on the next one. Before that can
+be built, the pins have to be known, and the stock does not name them.
+
+**What the stock drives** (read off the disassembly). The part is an
+LPC177x/8x: GPIO is at `0x20098000` (`0x2009C000`, the LPC176x GPIO address,
+is the EMC here, the SDRAM controller), IOCON at `0x4002C000`. Pins are
+set up through `0xDEF4(port, pin, mode, level)` (mode 9 output, 8 input) and
+`0xCA8E(port, pin, function)`; the port helpers are `0xB2E6` (SET), `0xB2FA`
+(CLR), `0xB30E` (either), `0xB32C` (read), `0xB2BE` (direction). Every caller
+of these, and every literal that reaches GPIO or IOCON, accounts for:
+
+| Pins | Job | Where |
+|---|---|---|
+| P0.0, P0.1 | UART0, the 5-pin MIDI | `0xF1A0`, `0x2EE72` |
+| P0.4 | LCD reset (pulsed, then the controller's init commands) | `0x1064A` |
+| P0.10..P0.13 | read as inputs (`0x26F80`..`0x26FAE`); P0.13 is also set to USB_UP_LED | `0xF98C` |
+| P0.14 | USB soft connect | `0xF9AC`, `0x1603A`, `0x16138` |
+| P0.15..P0.18 | SSP0 and the select of the SPI flash (P0.16) | `0xEAC0`, `0xE9EC`.. |
+| P0.19 | a reset line, low then high 10 ms later, at start-up | `0xDBD2` |
+| P0.20..P0.22 | the trigger multiplexer | `0x27D52` |
+| P0.23..P0.26 | ADC, the trigger inputs | `0xE306` |
+| P0.29..P0.31, P1.30 | USB | `0xF976` |
+| P1.2, 3, 5, 6, 7, 11, 12 | the SD card (MCI) | `0xBEDA` |
+| P1.8, P1.9 | inputs: card detect and one more | `0x1E2A0` |
+| P1.13 | output, high at power-on, low once the sound engine is up (about 11 s), never again | `0xDBE8`, `0xDB64` |
+| P1.14 | the power switch (input) | `0x15178` |
+| P1.15 | power hold: the auto-shutdown and a long press clear it | `0xDC16`, `0x15168`, `0x2DEC6` |
+| P2.0..P2.7, P3.27..P3.30 | pad LEDs and their row enables (0.5) | `0x14F54`, `0x14FEA` |
+| P2.8, P2.11 | handshake with the sound engine (strobe, ready) | `0x1AA4A`, `0x1A992` |
+| P2.9 | output, driven low at power-on, never again | `0xDBD2` |
+| P2.16..P2.29 (some), P3.0..P3.15, P4.0..P4.25, P4.30, P4.31 | the EMC: SDRAM, the LCD (`0x90000000`) and the sound engine bus (`0x80000000`) | `0xA600` |
+| P3.16..P3.23 | the keys | `0x14FEA` |
+
+No pin is given a PWM or timer-match function, and the LCD controller's
+commands (`0x26 0x40 0x89 0x2D 0x81 0x44 0xAF ... 0x2F 0xA3 0xC8`) include no
+backlight. The factory `LED TEST` strings sit in the compressed data and its
+code was not found; the LED routines it would use are the pad ones. So
+neither light is driven by a pin the stock names for it. Most likely both
+are wired to the supply and are not under software control; the two outputs
+with no known job, P1.13 and P2.9, sit in the sound engine's start-up
+(`0xDBD2`, next to its reset on P0.19), which makes an audio mute or a mode
+pin more likely than a light.
+
+**The 0.7P probe.** A diagnostic build (`FORGE_PROBE=1`, VER `0x04F7`,
+`V0.7P`; not a release) to settle it on the unit. 20 s after the main loop
+starts, it steps through ten tests, each applied for 5 s and undone for 3 s,
+round and round, with `PROBE k/10 name` (or `normal`) on the bottom line and a
+log message `b`(step, applied):
+
+| Step | What it does |
+|---|---|
+| 1 `P1.13 HIGH` | drives P1.13 high (its start-up level), then low |
+| 2 `P2.9 HIGH` | drives P2.9 high, then low |
+| 3 `P3.27 LOW` | holds the pad LED row enable low after every stock scan (pads dark; a logo on the same line would go dark too) |
+| 4 `P0.13 USB LED OFF` | P0.13 back to a plain input with its pull-up (the USB_UP_LED signal off) |
+| 5..10 `Pn PULL DOWN` | every pin of port n that no code uses gets its pull-down instead of the default pull-up, for 5 s |
+
+Nothing is driven that the stock does not drive already: the unused pins stay
+inputs and only their pull resistor changes, so a light switched through a
+transistor whose base only the default pull-up holds would dim or go out.
+Tests: the waiting time, each step applied and undone on time, P1.13 and P2.9
+set and cleared, the IOCON words of each group pulled down exactly and put
+back, P3.27 low only during its step and only from the interrupt, the text
+and its push, the log, the round, and a step across the tick counter wrap.
+State: 0x90 bytes at `0x20000C64`, after 0.6's.
 
 ### Velocity
 

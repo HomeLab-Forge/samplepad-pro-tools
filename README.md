@@ -73,6 +73,8 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | Left + Right: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
 | Left + Right, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
 
+`@LOCK=SMDRUMS` in `KITS/ORDER.TXT`: start on that kit, locked.
+
 ### Tiles
 
 | | | |

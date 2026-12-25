@@ -11,6 +11,8 @@ import sys, time, re
 TAGS = {
     'A': 'sensitivity boost on=%d (%d) 0.3V',
     'k': 'kit lock    locked=%d kit=%d 0.4',
+    '@': 'start kit   found=%d (1 found, 2 not in the list) kit=%d 0.4',
+    '#': 'start kit   result=%d (1 selected and locked, 0 gave up, 2 kit changed while loading) kit=%d 0.4',
     'F': 'hh pedal mode variable=%d (0 switch) state byte offset=%#x 0.3W',
     'B': 'boot        ver=%#06x drops=%d',
     'C': 'ORDER.TXT   cluster=%#x size=%d',

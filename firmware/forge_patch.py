@@ -14,7 +14,8 @@ files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
 What 0.4 does (details in docs/firmware.md):
-- Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name.
+- Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name; a line @LOCK=NAME selects
+  that kit at start-up and locks it.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
   flashing when out of time), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
@@ -88,7 +89,8 @@ rest = 127), applied at once; the bar moves from 2 raw steps below rest; the res
 on nor drawn as travel; the rest drifts down after 5 s; a change of the pedal's mode starts the calibration
 again. The home screen's SENS field shows the boosted level and a '+' while the boost is on. A card input
 with neither sample layer reads N/A in the play view.
-0.4 (VER 0x0403; from here a feature bumps the number, a fix adds a letter): Left+Right toggles a kit lock, RAM only.
+0.4 (VER 0x0403; from here a feature bumps the number, a fix adds a letter): Left+Right toggles a kit lock, RAM only;
+'@LOCK=NAME' in KITS/ORDER.TXT starts on that card kit, locked.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -153,6 +155,14 @@ HHSTEADY, HHSTABLE = 4, 5 # 0.3X: 5 samples in a row (about 200 ms), each within
 HHLIVE = 25               # fade steps (about 40 ms each) after the last 0x2724C call that still count as VARIABLE
 RING = 0x1000FEF0         # N packets of 4 bytes, to LOCK (0.3O: 84 -> 68 for VS2; 0.4: 67 for the kit lock)
 N = 67
+SK = LS + 0x1C            # 0.4 start-up kit (the log state's last, unused word) from '@LOCK=NAME' in ORDER.TXT: +0 state (0 not parsed, 1 request pending, 2 request
+                          # taken, 3 kit selected (waiting for its load), 4 done: locked, 5 none / not found / gave up), +1 the kit
+                          # number (0-based, card kits from 10), +2 SECS low byte when the request started; cleared on the first pass
+SKWAIT = 10               # 0.4: SECS steps (about 1 s each) the request may take to be taken and to change the kit
+SKTAGP, SKTAGO = 0x40, 0x23   # 0.4: log '@' (the parse: 1 found / 0 no line / 2 name not in the list, kit number + 1),
+                          # '#' (the outcome: 1 selected and locked / 0 gave up / 2 the kit changed during its load, kit number + 1)
+KITREQ = 0x1A784          # 0.4: the stock select-by-number request (r0 = kit number): refuses unless home, no load, no request pending
+KREQ = 0x100001FF         # 0.4: the kit request state machine 0x1A7B6: state, mode (2 by number), number
 LOCK = RING + 4 * N       # 0.4 kit lock, 4 bytes to 0x10010000: +0 flags (bit 0 locked, bit 1 ready: Left+Right seen not both
                           # down since start-up, bit 2 this press came while a kit loaded: the stock's), +1 LKARM, +2 LKMAGIC
 LKARM = LOCK + 1          # 0.4: Left+Right switched: counts down from LKHOLD once both keys are up (Left/Right swallowed till 0)
@@ -258,7 +268,7 @@ K_UP, K_RIGHT = 0, 2
 METROSTART = 0x166A0      # metronome page SWITCH field, one way: off -> queue the start (0x2D50A(3, ...))
 METROSTOP = 0x15E1C       # the other way: on -> queue the stop (0x2D50A(8, ...)); the engine's answer sets 0x1000E378
 METROPAGE = 0x1678A       # Options -> Metronome: the stock entry of the metronome page
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART, METROSTOP, METROPAGE, SENSDRAW, HOMELR, KITNEXT, KITPREV, KITSEL, KITLINE)
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART, METROSTOP, METROPAGE, SENSDRAW, HOMELR, KITNEXT, KITPREV, KITSEL, KITLINE, KITREQ)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
@@ -773,6 +783,10 @@ flush:
     bne fl_booted
     orr r0, r0, #1
     strb r0, [r7, #10]
+    @ 0.4: the start-up kit state, on the first main-loop pass (before any sort)
+    {mov32('r1', SK)}
+    movs r0, #0
+    str r0, [r1]
     movs r0, #0x42
     movw r1, #{VER}
     ldrb r2, [r7, #9]
@@ -1176,6 +1190,7 @@ s_next_p:
     movw r1, #0xffff
     strh.w r1, [r0, #0x2a]
     strh.w r10, [r4, #0x114]
+    bl skparse
 s_out:
     movs r0, #0
 s_ret:
@@ -1240,6 +1255,253 @@ entry:
     add.w r0, r4, #0x158
     add.w r0, r0, r1, lsl #2
     bx lr
+
+skparse:
+    @ 0.4: once a boot, after the first sort (r4 = the kit list, BUF the ORDER.TXT text): a line '@LOCK=NAME'
+    @ (any case, spaces around '='; NAME as the kit file name, without .KIT) gives the start-up kit: its number
+    @ is 10 + its place in the sorted card list. '@' logged; SK state 1 (the request, from vloop) or 5
+    push {{r4, r5, r6, r7, lr}}
+    {mov32('r0', SK)}
+    ldrb r1, [r0]
+    cmp r1, #0
+    bne skp_out
+    {mov32('r5', BUF)}
+skp_line:
+    ldrb r1, [r5]
+    cmp r1, #0
+    beq skp_none
+    cmp r1, #32
+    bhi skp_at
+    adds r5, #1
+    b skp_line
+skp_at:
+    ldrb r1, [r5, #0]
+    sub.w r2, r1, #0x61
+    cmp r2, #25
+    it ls
+    subls r1, #0x20
+    cmp r1, #64
+    bne skp_skip
+    ldrb r1, [r5, #1]
+    sub.w r2, r1, #0x61
+    cmp r2, #25
+    it ls
+    subls r1, #0x20
+    cmp r1, #76
+    bne skp_skip
+    ldrb r1, [r5, #2]
+    sub.w r2, r1, #0x61
+    cmp r2, #25
+    it ls
+    subls r1, #0x20
+    cmp r1, #79
+    bne skp_skip
+    ldrb r1, [r5, #3]
+    sub.w r2, r1, #0x61
+    cmp r2, #25
+    it ls
+    subls r1, #0x20
+    cmp r1, #67
+    bne skp_skip
+    ldrb r1, [r5, #4]
+    sub.w r2, r1, #0x61
+    cmp r2, #25
+    it ls
+    subls r1, #0x20
+    cmp r1, #75
+    bne skp_skip
+    adds r5, #5
+skp_sp1:
+    ldrb r1, [r5]
+    cmp r1, #32
+    bne skp_eq
+    adds r5, #1
+    b skp_sp1
+skp_eq:
+    cmp r1, #0x3d
+    bne skp_skip
+    adds r5, #1
+skp_sp2:
+    ldrb r1, [r5]
+    cmp r1, #32
+    bne skp_name
+    adds r5, #1
+    b skp_sp2
+skp_name:
+    ldrh.w r6, [r4, #0x10e]
+    movs r7, #0
+skp_walk:
+    movw r1, #0xffff
+    cmp r6, r1
+    beq skp_miss
+    cmp r7, #{MAXKIT - 10}
+    bhs skp_miss
+    mov r0, r6
+    bl entry
+    add.w ip, r0, #0xd
+    movs r3, #0
+skp_cmp:
+    ldrb.w r1, [ip, r3]
+    ldrb r2, [r5, r3]
+    cmp r3, #12
+    beq skp_kend
+    cmp r1, #0
+    beq skp_kend
+    cmp r1, #0x2e
+    beq skp_kend
+    sub.w r6, r1, #0x61
+    cmp r6, #25
+    it ls
+    subls r1, #0x20
+    sub.w r6, r2, #0x61
+    cmp r6, #25
+    it ls
+    subls r2, #0x20
+    cmp r1, r2
+    bne skp_next
+    adds r3, #1
+    b skp_cmp
+skp_kend:
+    cmp r2, #32
+    bls skp_hit
+    cmp r2, #0x2e
+    beq skp_hit
+skp_next:
+    ldrh r6, [r0, #0x2a]
+    adds r7, #1
+    b skp_walk
+skp_hit:
+    adds r7, #10
+    {mov32('r0', SK)}
+    movs r1, #1
+    strb r1, [r0]
+    strb r7, [r0, #1]
+    {mov32('r1', SECS)}
+    ldrb r1, [r1]
+    strb r1, [r0, #2]
+    movs r1, #1
+    adds r2, r7, #1
+    b skp_log
+skp_miss:
+    movs r1, #2
+    b skp_no
+skp_skip:
+    ldrb r1, [r5]
+    cmp r1, #0
+    beq skp_none
+    adds r5, #1
+    cmp r1, #10
+    bne skp_skip
+    b skp_line
+skp_none:
+    @ no '@LOCK' line: nothing logged (the ring keeps room for the list dump)
+    {mov32('r0', SK)}
+    movs r2, #5
+    strb r2, [r0]
+    b skp_out
+skp_no:
+    {mov32('r0', SK)}
+    movs r2, #5
+    strb r2, [r0]
+    movs r2, #0
+skp_log:
+    movs r0, #{SKTAGP}
+    bl log
+skp_out:
+    pop {{r4, r5, r6, r7, pc}}
+
+skpoll:
+    @ 0.4: once a vloop pass while the start-up kit is on its way (SK state 1..3). 1: ask the stock for the kit
+    @ (KITREQ) until it takes the request (KREQ = 1, 2, number); 1 and 2 give up after SKWAIT SECS steps, and move
+    @ to 3 once the kit number is the one asked for. 3: once that kit has loaded (flag 3) the lock goes on (so the
+    @ gates never stand in the request's way); a kit change before that gives up. '#' logs the outcome
+    push {{r4, r5, r6, lr}}
+    {mov32('r4', SK)}
+    ldrb r0, [r4]
+    cmp r0, #1
+    blo sk_out
+    cmp r0, #3
+    bhi sk_out
+    {mov32('r6', KITP)}
+    ldr r6, [r6]
+    cmp r6, #0
+    beq sk_out
+    add.w r5, r6, #0x7000
+    ldrb.w r1, [r5, #0xec4]
+    ldrb r2, [r4, #1]
+    cmp r0, #3
+    beq sk_load
+    cmp r1, r2
+    beq sk_sel
+    {mov32('r1', SECS)}
+    ldrb r1, [r1]
+    ldrb r3, [r4, #2]
+    subs r1, r1, r3
+    and r1, r1, #0xff
+    cmp r1, #{SKWAIT}
+    bhs sk_give
+    cmp r0, #2
+    beq sk_out
+    mov r0, r2
+    bl #{KITREQ:#x}
+    {mov32('r1', KREQ)}
+    ldrb r2, [r1]
+    cmp r2, #1
+    bne sk_out
+    ldrb r2, [r1, #1]
+    cmp r2, #2
+    bne sk_out
+    ldrb r2, [r1, #2]
+    ldrb r3, [r4, #1]
+    cmp r2, r3
+    bne sk_out
+    movs r0, #2
+    strb r0, [r4]
+    b sk_out
+sk_sel:
+    movs r0, #3
+    strb r0, [r4]
+    b sk_out
+sk_load:
+    cmp r1, r2
+    bne sk_abort
+    ldrb r0, [r6, #8]
+    cmp r0, #3
+    bne sk_out
+    bl lkget
+    ldrb r1, [r0]
+    orr r1, r1, #1
+    strb r1, [r0]
+    movs r0, #4
+    strb r0, [r4]
+    movs r1, #1
+    b sk_log
+sk_abort:
+    movs r1, #2
+    b sk_end
+sk_give:
+    movs r1, #0
+sk_end:
+    movs r0, #5
+    strb r0, [r4]
+sk_log:
+    ldrb r2, [r4, #1]
+    adds r2, #1
+    movs r0, #{SKTAGO}
+    bl log
+    ldrb r0, [r4]
+    cmp r0, #4
+    bne sk_out
+    @ locked: the stock kit line again with the view off on home (its 'L')
+    bl vsget
+    ldrb r0, [r0, #4]
+    cbnz r0, sk_out
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cbnz r0, sk_out
+    bl #{KITLINE:#x}
+sk_out:
+    pop {{r4, r5, r6, pc}}
 
 prio:
     push {{r4, r5, r6, r7, lr}}
@@ -2771,6 +3033,7 @@ vl_sbup:
     strb r1, [r0]
 vl_nosb:
     bl lkpoll
+    bl skpoll
     bl tempo_rpt
     bl sbsync
     @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)

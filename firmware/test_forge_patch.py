@@ -1819,6 +1819,73 @@ check('home kit line (0.4): ...and unlocking (C)', [x[2] for x in t], ['KIT 16:'
 m = lkm(view=1); t = texts_of(m); del t[:]; lrc(m, LEFT, RIGHT)
 check('home kit line (0.4): with the view on nothing stock is drawn over the grid', [x for x in t if x[2] in ('C', 'LC')], [])
 
+# start-up kit: '@LOCK=NAME' in ORDER.TXT, parsed once after the first sort: the kit's number (10 + its place in the
+# sorted card list), then requested through the stock 0x1A784 from the main loop; locked once it has loaded
+def skrun(order):
+    m = armed(order=order); m.mu.mem_write(B.LS + 0x14, struct.pack('<I', len(order)))   # the file's size
+    m.mu.mem_write(B.SK, bytes(4)); m.run(ENT['post']); m.flush_all()
+    ev = decode(m.sent)
+    return m, m.chain(), [e[1:] for e in ev if e[1] == '@'], tuple(m.mu.mem_read(B.SK, 2))
+m, ch, ev, sk = skrun(ORDER + '@LOCK=SMDRUMS\r\n')
+check('start-up kit (0.4): @LOCK=SMDRUMS: the order as without it, the line no kit entry', ch, WANT)
+check('start-up kit (0.4): SMDRUMS is second in the sorted list -> number 11 (shown 12), request pending, @ logged', (sk, ev), ((1, 11), [('@', 1, 12)]))
+check('start-up kit (0.4): odd case and spaces: "  @lock = usEr_001" -> the last kit, 19', skrun('  @lock = usEr_001\r\n' + ORDER)[3], (1, 19))
+check('start-up kit (0.4): a name with .KIT works', skrun(ORDER + '@Lock=Tr808.kit\n')[3], (1, 16))
+m, ch, ev, sk = skrun(ORDER + '@LOCK=NOSUCH\r\n')
+check('start-up kit (0.4): unknown name: nothing to do (state 5), @ logged not found', (ch, sk[0], ev), (WANT, 5, [('@', 2, 0)]))
+check('start-up kit (0.4): a prefix of a kit name is no match (SMDRUM)', skrun(ORDER + '@LOCK=SMDRUM\n')[3][0], 5)
+m, ch, ev, sk = skrun(ORDER)
+check('start-up kit (0.4): no @LOCK line: nothing to do, nothing logged', (ch, sk[0], ev), (WANT, 5, []))
+check('start-up kit (0.4): "LOCK=" without "@" is no start-up kit', skrun(ORDER + 'LOCK=SMDRUMS\n')[3][0], 5)
+m = armed(order=ORDER + '@LOCK=SMDRUMS\n'); m.mu.mem_write(B.SK, bytes([5, 0, 0, 0])); m.run(ENT['post']); m.flush_all()
+check('start-up kit (0.4): parsed once a boot: a later sort (each kit change rescans) leaves it', tuple(m.mu.mem_read(B.SK, 2)), (5, 0))
+m = M(); m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 0, 0)); m.mu.mem_write(B.SK, b'\3\x22\0\0'); m.run(ENT['flush'])
+check('start-up kit (0.4): cleared on the first main-loop pass (before any sort)', m.mu.mem_read(B.SK, 4), bytes(4))
+# the request: the stock 0x1A784 runs for real (it refuses unless home, no load, no request pending)
+def skm(target=11, t0=100):
+    m = lkm(); m.mu.mem_write(B.SECS, struct.pack('<I', t0)); m.mu.mem_write(B.SK, bytes([1, target, t0 & 0xFF, 0]))
+    m.mu.mem_write(B.KREQ, bytes(3)); del m.sent[:]; return m
+def sk(m): return tuple(m.mu.mem_read(B.SK, 2))
+m = skm(); loop(m, 1)
+check('start-up kit (0.4): the request taken by the stock (0x100001FF = 1, 2, 11), state 2, the lock still off', (tuple(m.mu.mem_read(B.KREQ, 3)), sk(m)[0], lk(m)), ((1, 2, 11), 2, 0))
+m.mu.mem_write(KIT + 0x7EC4, bytes([11])); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 1)
+check('start-up kit (0.4): the kit changed (loading): state 3, the lock still off', (sk(m)[0], lk(m)), (3, 0))
+loop(m, 5)
+check('start-up kit (0.4): ...still loading: no lock yet', lk(m), 0)
+m.mu.mem_write(KIT + 8, b'\3'); loop(m, 1); m.flush_all()
+check('start-up kit (0.4): loaded: locked, state 4, # (1 locked, kit 12) logged', (lk(m), sk(m)[0], [e[1:] for e in decode(m.sent) if e[1] == '#']), (1, 4, [('#', 1, 12)]))
+check('start-up kit (0.4): Left+Right unlocks it afterwards as usual', lrc(m, RIGHT, LEFT)[1], 0)
+loop(m, 20)
+check('start-up kit (0.4): done: it does not lock again', (lk(m), sk(m)[0]), (0, 4))
+# refused (another request pending): retried each pass, given up after SKWAIT SECS steps
+m = skm(t0=250); m.mu.mem_write(B.KREQ, bytes([3, 0, 0])); loop(m, 3)
+check('start-up kit (0.4): refused (a request pending): still pending', (sk(m)[0], tuple(m.mu.mem_read(B.KREQ, 3))), (1, (3, 0, 0)))
+m.mu.mem_write(B.KREQ, bytes([0, 0, 0])); m.mu.mem_write(B.PAGE, b'\3'); loop(m, 2)
+check('start-up kit (0.4): refused (not on home): still pending', (sk(m)[0], m.mu.mem_read(B.KREQ, 1)[0]), (1, 0))
+m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 2)
+check('start-up kit (0.4): refused while a kit loads (the start-up load is not fought)', (sk(m)[0], m.mu.mem_read(B.KREQ, 1)[0]), (1, 0))
+m.mu.mem_write(B.SECS, struct.pack('<I', 250 + B.SKWAIT - 1)); loop(m, 1)
+check('start-up kit (0.4): 9 s on: still pending', sk(m)[0], 1)
+m.mu.mem_write(B.SECS, struct.pack('<I', 250 + B.SKWAIT)); loop(m, 1); m.flush_all()
+check('start-up kit (0.4): 10 s (the counter wrapped past 255): given up, # (0, 12), unlocked, no request',
+      (sk(m)[0], [e[1:] for e in decode(m.sent) if e[1] == '#'], lk(m), m.mu.mem_read(B.KREQ, 1)[0]), (5, [('#', 0, 12)], 0, 0))
+m.mu.mem_write(KIT + 8, b'\3'); loop(m, 5)
+check('start-up kit (0.4): given up: nothing asked again', m.mu.mem_read(B.KREQ, 1)[0], 0)
+# taken but the kit never changes (the stock gave up): given up after the wait too
+m = skm(); loop(m, 1); m.mu.mem_write(B.KREQ, bytes(3)); m.mu.mem_write(B.SECS, struct.pack('<I', 100 + B.SKWAIT)); loop(m, 1)
+check('start-up kit (0.4): taken, but the kit never changes: given up after the wait', (sk(m)[0], lk(m)), (5, 0))
+# the kit changes to another during its load (the load cancelled and a kit picked): no lock
+m = skm(); loop(m, 1); m.mu.mem_write(KIT + 0x7EC4, bytes([11])); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 1)
+m.mu.mem_write(KIT + 0x7EC4, bytes([0])); m.mu.mem_write(KIT + 8, b'\3'); loop(m, 1)
+check('start-up kit (0.4): another kit before the load ended: given up, no lock', (sk(m)[0], lk(m)), (5, 0))
+# the request goes through the state machine and the gate: unlocked while it runs, so the gate lets it through
+m = skm(); loop(m, 1)
+m.mu.mem_write(B.KREQ, bytes([3, 2, 11]))
+gotk = []
+def hk(uc, a, sz, _): gotk.append(uc.reg_read(UC_ARM_REG_R0)); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+hh = m.mu.hook_add(UC_HOOK_CODE, hk, begin=B.KITSEL, end=B.KITSEL); m.run(0x1A7B6); m.mu.hook_del(hh)
+check('start-up kit (0.4): the state machine selects kit 11 through the gate (the lock is off until the load ends)', (gotk, lk(m)), ([11], 0))
+
 def writepng(m, path):
     import zlib
     S = 4

@@ -34,7 +34,7 @@ way restores the stock firmware.
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
 | `0x38E52`..`0x40000` | Zero padding, free for new code (0.4 uses `0x38F00`..`0x3C03C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
-| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
+| `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.4: the start-up kit in its last word, `0x1000FE3C`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -161,6 +161,8 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `Z` | a pad in HAT mode played a hi-hat location, on a change (0.3R) | pad number | input (12..16) |
 | `A` | the sensitivity boost switched (0.3V) | 1 on, 0 off | 0 |
 | `k` | the kit lock switched (0.4) | 1 locked, 0 unlocked | kit number (1-based) |
+| `@` | an `@LOCK=` line in ORDER.TXT, parsed after the first sort (0.4) | 1 found, 2 not in the kit list | kit number (1-based), 0 |
+| `#` | the start-up kit's outcome (0.4) | 1 selected and locked, 0 gave up (10 s), 2 another kit before its load ended | kit number (1-based) |
 | `F` | the hi-hat pedal mode, 2 s after a fresh state and on each change (0.3W) | 1 VARIABLE, 0 SWITCH | the pedal's state byte - `0x10000600` |
 | `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw; 0.3X: the steady rest reading; 0.3Y: rest \| low << 8 | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
@@ -516,8 +518,14 @@ about 30 routines, and most of them branch on "below 10 = built-in":
   17-byte stride indexed by the number (`0x17A64`, `0x17D92`, `0x18A0C`,
   `0x28640`). The save path `0x2B2C2` puts built-in kits in 4 KB flash
   sectors by number (`number << 12`).
-- The current kit is saved in the global settings at `0x10002BB3`
-  (`0x225C2`) and restored at start-up (`0x1EC68`, `0x1EA82`, `0x1ECCC`).
+- (Corrected in 0.4.) The stock does not save the current kit.
+  `0x10002BB3`..`0x10002BB5` is the Save / Copy menu's working state (the
+  `NN to NN` numbers `0x131C8` draws; `0x1EC68` takes the kit number from it
+  for a save-as). The global settings record (`0x2F854`, 20 bytes and a sum
+  at `0x1000F9AC`, internal flash `0xB000`, read back by `0x2F930` at boot)
+  holds the metronome, tempo, trigger and hi-hat settings and a few kit
+  fields (`+0x7ED3`, `+0x7ED6`..`+0x7ED9`), but no kit number; the unit starts
+  on kit 1.
 - The home screen and the kit page draw number + 1 (`0x10EBE`, `0x13666`).
 
 A real renumbering would touch all of these, including the flash layout and
@@ -1243,6 +1251,40 @@ Drawing:
   inversion and alignment (`FONTST + 4`, `+ 5`) back. `0x10808` clears the line
   from x `0x38` before each redraw, so the `L` goes with the next one.
 
+**Start-up kit.** A line `@LOCK=NAME` in `KITS/ORDER.TXT` (any case, spaces
+around `=`, NAME the kit file name with or without `.KIT`) starts the unit on
+that card kit, locked. Nothing is written anywhere: the stock has no saved
+start-up kit (see the corrected note under 0.3J).
+
+- State `SK` = `0x1000FE3C`, the log state's last word, unused before: `+0`
+  state (0 not parsed, 1 request pending, 2 taken, 3 selected and loading, 4
+  locked, 5 nothing to do / given up), `+1` the kit number, `+2` the `SECS`
+  low byte when it started. `flush` clears it on its first pass, before any
+  sort.
+- `skparse`, at the end of a successful sort (`sortkits`, `BUF` still holds
+  the file), once a boot (state 0 only; every kit change rescans `KITS` and
+  sorts again): finds the line, then walks the sorted card list and compares
+  names (up to 12 characters, case-insensitive, to the dot). Found at place i:
+  kit number 10 + i, state 1, `@(1, number + 1)`. Not in the list: state 5,
+  `@(2, 0)`. No line: state 5, nothing logged (the ring keeps room for the
+  dump). `prio` never takes the line as a kit entry (no kit name starts with
+  `@`).
+- `skpoll`, every `vloop` pass. State 1: calls the stock select-by-number
+  request `0x1A784(number)`, which refuses unless the page is home, the loader
+  is idle (`0x10002AA4`, `0x10000370`), no kit loads and no request is pending
+  (`0x100001FF` = 0). Taken when `0x100001FF` reads `1, 2, number`: state 2.
+  So the start-up kit's own load is never fought. The state machine
+  `0x1A7B6` then rescans and calls `0x15968` through the `kgsel` gate, which
+  lets it through: the lock is still off. States 1 and 2 give up after
+  `SKWAIT` (10) `SECS` steps, about 10 s: `#(0, number + 1)`.
+- Once the kit number is the one asked for: state 3. When its load ends
+  (`*kit + 8` = 3) the lock goes on, state 4, `#(1, number + 1)`, and with the
+  view off on home the stock kit line is redrawn (its `L`). Another kit before
+  the load ended (the load cancelled): state 5, `#(2, ...)`, no lock.
+- After that Left+Right unlocks and locks as usual; the start-up kit is not
+  asked for again until the next power-on. If the user locks by hand before
+  the request is taken, the gate blocks it and it gives up after 10 s.
+
 Tests: the toggle in both orders and as a long hold, once per press, the
 release click swallowed, the log; a hold from power-on (start-up `0x14206` run
 with both keys down) never locks and passes; Right with Left held during a load
@@ -1251,7 +1293,13 @@ field swallowed, the sample field and other keys not; the state machine
 `0x1A7B6` run for real with the three kit routines stubbed; the gates; the kit
 cell (arrow columns, the number line unchanged, the padlock, only those pixels
 differ, BPM line clear of it, with `S+`, while loading); the stock `0x10EBE`
-run for real (texts and the `L` box columns). A one-off run also drew the grid
+run for real (texts and the `L` box columns); the start-up kit: the parse
+(with and without the line, odd case and spaces, `.KIT`, an unknown name, a
+prefix, no `@`, the sort unchanged, once a boot, cleared on the first pass),
+the request through the real `0x1A784` (taken; refused while another request
+is pending, off home, while a kit loads; given up after 10 s across the
+counter's wrap), the lock only after the load ends, the abort, and the state
+machine selecting it through the gate. A one-off run also drew the grid
 in six states and the stock kit line with 0.3Z and 0.4 (unlocked): identical.
 
 ### Velocity

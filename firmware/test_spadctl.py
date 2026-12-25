@@ -45,6 +45,9 @@ s = C.decode_state(st)
 check('state: kit, lock, tempo, Ext. Clock, pedal, uptime, flags, names',
       (s['kit'], s['lock'], s['tempo'], s['ext_clock'], s['pedal_mode'], s['pedal_raw'], s['uptime_s'], s['events'], s['kit_name'], s['atlock_name']),
       (16, 1, 96, 'RECEIVE', 'VARIABLE', 140, 4321, 1, 'SMDRUMS', 'SMDRUMS'))
+check('state (0.8): the mirror after the names; a 0.6 reply has none', (C.decode_state(st + [1])['mirror'], 'mirror' in s), (1, False))
+check('parse: event mirror on (0.8)', (C.parse(frm('e', 9, 0, 1)), C.EVENT[9]), (('e', 9, 1), 'mirror'))
+check('build: mirror on / query (0.8)', (C.build('mirror', 1), C.build('mirror', C.QUERY)), (bytes([0xF0, 0x7D, 0x43, 0x32, 1, 0xF7]), bytes([0xF0, 0x7D, 0x43, 0x32, 0x7F, 0xF7])))
 check('pad: decode', C.decode_pad([1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127, 1]),
       {'loc': 1, 'tune': 3, 'sens': 4, 'level': 5, 'pan': -2, 'reverb': 4, 'note': 49, 'mode': 1, 'mgroup': 2,
        'vel_a_min': 0, 'vel_a_max': 89, 'vel_b_min': 90, 'vel_b_max': 127, 'card': 1})
@@ -64,12 +67,14 @@ m = C.decode_metrics([(0, summary), (0x7F, item)])
 check('metrics: summary and an item', (m['loads'], m['last_load_ms'], m['commands'], m['naks'], m['locations'][0]),
       (2, 100, 7, 1, {'loc': 1, 'hits': 3, 'vel_sum': 240, 'vel_max': 100, 'in_time': 2, 'out_of_time': 1, 'abs_surplus_ms': 54}))
 check('the command bytes match the firmware', C.CMD, {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11, 'kitnext': 0x12, 'kitprev': 0x13,
-      'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24, 'boost': 0x30, 'grid': 0x31,
+      'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24, 'boost': 0x30, 'grid': 0x31, 'mirror': 0x32,
       'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43, 'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53})
 try:
     import forge_patch as B
     check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),
           ([g[0] for g in B.GLOB], [(n, f) for n, f, _ in C.PADF]))
+    check('the command bytes and event names match the firmware (0.8)', (C.CMD['mirror'], C.CMD['boost'], C.CMD['grid'], [C.EVENT[i + 1] for i in range(len(B.EVFIELDS))]),
+          (B.C_MIRROR, B.C_BOOST, B.C_GRID, B.EVFIELDS))
 except ImportError:
     print('SKIP firmware table check (keystone not installed)')
 

@@ -4,6 +4,7 @@
     python3 spadctl.py kit 15            kit SALAMNDR       next / prev
     python3 spadctl.py lock on|off       metro on|off       tempo 96 / tempo +1
     python3 spadctl.py clock on|off|send boost on|off       grid on|off
+    python3 spadctl.py mirror on|off|toggle|query            (0.8: left/right pan flip)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
     python3 spadctl.py get globals       set global hh_open 100
     python3 spadctl.py state             kits               metrics [reset]
@@ -22,12 +23,12 @@ MAKER, TO_UNIT, FROM_UNIT = 0x7D, 0x43, 0x53
 QUERY = 0x7F
 CMD = {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11, 'kitnext': 0x12, 'kitprev': 0x13,
        'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24,
-       'boost': 0x30, 'grid': 0x31, 'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43,
+       'boost': 0x30, 'grid': 0x31, 'mirror': 0x32, 'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43,
        'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53}
 CMDNAME = {v: k for k, v in CMD.items()}
 STATUS = {0: 'ok', 1: 'unknown command', 2: 'wrong length', 3: 'out of range', 4: 'busy (not on the home page, '
           'or a kit request or load in progress)', 5: 'not found', 6: 'not supported', 0x7F: 'item'}
-EVENT = {1: 'kit', 2: 'lock', 3: 'boost', 4: 'grid', 5: 'metro', 6: 'tempo', 7: 'ext_clock', 8: 'pedal_mode'}
+EVENT = {1: 'kit', 2: 'lock', 3: 'boost', 4: 'grid', 5: 'metro', 6: 'tempo', 7: 'ext_clock', 8: 'pedal_mode', 9: 'mirror'}
 
 MODES = ['POLY', 'MONO', 'LOOP', 'STOP', 'TMP', 'CLK', 'HAT']
 # pad fields: (name, firmware field, signed: sent + 64)
@@ -138,6 +139,8 @@ def decode_state(d):
          'loading': d[14], 'loading_input': d[15], 'loading_pct': d[16], 'card': d[17], 'card_kits': d[18],
          'page': d[19], 'atlock_state': d[20], 'atlock_kit': d[21], 'uptime_s': get21(d, 22), 'flags': d[25],
          'kit_name': name(d[26:38]), 'atlock_name': name(d[38:50])}
+    if len(d) > 50:                       # 0.8: the pan mirror
+        s['mirror'] = d[50]
     s['stream'], s['events'], s['transport'] = s['flags'] & 1, s['flags'] >> 1 & 1, s['flags'] >> 2 & 1
     return s
 
@@ -282,6 +285,11 @@ def run(args, port, wait):
     elif verb in ('lock', 'metro', 'boost', 'grid', 'stream', 'events', 'transport'):
         v = onoff(a[1]) if len(a) > 1 else QUERY
         print(verb, ['off', 'on'][ask(verb, v)[0]])
+    elif verb == 'mirror':
+        # 0.8: every location's pan played negated (L4 <-> R4), the kit's own values kept
+        w = a[1].lower() if len(a) > 1 else 'query'
+        v = QUERY if w == 'query' else 1 - ask('mirror')[0] if w == 'toggle' else onoff(w)
+        print('mirror', ['off', 'on'][ask('mirror', v)[0]])
     elif verb == 'tempo':
         if len(a) == 1:
             print('tempo', get14(ask('tempo'), 0))

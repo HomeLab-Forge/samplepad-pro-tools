@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.6 changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.8 changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,7 +13,7 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.6 does (details in docs/firmware.md):
+What 0.8 does (details in docs/firmware.md):
 - A line @LOCK=NAME in KITS/ORDER.TXT selects that kit at start-up and locks it. Card kits stay in the stock
   order (by file name); 0.2B..0.4A sorted them by NAME=PRIORITY lines, which 0.5 ignores.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
@@ -24,9 +24,11 @@ What 0.6 does (details in docs/firmware.md):
   at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell). Up+Right on home switches
-  the metronome on/off, held opens its page. Up+Down: a +3 sensitivity boost. Left+Right: a kit lock
+  the metronome on/off, held opens its page. Up+Down: a +3 sensitivity boost. Left+Right held 1 s: a kit lock
   (every kit change blocked; arrows point in at the kit number and a padlock in the play view, an 'L'
-  beside the card 'C' on the stock home screen; off at power-on).
+  beside the card 'C' on the stock home screen; off at power-on). Left+Right short (0.8): the pan mirror,
+  every location's pan negated on its way to the sound engine (the kit's bytes untouched; a mark at the kit
+  cell's top left; off at power-on).
 - Pad backlight: dark at idle; a hit lights its pad full, fading to dark over one beat of the pad's hit tempo in
   40 BPM steps (at most 1.5 s); a LOOP pad stays full while its loop plays, a CLK pad shows the metronome.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
@@ -35,7 +37,7 @@ What 0.6 does (details in docs/firmware.md):
   kit select (number or name) and lock, metronome, tempo and the stock Ext. Clock, S+ and the play view, the
   home screen pad settings through the stock edit handlers, the Options page globals, Save Global, state and
   metrics queries, a hit stream and state-change events. firmware/spadctl.py is the host side.
-- Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.6" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
+- Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.8" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
 
 0.2B sorts from the main loop once the kit list is complete (0.2A sorted
 from the card-mount hook, where the list was still empty and the read failed),
@@ -105,6 +107,9 @@ min(30 ms, 20 % of an 8th).
 tempo in 40 BPM steps, at most 1.5 s, the velocity bar with it; LOOP pads on while the loop plays, CLK pads show the
 metronome). State in the peripheral SRAM at 0x20000000. The kit sort by NAME=PRIORITY is gone: card kits keep the
 stock order (by file name), ORDER.TXT is read once a boot for its @LOCK line only.
+0.8 (VER 0x0408): the pan mirror on a short Left+Right press, the kit lock on a long one (1 s); the stock's three
+pan loads (0x2922C, 0x28A8E, 0x2A346) go through pan0 / pan6 / pan5; SysEx 0x32, event 9, log tag 'm'. S+ in the
+kit cell is drawn as a mark (rising bars, an up arrow). State in the peripheral SRAM at 0x20000C64.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -121,9 +126,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0406
+VER = 0x0408
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -435,7 +440,7 @@ ST_OK, ST_UNKNOWN, ST_LEN, ST_RANGE, ST_BUSY, ST_NOTFOUND, ST_UNSUP, ST_ITEM = 0
 C_HELLO, C_STATE, C_KITS = 0x01, 0x02, 0x03
 C_KIT, C_KITNAME, C_KITNEXT, C_KITPREV, C_LOCK = 0x10, 0x11, 0x12, 0x13, 0x14
 C_METRO, C_TEMPO, C_TSTEP, C_MPAGE, C_TRANSPORT = 0x20, 0x21, 0x22, 0x23, 0x24
-C_BOOST, C_GRID = 0x30, 0x31
+C_BOOST, C_GRID = 0x30, 0x31   # 0.8: C_MIRROR 0x32, below
 C_GETPAD, C_SETPAD, C_GETGLOB, C_SETGLOB, C_SAVE = 0x40, 0x41, 0x42, 0x43, 0x44
 C_METRICS, C_MRESET, C_STREAM, C_EVENTS = 0x50, 0x51, 0x52, 0x53
 QUERY = 0x7F
@@ -461,7 +466,25 @@ GLOB = [('metro_sound', 2, 1, 0, 5, MSOUNDP), ('tempo', 3, 0, 0, 0, TEMPO), ('me
 NGLOB = len(GLOB)
 GLOBTAB_BIN = b'GLBT' + b''.join(struct.pack('<BBBBI', k, a, lo, hi, ad) for _, k, a, lo, hi, ad in GLOB)
 ABS = ABS + (USBPARSE, DINPARSE, MSEND, SHUTSET, FSSET, GSAVE)
-EVFIELDS = ['kit', 'lock', 'boost', 'grid', 'metro', 'tempo', 'ext_clock', 'pedal_mode']
+EVFIELDS = ['kit', 'lock', 'boost', 'grid', 'metro', 'tempo', 'ext_clock', 'pedal_mode', 'mirror']
+
+# ---- 0.8: pan mirror ------------------------------------------------------------------------------------------------
+# The stock turns a kit's pan (byte +3 of an input's 14-byte record, signed -4..4) into the sound engine's pan in three
+# places, each `ldrsb.w r0, [rX, #3]`, then `adds r0, #4` and a byte of the table PANTAB: the single-input send after a
+# pan edit (0x291FA: F4 [0x20, voice, 2, pan] F7), the kit's parameter block (0x2895C, from the kit load and edit paths
+# 0x28AC8 / 0x2A380) and a hi-hat block with no caller in the image (0x2A29C). Each load becomes a bl to a routine that
+# loads the same byte and negates it while the mirror is on, so the engine gets -pan and the kit bytes stay as they are.
+PANTAB = 0x3462B          # 0.8: the engine's pan per kit pan -4..4: 00 10 20 30 40 50 60 70 7F
+VOICETAB = 0x34663        # the engine's voice number per input (17)
+ENGSEND = 0x2918E         # (6, buf, len): F4, the bytes, F7 to the sound engine
+PANSITES = [(0x2922C, 'pan0'), (0x28A8E, 'pan6'), (0x2A346, 'pan5')]   # ldrsb.w r0, [r0 / r6 / r5, #3]
+PM = MX + MXSIZE          # 0.8 state, PMSIZE bytes in the peripheral SRAM after 0.6's: +0 PMMAGIC, +4 on (bit 0), +5 the
+PMSIZE = 0x10             # kit's pans are still to be sent, +8 now() when a Left+Right press began, +12 the message
+PMMAGIC = 0x384D4950      # 'PIM8'
+PMTAG = 0x6D              # log tag 'm': (on, source: 0 the hotkey, 1 SysEx)
+LKLONG = 2000             # ticks (1 s) Left+Right must be held for the kit lock; a shorter press switches the mirror
+C_MIRROR = 0x32
+ABS = ABS + (ENGSEND,)
 
 def border_asm():
     """0.3P: a grid line between two inverted cells (the kit cell, a flashed pad or strip) is inverted too, so
@@ -1531,8 +1554,9 @@ gs_out:
     pop {{r4, r5, r6, r7, pc}}
 
 evval:
-    @ 0.6: (event field 1..8) -> r0 its value now: kit number (1-based), lock, S+, play view, metronome, tempo,
-    @ the stock Ext. Clock (0 off, 1 send, 2 receive), the pedal mode (0 none yet, 1 SWITCH, 2 VARIABLE)
+    @ 0.6: (event field 1..9) -> r0 its value now: kit number (1-based), lock, S+, play view, metronome, tempo,
+    @ the stock Ext. Clock (0 off, 1 send, 2 receive), the pedal mode (0 none yet, 1 SWITCH, 2 VARIABLE), 0.8: the
+    @ pan mirror
     push {{r4, lr}}
     mov r4, r0
     {lit('r3', KITP)}
@@ -1595,8 +1619,14 @@ ev_7:
     ldrb.w r0, [r0, #0xed9]
     b ev_out
 ev_8:
+    cmp r4, #8
+    bne ev_9
     {lit('r0', HHPMODE)}
     ldrb r0, [r0]
+    b ev_out
+ev_9:
+    @ 0.8: the pan mirror
+    bl pmon
 ev_out:
     pop {{r4, pc}}
 
@@ -2051,6 +2081,8 @@ mxexec:
     beq x_boost
     cmp r5, #{C_GRID}
     beq x_grid
+    cmp r5, #{C_MIRROR}
+    beq x_mirror
     cmp r5, #{C_GETPAD}
     beq x_getpad
     cmp r5, #{C_SETPAD}
@@ -2239,6 +2271,10 @@ xs_nm:
     bl kitname
 xs_sk:
     bl rname
+    @ 0.8: the pan mirror, after the names
+    movs r0, #9
+    bl evval
+    bl rbyte
     bl rsend
     b x_out
 
@@ -2564,6 +2600,21 @@ x_boost:
     cmp r0, #0
     bne x_ack1
     bl #{SENSDRAW:#x}
+    b x_ack1
+
+x_mirror:
+    @ 0.8: the pan mirror, as the short Left+Right press switches it
+    bl pmon
+    mov r9, r0
+    cmp r8, #{QUERY}
+    beq x_ack1
+    cmp r8, #1
+    bhi x_range
+    cmp r8, r9
+    beq x_ack1
+    mov r9, r8
+    movs r0, #1
+    bl pmswitch
     b x_ack1
 
 x_grid:
@@ -2913,6 +2964,9 @@ ASM0 = f"""
     b.w ledusb
     b.w usbrx
     b.w dinrx
+    b.w pan0
+    b.w pan6
+    b.w pan5
 {{MXCODE}}
 
 capture:
@@ -5042,26 +5096,36 @@ kl_out:
     bx lr
 
 lkpoll:
-    @ 0.4: once a vloop pass. Left+Right physically down (KEYS bits 2 and 3), after they were seen not both down
-    @ since start-up (so a power-on hold, the stock factory reset, never switches): the lock switches once, k(locked,
-    @ kit number) is logged and LKARM held at LKHOLD; it counts down only once both keys are up, so one press is one
-    @ switch. A press that comes while a kit loads is the stock's (bit 2) and switches nothing until both are up.
-    @ With the view off on home the stock kit line is drawn again at once (its 'L')
-    push {{r4, lr}}
+    @ 0.8: once a vloop pass. Left+Right physically down (KEYS bits 2 and 3), after they were seen not both down since
+    @ start-up (so a power-on hold, the stock factory reset, never switches): a press begins (flags bit 3, now() in
+    @ PM + 8) and LKARM is held at LKHOLD; it counts down only once both keys are up. Held LKLONG ticks (1 s): the
+    @ lock switches once (bit 4), k(locked, kit number) is logged and with the view off on home the stock kit line is
+    @ drawn again (its 'L'). Let go before that (either key up): the pan mirror switches. A press that comes while a
+    @ kit loads is the stock's (bit 2: Right with Left held cancels the load) and switches nothing until both are up
+    push {{r4, r5, r6, lr}}
     bl lkget
     mov r4, r0
     ldrb r1, [r4]
     {mov32('r2', KEYS)}
     ldrb r2, [r2]
-    and r3, r2, #0xC
-    cmp r3, #0xC
+    and r6, r2, #0xC
+    cmp r6, #0xC
     beq lp_both
     orr r1, r1, #2
     bic r1, r1, #4
-    strb r1, [r4]
-    cbnz r3, lp_out
+    bic r5, r1, #0x18
+    strb r5, [r4]
+    and r1, r1, #0x18
+    cmp r1, #8
+    bne lp_up
+    movs r0, #0
+    bl pmswitch
+lp_up:
+    cmp r6, #0
+    bne lp_out
     ldrb r1, [r4, #1]
-    cbz r1, lp_out
+    cmp r1, #0
+    beq lp_out
     subs r1, #1
     strb r1, [r4, #1]
     b lp_out
@@ -5070,14 +5134,38 @@ lp_both:
     beq lp_out
     tst r1, #4
     bne lp_out
+    tst r1, #8
+    bne lp_held
     ldrb r2, [r4, #1]
-    cbnz r2, lp_hold
+    cmp r2, #0
+    bne lp_hold
     bl kloading
-    cbz r0, lp_go
+    cmp r0, #0
+    beq lp_new
     orr r1, r1, #4
     strb r1, [r4]
     b lp_out
-lp_go:
+lp_new:
+    orr r1, r1, #8
+    strb r1, [r4]
+    bl now
+    mov r5, r0
+    bl pmget
+    str r5, [r0, #8]
+    b lp_hold
+lp_held:
+    tst r1, #0x10
+    bne lp_hold
+    bl now
+    mov r5, r0
+    bl pmget
+    ldr r1, [r0, #8]
+    subs r5, r5, r1
+    movw r1, #{LKLONG}
+    cmp r5, r1
+    blo lp_hold
+    ldrb r1, [r4]
+    orr r1, r1, #0x10
     eor r1, r1, #1
     strb r1, [r4]
     and r1, r1, #1
@@ -5102,7 +5190,214 @@ lp_hold:
     movs r2, #{LKHOLD}
     strb r2, [r4, #1]
 lp_out:
-    pop {{r4, pc}}
+    pop {{r4, r5, r6, pc}}
+
+pmget:
+    @ 0.8: r0 = PM; a state without PMMAGIC (power-on garbage, or cleared by the banner) is cleared: mirror off,
+    @ nothing to send. Only r0 changes
+    push {{r1, r2, lr}}
+    {mov32('r0', PM)}
+    ldr r1, [r0]
+    {mov32('r2', PMMAGIC)}
+    cmp r1, r2
+    beq pg_out
+    str r2, [r0]
+    movs r1, #0
+    str r1, [r0, #4]
+    str r1, [r0, #8]
+    str r1, [r0, #12]
+pg_out:
+    pop {{r1, r2, pc}}
+
+pmon:
+    @ 0.8: r0 = 1 while the mirror is on, else 0. Only r0 changes
+    push {{lr}}
+    bl pmget
+    ldrb r0, [r0, #4]
+    and r0, r0, #1
+    pop {{pc}}
+
+pan0:
+    @ 0.8: in place of the stock's `ldrsb.w r0, [r0, #3]` (0x2922C): the input's pan, negated while the mirror is on
+    ldrsb.w r0, [r0, #3]
+    b pmneg
+pan6:
+    @ 0.8: 0x28A8E, `ldrsb.w r0, [r6, #3]`
+    ldrsb.w r0, [r6, #3]
+    b pmneg
+pan5:
+    @ 0.8: 0x2A346, `ldrsb.w r0, [r5, #3]`
+    ldrsb.w r0, [r5, #3]
+pmneg:
+    @ r0 = -r0 while the mirror is on (garbage state: off). Only r0, r1 and ip change (each site loads r1 next) and the
+    @ flags (each site's next instruction sets them)
+    {mov32('r1', PM)}
+    ldr ip, [r1]
+    ldrb r1, [r1, #4]
+    tst r1, #1
+    beq pn_out
+    {mov32('r1', PMMAGIC)}
+    cmp ip, r1
+    bne pn_out
+    rsbs r0, r0, #0
+pn_out:
+    bx lr
+
+pmswitch:
+    @ 0.8: (source 0 the hotkey, 1 SysEx) the mirror switches, m(on, source) is logged and the kit's pans are to be
+    @ sent again (pmsend, on this and the next passes)
+    push {{r4, r5, r6, lr}}
+    mov r5, r0
+    bl pmget
+    mov r4, r0
+    ldrb r1, [r4, #4]
+    eor r1, r1, #1
+    and r1, r1, #1
+    strb r1, [r4, #4]
+    movs r0, #1
+    strb r0, [r4, #5]
+    mov r2, r5
+    movs r0, #{PMTAG}
+    bl log
+    pop {{r4, r5, r6, pc}}
+
+pmsend:
+    @ 0.8, every vloop pass: after a switch, once a kit is there and not loading, each input's pan goes to the sound
+    @ engine as the stock pan edit sends it (0x291FA: F4 [0x20, voice, 2, PANTAB[4 + pan]] F7), the pan negated while
+    @ the mirror is on, from the kit's own bytes. A kit that loads meanwhile sends its block through the pan hooks
+    push {{r4, r5, r6, r7, r8, lr}}
+    bl pmget
+    mov r4, r0
+    ldrb r0, [r4, #5]
+    cmp r0, #0
+    beq ps_out
+    {mov32('r6', KITP)}
+    ldr r6, [r6]
+    cmp r6, #0
+    beq ps_out
+    ldrb r0, [r6, #8]
+    cmp r0, #2
+    beq ps_out
+    ldr r6, [r6]
+    cmp r6, #0
+    beq ps_out
+    adds r6, #0x12
+    movs r0, #0
+    strb r0, [r4, #5]
+    movs r5, #0
+    {mov32('r7', VOICETAB)}
+    {mov32('r8', PANTAB)}
+ps_in:
+    movs r0, #0x20
+    strb r0, [r4, #12]
+    ldrb r0, [r7, r5]
+    strb r0, [r4, #13]
+    movs r0, #2
+    strb r0, [r4, #14]
+    ldrsb.w r0, [r6, #3]
+    bl pmneg
+    adds r0, #4
+    ldrb.w r0, [r8, r0]
+    strb r0, [r4, #15]
+    movs r2, #4
+    add.w r1, r4, #12
+    movs r0, #6
+    bl #{ENGSEND:#x}
+    adds r6, #14
+    adds r5, #1
+    cmp r5, #{NIN}
+    blo ps_in
+ps_out:
+    pop {{r4, r5, r6, r7, r8, pc}}
+
+mirmark:
+    @ 0.8: a 7x7 mirror mark, top left at (r0, r1): an arrow to the right on row 1 over one to the left on row 5
+    push {{r4, r5, lr}}
+    mov r4, r0
+    mov r5, r1
+    adds r1, r5, #1
+    movs r2, #7
+    movs r3, #1
+    bl fill
+    mov r0, r4
+    adds r1, r5, #5
+    movs r2, #7
+    movs r3, #1
+    bl fill
+    adds r0, r4, #5
+    mov r1, r5
+    movs r2, #1
+    movs r3, #3
+    bl fill
+    adds r0, r4, #1
+    adds r1, r5, #4
+    movs r2, #1
+    movs r3, #3
+    bl fill
+    pop {{r4, r5, pc}}
+
+sbmark:
+    @ 0.8: the S+ mark, top left at (r0, r1), 11x7: three 1 px bars 2, 3 and 4 high (bottoms on row 6, 1 px apart),
+    @ then an outlined up arrow 5 wide and 7 high (a head on a hollow shaft, its bottom on row 6)
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    mov r5, r1
+    add.w r0, r4, #0
+    add.w r1, r5, #5
+    movs r2, #1
+    movs r3, #2
+    bl fill
+    add.w r0, r4, #2
+    add.w r1, r5, #4
+    movs r2, #1
+    movs r3, #3
+    bl fill
+    add.w r0, r4, #4
+    add.w r1, r5, #3
+    movs r2, #1
+    movs r3, #4
+    bl fill
+    add.w r0, r4, #8
+    add.w r1, r5, #0
+    movs r2, #1
+    movs r3, #1
+    bl fill
+    add.w r0, r4, #7
+    add.w r1, r5, #1
+    movs r2, #1
+    movs r3, #1
+    bl fill
+    add.w r0, r4, #9
+    add.w r1, r5, #1
+    movs r2, #1
+    movs r3, #1
+    bl fill
+    add.w r0, r4, #6
+    add.w r1, r5, #2
+    movs r2, #1
+    movs r3, #2
+    bl fill
+    add.w r0, r4, #10
+    add.w r1, r5, #2
+    movs r2, #1
+    movs r3, #2
+    bl fill
+    add.w r0, r4, #7
+    add.w r1, r5, #3
+    movs r2, #1
+    movs r3, #4
+    bl fill
+    add.w r0, r4, #9
+    add.w r1, r5, #3
+    movs r2, #1
+    movs r3, #4
+    bl fill
+    add.w r0, r4, #8
+    add.w r1, r5, #6
+    movs r2, #1
+    movs r3, #1
+    bl fill
+    pop {{r4, r5, r6, pc}}
 
 kgnext:
     @ 0.4: the kit request state machine's and a page handler's calls of the stock kit steps: nothing while locked
@@ -5562,6 +5857,7 @@ vl_sbup:
     strb r1, [r0]
 vl_nosb:
     bl lkpoll
+    bl pmsend
     bl skpoll
     bl tempo_rpt
     bl sbsync
@@ -5955,6 +6251,8 @@ vsig:
     ldrb r1, [r0]
     and r1, r1, #1
     add.w r4, r1, r4, ror #27
+    bl pmon
+    add.w r4, r0, r4, ror #27
     mov r0, r5
     {mov32('r2', SENS)}
     movs r3, #0
@@ -6371,18 +6669,23 @@ vg_kbar:
     movs r3, #3
     bl fill
 vg_out:
-    @ 0.3V: 'S+' at the bottom left of the kit cell while the boost is on (not while the kit bar is there)
+    @ 0.8: the mirror mark at the top left while the pan mirror is on (the number line's free corner)
+    bl pmon
+    cbz r0, vg_nomr
+    movs r0, #{KX + 3}
+    movs r1, #{GY + 3}
+    bl mirmark
+vg_nomr:
+    @ 0.3V: S+ at the bottom left of the kit cell while the boost is on (not while the kit bar is there); 0.8: a
+    @ battery and '+' (sbmark) instead of the text
     {mov32('r0', SBON)}
     ldrb r0, [r0]
     cbz r0, vg_nosb
     cmp r10, #0
     bge vg_nosb
-    movw r0, #0x2B53
-    str r0, [sp]
     movs r0, #{KX + 3}
     movs r1, #{GY + 19}
-    mov r2, sp
-    bl ptext
+    bl sbmark
 vg_nosb:
     @ 0.4: the padlock at the bottom right while locked (opposite 'S+'; not while the kit bar is on that line)
     bl lkget
@@ -6900,6 +7203,9 @@ banner:
     str r1, [r0]
     @ 0.6: the SysEx state starts fresh (events on, everything else off, metrics zero)
     {mov32('r0', MX)}
+    str r1, [r0]
+    @ 0.8: the pan mirror starts off
+    {mov32('r0', PM)}
     str r1, [r0]
     bl sbsync
     {mov32('r0', FONTST)}
@@ -7420,7 +7726,7 @@ ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE +
          'banner': CODE + 40, 'mclick': CODE + 44, 'hhcal': CODE + 48, 'senstext': CODE + 52,
          'kgnext': CODE + 56, 'kgprev': CODE + 60, 'kgsel': CODE + 64, 'lctext': CODE + 68, 'lbtext': CODE + 72,
          'ledisr': CODE + 76, 'ledtap': CODE + 80, 'ledsoff': CODE + 84, 'ledusb': CODE + 88,
-         'usbrx': CODE + 92, 'dinrx': CODE + 96}
+         'usbrx': CODE + 92, 'dinrx': CODE + 96, 'pan0': CODE + 100, 'pan6': CODE + 104, 'pan5': CODE + 108}
 DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN)   # tables in the code: skipped by the call checks
 
 def full_asm(padtab=CODE, globtab=CODE):
@@ -7459,6 +7765,8 @@ def assemble():
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
             assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0'), ('adr', hex(i.address), hex(t))
+    for n in ('pan0', 'pan6', 'pan5'):
+        assert addrs[first[n]].mnemonic == 'ldrsb.w', n
     for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx', 'dinrx'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
@@ -7551,6 +7859,14 @@ def build(official):
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
             assert i.mnemonic == 'b.w' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
+        for site, ent in PANSITES:                 # 0.8: the stock's pan loads -> bl pan0 / pan6 / pan5
+            s = site - BASE
+            md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+            i = next(md.disasm(bytes(app[s:s + 4]), site))
+            assert i.mnemonic == 'ldrsb.w' and i.op_str == f'r0, [{ent.replace("pan", "r")}, #3]', (hex(site), i.op_str)
+            nx = next(md.disasm(bytes(app[s + 4:s + 6]), site + 4))
+            assert (nx.mnemonic, nx.op_str) == ('adds', 'r0, r0, #4'), hex(site)
+            app[s:s + 4] = bl(site, ENTRY[ent])
         for lit, adds in SCANLIT.items():          # 0.3V: the scan reads SARR
             o = lit - BASE
             assert bytes(app[o:o + 4]) == SENSTAB.to_bytes(4, 'little'), hex(lit)

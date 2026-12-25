@@ -36,6 +36,7 @@ class M:
             random.seed(7)
             mu.mem_write(0x1000FE00, bytes(random.getrandbits(8) for _ in range(0x200)))
             mu.mem_write(B.LB, bytes(random.getrandbits(8) for _ in range(56)))
+            g = random.Random(8); mu.mem_write(B.PM, bytes(g.getrandbits(8) for _ in range(B.PMSIZE)))
         mu.mem_write(B.BUSY, bytes([busy]))
         mu.mem_write(B.DIRCTX + 0x218, struct.pack('<I', D))
         s.set_list(KITS, SLOTS)
@@ -50,6 +51,7 @@ class M:
         s.mgr_draw = None
         s.tempo = []               # stock tempo +1 / -1 handler calls
         s.metro = []               # stock metronome start / stop / page calls
+        s.eng = []                 # 0.8: messages to the sound engine (0x2918E(6, buf, len), stubbed)
         def ret(uc): uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
         def hook(uc, addr, sz, _):
             r = [uc.reg_read(x) for x in REGS[:4]]
@@ -91,11 +93,13 @@ class M:
                 s.metro.append({B.METROSTART: 'start', B.METROSTOP: 'stop', B.METROPAGE: 'page'}[addr]); ret(uc)
             elif addr == B.SCRREQ:
                 s.scrreq.append(tuple(r[:3])); ret(uc)
+            elif addr == B.ENGSEND:
+                s.eng.append((r[0], bytes(uc.mem_read(r[1], r[2])))); ret(uc)
             elif addr == B.EPWRITE:
                 assert r[1] % 4 == 0
                 s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
                 s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
-        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR, B.TEMPOUP, B.TEMPODN, B.METROSTART, B.METROSTOP, B.METROPAGE):
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR, B.TEMPOUP, B.TEMPODN, B.METROSTART, B.METROSTOP, B.METROPAGE, B.ENGSEND):
             mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
         def wr(uc, acc, addr, size, val, _):
             if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
@@ -868,7 +872,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1545,8 +1549,10 @@ m.mu.mem_write(B.SBON, b'\1')
 check('S+: the boost redraws', draw(m), 0x7FFF)
 onc = kitcell(m)
 diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + GY + 1) for i, (a, b) in enumerate(zip(off, onc)) if a != b}
-check('S+: only pixels in the bottom-left corner change (number, name and BPM stay)', (min(x for x, y in diff), max(x for x, y in diff) < KX + 3 + pw('S+'), min(y for x, y in diff) >= GY + 19, max(y for x, y in diff) < GY + 26), (KX + 3, True, True, True))
-check('S+: drawn white on the inverted cell', cols(m, KX + 3, GY + 19, pw('S+')) == [~c & 0xFF for c in render('S+')], True)
+# 0.8: three rising bars and an outlined up arrow (11x7) instead of the text 'S+' (11 wide too)
+SBGLYPH = [0x60, 0, 0x70, 0, 0x78, 0, 0x0C, 0x7A, 0x41, 0x7A, 0x0C]
+check('S+: only pixels in the bottom-left corner change (number, name and BPM stay)', (min(x for x, y in diff), max(x for x, y in diff) < KX + 3 + len(SBGLYPH), min(y for x, y in diff) >= GY + 19, max(y for x, y in diff) < GY + 26), (KX + 3, True, True, True))
+check('S+ (0.8): the bars and arrow mark, white on the inverted cell, no wider than the old text', (cols(m, KX + 3, GY + 19, len(SBGLYPH)) == [~c & 0xFF for c in SBGLYPH], len(SBGLYPH) <= pw('S+')), (True, True))
 m2 = grid(); loading(m2, 3, 0, 5, 10); m2.mu.mem_write(B.SBON, b'\1'); draw(m2)
 check('S+: not drawn while the kit bar is on that line', px(m2, KX + 4, GY + 20), 0)
 
@@ -1727,59 +1733,99 @@ check('tempo repeat (0.3Z): view off: nothing', m.tempo, [])
 m = rptm(); m.mu.mem_write(B.TEMPO, struct.pack('<H', B.TMAX - 2)); hold(m, [UP], 2000)
 check('tempo repeat (0.3Z): clamped by the stock handler at TMAX', rd(m.mu, B.TEMPO), B.TMAX)
 
-# ---- 0.4: kit lock ----
-# Left+Right (either order) switches it from the scanner's raw key bits, once per press, the combination
-# swallowed; never from a hold that began before the main loop ran (the stock factory reset at power-on)
+# ---- 0.4: kit lock (0.8: on a long press) ----
+# Left+Right (either order) from the scanner's raw key bits: held LKLONG ticks (1 s) it switches the lock once, while
+# still held; let go sooner it switches the pan mirror (0.8). The combination is swallowed; nothing switches from a
+# hold that began before the main loop ran (the stock factory reset at power-on)
 def lk(m): return m.mu.mem_read(B.LOCK, 1)[0] & 1
+def mr(m): return int(bytes(m.mu.mem_read(B.PM, 4)) == struct.pack('<I', B.PMMAGIC) and m.mu.mem_read(B.PM + 4, 1)[0] & 1)
 def lkm(flag=3, view=1):
     m = grid(); m.mu.mem_write(KIT + 8, bytes([flag])); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.VS + 4, bytes([view]))
     m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-    keys(m); loop(m, 1); return m
-def lrc(m, first, second, typ=2, event=True):
+    at(m, 20000); keys(m); loop(m, 1); return m
+SHORT = 300                         # ticks (150 ms): a short press
+def lrc(m, first, second, typ=2, event=True, hold=B.LKLONG):
+    """One Left+Right press held for `hold` ticks: (the event as the stock gets it, lock after the press, lock and
+    mirror at the end of the hold while still held, the release click, LKARM after it); time moves on"""
+    t0 = tnow(m)
     keys(m, first); loop(m, 1)
     keys(m, first, second)
     pressed = key(m, typ, second, first) if event else None
     loop(m, 1); mid = lk(m)
-    loop(m, 3); keys(m, first); loop(m, 2)
-    still = lk(m)
+    at(m, t0 + hold - 1); loop(m, 2); before = (lk(m), mr(m))
+    at(m, t0 + hold); loop(m, 3); keys(m, first); loop(m, 2)
+    still = (lk(m), mr(m))
     keys(m); m.mu.mem_write(B.HELD, bytes([5])); loop(m, 1)
     click = key(m, 1, first, 5)
     loop(m, B.LKHOLD)
+    at(m, t0 + hold + 50)
+    m.before = before
     return pressed, mid, still, click, m.mu.mem_read(B.LKARM, 1)[0]
 m = lkm()
 klog = []
-def lflush(m): m.flush_all(); klog.extend(e[1:] for e in decode(m.sent) if e[1] == 'k'); del m.sent[:]
-check('kit lock (0.4): Right with Left held: swallowed, locked at once, once per press, release click swallowed, re-armed after',
-      lrc(m, LEFT, RIGHT), (bytes([2, 0xFF]), 1, 1, bytes([1, 0xFF]), 0))
+def lflush(m): m.flush_all(); klog.extend(e[1:] for e in decode(m.sent) if e[1] in 'km'); del m.sent[:]
+check('kit lock (0.8): Right with Left held for 1 s: swallowed, locked once the hold reaches 1 s, while held, once per press, release click swallowed, re-armed after',
+      lrc(m, LEFT, RIGHT), (bytes([2, 0xFF]), 0, (1, 0), bytes([1, 0xFF]), 0))
+check('kit lock (0.8): one tick short of 1 s: nothing switched yet', m.before, (0, 0))
 m2 = lkm(); draw(m2); m2.mu.mem_write(B.LOCK, b'\3'); draw(m2); m2.mu.mem_write(B.LOCK, b'\3'); n2 = draw(m2); m2.mu.mem_write(B.LOCK, b'\2')
 check('kit lock (0.4): the redraw signature follows the lock (the grid redraws on a switch, not otherwise)', (n2, draw(m2)), (0, 0x7FFF))
 lflush(m)
-check('kit lock (0.4): Left with Right held (the other order) unlocks', lrc(m, RIGHT, LEFT), (bytes([2, 0xFF]), 0, 0, bytes([1, 0xFF]), 0))
+check('kit lock (0.8): Left with Right held (the other order) for 1 s unlocks, the mirror untouched', lrc(m, RIGHT, LEFT), (bytes([2, 0xFF]), 1, (0, 0), bytes([1, 0xFF]), 0))
 lflush(m)
-check('kit lock (0.4): no event at all: still switched by the key bits', lrc(m, LEFT, RIGHT, event=False)[1:3], (1, 1))
+check('kit lock (0.8): no event at all: still switched by the key bits', lrc(m, LEFT, RIGHT, event=False)[1:3], (0, (1, 0)))
 lflush(m)
-check('kit lock (0.4): a long hold (type 4) of Left+Right is swallowed too, one switch', lrc(m, RIGHT, LEFT, typ=4)[:3], (bytes([4, 0xFF]), 0, 0))
+check('kit lock (0.8): a stock long hold event (type 4) of Left+Right is swallowed too, one switch', lrc(m, RIGHT, LEFT, typ=4)[:3], (bytes([4, 0xFF]), 1, (0, 0)))
 lflush(m)
-check('kit lock (0.4): k(locked, kit number) logged on each switch', klog, [('k', 1, 16), ('k', 0, 16), ('k', 1, 16), ('k', 0, 16)])
+check('kit lock (0.8): held 10 s: still one switch', (lrc(m, LEFT, RIGHT, hold=20000)[2], lrc(m, LEFT, RIGHT, hold=20000)[2]), ((1, 0), (0, 0)))
+lflush(m)
+check('kit lock (0.4): k(locked, kit number) logged on each switch, no m', klog, [('k', 1, 16), ('k', 0, 16), ('k', 1, 16), ('k', 0, 16), ('k', 1, 16), ('k', 0, 16)])
 check('kit lock (0.4): the boost (Up+Down) is not touched', sbon(m), 0)
+# 0.8: a short press switches the pan mirror on release (the first key up), not the lock
+del klog[:]
+p = lrc(m, LEFT, RIGHT, hold=SHORT)
+check('pan mirror (0.8): a short Left+Right press: swallowed, the mirror on at release, the lock untouched, release click swallowed', (p[0], p[1], m.before, p[2], p[3], p[4]), (bytes([2, 0xFF]), 0, (0, 0), (0, 1), bytes([1, 0xFF]), 0))
+p = lrc(m, RIGHT, LEFT, hold=B.LKLONG - 1)
+check('pan mirror (0.8): let go one tick short of 1 s, the other order: the mirror off again, still no lock', p[2], (0, 0))
+lrc(m, LEFT, RIGHT, hold=SHORT); lflush(m)
+check('pan mirror (0.8): m(on, 0 the hotkey) logged on each switch', klog, [('m', 1, 0), ('m', 0, 0), ('m', 1, 0)])
+lrc(m, LEFT, RIGHT)
+check('pan mirror (0.8): a long press then locks and leaves the mirror on', (lk(m), mr(m)), (1, 1))
+lrc(m, LEFT, RIGHT, hold=SHORT)
+check('pan mirror (0.8): ...and a short one switches the mirror while locked, the lock stays', (lk(m), mr(m)), (1, 0))
+# both keys down, one let go and pressed again before both were up: the same press, nothing more
+m = lkm(); t0 = tnow(m)
+keys(m, LEFT); loop(m, 1); keys(m, LEFT, RIGHT); loop(m, 2); keys(m, LEFT); loop(m, 2); keys(m, LEFT, RIGHT); at(m, t0 + 3 * B.LKLONG); loop(m, 3)
+check('pan mirror (0.8): Right let go and pressed again while Left stays down: the mirror once, no lock', (mr(m), lk(m)), (1, 0))
+keys(m); loop(m, B.LKHOLD + 1)
 # start-up: off whatever RAM held; a Left+Right hold from power-on (factory reset) never switches and passes
 m = M(); m.mu.mem_write(B.LOCK, bytes([3, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); m.run(0x14206)
 check('kit lock (0.4): off and not ready after start-up, whatever RAM held', (m.mu.mem_read(B.LOCK, 4), (loop(m, 1), lk(m))[1]), (bytes(4), 0))
+m = M(); m.mu.mem_write(B.PM, struct.pack('<IB', B.PMMAGIC, 1)); m.run(0x14206)
+check('pan mirror (0.8): off after start-up, whatever RAM held', (bytes(m.mu.mem_read(B.PM, 4)), (loop(m, 1), mr(m))[1]), (bytes(4), 0))
+m = M()
+check('pan mirror (0.8): power-on garbage reads as off', mr(m) if bytes(m.mu.mem_read(B.PM, 4)) != struct.pack('<I', B.PMMAGIC) else None, 0)
 m = M(); keys(m, LEFT, RIGHT); m.run(0x14206); on(m); sample(m); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.VS + 4, b'\1'); m.mu.mem_write(B.PAGE, b'\0')
-loop(m, 50)
-check('kit lock (0.4): Left+Right held since power-on: never locks, its events pass to the stock', (lk(m), key(m, 2, RIGHT, LEFT), key(m, 4, RIGHT, LEFT)), (0, bytes([2, RIGHT]), bytes([4, RIGHT])))
+at(m, 20000); loop(m, 50); at(m, 30000); loop(m, 5)
+check('kit lock (0.4): Left+Right held since power-on, 5 s: neither lock nor mirror, its events pass to the stock', (lk(m), mr(m), key(m, 2, RIGHT, LEFT), key(m, 4, RIGHT, LEFT)), (0, 0, bytes([2, RIGHT]), bytes([4, RIGHT])))
+keys(m, LEFT); loop(m, 2)
+check('kit lock (0.8): ...one key let go: no mirror either (the press was never ours)', (lk(m), mr(m)), (0, 0))
 keys(m); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
-check('kit lock (0.4): ...released, then pressed again: locks', lrc(m, LEFT, RIGHT)[1], 1)
+check('kit lock (0.4): ...released, then pressed again: locks', lrc(m, LEFT, RIGHT)[2], (1, 0))
 m = M(); m.run(ENT['vdraw'])
 check('kit lock (0.4): a fresh view state starts it off', m.mu.mem_read(B.LOCK, 4), bytes(4))
 # while a kit loads Left+Right is the stock's (Right with Left held cancels the load): passes, no switch
 m = lkm(flag=2)
 p = lrc(m, LEFT, RIGHT)
-check('kit lock (0.4): while a kit loads: Right with Left held passes (the stock cancels), no switch', (p[0], p[1], p[2]), (bytes([2, RIGHT]), 0, 0))
-m = lkm(flag=2); keys(m, LEFT); loop(m, 1); keys(m, LEFT, RIGHT); loop(m, 1); m.mu.mem_write(KIT + 8, b'\3'); loop(m, 3)
+check('kit lock (0.4): while a kit loads: Right with Left held passes (the stock cancels), no switch on a long press', (p[0], p[1], p[2]), (bytes([2, RIGHT]), 0, (0, 0)))
+m = lkm(flag=2)
+p = lrc(m, LEFT, RIGHT, hold=SHORT)
+check('pan mirror (0.8): while a kit loads: a short press passes too, no mirror', (p[0], p[2]), (bytes([2, RIGHT]), (0, 0)))
+m = lkm(flag=2); t0 = tnow(m); keys(m, LEFT); loop(m, 1); keys(m, LEFT, RIGHT); loop(m, 1); m.mu.mem_write(KIT + 8, b'\3'); at(m, t0 + 3 * B.LKLONG); loop(m, 3)
 check('kit lock (0.4): the load ends while both are still held: no switch until a new press', (lk(m), key(m, 1, RIGHT, LEFT)), (0, bytes([1, RIGHT])))
 keys(m); loop(m, 1)
-check('kit lock (0.4): ...the next press locks', lrc(m, LEFT, RIGHT)[1], 1)
+check('kit lock (0.8): ...nor at its release', (lk(m), mr(m)), (0, 0))
+loop(m, B.LKHOLD)
+check('kit lock (0.4): ...the next press locks', lrc(m, LEFT, RIGHT)[2], (1, 0))
 
 # locked: every kit change does nothing. The grid's Left / Right clicks, the home kit field's (the page's
 # handler 0x1580F / 0x15673), and the stock kit request state machine (0x1A7B6) and page handlers that step the kit
@@ -1858,7 +1904,7 @@ for bpm in (96, 120, B.TMAX):
     lm = kc(lock=1, metro=1, bpm=bpm); um = kc(metro=1, bpm=bpm)
     check(f'kit cell (0.4): locked, metronome on at {bpm}: BPM line as unlocked, the padlock clear of it', (max(tink(um)) < KX + 70, cols(lm, KX + 71, GY + 19, 7), [x for x in tink(lm) if x < KX + 70] == tink(um)), (True, [~c & 0xFF for c in LOCKGLYPH], True))
 sb = kc(lock=1); sb.mu.mem_write(B.SBON, b'\1'); draw(sb)
-check('kit cell (0.4): locked with S+: both corners', (cols(sb, KX + 3, GY + 19, pw('S+')) == [~c & 0xFF for c in render('S+')], cols(sb, KX + 71, GY + 19, 7)), (True, [~c & 0xFF for c in LOCKGLYPH]))
+check('kit cell (0.4): locked with S+: both corners', (cols(sb, KX + 3, GY + 19, len(SBGLYPH)) == [~c & 0xFF for c in SBGLYPH], cols(sb, KX + 71, GY + 19, 7)), (True, [~c & 0xFF for c in LOCKGLYPH]))
 def kload(lock):
     m = grid(); loading(m, 3, 0, 5, 10); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); draw(m); return m
 lm, um = kload(1), kload(0)
@@ -1924,7 +1970,7 @@ loop(m, 5)
 check('start-up kit (0.4): ...still loading: no lock yet', lk(m), 0)
 m.mu.mem_write(KIT + 8, b'\3'); loop(m, 1); m.flush_all()
 check('start-up kit (0.4): loaded: locked, state 4, # (1 locked, kit 12) logged', (lk(m), sk(m)[0], [e[1:] for e in decode(m.sent) if e[1] == '#']), (1, 4, [('#', 1, 12)]))
-check('start-up kit (0.4): Left+Right unlocks it afterwards as usual', lrc(m, RIGHT, LEFT)[1], 0)
+check('start-up kit (0.4): Left+Right (long) unlocks it afterwards as usual', lrc(m, RIGHT, LEFT)[2][0], 0)
 loop(m, 20)
 check('start-up kit (0.4): done: it does not lock again', (lk(m), sk(m)[0]), (0, 4))
 # refused (another request pending): retried each pass, given up after SKWAIT SECS steps
@@ -2380,7 +2426,7 @@ check('0.6 events: none after the first pass (the values then are not news)', (l
 m.mu.mem_write(B.LOCK, b'\3'); loop(m, 1)
 check('0.6 event: lock on (any source)', evs(m), [(2, 1)])
 lrc(m, LEFT, RIGHT); loop(m, 2)
-check('0.6 event: lock off by Left+Right (the hotkey)', evs(m), [(2, 0)])
+check('0.6 event: lock off by Left+Right (the hotkey, 0.8: held 1 s, in which the pedal mode reads SWITCH)', evs(m), [(8, 1), (2, 0)])
 one(m, B.C_LOCK, 1); loop(m, 1)
 check('0.6 event: lock on by SysEx', evs(m), [(2, 1)])
 m.mu.mem_write(KIT + 0x7EC4, bytes([4])); loop(m, 1)
@@ -2389,8 +2435,8 @@ m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 140));
 check('0.6 events: metronome on and tempo 140 in the same pass: one per pass, the other next', (evs(m), (loop(m, 1), evs(m))[1]), ([(5, 1)], [(6, 140)]))
 one(m, B.C_BOOST, 1); one(m, B.C_GRID, 1); loop(m, 2)
 check('0.6 events: S+ and the grid by SysEx', evs(m), [(3, 1), (4, 1)])
-m.mu.mem_write(KIT + 0x7ED9, b'\2'); m.mu.mem_write(B.HHPMODE, b'\1'); loop(m, 2)
-check('0.6 events: Ext. Clock receive, pedal SWITCH', evs(m), [(7, 2), (8, 1)])
+m.mu.mem_write(KIT + 0x7ED9, b'\2'); m.mu.mem_write(B.HHPMODE, b'\2'); loop(m, 2)
+check('0.6 events: Ext. Clock receive, pedal VARIABLE', evs(m), [(7, 2), (8, 2)])
 one(m, B.C_EVENTS, 0); m.mu.mem_write(B.LOCK, b'\2'); loop(m, 2)
 check('0.6 events off: nothing sent; on again: only later changes', (evs(m), (one(m, B.C_EVENTS, 1), loop(m, 2), evs(m))[2], (m.mu.mem_write(B.LOCK, b'\3'), loop(m, 1), evs(m))[2]), ([], [], [(2, 1)]))
 # the @LOCK start-up kit locking at boot shows as a lock event
@@ -2469,6 +2515,118 @@ check('0.6 flush: replies and log messages interleave only between messages: 17 
       (len([x for x in MXMSGS if x[4] == ord('r')]), tags(ev).count('I'), tags(ev).count('J')), (17, 27, 27))
 check('0.6 flush: a transfer holds at most SENDN bytes', max(len(b) for _, b in m.sent), B.SENDN)
 check('0.6 no stray writes in the main SRAM tail', m.writes_outside, [])
+
+# ---- 0.8: pan mirror ----
+# The stock's three pan loads (ldrsb.w r0, [rX, #3] then adds r0, #4 and a PANTAB byte) go through pan0 / pan6 / pan5:
+# the kit's pan, negated while the mirror is on. The stock senders run for real here; the engine's output object
+# (*(0x1000DCA4 + 8 x port + 4): +0 byte, +4 (a, b), +8 (a, b, c), +0x1C (buf, len)) is a fake that records its calls
+PANTAB = list(app[B.PANTAB - B.BASE:B.PANTAB - B.BASE + 9])
+VOICE = list(app[B.VOICETAB - B.BASE:B.VOICETAB - B.BASE + 17])
+check('pan mirror (0.8): the stock pan table, L4 .. C .. R4', PANTAB, [0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x7F])
+PANS = [-4, -3, -2, -1, 0, 1, 2, 3, 4, 4, 3, -4, 0, -1, 2, -3, 1]   # pads 1..8, Ext 1A, 1B, 2, Kick, hi-hat x 5
+def pent(i): return KIT + 0x100 + 0x12 + 14 * i
+def pmk(flag=3):
+    m = lkm(flag=flag)
+    for i, p in enumerate(PANS): m.mu.mem_write(pent(i) + 3, struct.pack('<b', p))
+    for i in range(12, 17): m.mu.mem_write(pent(i), struct.pack('<H', 0xC6))   # a hi-hat set, as the stock hi-hat block expects
+    m.mu.mem_write(B.PADP, struct.pack('<I', 0xA00D10D0))
+    VT, FN = 0x10009800, 0x9100
+    m.mu.mem_write(0x1000DCA4, struct.pack('<II', 0, VT))
+    m.mu.mem_write(VT, struct.pack('<' + 'I' * 12, *[(FN + 4 * k) | 1 for k in range(12)]))
+    m.out = []
+    def h(uc, a, sz, _):
+        k = (a - FN) // 4; r = [uc.reg_read(x) for x in REGS[:3]]
+        m.out.append((k, bytes(uc.mem_read(r[0], r[1])) if k == 7 else tuple(r)))
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    m.mu.hook_add(UC_HOOK_CODE, h, begin=FN, end=FN + 48)
+    m.kitbytes = lambda: bytes(m.mu.mem_read(KIT + 0x100, 0x12 + 14 * 17))
+    return m
+def setmr(m, on): m.mu.mem_write(B.PM, struct.pack('<IBB', B.PMMAGIC, on, 0))
+def single(m, i):
+    m.mu.mem_write(0xA00D10D0 + 0x20C, bytes([i])); del m.eng[:]; m.run(0x291FA); return list(m.eng)
+def want(p, on): return PANTAB[4 - p if on else 4 + p]
+m = pmk(); before = m.kitbytes()
+check('pan mirror (0.8): off: the stock single send (0x291FA, after a pan edit) as before, every input',
+      [single(m, i) for i in range(17)], [[(6, bytes([0x20, VOICE[i], 2, want(p, 0)]))] for i, p in enumerate(PANS)])
+setmr(m, 1)
+check('pan mirror (0.8): on: the single send carries -pan for every input (L4 -> R4, R4 -> L4, C stays)',
+      [single(m, i) for i in range(17)], [[(6, bytes([0x20, VOICE[i], 2, want(p, 1)]))] for i, p in enumerate(PANS)])
+check('pan mirror (0.8): extremes: L4 sent as 0x7F, R4 as 0x00, C as 0x40', (single(m, 0)[0][1][3], single(m, 8)[0][1][3], single(m, 4)[0][1][3]), (0x7F, 0x00, 0x40))
+def block(m, fn=0x2895C, r3=0):
+    del m.out[:]; m.run(fn, regs={0: KIT + 0x100, 1: 0, 2: 0x20, 3: r3})
+    return [b for k, b in m.out if k == 7]
+setmr(m, 0); off = block(m)
+check('pan mirror (0.8): the kit block (0x2895C, kit load and edit): 17 records of 6, pan byte 3 as the kit says when off',
+      (len(off), [r[3] for r in off]), (17, [want(p, 0) for p in PANS]))
+setmr(m, 1); onb = block(m)
+check('pan mirror (0.8): on: the kit block carries -pan for all 17 inputs, nothing else in it changes',
+      ([r[3] for r in onb], [r[:3] + r[4:] for r in onb] == [r[:3] + r[4:] for r in off]), ([want(p, 1) for p in PANS], True))
+setmr(m, 0); hoff = block(m, 0x2A29C); setmr(m, 1); hon = block(m, 0x2A29C)
+check('pan mirror (0.8): the hi-hat block (0x2A29C, no caller in the image): its pans mirrored too',
+      ([PANTAB.index(r[3]) - 4 for r in hon], [4 - PANTAB.index(r[3]) for r in hoff], len(hon)), ([4 - PANTAB.index(r[3]) for r in hoff], [PANTAB.index(r[3]) - 4 for r in hon], 5))
+check('pan mirror (0.8): the kit\'s own pan bytes are never written', m.kitbytes(), before)
+# the hotkey: the kit's pans go to the engine at once (the stock single message per input); while a kit loads they wait
+m = pmk(); before = m.kitbytes(); del m.eng[:]
+lrc(m, LEFT, RIGHT, hold=SHORT)
+check('pan mirror (0.8): switched on: each input\'s -pan sent to the engine once, in input order',
+      m.eng, [(6, bytes([0x20, VOICE[i], 2, want(p, 1)])) for i, p in enumerate(PANS)])
+del m.eng[:]; loop(m, 5)
+check('pan mirror (0.8): ...and not again', m.eng, [])
+lrc(m, RIGHT, LEFT, hold=SHORT)
+check('pan mirror (0.8): switched off: the kit\'s own pans sent back', m.eng, [(6, bytes([0x20, VOICE[i], 2, want(p, 0)])) for i, p in enumerate(PANS)])
+check('pan mirror (0.8): the kit bytes untouched by the switches', m.kitbytes(), before)
+m = pmk(); m.mu.mem_write(KIT + 8, b'\2')
+setmr(m, 0); m.mu.mem_write(B.PM + 4, b'\1\1'); del m.eng[:]; loop(m, 3)
+check('pan mirror (0.8): switched while a kit loads: nothing sent during the load', m.eng, [])
+m.mu.mem_write(KIT + 8, b'\3'); loop(m, 1)
+check('pan mirror (0.8): ...sent once it has loaded', len(m.eng), 17)
+# across kit changes: the mirror stays on; the new kit's load block (the stock's own send) is mirrored
+m = pmk(); setmr(m, 1)
+NEW = [1, -1, 2, -2, 3, -3, 4, -4, 0, 0, 1, 2, 3, 4, -4, -3, -2]
+for i, p in enumerate(NEW): m.mu.mem_write(pent(i) + 3, struct.pack('<b', p))
+m.mu.mem_write(KIT + 0x7EC4, bytes([4])); loop(m, 3)
+check('pan mirror (0.8): a kit change: still on, the new kit\'s block mirrored', (mr(m), [r[3] for r in block(m)]), (1, [want(p, 1) for p in NEW]))
+# off at power-on (the banner clears it; garbage is off)
+m = pmk(); setmr(m, 1); m.run(0x14206)
+check('pan mirror (0.8): start-up: off, the block as the kit says', (mr(m), [r[3] for r in block(m)]), (0, [want(p, 0) for p in PANS]))
+m = pmk(); m.mu.mem_write(B.PM, struct.pack('<IB', 0x12345678, 1))
+check('pan mirror (0.8): a state without its magic (power-on garbage) reads as off', [r[3] for r in block(m)], [want(p, 0) for p in PANS])
+
+# SysEx 0x32: set / query, the state reply's last byte, event 9
+m = mxm(); m.mu.mem_write(B.KREQ, bytes(3)); loop(m, 2); replies(m); del LOGEV[:]
+check('mirror SysEx (0.8): query: off', one(m, B.C_MIRROR), (B.C_MIRROR, OKS, 0))
+check('mirror SysEx (0.8): on: OK, on; event 9 on', (one(m, B.C_MIRROR, 1), mr(m), (loop(m, 2), evs(m))[1]), ((B.C_MIRROR, OKS, 1), 1, [(9, 1)]))
+check('mirror SysEx (0.8): m(1, 1 SysEx) logged', [e[1:] for e in LOGEV if e[1] == 'm'], [('m', 1, 1)])
+check('mirror SysEx (0.8): on again: no change, no event', (one(m, B.C_MIRROR, 1), (loop(m, 2), evs(m))[1]), ((B.C_MIRROR, OKS, 1), []))
+check('mirror SysEx (0.8): 2 is out of range', one(m, B.C_MIRROR, 2)[1], B.ST_RANGE)
+check('mirror SysEx (0.8): query: on', one(m, B.C_MIRROR, 0x7F), (B.C_MIRROR, OKS, 1))
+st = one(m, B.C_STATE)
+check('mirror SysEx (0.8): the state reply ends with the mirror, after the two names', (len(st), st[-1]), (2 + 50 + 1, 1))
+lrc(m, LEFT, RIGHT, hold=SHORT); loop(m, 2)
+check('mirror SysEx (0.8): event 9 off from the hotkey', [e for e in evs(m) if e[0] == 9], [(9, 0)])
+check('mirror SysEx (0.8): off', (one(m, B.C_MIRROR, 0x7F), one(m, B.C_STATE)[-1]), ((B.C_MIRROR, OKS, 0), 0))
+
+# the play view: a 7x7 mirror mark at the kit cell's top left (x + 3..9, y + 3..9) while on, white on the cell
+MIRGLYPH = [0x22, 0x72, 0x22, 0x22, 0x22, 0x27, 0x22]
+def kcm(mirror, **kw):
+    m = kc(**kw); setmr(m, mirror); draw(m); return m
+u, o = kcm(0), kcm(1)
+check('mirror mark (0.8): on: the mark at the top left of the kit cell', cols(o, KX + 3, GY + 3, 7), [~c & 0xFF for c in MIRGLYPH])
+check('mirror mark (0.8): off: none', cols(u, KX + 3, GY + 3, 7), [0xFF] * 7)
+diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + GY + 1) for i, (a, b) in enumerate(zip(kitcell(u), kitcell(o))) if a != b}
+check('mirror mark (0.8): only the mark\'s pixels differ, and the rest of the grid is the same',
+      (all(KX + 3 <= x <= KX + 9 and GY + 3 <= y <= GY + 9 for x, y in diff), [px(u, x, y) == px(o, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and GY < y < GY + CH)].count(False)), (True, 0))
+m = kc(); draw(m); setmr(m, 1)
+check('mirror mark (0.8): the redraw signature follows the mirror', (draw(m), draw(m)), (0x7FFF, 0))
+for nm, kw in (('first kit', dict(num0=0)), ('last kit', dict(num0=19)), ('locked', dict(lock=1)), ('metronome on 280', dict(metro=1, bpm=B.TMAX)), ('locked, metronome on 96', dict(lock=1, metro=1, bpm=96))):
+    a, b = kcm(0, **kw), kcm(1, **kw)
+    d = [(x, y) for x in range(KX + 1, KX + CW) for y in range(GY + 1, GY + CH) if px(a, x, y) != px(b, x, y)]
+    check(f'mirror mark (0.8): {nm}: the mark drawn, clear of the arrows, number, name and the bottom line',
+          (cols(b, KX + 3, GY + 3, 7) == [~c & 0xFF for c in MIRGLYPH], all(KX + 3 <= x <= KX + 9 and GY + 3 <= y <= GY + 9 for x, y in d)), (True, True))
+a = kcm(1, lock=1, metro=1, bpm=96); a.mu.mem_write(B.SBON, b'\1'); draw(a)
+check('mirror mark (0.8): with S+ and the lock: all three corner marks', (cols(a, KX + 3, GY + 3, 7) == [~c & 0xFF for c in MIRGLYPH], cols(a, KX + 3, GY + 19, len(SBGLYPH)) == [~c & 0xFF for c in SBGLYPH], cols(a, KX + 71, GY + 19, 7)), (True, True, [~c & 0xFF for c in LOCKGLYPH]))
+a, b = kload(0), kload(0); setmr(b, 1); draw(b)
+check('mirror mark (0.8): while a kit loads: drawn, the kit bar untouched', (cols(b, KX + 3, GY + 3, 7) == [~c & 0xFF for c in MIRGLYPH], [(x, y) for x in range(KX + 1, KX + CW) for y in range(GY + 10, GY + CH) if px(a, x, y) != px(b, x, y)]), (True, []))
 
 def writepng(m, path):
     import zlib

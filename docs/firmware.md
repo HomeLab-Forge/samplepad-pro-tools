@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.6)
+# Firmware notes and the patch (0.8)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -37,6 +37,7 @@ way restores the stock firmware.
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.4: the start-up kit in its last word, `0x1000FE3C`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0x20000000`..`0x20000048` | Peripheral SRAM, unused by the firmware (no code, literal, pointer table or scatter-load region reaches it): 0.5's pad backlight state |
 | `0x20000100`..`0x20000C64` | Peripheral SRAM: 0.6's MIDI control state (SysEx buffers, reply ring, hit queue, metrics) |
+| `0x20000C64`..`0x20000C74` | Peripheral SRAM: 0.8's pan mirror state (on, pans to send, the Left+Right press time, the engine message) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -1621,6 +1622,7 @@ one reply, or a summary (status 0) and its items (status `7F`).
 | `24` | transport (`FA`/`FB`/`FC`) | 0, 1, ? | on |
 | `30` | S+ (sensitivity boost) | 0, 1, ? | on |
 | `31` | play view (grid) | 0, 1, ? | on |
+| `32` | pan mirror (0.8) | 0, 1, ? | on |
 | `40` | get pad | location 1..17 | location, the 12 fields below, card sample |
 | `41` | set pad | location, field 1..12, value | location, field, value |
 | `42` | get globals | | count (17), 17 values u14 |
@@ -1643,7 +1645,8 @@ SWITCH, 2 VARIABLE), pedal state (0 open, 1 mid, 2 closed), pedal raw u14,
 loading, the input loading, its percentage, card present, card kits, page,
 the `@LOCK` state (0 not read yet, 1 request pending, 2 taken, 3 selected,
 4 locked, 5 none, not found or gave up), the `@LOCK` kit (1-based), uptime in seconds u21, flags (bit 0 stream, bit 1
-events, bit 2 transport), the kit's name, the `@LOCK` kit's name.
+events, bit 2 transport), the kit's name, the `@LOCK` kit's name, and from 0.8 the pan
+mirror.
 
 **Pad settings.** Locations 1..17 are the stock inputs: pads 1..8, Ext1 A/B,
 Ext2, Kick, hi-hat open, mid, closed, pedal, splash. The fields are what the
@@ -1709,7 +1712,7 @@ while the reply ring has 32 packets free.
 **Events** (on by default): `e field value` when a value changes, whatever
 changed it (a hotkey, a menu, a Program Change, the `@LOCK` start-up, SysEx):
 1 kit, 2 lock, 3 S+, 4 play view, 5 metronome, 6 tempo, 7 Ext. Clock, 8 pedal
-mode. The first pass after power-on takes the values as they are without
+mode, 9 pan mirror (0.8). The first pass after power-on takes the values as they are without
 sending. One event a pass, the others the next passes, and only while the
 reply ring has 4 packets free: an event waits rather than gets lost. They are
 small and rare, so they are on by default; `53 00` turns them off.
@@ -1753,6 +1756,104 @@ path takes SysEx as the disassembly says, that the stock Save Global Settings
 is safe to call from the main loop between key events (it is what the Save
 menu calls, from the same loop), and how the stock Ext. Clock follows a real
 DAW clock.
+
+### 0.8
+
+VER `0x0408` (`V0.8`; `0x0407` went to a probe build, 0.7, that was dropped).
+**Pan mirror**: every location plays with its pan flipped left for right. A
+short Left + Right press switches it; the kit lock moved to a long press.
+
+**Where the stock turns the kit pan into the sound engine's pan** (read off the
+disassembly). The pan is byte `+3` of an input's 14-byte record at `*kit +
+0x12`, signed -4..4 (L4..R4; the edit handlers `0x1798E` / `0x179FA` step it
+and stop at -4 / 4). Nothing reads it at hit time: the sound engine (the
+separate chip) keeps a pan per voice, and the ARM sends it in three places,
+each `ldrsb.w r0, [rX, #3]`, `adds r0, #4`, then a byte of the table at
+`0x3462B` (`00 10 20 30 40 50 60 70 7F`, centre `0x40`):
+
+| Load | Routine | Sends |
+|---|---|---|
+| `0x2922C` | `0x291FA`, after a pan edit (and 0.6's `set pad ... pan`) | `F4 [0x20, voice, 2, pan] F7` for the edited input, voice from `0x34663` |
+| `0x28A8E` | `0x2895C`, the kit's parameter block (from `0x28AC8` / `0x2A380`: the kit load and edit paths) | one block, 6 bytes per input: voice, gain, tune, pan, reverb, gain |
+| `0x2A346` | `0x2A29C`, a hi-hat block | the same for inputs 12..16; no caller in the image |
+
+**How the mirror hooks in.** Each of the three loads becomes a `bl` to `pan0`,
+`pan6` or `pan5` (by the base register), which loads the same byte and negates
+it while the mirror is on (`pmneg`); the `adds` and the table lookup after it
+run as before. So L4 goes out as R4 (`0x00` becomes `0x7F`), centre stays
+`0x40`, for all 17 locations and both layers (the layers share their input's
+pan). The kit bytes are never written: the stock screens, menus and Save show
+and store the kit's own pans, and 0.6's `get pad` reads them too. A kit change
+keeps the mirror, and the new kit's block goes through the hook. On a switch,
+`pmsend` (every main-loop pass) sends each input's pan the way `0x291FA` does,
+from the kit's bytes, once a kit is there and not loading; a switch during a
+load waits for its end (the load's own block is mirrored anyway). The build
+checks that each site is that `ldrsb.w` followed by `adds r0, r0, #4`. Off at
+power-on (the banner clears the state, and without its magic, as at power-on,
+it reads as off); not saved.
+
+**Left + Right** (`lkpoll`, every main-loop pass, from the raw key bits as in
+0.4). A press that starts after the two keys were seen not both down since
+start-up, with no kit loading, is ours (flags bit 3, its `now()` in `PM + 8`);
+its Left / Right events are swallowed as in 0.4.
+
+- Held `LKLONG` = 2000 ticks (1 s): the kit lock switches once, while the keys
+  are still held (bit 4); `k` is logged and the stock kit line redrawn as
+  before.
+- Let go before that (the first key up): the mirror switches, `m(on, 0)` is
+  logged.
+- Kept from 0.4: a hold from power-on (the stock factory reset) switches
+  nothing and passes; a press during a load is the stock's (Right with Left
+  held cancels it) and switches nothing, also when the load ends during the
+  hold. A key let go and pressed again while the other stays down is the same
+  press (`LKARM` holds until both are up).
+
+**SysEx.** `32` sets (0, 1) or queries the mirror, as the hotkey switches it
+(logged `m(on, 1)`); the state reply ends with it, after the two names; event 9
+reports each change. `spadctl.py mirror on|off|toggle|query`.
+
+**Play view.** The kit cell's corners hold 7 px high marks, white on the
+inverted cell, each only while its setting is on:
+
+![Kit cell with all three marks](img/tile-kit-marks.png)
+
+| Corner | Mark | Setting |
+|---|---|---|
+| top left, `KX + 3..9`, `GY + 3..9` | two arrows, right over left (`mirmark`) | pan mirror |
+| bottom left, `KX + 3..13`, `GY + 19..25` | three bars 2, 3 and 4 px high and an outlined up arrow (`sbmark`), in place of the text `S+` (same width) | S+ |
+| bottom right, `KX + 71..77`, `GY + 19..25` | the 0.4 padlock | kit lock |
+
+The top left is free in every state: the number and its arrows sit at `KX +
+21..58`, the name starts at `GY + 11`. The mirror is part of the redraw
+signature. With the mirror and S+ off the grid is pixel for pixel 0.6's: a
+one-off run drew it with 0.6 and 0.8 idle, with the metronome at 96 and 280
+BPM, loading, locked, and on the first and last kit, and all seven were
+identical.
+
+RAM: `PM` = `0x20000C64`, 16 bytes after 0.6's state: `+0` the magic `PIM8`,
+`+4` on, `+5` pans still to send, `+8` the press time, `+12` the engine
+message. The new code ends at `0x3DEF0`.
+
+Tests: the stock senders run for real, with the engine's output object faked:
+`0x291FA` for each of the 17 inputs, off and on (L4 out as `0x7F`, R4 as `0x00`,
+centre `0x40`); the kit block `0x2895C` (17 records, only the pan byte
+changes); the hi-hat block `0x2A29C`; the kit bytes untouched. The switch
+sends each input's pan once, in input order, and the kit's own on the next
+switch; nothing during a load, then once after it; a kit change (still on,
+the new block mirrored); off at start-up and with garbage. The hotkey: a long
+press locks once the hold reaches 1 s (not a tick before), while held, in both
+orders, without an event, with the stock's type 4, held 10 s; a short press
+(and one let go a tick short of 1 s) switches the mirror on release and not
+the lock, locked or not; a key let go and pressed again; the 0.4 guards
+(power-on hold, a load, a load ending during the hold). SysEx `32` (query, on,
+no change, out of range, after the hotkey), the state's last byte, event 9,
+the log. The marks: each corner's pixels, nothing else changed, the redraw,
+first and last kit, locked, the metronome, loading, all three at once.
+
+Not checked on the unit: everything above. In particular that the engine
+applies a single pan message to the next hit as it does a kit load's block
+(the stock sends the same message after a pan edit, so it should), and
+whether a voice already sounding changes pan.
 
 ### Velocity
 

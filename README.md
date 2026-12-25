@@ -39,9 +39,9 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.5 patch adds a play view, kit sorting by `KITS/ORDER.TXT`, an
-adjustable hi-hat pedal, a sensitivity boost, a kit lock, the metronome count
-of each hit, pad backlights that follow hits and a USB MIDI debug log.
+The 0.5 patch adds a play view, an adjustable hi-hat pedal, a sensitivity
+boost, a kit lock with a start-up kit, the metronome count of each hit, pad
+backlights that follow hits and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
 ### Screens
@@ -88,7 +88,9 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | Left + Right: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
 | Left + Right, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
 
-`@LOCK=SMDRUMS` in `KITS/ORDER.TXT`: start on that kit, locked.
+`@LOCK=SMDRUMS` in `KITS/ORDER.TXT`: start on that kit, locked. Card kits
+keep the stock order, by file name (0.2B to 0.4A sorted them by `NAME=PRIORITY`
+lines; 0.5 ignores those).
 
 ### Tiles
 

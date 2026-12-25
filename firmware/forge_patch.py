@@ -14,8 +14,8 @@ files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
 What 0.5 does (details in docs/firmware.md):
-- Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name; a line @LOCK=NAME selects
-  that kit at start-up and locks it.
+- A line @LOCK=NAME in KITS/ORDER.TXT selects that kit at start-up and locks it. Card kits stay in the stock
+  order (by file name); 0.2B..0.4A sorted them by NAME=PRIORITY lines, which 0.5 ignores.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the 16th-note count the hit landed on and its surplus in ms,
   '2& +6', the cell flashing when out by more than min(50 ms, 35 % of a 16th)), and a velocity bar that fades with the pad's light) between a strip for Ext1 | Ext2
@@ -98,7 +98,8 @@ the bar ('1', '1e', '1&', '1a', '2' ...) and the surplus in ms; out of time past
 min(30 ms, 20 % of an 8th).
 0.5 (VER 0x0405): the pad backlight follows hits (dark at idle, a hit full then a fade as long as one beat of the pad's
 tempo in 40 BPM steps, at most 1.5 s, the velocity bar with it; LOOP pads on while the loop plays, CLK pads show the
-metronome). State in the peripheral SRAM at 0x20000000.
+metronome). State in the peripheral SRAM at 0x20000000. The kit sort by NAME=PRIORITY is gone: card kits keep the
+stock order (by file name), ORDER.TXT is read once a boot for its @LOCK line only.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -242,8 +243,6 @@ BUSY_RC = 10              # file command refused: card layer busy (0x248f2 / 0x2
 MAX_TRIES = 60000         # main-loop passes to wait for the card layer
 DRVSTATE = 0x100070FD     # card drive state byte: 0x248F2 lets a read through only at 2
 FSSTATE = 0x100070E9      # file system state byte (0x10006C58+0x491): 0x22738 refuses at 2, 3, 6, 8
-IDX = BUF + 0x400
-PRI = BUF + 0x600
 MAGIC = 0x5244524F        # 'ORDR'
 DIRCTX = 0x10005DEC
 READ = 0x1E8B0
@@ -834,7 +833,7 @@ flush:
     bne fl_booted
     orr r0, r0, #1
     strb r0, [r7, #10]
-    @ 0.4: the start-up kit state, on the first main-loop pass (before any sort)
+    @ 0.4: the start-up kit state, on the first main-loop pass (before any ORDER.TXT read)
     {mov32('r1', SK)}
     movs r0, #0
     str r0, [r1]
@@ -843,12 +842,12 @@ flush:
     ldrb r2, [r7, #9]
     bl log
 fl_booted:
-    @ the sort does not wait for the log: with no host reading the USB port the
+    @ the ORDER.TXT read does not wait for the log: with no host reading the USB port the
     @ busy flag never clears, and 0.2B..0.3G then never sorted (0.3H)
     ldrb r0, [r7, #10]
     tst r0, #2
     beq fl_log
-    bl sortkits
+    bl orderread
     cmp r0, #0
     bne fl_log
     ldrb r0, [r7, #10]
@@ -1103,7 +1102,10 @@ em_done:
 em_out:
     pop {{r4, r5, r6, r7, pc}}
 
-sortkits:
+orderread:
+    @ 0.5 (0.2B..0.4A sorted the card kits here by NAME=PRIORITY lines; those lines are ignored now): after a
+    @ rebuild, reads KITS/ORDER.TXT for its @LOCK line (skparse, on the list in the stock order), once a boot:
+    @ with the start-up kit settled (SK state not 0) the record is dropped unread. -> r0 1 while the read waits
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     sub sp, #12
     bl lsget
@@ -1112,6 +1114,13 @@ sortkits:
     {mov32('r2', MAGIC)}
     cmp r1, r2
     bne s_out
+    {mov32('r2', SK)}
+    ldrb r2, [r2]
+    cbz r2, s_rec
+    movs r1, #0
+    str r1, [r0]
+    b s_out
+s_rec:
     movs r1, #0x31
     strb r1, [r0, #12]
     ldr r6, [r0, #8]
@@ -1179,68 +1188,6 @@ s_tried:
     bl lsget
     movs r2, #0x34
     strb r2, [r0, #0x18]
-    {mov32('r7', IDX)}
-    {mov32('r8', PRI)}
-    ldrh.w r0, [r4, #0x10e]
-    movs r9, #0
-s_walk:
-    movw r1, #0xffff
-    cmp r0, r1
-    beq s_walked
-    cmp r9, r5
-    bhs s_out
-    strh.w r0, [r7, r9, lsl #1]
-    bl entry
-    mov r10, r0
-    add.w r0, r0, #0xd
-    bl prio
-    strb.w r0, [r8, r9]
-    ldrh.w r0, [r10, #0x2a]
-    add.w r9, r9, #1
-    b s_walk
-s_walked:
-    cmp r9, r5
-    bne s_out
-    bl lsget
-    movs r2, #0x39
-    strb r2, [r0, #0x18]
-    movw r10, #0xffff
-    movs r6, #1
-s_pass:
-    movs r11, #0
-s_scan:
-    cmp r11, r5
-    bhs s_next_p
-    ldrb.w r0, [r8, r11]
-    cmp r0, r6
-    bne s_skip
-    ldrh.w r0, [r7, r11, lsl #1]
-    mov r9, r0
-    bl entry
-    strh.w r10, [r0, #0x28]
-    movw r1, #0xffff
-    cmp r10, r1
-    bne s_link
-    strh.w r9, [r4, #0x10e]
-    b s_linked
-s_link:
-    mov r0, r10
-    bl entry
-    strh.w r9, [r0, #0x2a]
-s_linked:
-    mov r10, r9
-s_skip:
-    add.w r11, r11, #1
-    b s_scan
-s_next_p:
-    adds r6, #1
-    cmp r6, #256
-    blo s_pass
-    mov r0, r10
-    bl entry
-    movw r1, #0xffff
-    strh.w r1, [r0, #0x2a]
-    strh.w r10, [r4, #0x114]
     bl skparse
 s_out:
     movs r0, #0
@@ -1308,9 +1255,9 @@ entry:
     bx lr
 
 skparse:
-    @ 0.4: once a boot, after the first sort (r4 = the kit list, BUF the ORDER.TXT text): a line '@LOCK=NAME'
+    @ 0.4: once a boot, after the first read of ORDER.TXT (r4 = the kit list, BUF its text): a line '@LOCK=NAME'
     @ (any case, spaces around '='; NAME as the kit file name, without .KIT) gives the start-up kit: its number
-    @ is 10 + its place in the sorted card list. '@' logged; SK state 1 (the request, from vloop) or 5
+    @ is 10 + its place in the card list (0.5: the stock order, by file name). '@' logged; SK state 1 (the request, from vloop) or 5
     push {{r4, r5, r6, r7, lr}}
     {mov32('r0', SK)}
     ldrb r1, [r0]
@@ -1554,94 +1501,6 @@ sk_log:
 sk_out:
     pop {{r4, r5, r6, pc}}
 
-prio:
-    push {{r4, r5, r6, r7, lr}}
-    mov r7, r0
-    {mov32('r4', BUF)}
-p_line:
-    ldrb r1, [r4]
-    cmp r1, #0
-    beq p_none
-    cmp r1, #32
-    bhi p_name
-    adds r4, #1
-    b p_line
-p_name:
-    movs r5, #0
-p_cmp:
-    ldrb r2, [r7, r5]
-    cmp r5, #12
-    bhs p_nameend
-    cmp r2, #0
-    beq p_nameend
-    cmp r2, #0x2e
-    beq p_nameend
-    ldrb r1, [r4, r5]
-    sub.w r3, r1, #0x61
-    cmp r3, #25
-    it ls
-    subls r1, #0x20
-    sub.w r3, r2, #0x61
-    cmp r3, #25
-    it ls
-    subls r2, #0x20
-    cmp r1, r2
-    bne p_skipline
-    adds r5, #1
-    b p_cmp
-p_nameend:
-    add r4, r5
-p_sp1:
-    ldrb r1, [r4]
-    cmp r1, #32
-    bne p_eq
-    adds r4, #1
-    b p_sp1
-p_eq:
-    cmp r1, #0x3d
-    bne p_skipline
-    adds r4, #1
-p_sp2:
-    ldrb r1, [r4]
-    cmp r1, #32
-    bne p_num
-    adds r4, #1
-    b p_sp2
-p_num:
-    movs r6, #0
-    movs r5, #0
-p_dig:
-    ldrb r1, [r4]
-    sub.w r1, r1, #0x30
-    cmp r1, #9
-    bhi p_numend
-    movs r2, #10
-    mla r6, r6, r2, r1
-    adds r4, #1
-    adds r5, #1
-    cmp r5, #4
-    bhs p_none
-    b p_dig
-p_numend:
-    cmp r5, #0
-    beq p_none
-    cmp r6, #1
-    blo p_none
-    cmp r6, #254
-    bhi p_none
-    mov r0, r6
-    pop {{r4, r5, r6, r7, pc}}
-p_skipline:
-    ldrb r1, [r4]
-    cmp r1, #0
-    beq p_none
-    adds r4, #1
-    cmp r1, #10
-    bne p_skipline
-    b p_line
-p_none:
-    movs r0, #255
-    pop {{r4, r5, r6, r7, pc}}
 
 sbsync:
     @ 0.3V: SARR[channel] = the table's sensitivity (SENSTAB + 8 x channel + 1), plus SBOOST at most SMAX while

@@ -39,7 +39,7 @@ TAGS = {
     'Y': 'hh settings OPEN|CLOSE<<8=%#06x (0.3U: 0xffNN = auto; NN the largest raw, 0.3X the steady rest; 0.3Y: rest|low<<8) raw thresholds open|closed<<8=%#06x 0.3Q',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
-          0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}
+          0x34: 'list-ok', 0x39: 'sorted (before 0.5)', 0: 'none'}
 
 def fmt(m):
     if m[:3] != [0xF0, 0x7D, 0x53]:

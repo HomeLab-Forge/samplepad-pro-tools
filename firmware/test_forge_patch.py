@@ -1,4 +1,4 @@
-"""Emulate the patch with unicorn: log channel, hooks, sort, play view.
+"""Emulate the patch with unicorn: log channel, hooks, ORDER.TXT read, play view.
 
 Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
 (the file forge_patch.py wrote). Stubs stand in for the firmware's own card
@@ -19,7 +19,7 @@ D = 0x10008000
 KITS = ['BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'SALAMNDR', 'SMDRUMS', 'TR808', 'UNRULY', 'USER_001', 'VIRTUOSO']
 SLOTS = [37, 3, 12, 0, 20, 7, 41, 5, 9, 15]
 ORDER = 'SALAMNDR=1\r\nSMDRUMS=2\r\nBIGRUSTY=3\r\nDRSKIT=3\r\nMULDJORD=3\r\nNAKED=3\r\nTR808=3\r\nUNRULY=3\r\nVIRTUOSO=3\r\n'
-WANT = ['SALAMNDR', 'SMDRUMS', 'BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'TR808', 'UNRULY', 'VIRTUOSO', 'USER_001']
+WANT = KITS              # 0.5: no sort; NAME=PRIORITY lines are ignored and the stock order (by file name) stays
 REGS = [UC_ARM_REG_R0 + i for i in range(13)]
 
 def E(i): return D + 0x158 + 44 * i
@@ -246,26 +246,27 @@ def cap_ret(name, r5):
 check('capture: other file types skip on', cap_ret(b'README  TXT', 3), True)
 check('capture: WAV/KIT entries continue normally', cap_ret(b'ORDER   TXT', 2), False)
 
-# 5. post no longer sorts: it logs P and S, keeps r0 and flags a dump. The next
-#    flush sorts the (by then complete) list, logs E with the read result, dumps.
+# 5. post logs P and S, keeps r0 and flags a dump. The next flush reads ORDER.TXT (0.5: for its @LOCK line only,
+#    the list keeps the stock order), logs E with the read result, dumps.
 def armed(**kw):
     m = M(**kw)
     m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+    m.mu.mem_write(B.SK, bytes(4))           # as the first main-loop pass leaves it: the start-up kit not parsed yet
     m.mu.mem_write(B.LS + 0x0C, struct.pack('<IIIB', 0x5244524F, 0x1234, len(ORDER), 0x30))
     m.mu.mem_write(B.LS + 0x1A, b'\0\0')     # the capture hook clears the retry count
     return m
 m = armed()
 regs = m.run(ENT['post'])
 check('post: returns scan result', regs[0], 0x77)
-check('post: does not read or sort', ([c for c in m.calls if c[0] == 'read'], m.chain()), ([], KITS))
+check('post: does not read', ([c for c in m.calls if c[0] == 'read'], m.chain()), ([], KITS))
 m.flush_all()
 ev = decode(m.sent)
 check('flush: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x1234, 0, 512, 512)])
 check('flush: kit order', m.chain(), WANT)
 check('flush: P, S, then E(rc 0, 0 busy passes), then the dump',
       [e[1:] for e in ev[:3]], [('P', 0x30, 10), ('S', 0x30, 10), ('E', 0, 0)])
-check('flush: dump shows the sorted order', [e[3] for e in ev if e[1] == 'N'], WANT)
-check('flush: record consumed, status sorted', bytes(m.mu.mem_read(B.LS + 0x0C, 4)) + bytes(m.mu.mem_read(B.LS + 0x18, 1)), b'\0\0\0\0' + bytes([0x39]))
+check('flush: dump shows the stock order (0.5: no sort)', [e[3] for e in ev if e[1] == 'N'], WANT)
+check('flush: record consumed, status list checked (0x34)', bytes(m.mu.mem_read(B.LS + 0x0C, 4)) + bytes(m.mu.mem_read(B.LS + 0x18, 1)), b'\0\0\0\0' + bytes([0x34]))
 
 # 5b. the unit's real sequence: post on an empty list, then the scan builds it
 m = armed()
@@ -277,19 +278,19 @@ m.run(ENT['inshook'], regs={0: 2, 1: D})
 m.set_list(KITS, SLOTS)
 m.flush_all()
 ev = decode(m.sent)
-check('real order: sorted after the build', m.chain(), WANT)
+check('real order: the stock order after the build', m.chain(), WANT)
 check('real order: one read, one dump', (len([c for c in m.calls if c[0] == 'read']), tags(ev).count('D')), (1, 1))
 
-# 5c. no host reading the USB port (busy flag stuck at 1, as on the unit with no recorder): the sort must not
+# 5c. no host reading the USB port (busy flag stuck at 1, as on the unit with no recorder): the read must not
 #     wait for the log (0.2B..0.3G sorted only when the log drained, so kit order failed without a recorder)
 m = armed()
 m.run(ENT['post'])
 m.mu.mem_write(B.BUSY, b'\1')
 for _ in range(5):
     m.run(ENT['flush'])
-check('no host: sorted although nothing can be sent', (m.chain(), m.sent), (WANT, []))
+check('no host: read although nothing can be sent', (m.chain(), m.sent), (WANT, []))
 m.flush_all()
-check('no host: E and the sorted dump arrive once the host reads', ([e[1:] for e in decode(m.sent) if e[1] == 'E'], [e[3] for e in decode(m.sent) if e[1] == 'N']), ([('E', 0, 0)], WANT))
+check('no host: E and the dump arrive once the host reads', ([e[1:] for e in decode(m.sent) if e[1] == 'E'], [e[3] for e in decode(m.sent) if e[1] == 'N']), ([('E', 0, 0)], WANT))
 
 # 6. no capture: no read, no E, order unchanged
 m = M()
@@ -307,12 +308,12 @@ check('read error: order unchanged', m.chain(), KITS)
 check('read error: E rc 3', [e[1:] for e in ev if e[1] == 'E'], [('E', 3, 0)])
 check('read error: dump still sent', tags(ev).count('D'), 1)
 
-# 7b. card busy (rc 10) for a few passes: keep the record, retry, then sort
+# 7b. card busy (rc 10) for a few passes: keep the record, retry, then read
 m = armed(read_rc=[10, 10, 10])
 m.run(ENT['post'])
 m.flush_all(30)
 ev = decode(m.sent)
-check('busy: sorted once the card is free', m.chain(), WANT)
+check('busy: read once the card is free, order kept', m.chain(), WANT)
 check('busy: 4 reads, E(0, 3), one dump', (len([c for c in m.calls if c[0] == 'read']), [e[1:] for e in ev if e[1] == 'E'], tags(ev).count('D')), (4, [('E', 0, 3)], 1))
 
 # 7c. card busy for too long: give up after MAX_TRIES passes, dump the stock order
@@ -331,7 +332,7 @@ m.run(ENT['post'])
 m.flush_all(10)
 ev = decode(m.sent)
 check('G once with drive 1, fs 8', [e[1:] for e in ev if e[1] == 'G'], [('G', 1, 8)])
-check('G: still sorted after', m.chain(), WANT)
+check('G: order kept after', m.chain(), WANT)
 
 # 7e. kread: wraps the firmware's own read, forwards all five arguments and the result, logs K
 m = M(read_rc=7)
@@ -1883,8 +1884,8 @@ check('home kit line (0.4): ...and unlocking (C)', [x[2] for x in t], ['KIT 16:'
 m = lkm(view=1); t = texts_of(m); del t[:]; lrc(m, LEFT, RIGHT)
 check('home kit line (0.4): with the view on nothing stock is drawn over the grid', [x for x in t if x[2] in ('C', 'LC')], [])
 
-# start-up kit: '@LOCK=NAME' in ORDER.TXT, parsed once after the first sort: the kit's number (10 + its place in the
-# sorted card list), then requested through the stock 0x1A784 from the main loop; locked once it has loaded
+# start-up kit: '@LOCK=NAME' in ORDER.TXT, parsed once after the first read: the kit's number (10 + its place in the
+# card list, in the stock order since 0.5), then requested through the stock 0x1A784 from the main loop; locked once it has loaded
 def skrun(order):
     m = armed(order=order); m.mu.mem_write(B.LS + 0x14, struct.pack('<I', len(order)))   # the file's size
     m.mu.mem_write(B.SK, bytes(4)); m.run(ENT['post']); m.flush_all()
@@ -1892,8 +1893,8 @@ def skrun(order):
     return m, m.chain(), [e[1:] for e in ev if e[1] == '@'], tuple(m.mu.mem_read(B.SK, 2))
 m, ch, ev, sk = skrun(ORDER + '@LOCK=SMDRUMS\r\n')
 check('start-up kit (0.4): @LOCK=SMDRUMS: the order as without it, the line no kit entry', ch, WANT)
-check('start-up kit (0.4): SMDRUMS is second in the sorted list -> number 11 (shown 12), request pending, @ logged', (sk, ev), ((1, 11), [('@', 1, 12)]))
-check('start-up kit (0.4): odd case and spaces: "  @lock = usEr_001" -> the last kit, 19', skrun('  @lock = usEr_001\r\n' + ORDER)[3], (1, 19))
+check('start-up kit (0.5): SMDRUMS is sixth in the stock list -> number 15 (shown 16), request pending, @ logged', (sk, ev), ((1, 15), [('@', 1, 16)]))
+check('start-up kit (0.4): odd case and spaces: "  @lock = usEr_001" -> the ninth kit, 18', skrun('  @lock = usEr_001\r\n' + ORDER)[3], (1, 18))
 check('start-up kit (0.4): a name with .KIT works', skrun(ORDER + '@Lock=Tr808.kit\n')[3], (1, 16))
 m, ch, ev, sk = skrun(ORDER + '@LOCK=NOSUCH\r\n')
 check('start-up kit (0.4): unknown name: nothing to do (state 5), @ logged not found', (ch, sk[0], ev), (WANT, 5, [('@', 2, 0)]))
@@ -1902,9 +1903,9 @@ m, ch, ev, sk = skrun(ORDER)
 check('start-up kit (0.4): no @LOCK line: nothing to do, nothing logged', (ch, sk[0], ev), (WANT, 5, []))
 check('start-up kit (0.4): "LOCK=" without "@" is no start-up kit', skrun(ORDER + 'LOCK=SMDRUMS\n')[3][0], 5)
 m = armed(order=ORDER + '@LOCK=SMDRUMS\n'); m.mu.mem_write(B.SK, bytes([5, 0, 0, 0])); m.run(ENT['post']); m.flush_all()
-check('start-up kit (0.4): parsed once a boot: a later sort (each kit change rescans) leaves it', tuple(m.mu.mem_read(B.SK, 2)), (5, 0))
+check('start-up kit (0.4): parsed once a boot: a later rescan (each kit change) leaves it, and (0.5) ORDER.TXT is not read again', (tuple(m.mu.mem_read(B.SK, 2)), [c for c in m.calls if c[0] == 'read'], bytes(m.mu.mem_read(B.LS + 0x0C, 4))), ((5, 0), [], bytes(4)))
 m = M(); m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 0, 0)); m.mu.mem_write(B.SK, b'\3\x22\0\0'); m.run(ENT['flush'])
-check('start-up kit (0.4): cleared on the first main-loop pass (before any sort)', m.mu.mem_read(B.SK, 4), bytes(4))
+check('start-up kit (0.4): cleared on the first main-loop pass (before any read)', m.mu.mem_read(B.SK, 4), bytes(4))
 # the request: the stock 0x1A784 runs for real (it refuses unless home, no load, no request pending)
 def skm(target=11, t0=100):
     m = lkm(); m.mu.mem_write(B.SECS, struct.pack('<I', t0)); m.mu.mem_write(B.SK, bytes([1, target, t0 & 0xFF, 0]))

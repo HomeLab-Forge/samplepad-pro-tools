@@ -123,6 +123,16 @@ the first 511 bytes are read.
 
 Card kits are still only sorted among themselves.
 
+**0.5 drops the sort.** With `@LOCK=NAME` picking the start-up kit, an order of
+the card kits made no sense any more. `NAME=PRIORITY` lines are ignored, and
+the card kits keep the stock order: the scan inserts each one with `0x227D6`,
+an insertion sort by `strcmp` (`0x3007C`) on the entry's name (`+0x0D`, the
+kit file name without `.KIT`, upper case as FAT stores it). So card kits run
+by file name in byte order: digits before letters, `_` after `Z`. Kit
+numbers on the unit change accordingly (card kits from 11 in that order).
+`ORDER.TXT` is still captured and read the same way, once a boot, for its
+`@LOCK` line (see 0.4); after that the record is dropped unread.
+
 The read goes through the firmware's own file read (`0x1E8B0`) with the
 file's first cluster as the handle, the same value the firmware's open
 command (`0x24942`, command `0x1A`) returns for a kit file.
@@ -168,7 +178,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw; 0.3X: the steady rest reading; 0.3Y: rest \| low << 8 | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
-read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
+read, `0x34` list checked, `0x39` sorted (before 0.5), `0` nothing captured.
 
 A dump follows the first pass, every rebuild and every sort. Events queue in an
 67-packet ring (84 before 0.3O, 68 before 0.4), so they are kept from before USB is up. When the ring is full,
@@ -1456,6 +1466,14 @@ engine cuts through a mute group.
   (was one per 16, about 1 s). The ticks left over carry to the next step.
 - Applies on every page, grid on or off. The stock's "last hit pad stays lit"
   is gone, also on the pad edit pages.
+
+**Kit order.** The card kit sort by `NAME=PRIORITY` lines is gone (see
+**ORDER.TXT**): card kits keep the stock order, by file name, and `ORDER.TXT`
+is read once a boot for the `@LOCK` line only (`orderread`, in place of
+`sortkits`; `prio` removed). The `@LOCK` kit's number is 10 + its place in the
+stock list. Tests: the order untouched by `NAME=PRIORITY` lines, the `@LOCK`
+numbers in the stock list (SMDRUMS 16, USER_001 19), no second read once the
+start-up kit is settled.
 
 **RAM.** Main SRAM is full (data to `0x1000FA20`, the stack to `0x1000FE20`,
 the patch to the end), and the log ring cannot shrink without losing the boot

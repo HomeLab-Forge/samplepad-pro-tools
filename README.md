@@ -81,7 +81,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | | | |
 |---|---|---|
 | ![](docs/img/tile-pad-waiting.png)<br>Waiting | ![](docs/img/tile-pad-loading.png)<br>Loading | ![](docs/img/tile-pad-hit.png)<br>After hits |
-| ![](docs/img/tile-pad-late.png)<br>In time: `2& +6` | ![](docs/img/tile-pad-flash.png)<br>Over 50 ms out: flashes | ![](docs/img/tile-pad-na.png)<br>`N/A` |
+| ![](docs/img/tile-pad-late.png)<br>In time: `2& +6` | ![](docs/img/tile-pad-flash.png)<br>Out of time (over 35 % of a 16th, at most 50 ms): flashes | ![](docs/img/tile-pad-na.png)<br>`N/A` |
 | ![](docs/img/tile-hihat-opn.png)<br>Hi-hat open | ![](docs/img/tile-hihat-mid.png)<br>Hi-hat mid | ![](docs/img/tile-hihat-cls.png)<br>Hi-hat closed |
 | ![](docs/img/tile-kit-first.png)<br>First kit | ![](docs/img/tile-kit.png)<br>Middle kit | ![](docs/img/tile-kit-last.png)<br>Last kit |
 

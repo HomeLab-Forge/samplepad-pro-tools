@@ -18,7 +18,7 @@ What 0.4A does (details in docs/firmware.md):
   that kit at start-up and locks it.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the 16th-note count the hit landed on and its surplus in ms,
-  '2& +6', the cell flashing when more than TOL_MS out), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
+  '2& +6', the cell flashing when out by more than min(50 ms, 35 % of a 16th)), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
   on top and the hi-hat pedal tile (OPN MID CLS over their zones, the stock pedal state
   inverted; a bar of how far the pedal is pressed with ticks where the stock switches) | Kick
   at the bottom.
@@ -92,7 +92,8 @@ with neither sample layer reads N/A in the play view.
 0.4 (VER 0x0403; from here a feature bumps the number, a fix adds a letter): Left+Right toggles a kit lock, RAM only;
 '@LOCK=NAME' in KITS/ORDER.TXT starts on that card kit, locked.
 0.4A (VER 0x0404): with the metronome on, a hit snaps to the nearest 16th of the beat clicks and shows its count in
-the bar ('1', '1e', '1&', '1a', '2' ...) and the surplus in ms; out of time past TOL_MS (50 ms) instead of 30.
+the bar ('1', '1e', '1&', '1a', '2' ...) and the surplus in ms; out of time past min(50 ms, 35 % of a 16th) instead of
+min(30 ms, 20 % of an 8th).
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -180,7 +181,9 @@ SBOOST, SMAX = 6, 28      # 0.3V: +3 levels, at most level 8
 SCANLIT = {0x27388: (0x2701A, 0x271BE), 0x28064: (0x27E64, 0x27E98, 0x27ED6, 0x27F1E, 0x27F86, 0x27FBA, 0x27FF4),
            0x28478: (0x28090, 0x280CA, 0x2810A, 0x282F4, 0x28376, 0x2841E, 0x28464)}
 FLASH = 300               # ticks (about 150 ms) an out-of-time cell stays inverted
-TOL_MS = 50               # 0.4A: a hit within this many ms of its 16th is in time (0.3P: min(30 ms, 20 % of an 8th))
+TOL_MAX_MS, TOL_PCT = 50, 35   # 0.4A: a hit within min(TOL_MAX_MS, TOL_PCT % of a 16th) ms of its 16th is in time, rounded
+                          # (0.3P: min(30 ms, 20 % of an 8th)); a 16th is 15000 / BPM ms: 96 BPM 50 ms, 120 44, 200 26, 280 19
+def tol_ms(bpm): return min(TOL_MAX_MS, (TOL_PCT * 150 + bpm // 2) // bpm)
 KITNEXT = 0x1580E         # 0.4: the stock next kit (the home page's Right click handler, 0x1580F with the Thumb bit)
 KITPREV = 0x15672         # 0.4: previous kit (Left, 0x15673)
 KITSEL = 0x15968          # 0.4: select a kit by number (from the kit request state machine 0x1A7B6, 0x100001FF)
@@ -1774,7 +1777,7 @@ hitbpm:
     @ (input): the hit of its group (pads 0..7, Ext1 8 for inputs 8 and 9, Ext2 9, Kick 10; the hi-hat none).
     @ Metronome on with a beat click in the last 8000 ticks (0.4A): the hit snaps to the nearest 16th of the grid the
     @ click and the tempo make; the value is the count it landed on (beat in the bar x 4 + 16th, bits 10-15) and the
-    @ surplus in ms (bits 0-9, signed), out of time past TOL_MS. Otherwise, when the group's last hit is still within
+    @ surplus in ms (bits 0-9, signed), out of time past min(TOL_MAX_MS, TOL_PCT % of a 16th). Otherwise, when the group's last hit is still within
     @ HITWIN, the tempo between the two, 120000 / ticks, shown if 30..300 BPM
     push {{r4, r5, r6, r7, r8, lr}}
     cmp r0, #12
@@ -1827,8 +1830,15 @@ hb_g:
     movge r12, r0
     add r12, r2
     {udiv('r12', 'r12', 'r1')}
-    movs r1, #13
-    cmp.w r12, #{TOL_MS}
+    @ the limit: min(TOL_MAX_MS, TOL_PCT % of a 16th) = TOL_PCT x 150 / BPM ms, rounded
+    movw r1, #{TOL_PCT * 150}
+    add.w r1, r1, r2, lsr #1
+    {udiv('r1', 'r1', 'r2')}
+    cmp r1, #{TOL_MAX_MS}
+    it hi
+    movhi r1, #{TOL_MAX_MS}
+    cmp r12, r1
+    mov.w r1, #13
     it hi
     orrhi r1, r1, #2
     cmp r0, #0

@@ -105,7 +105,7 @@ for i, gap, v in ((0, 1000, 118), (2, 1250, 96), (3, 500, 70), (5, 0, 40), (6, 6
 show(m, 'hits', ('tile-pad-hit', cellbox(0)), ('tile-ext1-hit', TILE['ext1']), ('tile-kick-hit', TILE['kick']))
 
 # metronome on at 96 BPM (a beat = 1250 ticks, a 16th 312.5): the count each hit landed on and its surplus in ms,
-# out of time (past TOL_MS) inverted. The click is on beat 1: 2& +6, 3 -8, 4 +63 (flashed), 1e +2, 3e -4
+# out of time (past min(TOL_MAX_MS, TOL_PCT % of a 16th): 50 ms at 96 BPM) inverted. The click is on beat 1: 2& +6, 3 -8, 4 +63 (flashed), 1e +2, 3e -4
 m = demo(metro=1)
 for i, dt, v in ((0, 1250 + 625 + 12, 110), (2, 2 * 1250 - 16, 90), (3, 3 * 1250 + 125, 100), (6, 312 + 4, 70), (11, 2 * 1250 + 312 - 8, 120)):
     T.metro_hit(m, i, 30000, dt, bpm=96)
@@ -248,7 +248,7 @@ if Image:
     anims.append(('anim-hits', run(m, t0, 4200 + 2400, hits(m, *hs), every=120)))
 
     # 3. metronome on at 96 BPM: the stock metronome is not emulated, so its click time (VS2 + 56) and beat (MBEAT)
-    #    are set by hand on each beat; hits show their count and surplus, out of time (past TOL_MS) invert the cell
+    #    are set by hand on each beat; hits show their count and surplus, out of time (past the limit) invert the cell
     #    for ~150 ms.
     #    Then Up held through the key scanner: the patch's repeat steps the tempo (the stock +1 routine stubbed).
     m = demo(metro=1, bpm=96); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.IRQTICK, bytes(4))

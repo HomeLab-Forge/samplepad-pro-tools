@@ -1349,10 +1349,14 @@ mod `n` again (a hit past beat 4 is in the next bar), where `n` is
 reads against the click before: `k` = 4 is the next beat.
 
 The value slot (`VS2 + 22`, flag 4) holds the count in bits 10-15 (beat x 4 +
-16th) and the surplus in bits 0-9, signed. Out of time is `|surplus| >`
-`TOL_MS` (50 ms, was `min(30 ms, 20 % of an 8th)`): the cell flashes as
-before. At 150 BPM and up half a 16th is 50 ms or less, so a hit there never
-flashes.
+16th) and the surplus in bits 0-9, signed. Out of time is `|surplus|` past
+the limit `min(TOL_MAX_MS, TOL_PCT % of a 16th)` with `TOL_MAX_MS` = 50 and
+`TOL_PCT` = 35 (was `min(30 ms, 20 % of an 8th)`): the cell flashes as before.
+From the same 16th the snap uses, `15000 / BPM` ms, the limit is `(TOL_PCT x
+150 + BPM / 2) / BPM` ms (rounded), capped at 50: 30 to 106 BPM 50 ms, 120 BPM
+44, 150 35, 200 26, 280 19. A fixed limit would never flash at fast tempos,
+where half a 16th is below it; 35 % of a 16th leaves the outer 15 % on each
+side of a 16th's half way as out of time at any tempo.
 
 **Drawing** (`pbpm`): the beat `1`..`9`, then `e`, `&` or `a` for the 2nd,
 3rd and 4th 16th, a space (3 px), then the surplus signed, without a sign when
@@ -1365,11 +1369,12 @@ Metronome off, the hit tempo is unchanged.
 Tests: the click capture (beat 0 on the first-click flag, beats from `MSEQ +
 1`, a click between beats counted but no grid point, no accent counting 1..4,
 no click); the 16 grid points of a bar (`1` .. `4a`), small surpluses (`2 +6`,
-`2& -3`, `3e +41`), both sides of a 16th midpoint (`1e +62`, `1& -62`), the 50
-ms limit both sides (50 in, 51 out), the wrap past beat 4 into the next bar, a
+`2& -3`, `3e +41`), both sides of a 16th midpoint (`1e +62`, `1& -62`), the
+limit at 30, 96, 120, 150, 200 and 280 BPM (50 50 44 35 26 19 ms), on both sides,
+in time at the limit and out 1 ms past it, the wrap past beat 4 into the next bar, a
 3-beat bar, no accent, a garbage `MBEAT`; 30, 96, 120 and 280 BPM against the
 same arithmetic in Python (non-integer 16ths at 96 and 280); the drawn fields
-(`2 +55` inverted, `2 -20`, `2& +6`, `3 0`, `4a -49`, the role cut before
+(`2 +55` inverted, `2 -20`, `2& +6`, `3 0`, `4a -44`, the role cut before
 them); metronome off unchanged; the flash, borders and fade as in 0.3P.
 
 ### Velocity

@@ -1252,7 +1252,7 @@ check('beat (0.4A): without the accent (MSTATE + 3 set) every click is a beat, c
 mcall(m, pos=(0, 0, 25), t=9000, mseq=(0, 0, 0))
 check('beat (0.4A): no click -> nothing changes', (clicks(m), beat(m)), ((8500, 8), 0))
 # 0.4A: with the metronome on and a beat click in the last 8000 ticks, a hit snaps to the nearest 16th and shows the
-# count it landed on and the surplus in ms; out of time past TOL_MS
+# count it landed on and the surplus in ms; out of time past min(TOL_MAX_MS, TOL_PCT % of a 16th)
 SUBS = ('', 'e', '&', 'a')
 def metro_hit(m, i, click, dt, bpm=120, metro=1, beat=0, bar=0, noacc=0):
     m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm))
@@ -1265,8 +1265,9 @@ def metro_hit(m, i, click, dt, bpm=120, metro=1, beat=0, bar=0, noacc=0):
 def expect(dt, bpm, beat=0, bar=4):  # the same arithmetic in Python: the nearest 16th, the surplus in ms rounded half away from 0
     x = dt * bpm; k = (x + 15000) // 30000; r = x - 30000 * k; ms = (abs(r) + bpm) // (2 * bpm); ms = -ms if r < 0 else ms
     n = (beat % bar) * 4 + k; n = (n // 4 % bar) * 4 + n % 4
-    return (f'{n // 4 + 1}{SUBS[n % 4]}', ms, 15 if abs(ms) > B.TOL_MS else 13)
-check('count: TOL_MS is 50', B.TOL_MS, 50)
+    return (f'{n // 4 + 1}{SUBS[n % 4]}', ms, 15 if abs(ms) > B.tol_ms(bpm) else 13)
+check('count: the limit min(50 ms, 35 % of a 16th), rounded: 30, 96, 120, 150, 200, 280 BPM -> 50 50 44 35 26 19',
+      [B.tol_ms(b) for b in (30, 96, 120, 150, 200, 280)], [50, 50, 44, 35, 26, 19])
 m = grid()
 check('count: 120 BPM, the 16 grid points of a bar from beat 1 read 1 1e 1& 1a 2 ... 4a, surplus 0',
       [metro_hit(m, 0, 20000, 250 * k)[:2] for k in range(16)], [(f'{b}{s_}', 0) for b in '1234' for s_ in SUBS])
@@ -1275,8 +1276,15 @@ check('count: 6 ticks before 2& -> 2& -3', metro_hit(m, 1, 20000, 1494), ('2&', 
 check('count: 82 ticks past 3e (+41)', metro_hit(m, 1, 20000, 2332), ('3e', 41, 13))
 check('count: next to the 16th midpoint (62.5 ms): 374 ticks -> 1e +62, out of time', metro_hit(m, 2, 20000, 374), ('1e', 62, 15))
 check('count: ...376 ticks -> 1& -62, the nearer 16th, never past half a 16th', metro_hit(m, 2, 20000, 376), ('1&', -62, 15))
-check('count: threshold: +50 ms in time, +51 out', (metro_hit(m, 3, 20000, 1100), metro_hit(m, 3, 20000, 1102)), (('2', 50, 13), ('2', 51, 15)))
-check('count: threshold: -50 ms in time, -51 out', (metro_hit(m, 3, 20000, 900), metro_hit(m, 3, 20000, 898)), (('2', -50, 13), ('2', -51, 15)))
+check('count: limit at 120 BPM (44 ms): +44 in time, +45 out', (metro_hit(m, 3, 20000, 1088), metro_hit(m, 3, 20000, 1090)), (('2', 44, 13), ('2', 45, 15)))
+check('count: limit at 120 BPM: -44 in time, -45 out', (metro_hit(m, 3, 20000, 912), metro_hit(m, 3, 20000, 910)), (('2', -44, 13), ('2', -45, 15)))
+LIM = [(30, 4000, 50), (96, 1250, 50), (150, 800, 35), (200, 600, 26), (280, 429, 19)]   # (BPM, a beat in ticks, limit)
+def lim(b, beat, ms, sign):          # the hit nearest beat 2 + sign x ms whose surplus reads exactly that
+    for d in range(-4, 5):
+        r = metro_hit(m, 3, 20000, beat + sign * 2 * ms + d, bpm=b)
+        if r[:2] == ('2', sign * ms): return r[2]
+check('count: the limit scales with the tempo: at 30, 96, 150, 200, 280 BPM the limit is in time and one ms past it out, both sides',
+      [(lim(b, bt, l, s), lim(b, bt, l + 1, s)) for b, bt, l in LIM for s in (1, -1)], [(13, 15)] * 10)
 check('count: the click on beat 4: 3 16ths on -> 4a, a beat on -> 1 of the next bar', (metro_hit(m, 4, 20000, 750, beat=3), metro_hit(m, 4, 20000, 1004, beat=3)), (('4a', 0, 13), ('1', 2, 13)))
 check('count: the click on beat 3, a hit just before the next click -> 4 -2', metro_hit(m, 4, 20000, 996, beat=2), ('4', -2, 13))
 check('count: two beats on from beat 4 -> 2 (the next bar), with 0.5 ms rounded away from 0', metro_hit(m, 4, 20000, 2001, beat=3), ('2', 1, 13))
@@ -1289,15 +1297,15 @@ check('count: 30, 96, 120 and 280 BPM: grid points, small surpluses and the 16th
       [metro_hit(m, 6, 20000, d, bpm=b) for b, d in CASES], [expect(d, b) for b, d in CASES])
 check('count: 30 BPM (16th 500 ms): 499 ticks -> 1 +250 (half a 16th), 501 -> 1e -250, both out', (metro_hit(m, 6, 20000, 499, bpm=30), metro_hit(m, 6, 20000, 501, bpm=30)), (('1', 250, 15), ('1e', -250, 15)))
 check('count: 96 BPM (16th 312.5 ticks): 1270 ticks -> 2 +10', metro_hit(m, 6, 20000, 1270, bpm=96), ('2', 10, 13))
-check('count: 280 BPM (16th 53.6 ms): 482 ticks -> 2 +27, 483 -> 2e -26, never out of time', (metro_hit(m, 6, 20000, 482, bpm=280), metro_hit(m, 6, 20000, 483, bpm=280)), (('2', 27, 13), ('2e', -26, 13)))
+check('count: 280 BPM (16th 53.6 ms, limit 19): 482 ticks -> 2 +27, 483 -> 2e -26, both out; 469 -> 2 +20 out, 466 -> 2 +19 in', (metro_hit(m, 6, 20000, 482, bpm=280), metro_hit(m, 6, 20000, 483, bpm=280), metro_hit(m, 6, 20000, 469, bpm=280), metro_hit(m, 6, 20000, 466, bpm=280)), (('2', 27, 15), ('2e', -26, 15), ('2', 20, 15), ('2', 19, 13)))
 check('count: the click 8000 ticks old -> the hit tempo instead (a first hit: 0)', metro_hit(m, 7, 20000, 8000), (0, 8))
 m = grid(); metro_hit(m, 7, 20000, 0, metro=0)
 check('count: metronome off -> the hit tempo as before', (metro_hit(m, 7, 20000, 1000, metro=0), tempo(m, 7)), ((1000, 9), 120))
 m = grid(); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); metro_hit(m, 3, 30000, 1110); metro_hit(m, 2, 30000, 960); metro_hit(m, 1, 30000, 1512); metro_hit(m, 0, 30000, 2000)
 def rinv(m, i, t): cx, cy = CELL[i]; w = pw(t); return cols(m, cx + 77 - w + 1, cy + 5, w) == [~c & 0xFF for c in render(t)]
 check('count: drawn right-aligned: 2 +55 (in the inverted cell), 2 -20, 2& +6, 3 0', (draw(m), rinv(m, 3, '2 +55'), right(m, 2, '2 -20'), right(m, 1, '2& +6'), right(m, 0, '3 0')), (0x7FFF, True, True, True, True))
-m2 = grid(); metro_hit(m2, 5, 30000, 750 + 250 * 4 * 2 - 98, beat=1); metro_hit(m2, 0, 30000, 4 * 250 + 250 + 80); draw(m2)
-check('count: the widest field 4a -49 and 2e +40 fit, the role cut before them', (right(m2, 5, '4a -49'), right(m2, 0, '2e +40'), shows(m2, 0, 'CRASH1', right=77 - pw('2e +40') - 4)), (True, True, drawn(cut('CRASH1', 77 - pw('2e +40') - 4 - 3 + 1))))
+m2 = grid(); metro_hit(m2, 5, 30000, 750 + 250 * 4 * 2 - 88, beat=1); metro_hit(m2, 0, 30000, 4 * 250 + 250 + 80); draw(m2)
+check('count: the widest field 4a -44 and 2e +40 fit, the role cut before them', (right(m2, 5, '4a -44'), right(m2, 0, '2e +40'), shows(m2, 0, 'CRASH1', right=77 - pw('2e +40') - 4)), (True, True, drawn(cut('CRASH1', 77 - pw('2e +40') - 4 - 3 + 1))))
 def cellink(m, i): cx, cy = CELL[i]; return px(m, cx + 40, cy + 12)
 check('flash: the out-of-time cell is inverted, the other not', (cellink(m, 3), cellink(m, 2)), (1, 0))
 check('flash: its bar stays readable, the fill white on black', (px(m, CELL[3][0] + 30, CELL[3][1] + 18), px(m, CELL[3][0] + 30, CELL[3][1] + 16), px(m, CELL[2][0] + 30, CELL[2][1] + 18)), (0, 1, 1))

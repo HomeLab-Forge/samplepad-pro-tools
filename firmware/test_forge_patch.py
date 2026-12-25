@@ -856,7 +856,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1127,8 +1127,8 @@ def hit(m, i, v):
 # within HITWIN shows 120000 / ticks right-aligned on line 1 when 30..300; the fade step forgets hits HITWIN old
 def at(m, t): m.mu.mem_write(B.SECS, struct.pack('<I', t // 2000)); m.mu.mem_write(B.TICK, struct.pack('<I', t % 2000))
 def hitat(m, i, t, v=80): at(m, t); hit(m, i, v)
-def tempo(m, g):                     # what bpmof shows: an offset as is, a mean interval as 120000 / mean when 30..300
-    f = rd(m.mu, B.VS2 + 44 + g, '<B'); v = rd(m.mu, B.VS2 + 22 + 2 * g, '<h' if f & 4 else '<H')
+def tempo(m, g):                     # what bpmof shows: a count and surplus as stored, a mean interval as 120000 / mean when 30..300
+    f = rd(m.mu, B.VS2 + 44 + g, '<B'); v = rd(m.mu, B.VS2 + 22 + 2 * g, '<H')
     if not f & 1: return 0
     if f & 4: return v
     b = 120000 // v if v else 0
@@ -1209,8 +1209,9 @@ check('roles: HTM High Tom, HCF Hi-Hat', [r for c, r in B.ROLES if c in ('HTM', 
 # 0.3P: the metronome's sequencer callback (MCLICK) starts with b.w mclick, which notes a click when the callback
 # will send one, then runs the callback's first instruction and goes on at MCLICK + 4
 SLOT = 0x10008000
-def mcall(m, flag13=0, pos=(0, 0, 0), tpc=24, skip=0, t=None):
+def mcall(m, flag13=0, pos=(0, 0, 0), tpc=24, skip=0, t=None, mseq=(0, 0, 0), noacc=0):
     if t is not None: at(m, t)
+    m.mu.mem_write(B.MSEQ, bytes(mseq)); m.mu.mem_write(B.MSTATE + 3, bytes([noacc]))
     m.mu.mem_write(SLOT + 8, struct.pack('<I', pos[2])); m.mu.mem_write(SLOT + 0xC, struct.pack('<BxH', pos[0], pos[1]))
     m.mu.mem_write(SLOT + 0x13, bytes([flag13])); m.mu.mem_write(B.MSEQ + 4, struct.pack('<H', tpc)); m.mu.mem_write(B.MSTATE + 4, bytes([skip]))
     stop = []
@@ -1233,30 +1234,79 @@ mcall(m, pos=(0, 0, 0), tpc=0, t=6200)
 check('click: ticks per click 0 -> none (no division by 0)', clicks(m), (6000, 2))
 m.mu.mem_write(B.IRQTICK, struct.pack('<I', 7)); mcall(m, flag13=1, t=7000); m.mu.mem_write(B.IRQTICK, struct.pack('<I', 0))
 check('click: the time counts timer ticks 0x15208 has not taken yet', clicks(m)[0], 7007)
-# with the metronome on and a click in the last 8000 ticks, a hit shows its offset from the nearest 8th in ms
-def metro_hit(m, i, click, dt, bpm=120, metro=1):
+# 0.4A: only a beat click sets the grid, with its beat in the bar (MBEAT)
+def beat(m): return rd(m.mu, B.MBEAT, '<B')
+m = grid(); m.mu.mem_write(B.MBEAT, b'\7')
+mcall(m, flag13=1, t=5000, mseq=(2, 3, 0))
+check('beat (0.4A): the first-click flag is beat 1 of the bar (MBEAT 0)', (clicks(m), beat(m)), ((5000, 1), 0))
+mcall(m, pos=(0, 0, 24), t=5500, mseq=(0, 0, 0))
+check('beat (0.4A): accent on, no clicks between beats: MSEQ + 1 = 0 -> beat 2', (clicks(m), beat(m)), ((5500, 2), 1))
+mcall(m, pos=(0, 0, 72), t=6500, mseq=(0, 2, 0))
+check('beat (0.4A): MSEQ + 1 = 2 -> beat 4', (clicks(m), beat(m)), ((6500, 3), 3))
+mcall(m, pos=(0, 0, 96), t=6750, mseq=(0, 0, 1))
+check('beat (0.4A): a click between the beats (MSEQ 0 < MSEQ + 2 = 1): counted, not a grid point', (clicks(m), beat(m)), ((6500, 4), 3))
+mcall(m, pos=(0, 0, 120), t=7000, mseq=(1, 0, 1))
+check('beat (0.4A): ...the click after it (MSEQ = MSEQ + 2) is the beat', (clicks(m), beat(m)), ((7000, 5), 1))
+for t, b in ((7500, 2), (8000, 3), (8500, 0)): mcall(m, pos=(0, 0, 24), t=t, mseq=(0, 9, 0), noacc=1)
+check('beat (0.4A): without the accent (MSTATE + 3 set) every click is a beat, counted on 1..4 from the last', (clicks(m), beat(m)), ((8500, 8), 0))
+mcall(m, pos=(0, 0, 25), t=9000, mseq=(0, 0, 0))
+check('beat (0.4A): no click -> nothing changes', (clicks(m), beat(m)), ((8500, 8), 0))
+# 0.4A: with the metronome on and a beat click in the last 8000 ticks, a hit snaps to the nearest 16th and shows the
+# count it landed on and the surplus in ms; out of time past TOL_MS
+SUBS = ('', 'e', '&', 'a')
+def metro_hit(m, i, click, dt, bpm=120, metro=1, beat=0, bar=0, noacc=0):
     m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm))
+    m.mu.mem_write(B.MBEAT, bytes([beat])); m.mu.mem_write(B.MSTATE + 3, bytes([noacc])); m.mu.mem_write(B.MSTATE + 6, bytes([bar]))
     m.mu.mem_write(B.VS2 + 56, struct.pack('<I', click)); hitat(m, i, click + dt)
-    return (rd(m.mu, B.VS2 + 22 + 2 * i, '<h'), rd(m.mu, B.VS2 + 44 + i, '<B'))
+    v, f = rd(m.mu, B.VS2 + 22 + 2 * i, '<H'), rd(m.mu, B.VS2 + 44 + i, '<B')
+    if not f & 4: return (v, f)
+    n = v >> 10; ms = (v & 0x3FF) - (0x400 if v & 0x200 else 0)
+    return (f'{n // 4 + 1}{SUBS[n % 4]}', ms, f)
+def expect(dt, bpm, beat=0, bar=4):  # the same arithmetic in Python: the nearest 16th, the surplus in ms rounded half away from 0
+    x = dt * bpm; k = (x + 15000) // 30000; r = x - 30000 * k; ms = (abs(r) + bpm) // (2 * bpm); ms = -ms if r < 0 else ms
+    n = (beat % bar) * 4 + k; n = (n // 4 % bar) * 4 + n % 4
+    return (f'{n // 4 + 1}{SUBS[n % 4]}', ms, 15 if abs(ms) > B.TOL_MS else 13)
+check('count: TOL_MS is 50', B.TOL_MS, 50)
 m = grid()
-check('offset: 120 BPM (8th = 500 ticks), 3 8ths + 20 ticks late -> +10 ms, in time', metro_hit(m, 0, 20000, 1520), (10, 13))
-check('offset: 80 ticks early -> -40 ms, out of time (past 30 ms): flag 2', metro_hit(m, 1, 20000, 920), (-40, 15))
-check('offset: exactly 30 ms late is in time', metro_hit(m, 2, 20000, 560), (30, 13))
-check('offset: 280 BPM: 20 % of an 8th (6000 / 280 = 21 ms) is the limit -> 25 ms out', metro_hit(m, 3, 20000, 214 + 50, bpm=280)[1], 15)
-check('offset: the click 8000 ticks old -> the hit tempo instead (a first hit: 0)', metro_hit(m, 4, 20000, 8000), (0, 8))
-check('offset: metronome off -> the hit tempo', metro_hit(m, 5, 20000, 100, metro=0)[1] & 4, 0)
-m = grid(); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); metro_hit(m, 3, 30000, 1080); metro_hit(m, 2, 30000, 960)
+check('count: 120 BPM, the 16 grid points of a bar from beat 1 read 1 1e 1& 1a 2 ... 4a, surplus 0',
+      [metro_hit(m, 0, 20000, 250 * k)[:2] for k in range(16)], [(f'{b}{s_}', 0) for b in '1234' for s_ in SUBS])
+check('count: 120 BPM, 12 ticks past beat 2 -> 2 +6 in time', metro_hit(m, 1, 20000, 1012), ('2', 6, 13))
+check('count: 6 ticks before 2& -> 2& -3', metro_hit(m, 1, 20000, 1494), ('2&', -3, 13))
+check('count: 82 ticks past 3e (+41)', metro_hit(m, 1, 20000, 2332), ('3e', 41, 13))
+check('count: next to the 16th midpoint (62.5 ms): 374 ticks -> 1e +62, out of time', metro_hit(m, 2, 20000, 374), ('1e', 62, 15))
+check('count: ...376 ticks -> 1& -62, the nearer 16th, never past half a 16th', metro_hit(m, 2, 20000, 376), ('1&', -62, 15))
+check('count: threshold: +50 ms in time, +51 out', (metro_hit(m, 3, 20000, 1100), metro_hit(m, 3, 20000, 1102)), (('2', 50, 13), ('2', 51, 15)))
+check('count: threshold: -50 ms in time, -51 out', (metro_hit(m, 3, 20000, 900), metro_hit(m, 3, 20000, 898)), (('2', -50, 13), ('2', -51, 15)))
+check('count: the click on beat 4: 3 16ths on -> 4a, a beat on -> 1 of the next bar', (metro_hit(m, 4, 20000, 750, beat=3), metro_hit(m, 4, 20000, 1004, beat=3)), (('4a', 0, 13), ('1', 2, 13)))
+check('count: the click on beat 3, a hit just before the next click -> 4 -2', metro_hit(m, 4, 20000, 996, beat=2), ('4', -2, 13))
+check('count: two beats on from beat 4 -> 2 (the next bar), with 0.5 ms rounded away from 0', metro_hit(m, 4, 20000, 2001, beat=3), ('2', 1, 13))
+check('count: a 3-beat bar (MSTATE + 6 = 3): a beat on from beat 3 -> 1', metro_hit(m, 5, 20000, 1000, beat=2, bar=3), ('1', 0, 13))
+check('count: no accent (MSTATE + 3 set): counted in 4 whatever MSTATE + 6 says', metro_hit(m, 5, 20000, 1000, beat=2, bar=3, noacc=1), ('4', 0, 13))
+check('count: MBEAT past the bar (garbage) is taken mod the beats', metro_hit(m, 5, 20000, 0, beat=9), ('2', 0, 13))
+CASES = [(30, d) for d in (0, 1000, 3040, 499, 501, 2500, 7999)] + [(96, d) for d in (938, 1250, 1270, 1406, 1407, 2187)] + \
+        [(120, d) for d in (0, 125, 126, 1625, 3999)] + [(280, d) for d in (0, 107, 429, 469, 482, 483, 1714, 7000)]
+check('count: 30, 96, 120 and 280 BPM: grid points, small surpluses and the 16th midpoints as the Python arithmetic',
+      [metro_hit(m, 6, 20000, d, bpm=b) for b, d in CASES], [expect(d, b) for b, d in CASES])
+check('count: 30 BPM (16th 500 ms): 499 ticks -> 1 +250 (half a 16th), 501 -> 1e -250, both out', (metro_hit(m, 6, 20000, 499, bpm=30), metro_hit(m, 6, 20000, 501, bpm=30)), (('1', 250, 15), ('1e', -250, 15)))
+check('count: 96 BPM (16th 312.5 ticks): 1270 ticks -> 2 +10', metro_hit(m, 6, 20000, 1270, bpm=96), ('2', 10, 13))
+check('count: 280 BPM (16th 53.6 ms): 482 ticks -> 2 +27, 483 -> 2e -26, never out of time', (metro_hit(m, 6, 20000, 482, bpm=280), metro_hit(m, 6, 20000, 483, bpm=280)), (('2', 27, 13), ('2e', -26, 13)))
+check('count: the click 8000 ticks old -> the hit tempo instead (a first hit: 0)', metro_hit(m, 7, 20000, 8000), (0, 8))
+m = grid(); metro_hit(m, 7, 20000, 0, metro=0)
+check('count: metronome off -> the hit tempo as before', (metro_hit(m, 7, 20000, 1000, metro=0), tempo(m, 7)), ((1000, 9), 120))
+m = grid(); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); metro_hit(m, 3, 30000, 1110); metro_hit(m, 2, 30000, 960); metro_hit(m, 1, 30000, 1512); metro_hit(m, 0, 30000, 2000)
 def rinv(m, i, t): cx, cy = CELL[i]; w = pw(t); return cols(m, cx + 77 - w + 1, cy + 5, w) == [~c & 0xFF for c in render(t)]
-check('offset: drawn signed, right-aligned: +40 (in the inverted cell) and -20', (draw(m), rinv(m, 3, '+40'), right(m, 2, '-20')), (0x7FFF, True, True))
+check('count: drawn right-aligned: 2 +55 (in the inverted cell), 2 -20, 2& +6, 3 0', (draw(m), rinv(m, 3, '2 +55'), right(m, 2, '2 -20'), right(m, 1, '2& +6'), right(m, 0, '3 0')), (0x7FFF, True, True, True, True))
+m2 = grid(); metro_hit(m2, 5, 30000, 750 + 250 * 4 * 2 - 98, beat=1); metro_hit(m2, 0, 30000, 4 * 250 + 250 + 80); draw(m2)
+check('count: the widest field 4a -49 and 2e +40 fit, the role cut before them', (right(m2, 5, '4a -49'), right(m2, 0, '2e +40'), shows(m2, 0, 'CRASH1', right=77 - pw('2e +40') - 4)), (True, True, drawn(cut('CRASH1', 77 - pw('2e +40') - 4 - 3 + 1))))
 def cellink(m, i): cx, cy = CELL[i]; return px(m, cx + 40, cy + 12)
 check('flash: the out-of-time cell is inverted, the other not', (cellink(m, 3), cellink(m, 2)), (1, 0))
 check('flash: its bar stays readable, the fill white on black', (px(m, CELL[3][0] + 30, CELL[3][1] + 18), px(m, CELL[3][0] + 30, CELL[3][1] + 16), px(m, CELL[2][0] + 30, CELL[2][1] + 18)), (0, 1, 1))
 check('border: kit cell over the flashed P4 -> their line white; P3 | P4 stays black', (px(m, 120, GY + CH), px(m, 80, GY + CH + 10), px(m, 120, GY)), (0, 1, 1))
-metro_hit(m, 4, 30000, 1080); draw(m)
+metro_hit(m, 4, 30000, 1110); draw(m)
 check('border: P4 | P5 both flashed -> the line between them white, P5 | P2 above black', (px(m, 160, GY + CH + 10), px(m, 200, GY + CH)), (0, 1))
-at(m, 30000 + 1080 + B.FLASH); loop(m, 1)
-check('flash: FLASH ticks later the fade step ends it, the cell and the lines redraw plain, the offset stays', (rd(m.mu, B.VS2 + 47, '<B'), draw(m), cellink(m, 3), px(m, 120, GY + CH), right(m, 3, '+40')), (13, 0x7FFF, 0, 1, True))
-m = grid(); m.mu.mem_write(KIT + 8, b'\3'); metro_hit(m, 11, 30000, 1100); draw(m)
+at(m, 30000 + 1110 + B.FLASH); loop(m, 1)
+check('flash: FLASH ticks later the fade step ends it, the cell and the lines redraw plain, the count stays', (rd(m.mu, B.VS2 + 47, '<B'), draw(m), cellink(m, 3), px(m, 120, GY + CH), right(m, 3, '2 +55')), (13, 0x7FFF, 0, 1, True))
+m = grid(); m.mu.mem_write(KIT + 8, b'\3'); metro_hit(m, 11, 30000, 1110); draw(m)
 check('flash: an out-of-time kick inverts its block (P8 above it not flashed: line black)', (px(m, 120 + 60, GY + 3 * CH + 9), px(m, 200, GY + 3 * CH)), (1, 1))
 check('offset: metronome on with no recent hit -> 0', right(m, 0, '0'), True)
 # Q: once a 0x10006030 step with the metronome on, the clicks since the last Q and the gap between the last two

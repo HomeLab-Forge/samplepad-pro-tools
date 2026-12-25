@@ -104,9 +104,10 @@ for i, gap, v in ((0, 1000, 118), (2, 1250, 96), (3, 500, 70), (5, 0, 40), (6, 6
     T.hitat(m, i, 20000, v)
 show(m, 'hits', ('tile-pad-hit', cellbox(0)), ('tile-ext1-hit', TILE['ext1']), ('tile-kick-hit', TILE['kick']))
 
-# metronome on at 96 BPM (an 8th = 625 ticks): offsets in ms from the nearest 8th, out of time (past 30 ms) inverted
+# metronome on at 96 BPM (a beat = 1250 ticks, a 16th 312.5): the count each hit landed on and its surplus in ms,
+# out of time (past TOL_MS) inverted. The click is on beat 1: 2& +6, 3 -8, 4 +63 (flashed), 1e +2, 3e -4
 m = demo(metro=1)
-for i, dt, v in ((0, 3 * 625 + 20, 110), (2, 2 * 625 - 16, 90), (3, 4 * 625 + 80, 100), (6, 625 + 4, 70), (11, 625 - 8, 120)):
+for i, dt, v in ((0, 1250 + 625 + 12, 110), (2, 2 * 1250 - 16, 90), (3, 3 * 1250 + 125, 100), (6, 312 + 4, 70), (11, 2 * 1250 + 312 - 8, 120)):
     T.metro_hit(m, i, 30000, dt, bpm=96)
     if i < 8: m.mu.mem_write(B.VS + 8 + i, bytes([v]))
 show(m, 'metronome', ('tile-kit-metronome', KITBOX), ('tile-pad-late', cellbox(0)), ('tile-pad-flash', cellbox(3)))
@@ -246,12 +247,14 @@ if Image:
     hs += [(t0 + 200, 0, 118), (t0 + 2200, 0, 110), (t0 + 1450, 6, 70), (t0 + 3200, 5, 90), (t0 + 3450, 8, 85)]
     anims.append(('anim-hits', run(m, t0, 4200 + 2400, hits(m, *hs), every=120)))
 
-    # 3. metronome on at 96 BPM: the stock metronome is not emulated, so its click time (VS2 + 56) is set by hand
-    #    on each beat; hits in time show their offset, out of time (past 30 ms) invert the cell for ~150 ms.
+    # 3. metronome on at 96 BPM: the stock metronome is not emulated, so its click time (VS2 + 56) and beat (MBEAT)
+    #    are set by hand on each beat; hits show their count and surplus, out of time (past TOL_MS) invert the cell
+    #    for ~150 ms.
     #    Then Up held through the key scanner: the patch's repeat steps the tempo (the stock +1 routine stubbed).
     m = demo(metro=1, bpm=96); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.IRQTICK, bytes(4))
     t0 = 20000; T.at(m, t0); T.loop(m, 1)
-    clk = [(t0 + 1250 * n, lambda tt: m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt))) for n in range(8)]
+    clk = [(t0 + 1250 * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
+           for n in range(8)]
     e8 = 625
     hs = [(t0 + 1 * e8 + 10, 11, 120), (t0 + 2 * e8 + 150, 2, 100), (t0 + 3 * e8 - 8, 11, 118), (t0 + 4 * e8 - 140, 0, 110),
           (t0 + 5 * e8 + 20, 3, 90), (t0 + 6 * e8 + 170, 6, 80)]

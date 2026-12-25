@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.4)
+# Firmware notes and the patch (0.4A)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -1301,6 +1301,76 @@ is pending, off home, while a kit loads; given up after 10 s across the
 counter's wrap), the lock only after the load ends, the abort, and the state
 machine selecting it through the gate. A one-off run also drew the grid
 in six states and the stock kit line with 0.3Z and 0.4 (unlocked): identical.
+
+### 0.4A
+
+VER `0x0404` (`V0.4A`). A fix of the 0.3P metronome offset: it was the offset
+from the nearest 8th, so a hit near a 16th read about +160 one time and -160
+the next. Now each hit snaps to the nearest straight 16th and shows the count
+it landed on and the surplus.
+
+**Where the bar is.** The firmware keeps it. The callback `0x2C758` works its
+counters at `MSEQ` = `0x10000A44`: `+0` the clicks since the last beat, `+1`
+the beats since the bar's first, `+2` the clicks between two beats (0 when the
+click is a quarter; `0x2CCD8` and `0x2D416` set it from the click value and the
+time signature), `+4` the sequencer ticks per click. With the first-click flag
+(`slot + 0x13`) it plays note `0x363FE[MSTATE + 3]` and zeroes `+0` and `+1`;
+on a later click, `+0 < +2` plays a click between the beats (table `0x363B6`,
+`+0` counts up), anything else plays the beat note `0x363F5[+1 + 1]` (`0x16`,
+`0x17` ...), zeroes `+0` and counts `+1` up. The beat notes run to `0x1D`, nine
+of them, and `0x2D416` takes a bar of 1..9 beats into `MSTATE + 6` (0 or more
+than 9 sets `MSTATE + 3`: no accent, every click the same note); `0x2CCD8`
+rebuilds `+0` and `+1` from the slot's position. So `+1` is the beat in the
+bar, and the first-click flag marks beat 1. Read off the disassembly; that the
+flag comes at every bar (and not only at the start) is not checked on the
+unit, which is why the beat is also taken modulo the bar's beats where it is
+read: a flag only at the start still counts 1..4 from the first click.
+
+**Click capture** (`mcheck`, in front of `0x2C758` as since 0.3P). Every click
+still counts in `VS2 + 60` (the `Q` log). Only a beat click sets the grid: its
+time into `VS2 + 56` and its beat into `MBEAT` = `SARR + 31` (`0x1000FE7F`,
+the last free byte of the send buffer area):
+
+- first-click flag (with `MSTATE + 4` clear): beat 0;
+- accent on (`MSTATE + 3` clear): `MSEQ + 0 < MSEQ + 2` is a click between the
+  beats (counted, no grid point); else beat `MSEQ + 1 + 1`, read before the
+  callback counts it;
+- no accent: every click is a beat, `(MBEAT + 1) & 3`, so the beats count 1..4
+  from the first click after the metronome was switched on.
+
+**Snap** (`hitbpm`, metronome on, a beat click in the last 8000 ticks, tempo
+30 or more): `x = (hit - click) x BPM` ticks; a 16th is 30000 of `x`
+(`30000 / BPM` ticks, `15000 / BPM` ms), so `k = (x + 15000) / 30000` is the
+nearest 16th and `x - 30000 k` (-15000..14999) the rest, `rest / (2 BPM)` ms
+rounded half away from 0. The surplus is never past half a 16th: 250 ms at 30
+BPM, 62 at 120, 26 at 280. The count is `(MBEAT mod n) x 4 + k`, its beat taken
+mod `n` again (a hit past beat 4 is in the next bar), where `n` is
+`MSTATE + 6` when it accents and is 1..9, else 4. A hit just before a click
+reads against the click before: `k` = 4 is the next beat.
+
+The value slot (`VS2 + 22`, flag 4) holds the count in bits 10-15 (beat x 4 +
+16th) and the surplus in bits 0-9, signed. Out of time is `|surplus| >`
+`TOL_MS` (50 ms, was `min(30 ms, 20 % of an 8th)`): the cell flashes as
+before. At 150 BPM and up half a 16th is 50 ms or less, so a hit there never
+flashes.
+
+**Drawing** (`pbpm`): the beat `1`..`9`, then `e`, `&` or `a` for the 2nd,
+3rd and 4th 16th, a space (3 px), then the surplus signed, without a sign when
+0: `2& +6`, `1 -3`, `3e +41`, `4a 0`. Right-aligned to the cell's tempo field
+as before (pads `x + 77`, strips `x0 + 115`); the role is cut to fit before it.
+The widest, `4a -250`, is 7 characters and fits the 8-byte buffer with its NUL.
+
+Metronome off, the hit tempo is unchanged.
+
+Tests: the click capture (beat 0 on the first-click flag, beats from `MSEQ +
+1`, a click between beats counted but no grid point, no accent counting 1..4,
+no click); the 16 grid points of a bar (`1` .. `4a`), small surpluses (`2 +6`,
+`2& -3`, `3e +41`), both sides of a 16th midpoint (`1e +62`, `1& -62`), the 50
+ms limit both sides (50 in, 51 out), the wrap past beat 4 into the next bar, a
+3-beat bar, no accent, a garbage `MBEAT`; 30, 96, 120 and 280 BPM against the
+same arithmetic in Python (non-integer 16ths at 96 and 280); the drawn fields
+(`2 +55` inverted, `2 -20`, `2& +6`, `3 0`, `4a -49`, the role cut before
+them); metronome off unchanged; the flash, borders and fade as in 0.3P.
 
 ### Velocity
 

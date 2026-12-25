@@ -1,4 +1,4 @@
-"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.4 changes.
+"""Patch the official SamplePad Pro v1.1.00 firmware with the 0.4A changes.
 
 EXPERIMENTAL. Unofficial, not affiliated with or endorsed by Alesis or inMusic.
 Flashing modified firmware is at your own risk.
@@ -13,12 +13,12 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.4 does (details in docs/firmware.md):
+What 0.4A does (details in docs/firmware.md):
 - Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name; a line @LOCK=NAME selects
   that kit at start-up and locks it.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
-  in BPM on the right (metronome on: the hit's offset from the 8th-note grid in ms, the cell
-  flashing when out of time), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
+  in BPM on the right (metronome on: the 16th-note count the hit landed on and its surplus in ms,
+  '2& +6', the cell flashing when more than TOL_MS out), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
   on top and the hi-hat pedal tile (OPN MID CLS over their zones, the stock pedal state
   inverted; a bar of how far the pedal is pressed with ticks where the stock switches) | Kick
   at the bottom.
@@ -91,6 +91,8 @@ again. The home screen's SENS field shows the boosted level and a '+' while the 
 with neither sample layer reads N/A in the play view.
 0.4 (VER 0x0403; from here a feature bumps the number, a fix adds a letter): Left+Right toggles a kit lock, RAM only;
 '@LOCK=NAME' in KITS/ORDER.TXT starts on that card kit, locked.
+0.4A (VER 0x0404): with the metronome on, a hit snaps to the nearest 16th of the beat clicks and shows its count in
+the bar ('1', '1e', '1&', '1a', '2' ...) and the surplus in ms; out of time past TOL_MS (50 ms) instead of 30.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -107,9 +109,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0403
+VER = 0x0404
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -147,6 +149,7 @@ HHPMODE = SARR + 26       # 0.3Z: the pedal mode last seen: 0 none yet, 1 SWITCH
 RPTS = SARR + 27          # 0.3Z: tempo repeat: 0 idle, else the lone Up (1) / Down (2) held, bit 7 a repeat has stepped
 RPTN = SARR + 28          # 0.3Z: halfword, now() & 0xFFFF of the next step (or, once released, of the end of the wait for its click)
 RPTC = SARR + 30          # 0.3Z: repeat steps so far (to RPTFASTN)
+MBEAT = SARR + 31         # 0.4A: the beat in the bar (0-based, taken mod the bar's beats where read) of the last beat click
 RPTDLY, RPTIV, RPTIVF, RPTFASTN = 800, 180, 80, 18   # 0.3Z: timer ticks (0.5 ms): first step after 400 ms, then every 90 ms, every 40 ms after 18 (about 2 s)
 RPTEXP = 400              # 0.3Z: ticks after the release during which the release click is still swallowed
 HHNOPED = 250             # 0.3Z: a raw reading this high is no pedal (unplugged, or the rear switch on SWITCH reads 255)
@@ -177,6 +180,7 @@ SBOOST, SMAX = 6, 28      # 0.3V: +3 levels, at most level 8
 SCANLIT = {0x27388: (0x2701A, 0x271BE), 0x28064: (0x27E64, 0x27E98, 0x27ED6, 0x27F1E, 0x27F86, 0x27FBA, 0x27FF4),
            0x28478: (0x28090, 0x280CA, 0x2810A, 0x282F4, 0x28376, 0x2841E, 0x28464)}
 FLASH = 300               # ticks (about 150 ms) an out-of-time cell stays inverted
+TOL_MS = 50               # 0.4A: a hit within this many ms of its 16th is in time (0.3P: min(30 ms, 20 % of an 8th))
 KITNEXT = 0x1580E         # 0.4: the stock next kit (the home page's Right click handler, 0x1580F with the Thumb bit)
 KITPREV = 0x15672         # 0.4: previous kit (Left, 0x15673)
 KITSEL = 0x15968          # 0.4: select a kit by number (from the kit request state machine 0x1A7B6, 0x100001FF)
@@ -189,8 +193,9 @@ SENSTEXT = 0x11644        # 0.3Z: its bl 0x10D0A
 HHCAL = 0x27410           # 0.3U: in 0x2724C, the first instruction after it writes the raw thresholds, before it compares
 HHCMIN = 60               # 0.3U: the largest raw pedal reading from which the thresholds are ours
 MCLICK = 0x2C758          # the metronome's sequencer callback: sends the click note (0x91) to the synth
-MSTATE = 0x1000E70C       # metronome state (+4: skip the first click)
-MSEQ = 0x10000A44         # metronome counters (+4: sequencer ticks per click)
+MSTATE = 0x1000E70C       # metronome state (+3: no accent, +4: skip the first click, +6: beats in the bar)
+MSEQ = 0x10000A44         # metronome counters (+0 clicks since the beat, +1 beats since the bar's first, +2 clicks
+                          # between two beats, +4: sequencer ticks per click)
 IRQTICK = 0x100000D4      # timer ticks not yet taken by 0x15208
 HITWIN = 6000             # ticks (about 3 s) a hit tempo stays shown
 BUF = 0xA00D1300          # transient ORDER.TXT read buffer (kit scratch, used only inside one flush)
@@ -1767,8 +1772,9 @@ now:
 
 hitbpm:
     @ (input): the hit of its group (pads 0..7, Ext1 8 for inputs 8 and 9, Ext2 9, Kick 10; the hi-hat none).
-    @ Metronome on with a click in the last 8000 ticks (0.3P): the offset from the nearest 8th note in ms,
-    @ out of time past min(30 ms, 20 % of an 8th). Otherwise, when the group's last hit is still within
+    @ Metronome on with a beat click in the last 8000 ticks (0.4A): the hit snaps to the nearest 16th of the grid the
+    @ click and the tempo make; the value is the count it landed on (beat in the bar x 4 + 16th, bits 10-15) and the
+    @ surplus in ms (bits 0-9, signed), out of time past TOL_MS. Otherwise, when the group's last hit is still within
     @ HITWIN, the tempo between the two, 120000 / ticks, shown if 30..300 BPM
     push {{r4, r5, r6, r7, r8, lr}}
     cmp r0, #12
@@ -1806,28 +1812,53 @@ hb_g:
     ldrh r2, [r2]
     cmp r2, #30
     blo hb_bpm
-    movw r3, #60000
-    {udiv('r3', 'r3', 'r2')}
-    {udiv('r0', 'r8', 'r3')}
-    mls r0, r0, r3, r8
-    cmp.w r0, r3, lsr #1
-    it hs
-    subhs r0, r0, r3
-    asrs r0, r0, #1
-    movw r1, #6000
-    {udiv('r1', 'r1', 'r2')}
-    cmp r1, #30
-    it hi
-    movhi r1, #30
-    movs r3, #13
+    @ x = ticks since the click x BPM; a 16th (30000 / BPM ticks) is 30000 of x. k = the nearest 16th, the rest
+    @ -15000..14999 of x, in ms rest / (2 x BPM), rounded half away from 0
+    mul r0, r8, r2
+    movw r1, #30000
+    movw r12, #15000
+    add.w r3, r0, r12
+    {udiv('r3', 'r3', 'r1')}
+    mls r0, r3, r1, r0
+    lsls r1, r2, #1
     cmp r0, #0
     ite lt
-    rsblt r2, r0, #0
-    movge r2, r0
-    cmp r2, r1
+    rsblt r12, r0, #0
+    movge r12, r0
+    add r12, r2
+    {udiv('r12', 'r12', 'r1')}
+    movs r1, #13
+    cmp.w r12, #{TOL_MS}
     it hi
-    orrhi r3, r3, #2
-    mov r2, r0
+    orrhi r1, r1, #2
+    cmp r0, #0
+    it lt
+    rsblt r12, r12, #0
+    @ the bar's beats: MSTATE + 6 when it accents (MSTATE + 3 clear) and is 1..9, else 4
+    {mov32('r0', MSTATE)}
+    ldrb r2, [r0, #3]
+    ldrb r0, [r0, #6]
+    cmp r2, #0
+    it ne
+    movne r0, #4
+    subs r2, r0, #1
+    cmp r2, #9
+    it hs
+    movhs r0, #4
+    @ the count: (the click's beat mod beats) x 4 + k, its beat taken mod the beats again (the next bar)
+    {mov32('r2', MBEAT)}
+    ldrb r2, [r2]
+    {udiv('r8', 'r2', 'r0')}
+    mls r2, r8, r0, r2
+    add.w r3, r3, r2, lsl #2
+    lsrs r2, r3, #2
+    and r3, r3, #3
+    {udiv('r8', 'r2', 'r0')}
+    mls r2, r8, r0, r2
+    add.w r3, r3, r2, lsl #2
+    ubfx r12, r12, #0, #10
+    orr r2, r12, r3, lsl #10
+    mov r3, r1
     b hb_st
 hb_bpm:
     @ the tempo: a running mean of the intervals between hits. An interval within 20 % of the mean joins it
@@ -1913,7 +1944,7 @@ ha_next:
     pop {{r4, r5, r6, pc}}
 
 bpmof:
-    @ (group) -> r0 the value its first line shows on the right (an offset is signed; a mean interval becomes
+    @ (group) -> r0 the value its first line shows on the right (0.4A: a count and surplus as stored; a mean interval becomes
     @ 120000 / mean BPM, 0 outside 30..300), r1 its flags (bit 0 clear: show '0')
     push {{r4, lr}}
     {mov32('r2', VS2)}
@@ -1924,7 +1955,7 @@ bpmof:
     adds r2, #22
     tst r1, #4
     beq bo_bpm
-    ldrsh.w r0, [r2, r0, lsl #1]
+    ldrh.w r0, [r2, r0, lsl #1]
     pop {{r4, pc}}
 bo_bpm:
     ldrh.w r0, [r2, r0, lsl #1]
@@ -1944,7 +1975,7 @@ bo_none:
     pop {{r4, pc}}
 
 pbpm:
-    @ (group, right x, y): its hit tempo (or, 0.3P, its signed offset) right-aligned to the right x -> r0 = the right x left for the role
+    @ (group, right x, y): its hit tempo (or, 0.4A, its count and surplus) right-aligned to the right x -> r0 = the right x left for the role
     @ (4 px before the number); '0' when it has none (0.3P)
     push {{r4, r5, r6, lr}}
     sub sp, #8
@@ -1957,7 +1988,24 @@ pbpm:
     moveq r0, #0
     tst r1, #4
     beq pb_num
-    @ an offset: '+12', '-34', '0'
+    @ 0.4A: the count and the surplus: '2& +6', '1 -3', '3e +41', '4a 0'
+    lsrs r2, r0, #10
+    and r1, r2, #3
+    lsrs r2, r2, #2
+    adds r2, #0x31
+    strb.w r2, [sp, r3]
+    adds r3, #1
+    cbz r1, pb_sp
+    lsls r1, r1, #3
+    {mov32('r12', 0x61266500)}
+    lsr.w r2, r12, r1
+    strb.w r2, [sp, r3]
+    adds r3, #1
+pb_sp:
+    movs r2, #0x20
+    strb.w r2, [sp, r3]
+    adds r3, #1
+    sbfx r0, r0, #0, #10
     cmp r0, #0
     beq pb_num
     ite lt
@@ -2391,33 +2439,57 @@ st_draw:
 mcheck:
     @ (slot, sequencer slot): does this call send the click? As the callback decides: with the first-click flag
     @ (+0x13), when MSTATE + 4 is clear; otherwise when the position (+0xC x +0xE + +8) is a multiple of the
-    @ ticks per click (MSEQ + 4). Then the click time into VS2 + 56, the gap since the last into + 62
+    @ ticks per click (MSEQ + 4). Every click counts in VS2 + 60. 0.4A: only a beat click sets the grid: its time
+    @ into VS2 + 56 and its beat in the bar into MBEAT. The first-click flag is beat 0 (the callback resets MSEQ);
+    @ with the accent (MSTATE + 3 clear) a click while MSEQ < MSEQ + 2 is one between the beats, any other is
+    @ beat MSEQ + 1 + 1; without it every click is a beat, counted on from the last
     push {{r4, r5, r6, lr}}
     mov r6, r1
+    {mov32('r5', MSTATE)}
+    {mov32('r4', MSEQ)}
     ldrb r0, [r6, #0x13]
     cbz r0, mc_pos
-    {mov32('r0', MSTATE)}
-    ldrb r0, [r0, #4]
+    ldrb r0, [r5, #4]
     cmp r0, #0
     bne mc_out
+    movs r3, #0
     b mc_hit
 mc_pos:
     ldrb r0, [r6, #0xc]
     ldrh r1, [r6, #0xe]
     ldr r2, [r6, #8]
     mla r0, r0, r1, r2
-    {mov32('r1', MSEQ)}
-    ldrh r1, [r1, #4]
+    ldrh r1, [r4, #4]
     cmp r1, #0
     beq mc_out
     {udiv('r2', 'r0', 'r1')}
     mls r0, r2, r1, r0
     cmp r0, #0
     bne mc_out
+    ldrb r0, [r5, #3]
+    cbz r0, mc_acc
+    {mov32('r3', MBEAT)}
+    ldrb r3, [r3]
+    adds r3, #1
+    and r3, r3, #3
+    b mc_hit
+mc_acc:
+    ldrb r0, [r4]
+    ldrb r1, [r4, #2]
+    cmp r0, r1
+    blt mc_sub
+    ldrb r3, [r4, #1]
+    adds r3, #1
 mc_hit:
+    {mov32('r0', MBEAT)}
+    strb r3, [r0]
     bl now
     {mov32('r4', VS2)}
     str r0, [r4, #56]
+    b mc_cnt
+mc_sub:
+    {mov32('r4', VS2)}
+mc_cnt:
     ldrb r1, [r4, #60]
     adds r1, #1
     strb r1, [r4, #60]

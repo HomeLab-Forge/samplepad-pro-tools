@@ -37,7 +37,7 @@ way restores the stock firmware.
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.4: the start-up kit in its last word, `0x1000FE3C`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0x20000000`..`0x20000048` | Peripheral SRAM, unused by the firmware (no code, literal, pointer table or scatter-load region reaches it): 0.5's pad backlight state |
 | `0x20000100`..`0x20000C64` | Peripheral SRAM: 0.6's MIDI control state (SysEx buffers, reply ring, hit queue, metrics) |
-| `0x20000C64`..`0x20000CF4` | Peripheral SRAM: the 0.7P light probe's state (step, timing, saved IOCON words); probe builds only |
+| `0x20000C64`..`0x20000CF4` | Peripheral SRAM: the 0.7-RC light probe's state (step, timing, saved IOCON words); probe builds only |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -1801,8 +1801,8 @@ with no known job, P1.13 and P2.9, sit in the sound engine's start-up
 (`0xDBD2`, next to its reset on P0.19), which makes an audio mute or a mode
 pin more likely than a light.
 
-**The 0.7P probe.** A diagnostic build (`FORGE_PROBE=1`, VER `0x04F7`,
-`V0.7P`; not a release) to settle it on the unit. 20 s after the main loop
+**The 0.7-RC probe.** A diagnostic build (`FORGE_PROBE=1`, VER `0x04F7`,
+`V0.7-RC`; not a release) to settle it on the unit. 20 s after the main loop
 starts, it steps through ten tests, each applied for 5 s and undone for 3 s,
 round and round, with `PROBE k/10 name` (or `normal`) on the bottom line and a
 log message `b`(step, applied):

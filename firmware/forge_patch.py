@@ -5,7 +5,7 @@ Flashing modified firmware is at your own risk.
 
 Usage:
     python3 forge_patch.py alesis_samplepadpro_firmware1.1.00.zip OUT_DIR
-    FORGE_PROBE=1 python3 forge_patch.py ... OUT_DIR   (0.7P: the light probe, a diagnostic; see PROBE_STEPS)
+    FORGE_PROBE=1 python3 forge_patch.py ... OUT_DIR   (0.7-RC: the light probe, a diagnostic; see PROBE_STEPS)
 
 The zip is the official download from Alesis; its two update files are checked
 against known SHA-256 sums before anything is patched. OUT_DIR receives patched
@@ -123,12 +123,12 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 BASE = 0xA000
 CODE = 0x38F00
 VER = 0x0406
-# 0.7P: FORGE_PROBE=1 builds the light probe on top of this version (a diagnostic, not a release): see PROBE_STEPS
+# 0.7-RC: FORGE_PROBE=1 builds the light probe on top of this version (a diagnostic, not a release): see PROBE_STEPS
 PROBE = os.environ.get('FORGE_PROBE') == '1'
 if PROBE:
     VER = 0x04F7
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x04F7: '0.7P'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x04F7: '0.7-RC'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -468,7 +468,7 @@ GLOBTAB_BIN = b'GLBT' + b''.join(struct.pack('<BBBBI', k, a, lo, hi, ad) for _, 
 ABS = ABS + (USBPARSE, DINPARSE, MSEND, SHUTSET, FSSET, GSAVE)
 EVFIELDS = ['kit', 'lock', 'boost', 'grid', 'metro', 'tempo', 'ext_clock', 'pedal_mode']
 
-# 0.7P light probe (FORGE_PROBE=1 only). The stock never drives the LCD backlight or the logo LED from a pin it
+# 0.7-RC light probe (FORGE_PROBE=1 only). The stock never drives the LCD backlight or the logo LED from a pin it
 # names for them (docs/firmware.md, 0.7): these are the outputs with no known job and the pins no code touches.
 # After PSTART ticks from the first main-loop pass, step k is applied for PTEST ticks ('PROBE k/N name' on the
 # bottom line, log 'b'(k, 1)), then undone for PREST ticks ('PROBE k/N normal', 'b'(k, 0)), then the next, round
@@ -485,7 +485,7 @@ PROBE_STEPS = [('P1.13 HIGH', ('set', 1, 13)), ('P2.9 HIGH', ('set', 2, 9)), ('P
                ('P0.13 USB LED OFF', ('iocon', [(0, 13)], 0x1F, 0x10))] + \
               [(f'P{n} PULL DOWN', ('iocon', [(n, i) for i in UNUSED[n]], *PULLDN)) for n in range(6)]
 PISR = next(k for k, (_, st) in enumerate(PROBE_STEPS) if st[0] == 'isr')
-PB = MX + MXSIZE              # 0.7P state: +0 magic, +4 step, +5 phase (1 applied), +6 started, +8 phase start tick,
+PB = MX + MXSIZE              # 0.7-RC state: +0 magic, +4 step, +5 phase (1 applied), +6 started, +8 phase start tick,
 PBMAGIC = 0x37425250          # +12 last draw tick, +16 the saved IOCON words ('PRB7')
 PBOFF = 0x46464F50            # 'POFF': the tests' marker for 'no probe'
 PSTART, PTEST, PREST, PDRAW = 40000, 10000, 6000, 500
@@ -502,7 +502,7 @@ def probe_asm(pstrs=CODE):
     n = len(PROBE_STEPS)
     a = [f"""
 probe:
-    @ 0.7P: from vloop, every main-loop pass
+    @ 0.7-RC: from vloop, every main-loop pass
     push {{r4, r5, r6, lr}}
     {mov32('r4', PB)}
     ldr r0, [r4]
@@ -599,7 +599,7 @@ pb_out:
     pop {{r4, r5, r6, pc}}
 
 prisr:
-    @ 0.7P: after the stock LED and key scan in the timer 0 interrupt: while step PISR is applied, P3.27 low
+    @ 0.7-RC: after the stock LED and key scan in the timer 0 interrupt: while step PISR is applied, P3.27 low
     {mov32('r0', PB)}
     ldr r1, [r0]
     {mov32('r2', PBMAGIC)}
@@ -616,7 +616,7 @@ pi_out:
     bx lr
 
 papply:
-    @ 0.7P: (step, 1 apply / 0 undo)
+    @ 0.7-RC: (step, 1 apply / 0 undo)
     push {{r4, lr}}
     {mov32('r4', PB + 16)}
 """]
@@ -647,7 +647,7 @@ pa_n{k}:
     pop {{r4, pc}}
 
 pstr:
-    @ 0.7P: (step, applied) -> the bottom line's text: record 2 x step + (1 - applied) of PSTR_BIN, 32 bytes each
+    @ 0.7-RC: (step, applied) -> the bottom line's text: record 2 x step + (1 - applied) of PSTR_BIN, 32 bytes each
     push {{lr}}
     lsls r0, r0, #1
     cmp r1, #0
@@ -7627,7 +7627,7 @@ def full_asm(padtab=CODE, globtab=CODE, pstrs=CODE):
     a = ASM0.replace('{MXCODE}', mx_asm(padtab, globtab))
     a = a.replace('{PROBECALL}', '    bl probe\n' if PROBE else '').replace('{PROBEISR}', '    bl prisr\n' if PROBE else '')
     a = a.replace('{PROBECODE}', probe_asm(pstrs))
-    if PROBE:   # 0.7P: the text table last, after every call (data inside the code throws keystone's call targets off)
+    if PROBE:   # 0.7-RC: the text table last, after every call (data inside the code throws keystone's call targets off)
         a += '    .align 2\n' + ''.join('    .byte ' + ', '.join(f'{b:#04x}' for b in PSTR_BIN[i:i + 16]) + '\n' for i in range(0, len(PSTR_BIN), 16))
     return a
 ASM = full_asm()

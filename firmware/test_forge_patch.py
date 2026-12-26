@@ -143,6 +143,7 @@ class M:
         assert prev == rd(mu, D + 0x114)
         return names
 
+MXMSGS = []
 def decode(sent):
     """USB-MIDI packets -> SysEx messages, checking every code index."""
     msgs, cur = [], None
@@ -163,9 +164,13 @@ def decode(sent):
                 assert 0xF7 not in data
     assert cur is None
     out = []
+    MXMSGS.clear()
     for m in msgs:
         assert m[:3] == [0xF0, 0x7D, 0x53] and all(x < 0x80 for x in m[1:-1])
         seq, tag = m[3], chr(m[4])
+        if tag in 'reh':                 # 0.6 replies, events, hits: their own sequence, kept apart (MXMSGS)
+            MXMSGS.append(m)
+            continue
         if tag == 'N':
             out.append((seq, 'N', m[5], bytes(m[6:14]).rstrip(b'\0').decode()))
         else:
@@ -863,7 +868,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -2106,6 +2111,364 @@ m.mu.mem_write(B.METRO, b'\1'); lbloop(m, T + 1600)
 check('backlight modes: the metronome on -> the CLK pad full, held (no fade)', (want(m)[5], (lbloop(m, T + 20000), want(m)[5])[1]), (32, 32))
 m.mu.mem_write(B.METRO, b'\0'); lbloop(m)
 check('backlight modes: the metronome off (any way: the pad, Up+Right, its page) -> the CLK pad dark', want(m)[5], 0)
+
+# ---- 0.6: control over MIDI with SysEx ----
+# Commands F0 7D 43 cmd .. F7 from the USB MIDI byte ring (usbrx, in front of the stock parser) and from the 5-pin MIDI
+# In (dinrx, after the stock parser, from the UART ring); replies F0 7D 53 seq 'r' cmd status .. F7 to the reply ring
+# (sent by flush after the log ring) or, for a 5-pin command, to the stock 5-pin MIDI Out queue
+USBR, DINS = 0x10009A00, 0x10009C00
+def stubs(m, addrs, ret=None):
+    """Stock routines replaced by a return; their calls (address, r0..r3) recorded in m.stub."""
+    if not hasattr(m, 'stub'): m.stub = []
+    def h(uc, a, sz, _):
+        m.stub.append((a, *[uc.reg_read(x) for x in REGS[:4]]))
+        if ret and a in ret: ret[a](uc)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    for a in addrs: m.mu.hook_add(UC_HOOK_CODE, h, begin=a, end=a)
+def usbparse_eat(uc): uc.reg_write(UC_ARM_REG_R0, uc.reg_read(UC_ARM_REG_R2))
+def dinparse_eat(uc):
+    s = rd(uc, DINS + 0x14, '<I'); uc.mem_write(DINS + 0x18, struct.pack('<I', s))
+def mxm(view=0, flag=3):
+    m = lkm(flag=flag, view=view)
+    m.mu.mem_write(B.PADP, struct.pack('<I', 0xA00D10D0))
+    m.mu.mem_write(B.CARDIN, b'\1')
+    stubs(m, (B.USBPARSE, B.DINPARSE, B.KITLINE, B.SENSDRAW, B.MSEND, B.GSAVE, B.KITSEL, 0x2918E, 0x2A198, 0x29428, 0x29488),
+          {B.USBPARSE: usbparse_eat, B.DINPARSE: dinparse_eat})
+    m.mu.mem_write(B.DINRING, struct.pack('<I', DINS)); m.mu.mem_write(DINS, bytes(0x20))
+    m.mu.mem_write(DINS + 0x1C, struct.pack('<I', 0x10009D00))
+    loop(m, 1); m.flush_all(); del m.sent[:]
+    m.usbw = 0
+    return m
+def usb(m, data, chunks=None):
+    """Bytes into the USB MIDI byte ring and through usbrx, in one call or in the given pieces."""
+    pieces = chunks or [len(data)]
+    i = 0
+    for n in pieces:
+        for b in data[i:i + n]:
+            m.mu.mem_write(USBR + m.usbw, bytes([b])); m.usbw = (m.usbw + 1) & 0x7FF
+        i += n
+        r = m.run(ENT['usbrx'], regs={0: 0x10005C4E, 1: USBR, 2: m.usbw, 3: (m.usbw - n) & 0x7FF})
+        assert r[0] == m.usbw                     # the stock parser's result comes back
+def din(m, data):
+    w = rd(m.mu, DINS + 0x14, '<I')
+    for b in data:
+        m.mu.mem_write(0x10009D00 + w, bytes([b])); w = (w + 1) & 0x7FF
+    m.mu.mem_write(DINS + 0x14, struct.pack('<I', w))
+    m.run(ENT['dinrx'], regs={0: 0x10005C44})
+LOGEV = []                                    # log events seen while reading replies
+def replies(m):
+    m.flush_all(30); LOGEV.extend(decode(m.sent)); del m.sent[:]
+    return [tuple(x[4:-1]) for x in MXMSGS]
+def cmd(m, *data, src='usb'):
+    (usb if src == 'usb' else din)(m, [0xF0, 0x7D, 0x43, *data, 0xF7])
+    return replies(m) if src == 'usb' else None
+def r(m, *data): return [x[1:] for x in cmd(m, *data) if x[0] == ord('r')]
+def one(m, *data):
+    rs = r(m, *data); assert len(rs) == 1, rs; return rs[0]
+def mxb(m, off, n=1): return bytes(m.mu.mem_read(B.MX + off, n))
+OKS, ITEM = B.ST_OK, B.ST_ITEM
+
+m = mxm()
+check('0.6 hello: protocol 1, VER, version string', one(m, B.C_HELLO), (B.C_HELLO, OKS, 1, B.VER >> 7, B.VER & 0x7F, *B.VERSION.encode()))
+check('0.6 the stock USB parser still takes every byte (result passed back)', [s for s in m.stub if s[0] == B.USBPARSE][-1][3], m.usbw)
+check('0.6 hello split over three ring reads (one byte, then two, then the rest)',
+      (usb(m, [0xF0, 0x7D, 0x43, B.C_HELLO, 0xF7], [1, 2, 2]), [x[1:3] for x in replies(m)])[1], [(B.C_HELLO, OKS)])
+usb(m, [0xF0, 0x7D, 0x53, B.C_HELLO, 0xF7]); usb(m, [0xF0, 0x7E, 0x43, B.C_HELLO, 0xF7]); usb(m, [0xF0, 0x00, 0x20, 0x2B, 1, 0xF7])
+check('0.6 not ours (F0 7D 53, a universal F0 7E, another maker): ignored, no reply', replies(m), [])
+usb(m, [0x90, 0x24, 0x64, 0xF8, 0xFE, 0x80, 0x24, 0])
+check('0.6 notes, clock, active sensing outside SysEx: nothing', replies(m), [])
+check('0.6 realtime bytes inside a command pass through it', (usb(m, [0xF0, 0x7D, 0xF8, 0x43, 0xFE, B.C_HELLO, 0xF8, 0xF7]), [x[1:3] for x in replies(m)])[1], [(B.C_HELLO, OKS)])
+usb(m, [0xF0, 0x7D, 0x43, B.C_HELLO, 0x90, 0x24, 0x64, 0xF7])
+check('0.6 a status byte inside a command drops it (no reply), the F7 after it too', replies(m), [])
+check('0.6 unknown command: NAK unknown', one(m, 0x7E), (0x7E, B.ST_UNKNOWN))
+check('0.6 F0 7D 43 F7 (no command): NAK length', one(m), (0, B.ST_LEN))
+check('0.6 too long (70 data bytes): NAK length at its F7, then the parser is ready again',
+      (one(m, B.C_HELLO, *([1] * 70)), one(m, B.C_HELLO)[:2]), ((B.C_HELLO, B.ST_LEN), (B.C_HELLO, OKS)))
+random.seed(6)
+junk = [random.getrandbits(8) for _ in range(3000)]
+usb(m, junk, [97] * 30 + [len(junk) - 2910]); replies(m)
+check('0.6 3000 random bytes (with F0, F7, 7D 43 among them): no crash, still answers', one(m, B.C_HELLO)[:2], (B.C_HELLO, OKS))
+check('0.6 commands and NAKs counted', (rd(m.mu, B.MXCMDS) > 5, rd(m.mu, B.MXNAKS) >= 3), (True, True))
+
+# replies over 5-pin: back to the 5-pin MIDI Out queue (whole), nothing on USB
+m = mxm()
+w0 = rd(m.mu, B.DINOW, '<I')
+cmd(m, B.C_HELLO, src='din')
+w1 = rd(m.mu, B.DINOW, '<I')
+out = list(m.mu.mem_read(B.DINOUT + w0, w1 - w0))
+check('0.6 5-pin command: the reply goes to the 5-pin out queue, none to USB',
+      (out[:4], out[4:7], out[-1], replies(m)), ([0xF0, 0x7D, 0x53, out[3]], [ord('r'), B.C_HELLO, OKS], 0xF7, []))
+check('0.6 5-pin: the stock parser ran first and the ring is read to its new index', ([s[0] for s in m.stub].count(B.DINPARSE), rd(m.mu, DINS + 0x18, '<I')), (1, rd(m.mu, DINS + 0x14, '<I')))
+m.mu.mem_write(B.DINOR, struct.pack('<I', (w1 + 2) & 0x3FF))
+cmd(m, B.C_HELLO, src='din')
+check('0.6 5-pin out queue nearly full: the reply is dropped whole, not cut', rd(m.mu, B.DINOW, '<I'), w1)
+
+# state and the kit list
+m = mxm()
+m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); m.mu.mem_write(B.METRO, b'\1')
+m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\3')
+m.mu.mem_write(KIT + 0x7ED9, b'\2'); m.mu.mem_write(B.HHPMODE, b'\2'); m.mu.mem_write(B.PSTATE, b'\1\x8c')
+m.mu.mem_write(B.SECS, struct.pack('<I', 4321)); m.mu.mem_write(B.SBON, b'\1')
+m.mu.mem_write(B.SK, bytes([4, 15, 0, 0])); m.mu.mem_write(B.LOCK, b'\3')
+st = one(m, B.C_STATE)
+check('0.6 state: kit 16 card, locked, S+, view off, metronome on 96, 3 beats, Ext. Clock receive, VARIABLE, MID raw 140',
+      st[:17], (B.C_STATE, OKS, 16, 1, 1, 1, 0, 1, 0, 96, 3, 2, 2, 1, 140 >> 7, 140 & 0x7F, 0))
+check('0.6 state: card, 10 card kits, page 0, @LOCK locked on kit 16, uptime 4321 s, flags (events on)',
+      st[19:30], (1, 10, 0, 4, 16, 0, 4321 >> 7, 4321 & 0x7F, 2, *b'SM'))
+check('0.6 state: the kit name and the @LOCK kit name from the card list', (bytes(st[28:40]).rstrip(b'\0'), bytes(st[40:52]).rstrip(b'\0')), (b'SMDRUMS', b'SMDRUMS'))
+m.mu.mem_write(KIT + 8, b'\2'); m.mu.mem_write(0xA00D10D0 + 0x20C, b'\5'); m.mu.mem_write(B.LDTOTAL, struct.pack('<I', 40)); m.mu.mem_write(B.LDDONE, struct.pack('<I', 10))
+check('0.6 state while loading: flag, input 5, 25 %', one(m, B.C_STATE)[16:19], (1, 5, 25))
+m.mu.mem_write(KIT + 8, b'\3')
+ks = r(m, B.C_KITS, 9, 4)
+check('0.6 kits from 9, 4 asked: 20 kits, 9..12: built-in Indian, Percuss1 then BIGRUSTY, DRSKIT',
+      [(x[2:5] if x[1] == OKS else (x[2], x[3], bytes(x[4:]).rstrip(b'\0').decode())) for x in ks],
+      [(20, 9, 4), (9, 0, 'Indian'), (10, 0, 'Percuss1'), (11, 1, 'BIGRUSTY'), (12, 1, 'DRSKIT')])
+check('0.6 kits: items marked ITEM; asking past the end is cut to the last kit', ([x[1] for x in ks[1:]], r(m, B.C_KITS, 18, 16)[0][2:5]), ([ITEM] * 4, (20, 18, 3)))
+check('0.6 kits: start 0 or past the end: range; no arguments: length', (one(m, B.C_KITS, 0, 1)[1], one(m, B.C_KITS, 21, 1)[1], one(m, B.C_KITS)[1]), (B.ST_RANGE, B.ST_RANGE, B.ST_LEN))
+m.mu.mem_write(B.CARDIN, b'\0')
+check('0.6 kits: no card: only the 10 built-in kits', r(m, B.C_KITS, 1, 16)[0][2:5], (10, 1, 10))
+
+# kit select: through the stock request 0x1A784 (run for real), allowed while locked, the lock kept
+m = mxm(); m.mu.mem_write(B.KREQ, bytes(3)); m.mu.mem_write(B.LOCK, b'\2')
+check('0.6 kit 15: taken by the stock request (1, 2, 14), reply OK 15', (one(m, B.C_KIT, 15), tuple(m.mu.mem_read(B.KREQ, 3))), ((B.C_KIT, OKS, 15), (1, 2, 14)))
+m.mu.mem_write(B.KREQ, bytes(3)); m.mu.mem_write(B.LOCK, b'\3')
+check('0.6 kit 3 while locked: taken, the bypass set', (one(m, B.C_KIT, 3), mxb(m, 5)[0]), ((B.C_KIT, OKS, 3), 3))
+m.mu.mem_write(B.KREQ, bytes([3, 2, 2])); del m.stub[:]; m.run(0x1A7B6)
+check('0.6 ...the state machine runs: the gate lets kit 3 through while locked, the lock stays, bypass cleared',
+      ([s[1] for s in m.stub if s[0] == B.KITSEL], lk(m), mxb(m, 5)[0]), ([2], 1, 0))
+m.mu.mem_write(B.KREQ, bytes([3, 2, 4])); del m.stub[:]; m.run(0x1A7B6)
+check('0.6 locked, a Program Change (the same state machine, no SysEx bypass): blocked by the 0.4 gate', [s for s in m.stub if s[0] == B.KITSEL], [])
+m.mu.mem_write(B.KREQ, bytes([2, 0, 0]))
+check('0.6 kit select while another request is pending: busy', one(m, B.C_KIT, 5)[1], B.ST_BUSY)
+m.mu.mem_write(B.KREQ, bytes(3)); m.mu.mem_write(B.PAGE, b'\4')
+check('0.6 kit select off the home page (the stock refuses): busy', one(m, B.C_KIT, 5)[1], B.ST_BUSY)
+m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(KIT + 8, b'\2')
+check('0.6 kit select while a kit loads: busy', one(m, B.C_KIT, 5)[1], B.ST_BUSY)
+m.mu.mem_write(KIT + 8, b'\3')
+check('0.6 kit 0, kit 21 (20 kits), two bytes: range, range, length', (one(m, B.C_KIT, 0)[1], one(m, B.C_KIT, 21)[1], one(m, B.C_KIT, 1, 2)[1]), (B.ST_RANGE, B.ST_RANGE, B.ST_LEN))
+check('0.6 the current kit (16): OK, nothing asked', (one(m, B.C_KIT, 16), tuple(m.mu.mem_read(B.KREQ, 3))), ((B.C_KIT, OKS, 16), (0, 0, 0)))
+check('0.6 kit by name "salamndr" (any case): kit 15', (one(m, B.C_KITNAME, *b'salamndr'), m.mu.mem_read(B.KREQ + 2, 1)[0]), ((B.C_KITNAME, OKS, 15), 14))
+m.mu.mem_write(B.KREQ, bytes(3))
+check('0.6 kit by name: a built-in kit ("FUNK" -> 2), a prefix (SMDRUM) not found, 13 letters length',
+      (one(m, B.C_KITNAME, *b'FUNK'), one(m, B.C_KITNAME, *b'SMDRUM')[1], one(m, B.C_KITNAME, *b'ABCDEFGHIJKLM')[1]), ((B.C_KITNAME, OKS, 2), B.ST_NOTFOUND, B.ST_LEN))
+m.mu.mem_write(B.KREQ, bytes(3))
+check('0.6 next kit from 16: 17', one(m, B.C_KITNEXT), (B.C_KITNEXT, OKS, 17))
+m.mu.mem_write(B.KREQ, bytes(3)); m.mu.mem_write(KIT + 0x7EC4, b'\0')
+check('0.6 previous from kit 1: range; next from 20: range', (one(m, B.C_KITPREV)[1], (m.mu.mem_write(KIT + 0x7EC4, bytes([19])), one(m, B.C_KITNEXT)[1])[1]), (B.ST_RANGE, B.ST_RANGE))
+
+# toggles
+m = mxm(); m.mu.mem_write(B.LOCK, b'\2'); m.mu.mem_write(B.LKARM, b'\0')
+del LOGEV[:]
+check('0.6 lock: query, on, query, off', (one(m, B.C_LOCK), one(m, B.C_LOCK, 1), one(m, B.C_LOCK, B.QUERY), one(m, B.C_LOCK, 0)),
+      ((B.C_LOCK, OKS, 0), (B.C_LOCK, OKS, 1), (B.C_LOCK, OKS, 1), (B.C_LOCK, OKS, 0)))
+klog6 = [e[1:] for e in LOGEV if e[1] == 'k']
+check('0.6 lock: k logged on each switch, the stock kit line redrawn (view off, home)', (klog6, [s[0] for s in m.stub].count(B.KITLINE)), ([('k', 1, 16), ('k', 0, 16)], 2))
+check('0.6 lock 2: range', one(m, B.C_LOCK, 2)[1], B.ST_RANGE)
+m = mxm(); m.mu.mem_write(B.METRO, b'\0'); del m.metro[:]
+check('0.6 metronome on: the stock SWITCH start (as Up+Right), reply 1; already on: nothing', (one(m, B.C_METRO, 1), m.metro, (m.mu.mem_write(B.METRO, b'\1'), one(m, B.C_METRO, 1))[1], m.metro), ((B.C_METRO, OKS, 1), ['start'], (B.C_METRO, OKS, 1), ['start']))
+check('0.6 metronome off: stop; query', (one(m, B.C_METRO, 0), m.metro[-1], (m.mu.mem_write(B.METRO, b'\0'), one(m, B.C_METRO))[1]), ((B.C_METRO, OKS, 0), 'stop', (B.C_METRO, OKS, 0)))
+m.mu.mem_write(B.PAGE, b'\5')
+check('0.6 metronome on another page (not home, not its own): busy', one(m, B.C_METRO, 1)[1], B.ST_BUSY)
+m = mxm(); del m.tempo[:]
+check('0.6 tempo 96: through the stock +1 from 95, reply 96', (one(m, B.C_TEMPO, 0, 96), m.tempo, rd(m.mu, B.TEMPO)), ((B.C_TEMPO, OKS, 0, 96), ['+'], 96))
+check('0.6 tempo 280, 30 (the stock -1 from 31), query', (one(m, B.C_TEMPO, 2, 24), one(m, B.C_TEMPO, 0, 30), m.tempo[-1], one(m, B.C_TEMPO)),
+      ((B.C_TEMPO, OKS, 2, 24), (B.C_TEMPO, OKS, 0, 30), '-', (B.C_TEMPO, OKS, 0, 30)))
+check('0.6 tempo 29, 281, one byte: range, range, length', (one(m, B.C_TEMPO, 0, 29)[1], one(m, B.C_TEMPO, 2, 25)[1], one(m, B.C_TEMPO, 5)[1]), (B.ST_RANGE, B.ST_RANGE, B.ST_LEN))
+check('0.6 tempo step +1, -1', (one(m, B.C_TSTEP, 1), one(m, B.C_TSTEP, 0)), ((B.C_TSTEP, OKS, 0, 31), (B.C_TSTEP, OKS, 0, 30)))
+del m.metro[:]
+check('0.6 metronome page: the stock page entry; refused off home', (one(m, B.C_MPAGE), m.metro, (m.mu.mem_write(B.PAGE, b'\2'), one(m, B.C_MPAGE)[1])[1]), ((B.C_MPAGE, OKS, 1), ['page'], B.ST_BUSY))
+m = mxm()
+check('0.6 S+ on: SBON, SARR boosted, the SENS field redrawn (view off); off', (one(m, B.C_BOOST, 1), sbon(m), m.mu.mem_read(B.SARR, 1)[0] == min(28, m.mu.mem_read(B.SENSTAB + 1, 1)[0] + 6) or m.mu.mem_read(B.SENSTAB + 1, 1)[0] < 14,
+      [s[0] for s in m.stub].count(B.SENSDRAW), one(m, B.C_BOOST, 0), sbon(m)), ((B.C_BOOST, OKS, 1), 1, True, 1, (B.C_BOOST, OKS, 0), 0))
+check('0.6 grid on: view on and drawn next check; off: the exit flag; query', (one(m, B.C_GRID, 1), VS(m, 4), VS(m, 7), one(m, B.C_GRID, 0), VS(m, 4), VS(m, 6), one(m, B.C_GRID)),
+      ((B.C_GRID, OKS, 1), 1, 1, (B.C_GRID, OKS, 0), 0, 1, (B.C_GRID, OKS, 0)))
+check('0.6 stream, events, transport flags: set and query', (one(m, B.C_STREAM, 1), one(m, B.C_EVENTS, 0), one(m, B.C_EVENTS), one(m, B.C_TRANSPORT, 1), mxb(m, 4)[0]),
+      ((B.C_STREAM, OKS, 1), (B.C_EVENTS, OKS, 0), (B.C_EVENTS, OKS, 0), (B.C_TRANSPORT, OKS, 1), 5))
+# transport: FA / FB start, FC stop (stock SWITCH routines), only with the flag on
+del m.metro[:]
+m.mu.mem_write(B.METRO, b'\0'); usb(m, [0xFA]); m.mu.mem_write(B.METRO, b'\1'); usb(m, [0xFA, 0xF8, 0xF8]); usb(m, [0xFC]); m.mu.mem_write(B.METRO, b'\0'); usb(m, [0xFB])
+check('0.6 transport on: FA starts, FA while on nothing, FC stops, FB (continue) starts', m.metro, ['start', 'stop', 'start'])
+one(m, B.C_TRANSPORT, 0); del m.metro[:]; usb(m, [0xFA]); din(m, [0xFA])
+check('0.6 transport off (default): FA does nothing, USB or 5-pin', m.metro, [])
+
+# per-input settings: the stock home screen handlers run for real (0x2918E, the engine send, stubbed)
+m = mxm(); m.mu.mem_write(0xA00D10D0 + 0x20C, b'\5')
+PSET = KIT + 0x100 + 0x12
+def pad(m): return one(m, B.C_GETPAD, 1)
+m.mu.mem_write(PSET, bytes([0, 0, 5, 0xFE, 3, 0, 4, 49, 0, 0, 1, 0, 2, 1]))   # pad 1: level 5, pan L2, tune 3, rev 4, note 49, mode POLY, mgrp 2, card
+m.mu.mem_write(B.SENSTAB + 8 * 0 + 1, bytes([20]))                             # sensitivity 4
+m.mu.mem_write(KIT + 0x1000 + 0x26, bytes([0, 89, 90, 127]))
+check('0.6 get pad 1: tune +3, sens 4, level 5, pan L2, rev 4, note 49, mode 1, mgrp 2, velocity A 0-89 B 90-127, card',
+      pad(m), (B.C_GETPAD, OKS, 1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127, 1))
+def setp(m, f, v): return one(m, B.C_SETPAD, 1, f, v)
+del m.stub[:]
+check('0.6 set level 9: 4 steps of the stock Right handler, the engine told each time', (setp(m, 3, 9), [s[0] for s in m.stub].count(0x2918E), m.mu.mem_read(PSET + 2, 1)[0]), ((B.C_SETPAD, OKS, 1, 3, 9), 4, 9))
+check('0.6 ...the input being edited put back, timer 1 held off around it', (m.mu.mem_read(0xA00D10D0 + 0x20C, 1)[0], [x for x in m.irq if len(x) == 2 and x[1] == 2][-2:]), (5, [(False, 2), (True, 2)]))
+check('0.6 set tune -4 (as 60), pan R4 (68), rev 0, note 127, mgrp 16', [setp(m, f, v)[4] for f, v in ((1, 60), (4, 68), (5, 0), (6, 127), (8, 16))], [60, 68, 0, 127, 16])
+check('0.6 ...the record holds them', tuple(m.mu.mem_read(PSET, 14)), (0, 0, 9, 4, 0xFC, 0, 0, 127, 0, 0, 1, 0, 16, 1))
+check('0.6 set sens 8, then 1 (the stock edit: table steps of 2, the input copy too)', (setp(m, 2, 8)[4], m.mu.mem_read(B.SENSTAB + 1, 1)[0], setp(m, 2, 1)[4], m.mu.mem_read(B.SENSTAB + 1, 1)[0], m.mu.mem_read(B.SENS, 1)[0]), (8, 28, 1, 14, 14))
+check('0.6 set mode LOOP (2): the stock mode handler', setp(m, 7, 2)[4], 2)
+check('0.6 out of range: level 11, tune +5 (69), pan L5 (59), sens 0, mode 7, mgrp 17, field 13, input 18', [one(m, B.C_SETPAD, i, f, v)[1] for i, f, v in ((1, 3, 11), (1, 1, 69), (1, 4, 59), (1, 2, 0), (1, 7, 7), (1, 8, 17), (1, 13, 0), (18, 3, 1))], [B.ST_RANGE] * 8)
+check('0.6 velocity A max 100 (B min stays 90), B min 120; A max below A min: range', (setp(m, 10, 100), setp(m, 11, 120), (setp(m, 9, 50), setp(m, 10, 40))[1][1], tuple(m.mu.mem_read(KIT + 0x1000 + 0x26, 4))),
+      ((B.C_SETPAD, OKS, 1, 10, 100), (B.C_SETPAD, OKS, 1, 11, 120), B.ST_RANGE, (50, 100, 120, 127)))
+m.mu.mem_write(PSET + 0xD, b'\0')
+check('0.6 velocity on a built-in sample: not supported', setp(m, 9, 10)[1], B.ST_UNSUP)
+m.mu.mem_write(B.PAGE, b'\3')
+check('0.6 set pad off the home page: busy; get still answers', (setp(m, 3, 2)[1], pad(m)[1]), (B.ST_BUSY, OKS))
+m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(KIT + 8, b'\2')
+check('0.6 set pad while a kit loads: busy', setp(m, 3, 2)[1], B.ST_BUSY)
+m.mu.mem_write(KIT + 8, b'\3')
+# with the view on, the stock field redraws the handlers queue are dropped and the grid redrawn instead
+m = mxm(view=1); q0 = m.mu.mem_read(B.SCRQ, 1)[0]; m.mu.mem_write(B.VS + 7, b'\0')
+setp(m, 3, 2)
+check('0.6 view on: the handlers\' screen commands dropped, the grid redrawn next check', (m.mu.mem_read(B.SCRQ, 1)[0], VS(m, 7)), (q0, 1))
+m = mxm(view=0); q0 = m.mu.mem_read(B.SCRQ, 1)[0]; setp(m, 3, 2)
+check('0.6 view off on home: the stock redraws its fields (command 0 queued)', ((m.mu.mem_read(B.SCRQ, 1)[0] - q0) & 63 > 0, m.mu.mem_read(0x10002354 + 8 + 8 * q0, 1)[0]), (True, 0))
+
+# global settings
+m = mxm()
+m.mu.mem_write(0x10009E00, b'\2'); m.mu.mem_write(B.MSOUNDP, struct.pack('<I', 0x10009E00))
+m.mu.mem_write(KIT + 0x7ED3, bytes([7, 0, 0, 3, 0, 1, 2])); m.mu.mem_write(B.TSIG, b'\4\4')
+m.mu.mem_write(B.FSW, b'\1' + bytes(7) + b'\2' + bytes(7) + b'\4'); m.mu.mem_write(B.HHOPEN, b'\x64\x14')
+m.mu.mem_write(B.RXCH, b'\x10\x09'); m.mu.mem_write(B.SHUT, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
+gl = one(m, B.C_GETGLOB)
+def u14(b): return [b[i] << 7 | b[i + 1] for i in range(0, len(b), 2)]
+check('0.6 globals: 17, sound CLAVES, 120, level 7, 4/4, footswitches NEXT/PREV/CLICK, hi-hat 100/20, ALL/10, PC yes/no, receive clock, curve 3, 15 min',
+      (gl[2], u14(gl[3:])), (17, [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1]))
+def setg(m, i, v): return one(m, B.C_SETGLOB, i, v >> 7, v & 0x7F)
+del m.stub[:]
+check('0.6 set metro sound 5: written, the engine told (0x2D50A(0, 0, 5))', (setg(m, 1, 5), m.mu.mem_read(0x10009E00, 1)[0], [s[1:4] for s in m.stub if s[0] == B.MSEND]), ((B.C_SETGLOB, OKS, 1, 0, 5), 5, [(0, 0, 5)]))
+m.mu.mem_write(0x10009F00, struct.pack('<I', 0x10009F40) * 8); m.mu.mem_write(B.MTEMPOFN, struct.pack('<I', 0x10009F00))
+stubs(m, (0x10009F40,)); m.mu.mem_write(0x10009F00 + 0x14, struct.pack('<I', 0x10009F41)); m.mu.mem_write(0x10009F40, b'\x70\x47')
+del m.stub[:]
+check('0.6 set beats 3, note 8: the setter (beats, note) and 0x2D50A(1, beats, note, 1)', (setg(m, 4, 3)[1], setg(m, 5, 8)[1], tuple(m.mu.mem_read(B.TSIG, 2)), [s[1:] for s in m.stub if s[0] == B.MSEND][-1]), (OKS, OKS, (3, 8), (1, 3, 8, 1)))
+check('0.6 note 6, 32, beats 0, 10: range', [setg(m, i, v)[1] for i, v in ((5, 6), (5, 32), (4, 0), (4, 10))], [B.ST_RANGE] * 4)
+check('0.6 footswitch 2 TEMPO: written, its action installed (0x16996 run for real)', (setg(m, 7, 3)[1], m.mu.mem_read(B.FSW + 8, 1)[0], rd(m.mu, B.FSW + 12, '<I')), (OKS, 3, 0x2B829))
+check('0.6 hi-hat CLOSE above OPEN, OPEN below CLOSE: range; CLOSE 100, OPEN 120', (setg(m, 10, 101)[1], setg(m, 9, 19)[1], setg(m, 10, 100)[1], setg(m, 9, 120)[1], tuple(m.mu.mem_read(B.HHOPEN, 2))), (B.ST_RANGE, B.ST_RANGE, OKS, OKS, (120, 100)))
+check('0.6 Ext. Clock receive (the stock follower), send, off; 3: range', ([setg(m, 15, v)[1] for v in (2, 1, 0, 3)], m.mu.mem_read(KIT + 0x7ED9, 1)[0]), ([OKS, OKS, OKS, B.ST_RANGE], 0))
+check('0.6 channels: receive ALL (16), send 16 (15); 17, 16: range', ([setg(m, 11, 16)[1], setg(m, 12, 15)[1], setg(m, 11, 17)[1], setg(m, 12, 16)[1]], tuple(m.mu.mem_read(B.RXCH, 2))), ([OKS, OKS, B.ST_RANGE, B.ST_RANGE], (16, 15)))
+n0 = len([c for c in m.calls if c[0] == 'handler'])
+check('0.6 auto-shutdown 60 min: written, the stock setter 0x15EFA called (the test machine stubs it: the key hook site)',
+      (setg(m, 17, 2)[1], m.mu.mem_read(B.SHUT, 1)[0], len([c for c in m.calls if c[0] == 'handler']) - n0), (OKS, 2, 1))
+check('0.6 tempo through the global (id 2): 200', (setg(m, 2, 200), rd(m.mu, B.TEMPO)), ((B.C_SETGLOB, OKS, 2, 1, 72), 200))
+check('0.6 id 0, 18: range', (setg(m, 0, 1)[1], setg(m, 18, 1)[1]), (B.ST_RANGE, B.ST_RANGE))
+m.mu.mem_write(B.MSOUNDP, struct.pack('<I', 0))
+check('0.6 the sound pointer unset: not supported, read 0x3FFF', (setg(m, 1, 1)[1], u14(one(m, B.C_GETGLOB)[3:5])), (B.ST_UNSUP, [0x3FFF]))
+del m.stub[:]
+check('0.6 save globals: the stock Save Global Settings (0x2F854); save kit: not supported', (one(m, B.C_SAVE, 1), [s[0] for s in m.stub].count(B.GSAVE), one(m, B.C_SAVE, 0)[1]), ((B.C_SAVE, OKS, 1), 1, B.ST_UNSUP))
+m.mu.mem_write(B.PAGE, b'\6')
+check('0.6 save globals off the home page: busy', one(m, B.C_SAVE, 1)[1], B.ST_BUSY)
+
+# the stock MIDI clock follower (Ext. Clock = receive, kit + 0x7ED9 = 2): 0x1CA6E run for real, a clock (0xF8) at a
+# time; its time base 0x1000582C counts the 0.5 ms timer-0 ticks. It measures 30 clocks and writes the tempo
+def stockclock(bpm, n=62, jitter=0):
+    m = mxm(); m.mu.mem_write(KIT + 0x7ED9, b'\2'); m.mu.mem_write(0x1000582C, bytes(0x18))
+    random.seed(bpm)
+    for k in range(n):
+        t = round(k * 120000 / (bpm * 24) + (random.uniform(-jitter, jitter) if jitter else 0))
+        m.mu.mem_write(0x1000582C, struct.pack('<I', t)); m.run(0x1CA6E)
+    return rd(m.mu, B.TEMPO), m.mu.mem_read(0x1000582C + 0x14, 1)[0]
+check('0.6 stock clock follow: 60, 96, 120, 174, 280 BPM read back within 1 BPM, the apply flag set',
+      [(abs(stockclock(b)[0] - b) <= 1, stockclock(b)[1]) for b in (60, 96, 120, 174, 280)], [(True, 1)] * 5)
+check('0.6 stock clock follow: 20 BPM and 400 BPM clamp to 30 and 280', (stockclock(20)[0], stockclock(400)[0]), (30, 280))
+check('0.6 stock clock follow: 120 BPM with 2 ticks (1 ms) of jitter per clock: within 1 BPM', abs(stockclock(120, jitter=2)[0] - 120) <= 1, True)
+
+# events: one short message when a value changes, whatever changed it
+def evs(m): return [(x[1], x[2] << 7 | x[3]) for x in replies(m) if x[0] == ord('e')]
+m = mxm(); m.mu.mem_write(B.KREQ, bytes(3))
+check('0.6 events: none after the first pass (the values then are not news)', (loop(m, 3), evs(m))[1], [])
+m.mu.mem_write(B.LOCK, b'\3'); loop(m, 1)
+check('0.6 event: lock on (any source)', evs(m), [(2, 1)])
+lrc(m, LEFT, RIGHT); loop(m, 2)
+check('0.6 event: lock off by Left+Right (the hotkey)', evs(m), [(2, 0)])
+one(m, B.C_LOCK, 1); loop(m, 1)
+check('0.6 event: lock on by SysEx', evs(m), [(2, 1)])
+m.mu.mem_write(KIT + 0x7EC4, bytes([4])); loop(m, 1)
+check('0.6 event: kit 5', evs(m), [(1, 5)])
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 140)); loop(m, 1)
+check('0.6 events: metronome on and tempo 140 in the same pass: one per pass, the other next', (evs(m), (loop(m, 1), evs(m))[1]), ([(5, 1)], [(6, 140)]))
+one(m, B.C_BOOST, 1); one(m, B.C_GRID, 1); loop(m, 2)
+check('0.6 events: S+ and the grid by SysEx', evs(m), [(3, 1), (4, 1)])
+m.mu.mem_write(KIT + 0x7ED9, b'\2'); m.mu.mem_write(B.HHPMODE, b'\1'); loop(m, 2)
+check('0.6 events: Ext. Clock receive, pedal SWITCH', evs(m), [(7, 2), (8, 1)])
+one(m, B.C_EVENTS, 0); m.mu.mem_write(B.LOCK, b'\2'); loop(m, 2)
+check('0.6 events off: nothing sent; on again: only later changes', (evs(m), (one(m, B.C_EVENTS, 1), loop(m, 2), evs(m))[2], (m.mu.mem_write(B.LOCK, b'\3'), loop(m, 1), evs(m))[2]), ([], [], [(2, 1)]))
+# the @LOCK start-up kit locking at boot shows as a lock event
+m = skm(); stubs(m, (B.KITLINE,)); loop(m, 3); replies(m)
+m.mu.mem_write(KIT + 0x7EC4, bytes([11])); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 1); m.mu.mem_write(KIT + 8, b'\3'); loop(m, 3)
+check('0.6 events: the @LOCK start-up kit: kit 12, then locked', evs(m), [(1, 12), (2, 1)])
+# the S+ hotkey (Up+Down) and the grid hotkey (Left+Down) as event sources
+m = mxm(view=0); combo(m, UP, DOWN); loop(m, 2)
+key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5'); loop(m, 2)
+check('0.6 events: S+ by Up+Down, the grid by Left+Down', evs(m), [(3, 1), (4, 1)])
+m.mu.mem_write(B.MXRR, struct.pack('<H', (rd(m.mu, B.MXRW) + 2) & 511)); m.mu.mem_write(B.LOCK, b'\3'); loop(m, 2)
+check('0.6 events: the reply ring nearly full: the event waits (not lost)', rd(m.mu, B.MXEVL + 4), 0)
+m.mu.mem_write(B.MXRR, bytes(m.mu.mem_read(B.MXRW, 2))); loop(m, 1)
+check('0.6 events: ...room again: sent', evs(m), [(2, 1)])
+
+# metrics and the hit stream, from velhook (the timer 1 interrupt) as for the 0.3 velocity tests
+def mxhitv(m, inp, vel, t=None):
+    if t is not None:
+        m.mu.mem_write(B.SECS, struct.pack('<I', t // 2000)); m.mu.mem_write(B.TICK, struct.pack('<I', t % 2000))
+    m.mu.mem_write(0xA00D10D0 + 0x20C, bytes([inp])); m.vel_ret = vel
+    m.run(ENT['vel'], regs={0: B.EVSLOT + 32 * min(inp, 7), 1: 50})
+m = mxm(); m.mu.mem_write(B.METRO, b'\0')
+for v in (40, 100, 70): mxhitv(m, 2, v, 10000)
+mxhitv(m, 9, 20, 12000)
+mt = r(m, B.C_METRICS)
+def item(x): b = x[3:]; return (x[2], b[0] << 14 | b[1] << 7 | b[2], b[3] << 21 | b[4] << 14 | b[5] << 7 | b[6], b[7], b[8] << 14 | b[9] << 7 | b[10], b[11] << 14 | b[12] << 7 | b[13], b[14] << 21 | b[15] << 14 | b[16] << 7 | b[17])
+check('0.6 metrics: a summary then 17 items', (mt[0][:2], [x[1] for x in mt[1:]], len(mt)), ((B.C_METRICS, OKS), [ITEM] * 17, 18))
+check('0.6 metrics: pad 3 three hits, velocity sum 210, largest 100; Ext 1B one of 20; no metronome: no timing', (item(mt[3]), item(mt[10])), ((3, 3, 210, 100, 0, 0, 0), (10, 1, 20, 20, 0, 0, 0)))
+# with the metronome on: a beat click at tick 20000, 120 BPM: 16ths every 250 ticks; 2& +6 in time, 1e +45 out (44 ms at 120)
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.MSTATE + 3, b'\1')
+m.mu.mem_write(B.VS2 + 56, struct.pack('<I', 20000)); m.mu.mem_write(B.MBEAT, b'\0')
+mxhitv(m, 0, 90, 20000 + 6 * 250 + 12); mxhitv(m, 0, 80, 20000 + 250 + 90); mxhitv(m, 0, 70, 20000 + 4 * 250 - 6)
+mt = r(m, B.C_METRICS)
+check('0.6 metrics with the metronome: pad 1 two in time (+6, -3), one out (+45): |surplus| sum 54', item(mt[1])[1:], (3, 240, 90, 2, 1, 54))
+s = mt[0][2:]
+check('0.6 metrics summary: commands counted, no drops', (s[6] << 14 | s[7] << 7 | s[8] > 0, s[12:18]), (True, (0, 0, 0, 0, 0, 0)))
+check('0.6 metrics reset: all zero, timer 1 held off for it', (one(m, B.C_MRESET), item(r(m, B.C_METRICS)[1])[1:], [x for x in m.irq if len(x) == 2 and x[1] == 2][-2:]), ((B.C_MRESET, OKS, 1), (0, 0, 0, 0, 0, 0), [(False, 2), (True, 2)]))
+# kit load time: the load flag 2 -> 3 over 3000 ticks is 1500 ms
+m.mu.mem_write(KIT + 8, b'\2'); m.mu.mem_write(B.SECS, struct.pack('<I', 50)); m.mu.mem_write(B.TICK, struct.pack('<I', 0)); loop(m, 1)
+m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.SECS, struct.pack('<I', 51)); m.mu.mem_write(B.TICK, struct.pack('<I', 1000)); loop(m, 1)
+s = r(m, B.C_METRICS)[0][2:]
+check('0.6 metrics: one kit load of 1500 ms', (s[0] << 14 | s[1] << 7 | s[2], s[3] << 14 | s[4] << 7 | s[5]), (1, 1500))
+# the hit stream
+def hits(m): return [x[1:] for x in replies(m) if x[0] == ord('h')]
+m = mxm(); one(m, B.C_STREAM, 1); m.mu.mem_write(B.METRO, b'\0')
+mxhitv(m, 4, 99); loop(m, 1)
+check('0.6 stream: a hit on pad 5: location 5, velocity 99, layer A, no count', hits(m), [(5, 99, 0, 0, 0, 4, 0)])
+m.mu.mem_write(KIT + 0x1000 + 0x26 + 4 * 1, bytes([0, 50, 51, 127])); m.mu.mem_write(KIT + 0x1000 + 0x88 * 1 + 0x6C + 0x1D + 0x44, b'\1')
+mxhitv(m, 1, 100); loop(m, 1)
+check('0.6 stream: pad 2 hard, layer B alone', [x[:3] for x in hits(m)], [(2, 100, 1)])
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.MSTATE + 3, b'\1')
+m.mu.mem_write(B.VS2 + 56, struct.pack('<I', 20000)); m.mu.mem_write(B.MBEAT, b'\0')
+mxhitv(m, 0, 90, 20000 + 6 * 250 + 12); mxhitv(m, 0, 80, 20000 + 250 + 90); loop(m, 1)
+check('0.6 stream with the metronome: 2& +6 in time (count 6), 1e +45 out of time', hits(m), [(1, 90, 0, 1, 6, 4, 6), (1, 80, 0, 3, 1, 4, 45)])
+for k in range(5): mxhitv(m, 3, 10 + k)
+loop(m, 1); a = hits(m); loop(m, 1); b = hits(m); loop(m, 2); c = hits(m)
+check('0.6 stream: at most two hits a pass', ([x[1] for x in a], [x[1] for x in b], [x[1] for x in c]), ([10, 11], [12, 13], [14]))
+for k in range(20): mxhitv(m, 3, 1)
+loop(m, 10); n = len(hits(m))
+check('0.6 stream: queue of 16 (15 held): 5 dropped and counted', (n, mxb(m, 7)[0]), (15, 5))
+one(m, B.C_STREAM, 0); mxhitv(m, 3, 1); loop(m, 2)
+check('0.6 stream off: hits not queued, nothing sent', hits(m), [])
+m.mu.mem_write(KIT + 8, b'\2'); one(m, B.C_STREAM, 1); mxhitv(m, 3, 50); loop(m, 1); m.mu.mem_write(KIT + 8, b'\3')
+check('0.6 stream: hits while a kit loads are not counted (as the view)', hits(m), [])
+
+# flush: the reply ring after the log ring; log messages queued between transfers never land inside a reply
+# (decode asserts every message is whole)
+m = mxm()
+usb(m, [0xF0, 0x7D, 0x43, B.C_KITS, 1, 16, 0xF7])
+m.mu.mem_write(0x10009400, bytes([1, 1, 0, 0, 0, 0, 0, 0]))
+for k in range(80):
+    if k % 3 == 0: m.run(ENT['evlog'], regs={4: 0x10009400})
+    m.mu.mem_write(B.BUSY, b'\0'); m.run(ENT['flush'])
+ev = decode(m.sent)
+check('0.6 flush: replies and log messages interleave only between messages: 17 kit replies, the I/J events all there',
+      (len([x for x in MXMSGS if x[4] == ord('r')]), tags(ev).count('I'), tags(ev).count('J')), (17, 27, 27))
+check('0.6 flush: a transfer holds at most SENDN bytes', max(len(b) for _, b in m.sent), B.SENDN)
+check('0.6 no stray writes in the main SRAM tail', m.writes_outside, [])
 
 def writepng(m, path):
     import zlib

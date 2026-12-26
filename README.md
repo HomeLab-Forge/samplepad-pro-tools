@@ -39,9 +39,9 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.5 patch adds a play view, an adjustable hi-hat pedal, a sensitivity
+The 0.6 patch adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a kit lock with a start-up kit, the metronome count of each hit, pad
-backlights that follow hits and a USB MIDI debug log.
+backlights that follow hits, control over MIDI SysEx and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
 ### Screens
@@ -92,6 +92,26 @@ Details are in [docs/firmware.md](docs/firmware.md).
 keep the stock order, by file name (0.2B to 0.4A sorted them by `NAME=PRIORITY`
 lines; 0.5 ignores those).
 
+### MIDI control (0.6)
+
+`firmware/spadctl.py` sends SysEx (`F0 7D 43 cmd ... F7`) over USB or the
+5-pin MIDI In with `amidi` and prints the reply. Only one program can hold the
+port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
+
+| Command | Does |
+|---|---|
+| `version`, `state`, `kits` | patch version; kit, lock, tempo, pedal, loading, uptime...; the kit list |
+| `kit 15`, `kit SALAMNDR`, `next`, `prev` | select a kit (also while locked; the lock stays) |
+| `lock on\|off` | kit lock (also blocks Program Change) |
+| `metro on\|off`, `tempo 96`, `tempo +1`, `mpage` | metronome, tempo 30-280, its page |
+| `clock on\|off\|send`, `transport on\|off` | stock Ext. Clock (RECEIVE follows MIDI clock); FA/FC start/stop |
+| `boost on\|off`, `grid on\|off` | S+ and the play view |
+| `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |
+| `get globals`, `set global hh_open 100`, `save globals` | the Options pages (17 settings), Save Global |
+| `metrics [reset]`, `stream on\|off`, `events on\|off`, `watch` | hit counts and timing per pad; live hits and state changes |
+
+Protocol: [docs/firmware.md, 0.6](docs/firmware.md#06).
+
 ### Tiles
 
 | | | |
@@ -111,10 +131,11 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.3Z, 0.4, 0.4A and 0.5 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.6 is built and passes the emulator tests but has not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
-`python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. Images:
+`python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and
+`python3 firmware/test_spadctl.py`. Images:
 `python3 firmware/render_docs.py out/LDSP_UPD.DAT`. Build history:
 [docs/history.md](docs/history.md). Versions: a feature bumps the number
 (0.4, 0.5), a fix adds a letter (0.4A).

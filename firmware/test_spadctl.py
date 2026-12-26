@@ -1,0 +1,77 @@
+"""Unit tests for spadctl.py's message building and parsing (no MIDI port needed).
+
+    python3 firmware/test_spadctl.py
+"""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spadctl as C
+
+fails = 0
+def check(name, got, want):
+    global fails
+    ok = got == want
+    fails += not ok
+    print(('PASS ' if ok else 'FAIL ') + name)
+    if not ok:
+        print('   got ', got); print('   want', want)
+
+def frm(tag, *body, seq=5): return [0xF0, 0x7D, 0x53, seq, ord(tag), *body, 0xF7]
+
+check('build: hello', C.build('hello'), bytes([0xF0, 0x7D, 0x43, 0x01, 0xF7]))
+check('build: tempo 200 as two 7-bit bytes', C.build('tempo', *C.u14(200)), bytes([0xF0, 0x7D, 0x43, 0x21, 1, 72, 0xF7]))
+check('build: kit by name', C.build('kitname', b'SALAMNDR'), bytes([0xF0, 0x7D, 0x43, 0x11]) + b'SALAMNDR' + b'\xF7')
+try:
+    C.build('kit', 200); check('build: a data byte over 127 refused', False, True)
+except ValueError:
+    check('build: a data byte over 127 refused', True, True)
+check('hex', C.tohex(C.build('state')), 'F0 7D 43 02 F7')
+
+dump = 'F0 7D 53 01 72 21 00 01 48 F7\nF8 F0 7D 53 02 4B 00 00 01 00 00 10 F7\nF0 7D 53 03 72 21 F8 00 01 48 F7 F0 7D 53 90 F7'
+ms = C.split(dump)
+check('split: three whole messages, a clock inside one skipped, one cut by a status byte dropped', len(ms), 3)
+check('replies: only the r replies to that command', C.replies(ms, 'tempo'), [(0, [1, 72]), (0, [1, 72])])
+check('parse: a debug log message', C.parse(ms[1])[:2], ('log', 'K'))
+sp = C.Splitter()
+check('splitter: a message over two pieces', (sp.feed('F0 7D 53 01 65 02'), sp.feed(' 00 01 F7')), ([], [frm('e', 2, 0, 1, seq=1)]))
+check('parse: event lock on', C.parse(frm('e', 2, 0, 1)), ('e', 2, 1))
+check('parse: hit 2& +6 in time', C.parse(frm('h', 1, 90, 0, 1, 6, 4, 6)),
+      ('h', {'loc': 1, 'vel': 90, 'layer': 'A', 'counted': True, 'out_of_time': False, 'count': 6, 'surplus_ms': 6}))
+check('parse: hit -3 ms', C.parse(frm('h', 1, 90, 1, 1, 6, 3, 125))[1]['surplus_ms'], -3)
+check('parse: not ours', C.parse([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]), None)
+check('count names', [C.count_name(c) for c in (0, 1, 2, 3, 4, 15)], ['1', '1e', '1&', '1a', '2', '4a'])
+
+st = [16, 1, 1, 1, 0, 1, 0, 96, 3, 2, 2, 1, 1, 12, 0, 0, 0, 1, 10, 0, 4, 16, 0, 33, 97, 2] + list(b'SMDRUMS'.ljust(12, b'\0')) * 2
+s = C.decode_state(st)
+check('state: kit, lock, tempo, Ext. Clock, pedal, uptime, flags, names',
+      (s['kit'], s['lock'], s['tempo'], s['ext_clock'], s['pedal_mode'], s['pedal_raw'], s['uptime_s'], s['events'], s['kit_name'], s['atlock_name']),
+      (16, 1, 96, 'RECEIVE', 'VARIABLE', 140, 4321, 1, 'SMDRUMS', 'SMDRUMS'))
+check('pad: decode', C.decode_pad([1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127, 1]),
+      {'loc': 1, 'tune': 3, 'sens': 4, 'level': 5, 'pan': -2, 'reverb': 4, 'note': 49, 'mode': 1, 'mgroup': 2,
+       'vel_a_min': 0, 'vel_a_max': 89, 'vel_b_min': 90, 'vel_b_max': 127, 'card': 1})
+check('pad values: pan L2, R4, C, tune -4, mode LOOP, level 9', [C.pad_value(f, v) for f, v in (('pan', 'L2'), ('pan', 'R4'), ('pan', 'C'), ('tune', '-4'), ('mode', 'loop'), ('level', '9'))],
+      [62, 68, 64, 60, 2, 9])
+check('locations', (C.location('1'), C.location('kick'), C.location('HH_PEDAL')), (1, 12, 16))
+g = [17] + sum((C.u14(v) for v in [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1]), [])
+gl = C.decode_globals(g)
+check('globals: decode', (gl['metro_sound'], gl['tempo'], gl['hh_open'], gl['rx_channel'], gl['auto_shutdown']), (2, 120, 100, 16, 1))
+check('globals: shown as the unit shows them', [C.show_global(i, gl[n]) for i, (n, _, _) in enumerate(C.GLOBALS)],
+      ['CLAVES', '120', '7', '4', '4', 'NEXT KIT', 'PREV KIT', 'CLICK', '100', '20', 'ALL', '10', 'YES', 'NO', 'RECEIVE', '4', '15 MIN'])
+check('globals: values from names and shown numbers', [C.global_value(n, v) for n, v in (('footswitch2', 'tempo'), ('rx_channel', 'all'), ('tx_channel', '16'), ('pad_curve', '1'), ('ext_clock', 'receive'), ('auto_shutdown', '60_min'), ('metro_sound', 'cowbell'))],
+      [(7, 3), (11, 16), (12, 15), (16, 0), (15, 2), (17, 2), (1, 4)])
+summary = [0, 0, 2, 0, 0, 100, 0, 0, 7, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+item = [1, 0, 0, 3, 0, 0, 1, 112, 100, 0, 0, 2, 0, 0, 1, 0, 0, 0, 54]
+m = C.decode_metrics([(0, summary), (0x7F, item)])
+check('metrics: summary and an item', (m['loads'], m['last_load_ms'], m['commands'], m['naks'], m['locations'][0]),
+      (2, 100, 7, 1, {'loc': 1, 'hits': 3, 'vel_sum': 240, 'vel_max': 100, 'in_time': 2, 'out_of_time': 1, 'abs_surplus_ms': 54}))
+check('the command bytes match the firmware', C.CMD, {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11, 'kitnext': 0x12, 'kitprev': 0x13,
+      'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24, 'boost': 0x30, 'grid': 0x31,
+      'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43, 'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53})
+try:
+    import forge_patch as B
+    check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),
+          ([g[0] for g in B.GLOB], [(n, f) for n, f, _ in C.PADF]))
+except ImportError:
+    print('SKIP firmware table check (keystone not installed)')
+
+print('ALL PASS' if not fails else 'SOME FAILED')
+sys.exit(1 if fails else 0)

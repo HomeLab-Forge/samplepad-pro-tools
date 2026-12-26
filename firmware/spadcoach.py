@@ -1,7 +1,8 @@
 """A practice coach: listens to the SamplePad Pro's hit stream (firmware 0.6 or later) and speaks short tips.
 
     python3 spadcoach.py [--mode auto|training|free] [--every 3] [--dry-run] [--log FILE] [speech options]
-    python3 spadcoach.py report FILE
+    python3 spadcoach.py report FILE [--ai ...]
+    python3 spadcoach.py --ai --llm-url URL --llm-model MODEL [--llm-api openai|ollama] [--ai-every 8] [...]
 
 It holds the unit's MIDI port (the ALSA rawmidi device, as `spadctl.py test` does), turns the hit stream and
 events on, and puts back what it changed when it stops (Ctrl-C). Each hit carries the unit's own timing against the
@@ -9,6 +10,12 @@ metronome (the 0.4A count and surplus); with a training run going, `train state`
 time, early, late, wrong and expected counts. At each bar's end the rules below pick at most one tip, at most one
 every --every bars, never the same words twice in a row, and the speaker says it in a thread of its own so reading
 MIDI never waits for speech. docs/coach.md has the wiring (a cable into the unit's Aux In) and the tip list.
+
+AI (--ai, off by default): every --ai-every bars, and once when the drummer pauses, a small JSON summary of the
+patterns (features(): timing by pad and by place in the beat, velocities, drift, fills, recovery, hands, fatigue)
+goes to a local LLM (--llm-url, --llm-model, --llm-api openai|ollama) in a thread; its one-sentence suggestion is
+said at a later bar's end, a rule tip giving way to it at most once every --ai-every bars. `report FILE --ai` asks
+for a practice plan.
 
 Speech: --say CMD runs CMD for each tip, the text in place of {text}, or on its stdin when CMD has no {text}.
 Without --say: piper (--piper CMD, --voice MODEL, --data-dir DIR) into a temporary WAV, played with pw-play
@@ -223,7 +230,7 @@ class Coach:
         news = s.pop('news', None)
         if s['hits'] == 0 and not s.get('train'):
             self.streak = self.praised = 0
-            return self._say(news, 'news', s['bar']) if news else None
+            return self._say(news, 'news', s['bar'], 'news') if news else None
         self.bars = (self.bars + [s])[-8:]
         problems = self.detect(self.bars)
         seen = {k for k, _ in problems}
@@ -238,7 +245,7 @@ class Coach:
             self.praised = 0
         self.best = max(self.best, self.streak)
         if news:
-            return self._say(news, 'news', s['bar'])
+            return self._say(news, 'news', s['bar'], 'news')
         if s['bar'] - self.last_bar < self.every:
             return None
         cands = []
@@ -263,12 +270,12 @@ class Coach:
                 self.level[k] = self.level.get(k, 0) + 1
                 self.spoken[k] = (role, s['bar'])
             self.last_bar = s['bar']
-            return self._say(text, k, s['bar'])
+            return self._say(text, k, s['bar'], kind)
         return None
 
-    def _say(self, text, key, bar):
+    def _say(self, text, key, bar, kind='tip'):
         self.last_text = text
-        return {'text': text, 'key': key, 'bar': bar}
+        return {'text': text, 'key': key, 'bar': bar, 'kind': kind}
 
 
 # --- the bar clock ---------------------------------------------------------------------------------------------------
@@ -428,15 +435,376 @@ def default_speaker(a):
     raise C.SpadError('no speech: give --say CMD, or --piper CMD and --voice MODEL, or install spd-say (or use --dry-run)')
 
 
+# --- patterns ------------------------------------------------------------------------------------------------------------
+# A bar record (what finish() logs) carries its hits as 'h': [loc, count, vel, surplus_ms, counted]. features() reads
+# only those records, so the live coach and `report --ai` see the same numbers.
+
+TOMS = {'tom one', 'tom two', 'floor tom'}
+
+
+def pos_name(c):
+    """A 16th count's place: '1' (the bar's first beat), 'beat' (the other beats), 'e', '&' or 'a'."""
+    return '1' if c == 0 else ('beat', 'e', '&', 'a')[c % 4]
+
+
+def slope(xs, ys):
+    """The least-squares slope of ys over xs (0 with fewer than 3 points or no spread)."""
+    if len(xs) < 3:
+        return 0.0
+    mx, my = mean(xs), mean(ys)
+    den = sum((x - mx) ** 2 for x in xs)
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den if den else 0.0
+
+
+def corr(xs, ys):
+    if len(xs) < 3 or sd(xs) == 0 or sd(ys) == 0:
+        return 0.0
+    mx, my = mean(xs), mean(ys)
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / ((len(xs) - 1) * sd(xs) * sd(ys))
+
+
+def bar_hits(b):
+    return [{'loc': h[0], 'count': h[1], 'vel': h[2], 'ms': h[3], 'counted': bool(h[4]), 'role': NAMES.get(h[0]),
+             'bar': b['bar'], 'beats': b.get('beats', 4)} for h in b.get('h', [])]
+
+
+def is_fill(hs):
+    toms = sum(1 for h in hs if h['role'] in TOMS)
+    return toms >= 3 or (toms >= 2 and toms >= 0.3 * len(hs))
+
+
+def bad_bar(b):
+    t = b.get('train')
+    if t and t['expected']:
+        return t['wrong'] + t['missed'] >= 0.3 * t['expected'] or t['on_time'] < 0.6 * t['expected']
+    return b['timed'] >= 2 and b['in_time'] < 0.6 * b['timed']
+
+
+def r0(x): return int(round(x))
+
+
+def features(bars, window=8):
+    """The patterns in the last `window` bars with hits (all of them with window=None): a dict of small numbers and
+    'notes', the findings in words ({key: detail}). Pure: bar records in, nothing else read."""
+    played = [b for b in bars if b.get('hits')]
+    if window:
+        played = played[-window:]
+    if not played:
+        return {'bars': 0, 'notes': {}}
+    cur = played[-1]
+    tempo, beats = cur['tempo'], cur.get('beats', 4)
+    tol, ign = tolerance(tempo), ignore_ms(tempo)
+    per = [(b, bar_hits(b)) for b in played]
+    rows = [h for _, hs in per for h in hs]
+    timed = [h for h in rows if h['counted'] and h['role']]
+    ms = [h['ms'] for h in timed]
+    notes = {}
+    f = {'bars': len(played), 'tempo': tempo, 'beats': beats, 'tol_ms': tol, 'hits': len(rows),
+         'mean_ms': r0(mean(ms)), 'sd_ms': r0(sd(ms)),
+         'in_time_pct': r0(100.0 * sum(1 for x in ms if abs(x) <= tol) / len(ms)) if ms else None}
+
+    # per pad: timing, spread, trend (ms a bar), velocity
+    f['roles'] = {}
+    for r in sorted({h['role'] for h in rows if h['role']}):
+        hs = [h for h in rows if h['role'] == r]
+        t = [h for h in hs if h['counted']]
+        f['roles'][r] = {'n': len(hs), 'mean_ms': r0(mean([h['ms'] for h in t])), 'sd_ms': r0(sd([h['ms'] for h in t])),
+                         'trend': round(slope([h['bar'] for h in t], [h['ms'] for h in t]), 1),
+                         'vel': r0(mean([h['vel'] for h in hs]))}
+        m = mean([h['ms'] for h in t])
+        if len(t) >= 6 and abs(m) > ign and abs(m - f['mean_ms']) > 0.5 * ign:
+            notes['%s_%s' % (r.replace(' ', '_'), 'early' if m < 0 else 'late')] = '%s %s by %d ms on average' % (
+                r, 'early' if m < 0 else 'late', abs(r0(m)))
+
+    # by place in the beat: the 1, the other beats, e, &, a
+    f['pos'] = {}
+    for p in ('1', 'beat', 'e', '&', 'a'):
+        hs = [h for h in timed if pos_name(h['count']) == p]
+        if len(hs) >= 3:
+            f['pos'][p] = {'n': len(hs), 'mean_ms': r0(mean([h['ms'] for h in hs])), 'vel': r0(mean([h['vel'] for h in hs]))}
+    one = f['pos'].get('1')
+    if one and abs(one['mean_ms']) > ign and abs(one['mean_ms'] - f['mean_ms']) > 0.5 * ign:
+        notes['one_' + ('early' if one['mean_ms'] < 0 else 'late')] = 'the 1 of the bar comes %s' % (
+            'early' if one['mean_ms'] < 0 else 'late')
+    for r in f['roles']:                   # 8th off-beats against the beats, per pad (the hi-hat rushing its &s)
+        on = [h['ms'] for h in timed if h['role'] == r and h['count'] % 4 == 0]
+        off = [h['ms'] for h in timed if h['role'] == r and h['count'] % 4 == 2]
+        if len(on) >= 4 and len(off) >= 4:
+            d = mean(off) - mean(on)
+            if abs(d) > 0.6 * ign and abs(mean(off)) > 0.5 * ign:
+                notes['%s_offbeats_%s' % (r.replace(' ', '_'), 'early' if d < 0 else 'late')] = \
+                    '%s on the &s %d ms %s than on the beats' % (r, abs(r0(d)), 'earlier' if d < 0 else 'later')
+
+    # velocity: the backbeat (snare on 2 and 4), ghost notes (snare on an e or a), the hi-hat
+    sn = [h for h in rows if h['role'] == SNARE and h['counted']]
+    bb = [h['vel'] for h in sn if h['count'] % 4 == 0 and h['count'] // 4 % 2 == 1]
+    gh = [h['vel'] for h in sn if h['count'] % 2 == 1]
+    hh = [h['vel'] for h in rows if h['role'] == HIHAT]
+    f['vel'] = {k: r0(mean(v)) for k, v in (('backbeat', bb), ('ghost', gh), ('hihat', hh)) if v}
+    if len(bb) >= 2 and len(hh) >= 4 and mean(hh) > mean(bb) + 10:
+        notes['hihat_over_backbeat'] = 'hi-hat louder than the snare on 2 and 4'
+    if len(gh) >= 2 and mean(gh) > max(60, 0.7 * (mean(bb) if bb else 127)):
+        notes['ghosts_loud'] = 'ghost notes nearly as loud as the backbeat'
+
+    # hands: a pad played on every 16th (or every 8th) - every other note differs: one hand weaker
+    for r in f['roles']:
+        seq = sorted((h['bar'] * h['beats'] * 4 + h['count'], h) for h in timed if h['role'] == r)
+        if len(seq) < 8:
+            continue
+        gaps = [b[0] - a[0] for a, b in zip(seq, seq[1:])]
+        g = max((1, 2), key=gaps.count)
+        if gaps.count(g) < 0.7 * len(gaps):
+            continue
+        a = [h for p, h in seq if (p // g) % 2 == 0]
+        b = [h for p, h in seq if (p // g) % 2 == 1]
+        dv = mean([h['vel'] for h in a]) - mean([h['vel'] for h in b])
+        dt = mean([h['ms'] for h in a]) - mean([h['ms'] for h in b])
+        f.setdefault('hands', {})[r] = {'grid': '16th' if g == 1 else '8th', 'vel_diff': r0(dv), 'ms_diff': r0(dt)}
+        if abs(dv) >= 12 or (g == 1 and abs(dt) > 0.8 * ign):
+            notes['%s_uneven_hands' % r.replace(' ', '_')] = '%s %ss: every other note %s (one hand weaker?)' % (
+                r, '16th' if g == 1 else '8th', '%d softer' % abs(r0(dv)) if abs(dv) >= 12 else '%d ms off' % abs(r0(dt)))
+
+    # tempo stability: bar to bar, drift, loud passages, fills
+    means = [(b['bar'], b['mean_ms'], mean([h['vel'] for h in hs])) for b, hs in per if b['timed'] >= 2]
+    if len(means) >= 3:
+        s = slope([m[0] for m in means], [m[1] for m in means])
+        f['drift_ms_bar'] = round(s, 1)
+        f['bar_sd_ms'] = r0(sd([m[1] for m in means]))
+        if abs(s) * (means[-1][0] - means[0][0]) > 0.6 * tol and abs(means[-1][1]) > ign:
+            notes['drifting_' + ('early' if s < 0 else 'late')] = 'each bar a little %s than the one before' % (
+                'earlier' if s < 0 else 'later')
+        elif f['bar_sd_ms'] > 0.5 * tol:
+            notes['unsteady'] = 'timing jumps around from bar to bar'
+        c = corr([m[2] for m in means], [m[1] for m in means])
+        if c < -0.6 and sd([m[2] for m in means]) >= 8:
+            notes['rushes_when_loud'] = 'speeds up when playing louder'
+    fills = [h['ms'] for b, hs in per if is_fill(hs) for h in hs if h['counted']]
+    groove = [h['ms'] for b, hs in per if not is_fill(hs) for h in hs if h['counted']]
+    if fills and len(groove) >= 8:
+        f['fill_ms'], f['groove_ms'] = r0(mean(fills)), r0(mean(groove))
+        if abs(mean(fills) - mean(groove)) > ign:
+            notes['fills_' + ('rush' if mean(fills) < mean(groove) else 'drag')] = 'fills %s (%d ms off the groove)' % (
+                'rush' if mean(fills) < mean(groove) else 'drag', abs(r0(mean(fills) - mean(groove))))
+
+    # recovery after a bad bar
+    bad = [bad_bar(b) for b in played]
+    if sum(bad[:-1]) >= 2:
+        after = [bad[i + 1] for i in range(len(bad) - 1) if bad[i]]
+        f['bad_bars'], f['bad_after_bad'] = sum(bad), round(sum(after) / len(after), 2)
+        if f['bad_after_bad'] >= 0.5:
+            notes['slow_recovery'] = 'after a bad bar the next one stays off'
+
+    # notes the groove has most bars but drops in some (fills left out), and the trainer's misses
+    groove_bars = [hs for b, hs in per if not is_fill(hs)]
+    if len(groove_bars) >= 4:
+        slots = {}
+        for hs in groove_bars:
+            for k in {(h['role'], h['count']) for h in hs if h['counted'] and h['role'] not in TOMS}:
+                slots[k] = slots.get(k, 0) + 1
+        drop = sorted(k for k, n in slots.items() if 0.4 <= n / len(groove_bars) < 0.85)
+        if drop:
+            f['dropped'] = ['%s on %s' % (r, C.count_name(c)) for r, c in drop[:4]]
+            notes['drops_notes'] = 'sometimes leaves out ' + ', '.join(f['dropped'])
+    tr = [b['train'] for b in played if b.get('train')]
+    if tr:
+        f['train'] = {k: sum(t[k] for t in tr) for k in ('expected', 'on_time', 'early', 'late', 'wrong', 'missed')}
+        if f['train']['wrong'] >= 3:
+            notes['wrong_pads'] = 'hits wrong pads'
+        if f['train']['missed'] >= max(3, 0.15 * f['train']['expected']):
+            notes['misses'] = 'misses notes of the lesson'
+    f['notes'] = notes
+    return f
+
+
+def fatigue(bars):
+    """The whole session, first third against last third: velocity and timing. -> dict (empty when too short)."""
+    played = [b for b in bars if b.get('hits') and b['timed'] >= 2 and 't' in b]
+    if len(played) < 12 or played[-1]['t'] - played[0]['t'] < 120:
+        return {}
+    n = len(played) // 3
+    def part(bs):
+        hs = [h for b in bs for h in bar_hits(b)]
+        t = [abs(h['ms']) for h in hs if h['counted']]
+        return mean([h['vel'] for h in hs]), mean(t)
+    (v0, e0), (v1, e1) = part(played[:n]), part(played[-n:])
+    out = {'minutes': round((played[-1]['t'] - played[0]['t']) / 60, 1), 'vel_change': r0(v1 - v0),
+           'abs_ms_change': r0(e1 - e0)}
+    tol = tolerance(played[-1]['tempo'])
+    if v1 - v0 <= -8 or (e1 - e0 >= 0.4 * tol and e1 - e0 >= 8):
+        out['note'] = 'getting %s as the session goes on' % ('softer' if v1 - v0 <= -8 else 'less accurate')
+    return out
+
+
+def summary(bars, window=8, recent=(), lessons=None):
+    """The small JSON-ready dict the AI gets: the window's features, the session's, the tips said lately."""
+    f = features(bars, window)
+    whole = features(bars, None) if window else f
+    out = {'player': 'beginner', 'window': f, 'session': {'bars': whole['bars'], 'mean_ms': whole.get('mean_ms'),
+           'in_time_pct': whole.get('in_time_pct'), 'notes': whole['notes']}}
+    fat = fatigue(bars)
+    if fat:
+        out['session']['fatigue'] = fat
+    if recent:
+        out['recent_tips'] = list(recent)[-3:]
+    if lessons:
+        out['lessons'] = lessons
+    return out
+
+
+# --- the AI ----------------------------------------------------------------------------------------------------------------
+# A local LLM behind an OpenAI-compatible /v1/chat/completions (or Ollama's /api/chat). It gets summary(), never raw
+# hits, and answers one sentence; the rules above keep giving the instant tips.
+
+TIP_PROMPT = (
+    "You are a patient drum teacher coaching a beginner through headphones while they play to a click. "
+    "You get a JSON summary of their last bars: timing in ms (negative = early, positive = late, within tol_ms is on "
+    "time), velocities 1-127, and 'notes' naming the patterns found; 'session' is the whole practice so far. "
+    "Pick the ONE thing that helps most right now: the notes first, then the 1, timing before loudness. "
+    "Answer with ONE spoken sentence of at most 15 words with one concrete physical or listening cue, "
+    "for example: Your off-beat hi-hats rush, play them lighter and let them sit later. "
+    "No greetings, no lists, no quotes, no numbers unless they help, and do not repeat recent_tips. "
+    "If there is nothing worth saying, answer exactly NONE.")
+PLAN_PROMPT = (
+    "You are a patient drum teacher. You get a JSON summary of a beginner's whole practice session on an electronic "
+    "kit with a click: timing in ms (negative = early, positive = late, within tol_ms is on time), velocities 1-127, "
+    "'notes' naming the patterns found, and 'lessons', the lessons on their unit. Write a short practice plan: 3 to 5 "
+    "lines, each starting with '- ', each one concrete thing to practise next, at which tempo in BPM (slower than "
+    "the session's while the timing is off), and the lesson by its exact name when one fits. Nothing before or after "
+    "the lines.")
+
+
+def chat_request(url, model, api, system, user, max_tokens):
+    """-> (the endpoint, the JSON body) for one chat call."""
+    msgs = [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]
+    if api == 'ollama':
+        return url.rstrip('/') + '/api/chat', {'model': model, 'messages': msgs, 'stream': False, 'think': False,
+                                               'options': {'temperature': 0, 'num_predict': max_tokens}}
+    return url.rstrip('/') + '/v1/chat/completions', {'model': model, 'messages': msgs, 'temperature': 0,
+                                                      'max_tokens': max_tokens, 'reasoning_effort': 'none',
+                                                      'stream': False}
+
+
+def make_ask(url, model, api='openai', timeout=20.0, system=TIP_PROMPT, max_tokens=60):
+    """-> ask(user_text) -> the model's answer (raises on HTTP errors and timeouts)."""
+    import urllib.request
+
+    def ask(user):
+        ep, body = chat_request(url, model, api, system, user, max_tokens)
+        req = urllib.request.Request(ep, json.dumps(body).encode(), {'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode())
+        if api == 'ollama':
+            return d['message']['content']
+        return d['choices'][0]['message']['content']
+    return ask
+
+
+def norm(t): return ' '.join(''.join(c for c in (t or '').lower() if c.isalnum() or c == ' ').split())
+
+
+def clean_tip(raw, recent=(), max_words=18):
+    """The model's answer -> one short sentence, or None (NONE, empty, too long, or said lately)."""
+    t = raw or ''
+    if '</think>' in t:
+        t = t.rsplit('</think>', 1)[1]
+    lines = [l.strip() for l in t.strip().splitlines() if l.strip()]
+    if not lines:
+        return None
+    t = ' '.join(lines[0].strip(' -*•"\'`').split()).strip('"\'')
+    if not t or norm(t).startswith('none'):
+        return None
+    if len(t.split()) > max_words or len(t) > 140:
+        return None
+    if norm(t) in {norm(x) for x in recent if x}:
+        return None
+    return t
+
+
+class AI:
+    """Asks the model every `every` bars with hits, or once a pause of `pause` s, in a thread of its own; collect()
+    picks up the answer. One request at a time; one not answered within `timeout` s is given up."""
+
+    def __init__(self, ask, every=8, pause=4.0, timeout=20.0, keep=4, threaded=True, clock=time.monotonic):
+        self.ask, self.every, self.pause, self.timeout, self.keep = ask, every, pause, timeout, keep
+        self.threaded, self.clock = threaded, clock
+        self.job, self.ready, self.since, self.n = None, None, 0, 0
+        self.last_spoken = -10 ** 9           # the bar the last AI tip was said at
+
+    def request(self, summ, bar, trigger):
+        """Start asking. -> the log record."""
+        self.n += 1
+        self.since = 0
+        job = {'id': self.n, 'bar': bar, 'trigger': trigger, 'at': self.clock(), 'result': None}
+        text = json.dumps(summ, separators=(',', ':'), sort_keys=True)
+
+        def work():
+            t0 = time.monotonic()
+            try:
+                job['result'] = ('ok', self.ask(text), time.monotonic() - t0)
+            except Exception as e:
+                job['result'] = ('error', '%s: %s' % (type(e).__name__, str(e)[:200]), time.monotonic() - t0)
+        self.job = job
+        if self.threaded:
+            job['thread'] = threading.Thread(target=work, daemon=True)
+            job['thread'].start()
+        else:
+            work()
+        return {'ai': 'request', 'id': job['id'], 'bar': bar, 'trigger': trigger, 'summary': summ}
+
+    def collect(self, bar, recent=()):
+        """An answer in (or a request given up)? -> its log record, else None. A good answer waits in `ready`."""
+        job = self.job
+        if not job:
+            return None
+        res = job['result']
+        if res is None:
+            if self.clock() - job['at'] <= self.timeout:
+                return None
+            self.job = None
+            return {'ai': 'response', 'id': job['id'], 'bar': bar, 'error': 'timeout', 'tip': None}
+        self.job = None
+        rec = {'ai': 'response', 'id': job['id'], 'bar': bar, 'ms': r0(res[2] * 1000), 'tip': None}
+        if res[0] == 'ok':
+            rec['answer'] = (res[1] or '')[:200]
+            tip = clean_tip(res[1], recent)
+            if tip:
+                self.ready = {'text': tip, 'bar': bar}
+                rec['tip'] = tip
+        else:
+            rec['error'] = res[1]
+        return rec
+
+    def join(self, wait=5.0):
+        t = self.job and self.job.get('thread')
+        if t:
+            t.join(wait)
+
+
+def lesson_names(d=None):
+    """The NAME= of each lesson in lessons/ (the repo's own by default)."""
+    d = d or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'lessons')
+    out = []
+    for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        try:
+            for l in open(os.path.join(d, fn), errors='replace'):
+                if l.startswith('NAME='):
+                    out.append(l[5:].strip())
+                    break
+        except OSError:
+            pass
+    return out
+
+
 # --- the session -------------------------------------------------------------------------------------------------------
 
 class Session:
     """The unit, the bar clock, the coach and the speaker together. tr is a spadctl transport that keeps every message
     in `inbox` (and, raw, their arrival times in `times`); poll() reads what came since the last call."""
 
-    def __init__(self, tr, coach, say, mode='auto', log=None, out=print, grace=0.15):
+    def __init__(self, tr, coach, say, mode='auto', log=None, out=print, grace=0.15, ai=None, window=8):
         self.tr, self.u, self.coach, self.say, self.mode_opt = tr, C.Unit(tr), coach, say, mode
-        self.log, self.out, self.grace = log, out, grace
+        self.log, self.out, self.grace, self.ai, self.window = log, out, grace, ai, window
+        self.played, self.recent, self.paused_for = [], [], None   # bar records with hits; the tips said lately
         self.cursor, self.restore, self.pending, self.done = 0, [], {}, None
         self.train_before, self.news, self.passed, self.last_hit = None, None, 0, 0.0
 
@@ -487,7 +855,10 @@ class Session:
                     self.pending.setdefault(k, []).append(p[1])
             elif p[0] == 'e':
                 self.event(p[1], p[2], t)
-        return self.close_bars(now)
+        tips = self.close_bars(now)
+        if self.ai:
+            tips += self.ai_pause(now)
+        return tips
 
     def event(self, field, value, t):
         name = C.EVENT.get(field)
@@ -549,29 +920,101 @@ class Session:
         if news and (news[0] is None or news[0] <= b + 1):
             s['news'] = news[1]
             self.news = None
+        s['h'] = [[h['loc'], h['count'], h['vel'], h['surplus_ms'], int(h['counted'])] for h in hits]
         tip = self.coach.bar(s)
+        if s['hits']:
+            self.played = (self.played + [s])[-4000:]
+        if self.ai:
+            tip = self.ai_bar(s, tip, now)
         s['streak'], s['tip'] = self.coach.streak, tip and tip['text']
+        if tip and tip.get('kind') == 'ai':
+            s['tip_by'] = 'ai'
+        self.write(s)
+        if tip:
+            self.said(tip['text'])
+            return [tip]
+        return []
+
+    def write(self, s):
         if self.log:
             rec = dict(s)
             rec.pop('surplus', None)
             self.log.write(json.dumps(rec, sort_keys=True) + '\n')
             self.log.flush()
-        if tip:
-            self.say(tip['text'])
-            return [tip]
-        return []
+
+    def said(self, text):
+        self.say(text)
+        self.recent = (self.recent + [text])[-3:]
+
+    # the AI: its answer at a bar's end, a rule tip giving way to it at most once every ai.every bars
+    def ai_take(self, b):
+        r = self.ai.ready
+        if r and b - r['bar'] > self.ai.keep:            # waited too long: stale
+            self.ai.ready = r = None
+        if r and norm(r['text']) in {norm(x) for x in self.recent + [self.coach.last_text] if x}:
+            self.ai.ready = r = None
+        return r
+
+    def ai_say(self, r, b):
+        self.ai.ready = None
+        self.ai.last_spoken = b
+        self.coach.last_text, self.coach.last_bar = r['text'], b
+        return {'text': r['text'], 'key': 'ai', 'bar': b, 'kind': 'ai'}
+
+    def ai_bar(self, s, tip, now):
+        b = s['bar']
+        rec = self.ai.collect(b, self.recent)
+        if rec:
+            self.write(rec)
+        r = self.ai_take(b)
+        if r:
+            protected = tip and (tip.get('kind') in ('news', 'praise', 'streak') or tip['key'] == 'lost')
+            if tip is None and s['hits'] and b - self.coach.last_bar >= 2:
+                tip = self.ai_say(r, b)
+            elif tip and not protected and b - self.ai.last_spoken >= self.ai.every:
+                tip = self.ai_say(r, b)
+        if s['hits']:
+            self.ai.since += 1
+            if self.ai.job is None and self.ai.since >= self.ai.every:
+                self.write(self.ai.request(summary(self.played, self.window, self.recent), b, 'bars'))
+        return tip
+
+    def ai_pause(self, now):
+        """The drummer stopped for ai.pause s: ask once, and say an answer that is in while the pause lasts."""
+        tips = []
+        if not self.played or not self.last_hit or now - self.last_hit < self.ai.pause:
+            return tips
+        b = self.played[-1]['bar']
+        if self.ai.job:
+            rec = self.ai.collect(b, self.recent)
+            if rec:
+                self.write(rec)
+        if self.paused_for != self.last_hit and self.ai.job is None and self.ai.since >= 1:
+            self.paused_for = self.last_hit
+            self.write(self.ai.request(summary(self.played, self.window, self.recent), b, 'pause'))
+            rec = self.ai.collect(b, self.recent)     # (an unthreaded ask has its answer already)
+            if rec:
+                self.write(rec)
+        r = self.ai_take(b)
+        if r:
+            tip = self.ai_say(r, b)
+            self.write({'ai': 'said', 'bar': b, 'tip': tip['text']})
+            self.said(tip['text'])
+            tips.append(tip)
+        return tips
 
     def run(self, period=0.02, until=None):
         while until is None or self.tr.now() < until:
             for tip in self.poll():
-                self.out('bar %d: %s' % (tip['bar'], tip['text']))
+                self.out('bar %d%s: %s' % (tip['bar'], ' (ai)' if tip.get('kind') == 'ai' else '', tip['text']))
             self.tr.sleep(period)
 
 
 # --- the report ----------------------------------------------------------------------------------------------------------
 
-def report(path, out=print):
-    bars = [json.loads(l) for l in open(path) if l.strip()]
+def report(path, out=print, ask=None, lessons=None):
+    """The session's numbers; with ask (make_ask(system=PLAN_PROMPT)), a practice plan from the model after them."""
+    bars = [b for b in (json.loads(l) for l in open(path) if l.strip()) if 'ai' not in b and 'hits' in b]
     if not bars:
         out('no bars in %s' % path)
         return
@@ -600,6 +1043,27 @@ def report(path, out=print):
             tips[b['tip']] = tips.get(b['tip'], 0) + 1
     for t, n in sorted(tips.items(), key=lambda x: -x[1]):
         out('  %3d x %s' % (n, t))
+    if ask:
+        out('practice plan:')
+        for l in plan(bars, ask, lesson_names() if lessons is None else lessons):
+            out(l)
+
+
+def plan(bars, ask, lessons=()):
+    """The whole session's summary to the model -> 3 to 5 '- ' lines (or why there are none)."""
+    summ = summary(bars, None, lessons=list(lessons))
+    try:
+        raw = ask(json.dumps(summ, separators=(',', ':'), sort_keys=True))
+    except Exception as e:
+        return ['  (no plan: %s: %s)' % (type(e).__name__, str(e)[:200])]
+    if '</think>' in (raw or ''):
+        raw = raw.rsplit('</think>', 1)[1]
+    lines = [l.strip() for l in (raw or '').splitlines() if l.strip()]
+    pts = [l.lstrip('-*•0123456789.) ').strip() for l in lines if l[:1] in '-*•' or l[:1].isdigit()]
+    pts = [p for p in pts if p][:5]
+    if not pts:
+        return ['  ' + ' '.join(lines)[:600]] if lines else ['  (no plan: empty answer)']
+    return ['  - ' + p[:200] for p in pts]
 
 
 # --- main --------------------------------------------------------------------------------------------------------------
@@ -622,11 +1086,22 @@ def main(argv=None):
     ap.add_argument('--player', choices=('pw-play', 'aplay'), help='the WAV player (default: pw-play if installed)')
     ap.add_argument('--stale', type=float, default=3.0, help='drop a tip not spoken within S seconds (default 3)')
     ap.add_argument('-t', '--wait', type=float, default=1.0, help='seconds to wait for a reply (default 1)')
+    g = ap.add_argument_group('AI suggestions (a local LLM; docs/coach.md)')
+    g.add_argument('--ai', action='store_true', help='add a model\'s suggestions to the rule tips (and a plan to report)')
+    g.add_argument('--llm-url', help='the server, e.g. http://127.0.0.1:11434')
+    g.add_argument('--llm-model', help='the model name the server knows')
+    g.add_argument('--llm-api', choices=('openai', 'ollama'), default='openai',
+                   help='openai: POST /v1/chat/completions (default); ollama: POST /api/chat')
+    g.add_argument('--ai-every', type=int, default=8, help='ask every N bars played (default 8), and once a pause')
+    g.add_argument('--ai-timeout', type=float, default=20.0, help='give a request up after S seconds (default 20)')
     a = ap.parse_args(argv)
+    if a.ai and not (a.llm_url and a.llm_model):
+        ap.error('--ai needs --llm-url and --llm-model')
     if a.words[:1] == ['report']:
         if len(a.words) != 2:
             ap.error('report FILE')
-        report(a.words[1])
+        ask = make_ask(a.llm_url, a.llm_model, a.llm_api, max(a.ai_timeout, 60), PLAN_PROMPT, 300) if a.ai else None
+        report(a.words[1], ask=ask)
         return 0
     if a.words:
         ap.error('unknown command %r' % a.words[0])
@@ -641,7 +1116,11 @@ def main(argv=None):
         sys.exit(str(e))
     speaker = Speaker(speak, a.stale)
     log = open(a.log, 'a') if a.log else None
-    s = Session(tr, Coach(a.every), speaker.say, a.mode, log, out=lambda t: print(t, flush=True))
+    ai = None
+    if a.ai:
+        ai = AI(make_ask(a.llm_url, a.llm_model, a.llm_api, a.ai_timeout), a.ai_every, timeout=a.ai_timeout)
+        print('ai: %s every %d bars and at a pause, via %s (%s)' % (a.llm_model, a.ai_every, a.llm_url, a.llm_api))
+    s = Session(tr, Coach(a.every), speaker.say, a.mode, log, out=lambda t: print(t, flush=True), ai=ai)
     def interrupt(*_): raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, interrupt)
     try:

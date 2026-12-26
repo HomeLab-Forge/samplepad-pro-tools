@@ -110,12 +110,56 @@ The phrases live in `TIPS`, `PRAISE`, `STREAK` and `NEWS` at the top of
 A good bar: in training, 80 % of its notes on time and none wrong or missed;
 in free play, the mean inside the ignore line and 80 % of the hits in time.
 
+## AI suggestions
+
+With `--ai` the coach also asks a local LLM for a suggestion based on how you
+play over time. The rule tips above stay as they are; the model adds one
+sentence now and then ("Your off-beat hi-hats rush, play them lighter and let
+them sit later.").
+
+- Every `--ai-every` bars played (default 8), and once when you stop for 4
+  seconds, it sums the last 8 bars and the session so far: per pad the mean
+  timing, spread and trend; timing and velocity on the 1, the other beats,
+  the e, & and a; the &s against the beats per pad; the backbeat, ghost notes
+  and hi-hat; drift from bar to bar, rushing when loud, fills against the
+  groove; whether a bad bar is followed by another; groove notes left out in
+  some bars; the trainer's wrong and missed notes; every other note softer or
+  off (one hand weaker); and, after two minutes, getting softer or less
+  accurate. Those are numbers and short notes in a JSON object of about 1 KB,
+  with the last three tips said. No hits and nothing else leave the machine.
+- It goes to `--llm-url`, any server with an OpenAI-compatible
+  `POST /v1/chat/completions` (`--llm-api openai`, the default:
+  `reasoning_effort: none`, `temperature: 0`) or Ollama's `POST /api/chat`
+  (`--llm-api ollama`, `think: false`). The prompt (`TIP_PROMPT` in
+  `spadcoach.py`) asks for one spoken sentence of 15 words or fewer with one
+  cue, or `NONE`.
+- The request runs in its own thread and is given up after `--ai-timeout`
+  seconds (default 20), so MIDI never waits for it. An answer that is empty,
+  `NONE`, longer than 18 words or the same as a recent tip is dropped. A good
+  one is said at a later bar's end when no rule tip is due (or during the
+  pause); it takes a rule tip's place at most once every `--ai-every` bars,
+  never the news, praise or "lost the one", and is dropped if not said within
+  4 bars.
+- With `--log`, each request (its summary) and answer is a line of its own
+  (`"ai": "request"`, `"response"`, `"said"`).
+
+```sh
+python3 firmware/spadcoach.py --ai --llm-url http://127.0.0.1:11434 --llm-model MODEL \
+    --piper "python3 -m piper" --voice VOICE_MODEL --target SINK_NAME --log practice.jsonl
+
+# after the session: the numbers, then a 3 to 5 point practice plan (tempo, lesson names from lessons/)
+python3 firmware/spadcoach.py report practice.jsonl --ai --llm-url http://127.0.0.1:11434 --llm-model MODEL
+```
+
+There is no default server: the coach talks to whatever `--llm-url` names.
+
 ## The log
 
 `--log FILE` appends one JSON line per bar: the bar, the tempo, the window,
 the hits, the mean and spread, per pad (`n`, `mean_ms`, `sd_ms`, `vel`,
 `early`, `late`), the velocities, the trainer's score in training, the
-streak and the tip said, if any.
+streak, the tip said, if any (`tip_by: ai` for the model's), and the bar's
+hits as `h`: `[loc, count, vel, surplus_ms, counted]` each.
 
 ## Tests
 
@@ -129,4 +173,8 @@ late and the praise after, wrong pads, misses, lost the one, velocity
 balance, the tempo step, the rate limit, no repeats, the escalation; the
 bar clock; the speaker's queue (stale tips dropped, the newest kept, speech
 on its own thread); the `--say` template; the log and the report; and that
-the stream and metronome are put back.
+the stream and metronome are put back. For the AI: the patterns from
+synthetic bars (off-beats rushing, one hand weaker, fatigue, fills rushing,
+drift, dropped notes, slow recovery), and a fake LLM server for both APIs:
+the request, trimming, `NONE`, timeouts, repeats, the schedule, the pause
+and `report --ai`.

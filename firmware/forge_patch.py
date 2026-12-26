@@ -893,7 +893,7 @@ vg_hv{g}:
     movgt r10, r0
 {word(0, 'r10')}{word(1, 'r6')}{word(2, 'r5')}    bl hhptr
     ldrb r1, [r0]
-    sub.w r0, r6, #2
+    subs r0, r6, #2
     movs r2, #{LW[1] + 4}
     cmp r1, #0
     itt eq
@@ -911,7 +911,7 @@ vg_hv{g}:
     cmp r0, #3
     bhs vg_th{g}
     mov r1, r0
-    sub.w r0, r6, #2
+    subs r0, r6, #2
     movs r2, #{LW[1] + 4}
     cmp r1, #0
     itt eq
@@ -1709,7 +1709,7 @@ gs_b:
     ldrb r0, [r7, #1]
     cmp r0, #7
     bne gs_n7
-    sub r1, r5, #1
+    subs r1, r5, #1
     tst r1, r5
     bne gs_range
 gs_n7:
@@ -2448,7 +2448,7 @@ mxexec:
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     mov r4, r0
     ldrb r5, [r4, #6]
-    add.w r6, r4, #7
+    adds r6, r4, #7
     ldrb r7, [r4, #1]
     subs r7, #3
     ldrb r8, [r6]
@@ -2597,7 +2597,7 @@ xs_li:
     {lit('r0', LDDONE)}
     ldr r0, [r0]
     movs r2, #100
-    mul r0, r0, r2
+    muls r0, r0, r2
     {udiv('r0', 'r0', 'r1')}
     cmp r0, #100
     it hi
@@ -3320,7 +3320,7 @@ xp_vel:
     tst r1, #1
     bne xp_max
     ldrb r3, [r0, r2]
-    add r3, r2, #1
+    adds r3, r2, #1
     ldrb r3, [r0, r3]
     cmp r11, r3
     bhi xe_range18
@@ -4311,13 +4311,13 @@ trgrad:
     ldrb r5, [r4, #{T_RE}]
     ldrb r6, [r4, #{T_RM}]
     movs r0, #10
-    mul r6, r6, r0
+    muls r6, r6, r0
     ldrb r1, [r4, #{T_BWR}]
-    mul r1, r1, r0
+    muls r1, r1, r0
     cmp r1, r5
     bhi t9r_fail
     movs r0, #{GRAD_PASS // 10}
-    mul r0, r5, r0
+    muls r0, r5, r0
     cmp r6, r0
     blo t9r_fail
     movs r0, #0
@@ -4352,7 +4352,7 @@ t9r_fail:
     movs r0, #0
     strb.w r0, [r4, #{T_STRK}]
     movs r0, #{GRAD_LOW // 10}
-    mul r0, r5, r0
+    muls r0, r5, r0
     cmp r6, r0
     bhs t9r_ok
     ldrb.w r0, [r4, #{T_LOW}]
@@ -4884,7 +4884,7 @@ trvtxt:
     ldrb r1, [r0, #{T_WAIT}]
     cmp r1, #{K_FREE}
     bne t9v_d
-    add r1, r0, r4
+    adds r1, r0, r4
     ldrb.w r7, [r1, #{T_FV}]
     ldr.w r4, [r0, #{T_FVT}]
     bl now
@@ -5161,7 +5161,7 @@ t9s_mz:
     blo t9s_me
     ldrb r0, [r4, #{T_MCUR}]
     movs r1, #13
-    mul r1, r0, r1
+    muls r1, r0, r1
     adds r1, #28
     movs r0, #0
     movs r2, #240
@@ -6931,12 +6931,12 @@ pb_u:
     movs r1, #200
     mov r2, sp
     bl ptext
-    sub.w r4, r5, r0
+    subs r4, r5, r0
     adds r0, r4, #1
     mov r1, r6
     mov r2, sp
     bl ptext
-    sub.w r0, r4, #3
+    subs r0, r4, #3
     add sp, #8
     pop {{r4, r5, r6, pc}}
 
@@ -6961,7 +6961,7 @@ ledisr:
     cbnz r2, li_copy
     movs r3, #0
 li_dith:
-    add.w r4, r0, r3
+    adds r4, r0, r3
     ldrb r1, [r4, #16]
     ldrb r2, [r4, #24]
     add r1, r2
@@ -7112,7 +7112,7 @@ padfade:
     movs r1, #{VSTEP}
     mul r6, r0, r1
     movs r1, #127
-    mul r6, r6, r1
+    muls r6, r6, r1
     {mov32('r4', VS + 8)}
     {mov32('r5', LB)}
     ldr r0, [r5]
@@ -7266,15 +7266,15 @@ lk_len:
     b lk_set
 lk_fade:
     subs r1, r0, r1
-    mul r1, r1, r1
+    muls r1, r1, r1
     lsls r1, r1, #5
-    mul r0, r0, r0
+    muls r0, r0, r0
     add r1, r0
     subs r1, #1
     {udiv('r0', 'r1', 'r0')}
 lk_set:
     bl trglev
-    add.w r1, r4, r3
+    adds r1, r4, r3
     strb r0, [r1, #16]
     adds r3, #1
     cmp r3, #8
@@ -7302,7 +7302,7 @@ hhcal:
     push {{r0, r2, r3, lr}}
     {mov32('r3', HHOFF)}
     {mov32('r0', 0x10000600)}
-    sub.w r0, r1, r0
+    subs r0, r1, r0
     strh r0, [r3]
     ldrb r0, [r3, #-1]
     and r0, r0, #0xE0
@@ -7396,7 +7396,7 @@ hr_low:
     strb r1, [r3]
     bx lr
 hr_nottop:
-    add.w r3, r0, #6
+    adds r3, r0, #6
     cmp r3, ip
     bhs hr_press
     sub.w r3, ip, ip, lsr #3
@@ -8060,28 +8060,28 @@ sbmark:
     push {{r4, r5, lr}}
     mov r4, r0
     mov r5, r1
-    add.w r0, r4, #0
-    add.w r1, r5, #5
+    adds r0, r4, #0
+    adds r1, r5, #5
     movs r2, #1
     movs r3, #2
     bl fill
-    add.w r0, r4, #2
-    add.w r1, r5, #4
+    adds r0, r4, #2
+    adds r1, r5, #4
     movs r2, #1
     movs r3, #3
     bl fill
-    add.w r0, r4, #4
-    add.w r1, r5, #3
+    adds r0, r4, #4
+    adds r1, r5, #3
     movs r2, #1
     movs r3, #4
     bl fill
-    add.w r0, r4, #7
-    add.w r1, r5, #0
+    adds r0, r4, #7
+    adds r1, r5, #0
     movs r2, #1
     movs r3, #7
     bl fill
-    add.w r0, r4, #6
-    add.w r1, r5, #1
+    adds r0, r4, #6
+    adds r1, r5, #1
     movs r2, #3
     movs r3, #1
     bl fill
@@ -8542,7 +8542,7 @@ vl_nosb:
     blo vl_nofade
     movs r3, #{VSTEP}
     {udiv('r2', 'r2', 'r3')}
-    mul r3, r2, r3
+    muls r3, r2, r3
     add r1, r3
     movw r3, #2001
     cmp r1, r3
@@ -8984,7 +8984,7 @@ vg_pad:
     mov r0, r4
     movs r1, #1
     add.w r2, r5, #77
-    add.w r3, r6, #5
+    adds r3, r6, #5
     bl ldfld
     b vg_role
 vg_norm:
@@ -8992,7 +8992,7 @@ vg_norm:
     @ role), 'V:' and the bar on the second
     mov r0, r4
     add.w r1, r5, #77
-    add.w r2, r6, #5
+    adds r2, r6, #5
     bl pbpm
 vg_role:
     mov r1, r0
@@ -9007,8 +9007,8 @@ vg_role:
     movne r0, r4
     it eq
     lsreq r0, r0, #4
-    add.w r2, r6, #5
-    add.w r3, r5, #3
+    adds r2, r6, #5
+    adds r3, r5, #3
     orr r3, r3, #0x400
     bl prole
     cbnz r0, vg_named
@@ -9016,14 +9016,14 @@ vg_role:
     add.w r1, r4, #0x31
     orr r0, r0, r1, lsl #8
     str r0, [sp]
-    add.w r0, r5, #3
-    add.w r1, r6, #5
+    adds r0, r5, #3
+    adds r1, r6, #5
     mov r2, sp
     bl ptext
 vg_named:
     @ 'V:' (0.9A: free play's verdict, trvtxt)
     mov r0, r4
-    add.w r1, r5, #3
+    adds r1, r5, #3
     add.w r2, r6, #15
     bl trvtxt
     adds r0, r7, #1
@@ -9034,7 +9034,7 @@ vg_named:
     it hi
     movhi r7, #127
     movs r0, #{PBAR}
-    mul r7, r7, r0
+    muls r7, r7, r0
     movs r0, #127
     {udiv('r7', 'r7', 'r0')}
 vg_bar:
@@ -9051,8 +9051,8 @@ vg_bard:
     ldrb r0, [r0, r4]
     tst r0, #2
     beq vg_nofl
-    add.w r0, r5, #1
-    add.w r1, r6, #1
+    adds r0, r5, #1
+    adds r1, r6, #1
     movs r2, #79
     cmp r5, #160
     it hs
@@ -9168,7 +9168,7 @@ vg_r:
 vg_nor:
     cbz r5, vg_bpm
     movs r0, #6
-    mul r0, r5, r0
+    muls r0, r5, r0
     rsb r0, r0, #{CW + 1}
     asrs r0, r0, #1
     adds r0, #{KX}
@@ -9297,7 +9297,7 @@ sidelvl:
     push {{r4, r5, r6, r7, r8, r9, r10, lr}}
     sub sp, #8
     mov r4, r0
-    add.w r5, r0, r1
+    adds r5, r0, r1
     mov r6, r2
     mov r10, r3
     movs r7, #0
@@ -9620,7 +9620,7 @@ pr_fit:
     movs r1, #200
     mov r2, sp
     bl ptext
-    sub.w r1, r5, r7
+    subs r1, r5, r7
     adds r1, #1
     cmp r0, r1
     bls pr_draw
@@ -9631,7 +9631,7 @@ pr_fit:
     strb.w r0, [sp, r9]
     b pr_fit
 pr_draw:
-    sub.w r0, r5, r0
+    subs r0, r5, r0
     adds r0, #1
     cmp.w r10, #0
     it ne
@@ -9680,7 +9680,7 @@ kp_in:
     movs r1, #0                 @ layer
 kp_ly:
     movs r2, #0x44
-    mul r2, r1, r2
+    muls r2, r1, r2
     movs r3, #0x88
     mla r2, r0, r3, r2
     add r2, r5
@@ -9721,7 +9721,7 @@ kp_next:
     movhi r1, r2
     mla r0, r8, r2, r1          @ (done x total + chunks) x KBAR / (present x total)
     movs r3, #{KBAR}
-    mul r0, r0, r3
+    muls r0, r0, r3
     mul r1, r7, r2
     {udiv('r0', 'r0', 'r1')}
     cmp r0, #{KBAR}
@@ -10002,12 +10002,12 @@ ls_nl:
     it hi
     movhi r1, r2
     mla r1, r6, r2, r1
-    mul r2, r2, r7
+    muls r2, r2, r7
     movs r0, #100
     mul r3, r1, r0
     {udiv('r3', 'r3', 'r2')}
     movs r0, #{PBAR}
-    mul r1, r1, r0
+    muls r1, r1, r0
     {udiv('r0', 'r1', 'r2')}
     cmp r3, #99
     it hi

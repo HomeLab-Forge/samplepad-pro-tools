@@ -152,7 +152,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A and 0.10A (fixes from those runs, docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A, 0.10A (fixes from those runs) and 0.10B (the same in less code; docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and

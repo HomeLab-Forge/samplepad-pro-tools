@@ -2339,6 +2339,51 @@ identical.
 
 Not checked on the unit: everything above.
 
+### 0.10B
+
+The same firmware as 0.10A in less code. Nothing a user, a SysEx host or the
+log sees changes: the screens, keys, commands and replies, ORDER.TXT and
+lesson files, timing and scoring, and the log events are as in 0.10A. Only
+the version (`0x04A2`, `V0.10B` on the start-up screen and in the hello
+reply) differs.
+
+Code: 22960 bytes from `0x38F00` to `0x3E8B0`, 1172 fewer than 0.10A;
+5968 bytes left below `0x40000`. Where the bytes came from:
+
+| Change | Bytes |
+|---|---|
+| `cbz`/`cbnz` for 111 `cmp rN, #0` + `beq`/`bne` whose flags no path reads | 224 |
+| The role tables (`ROLES`, `BROLES`) as words, the code in bytes 0-2 and the name's offset in byte 3, each name stored once (`rnames`) | 248 |
+| The SysEx handlers: dispatch from a byte table through `tbh` (was 32 compares), the error exits and shared reply ends (`x_rbend`, `x_r14end`, `x_send`) in the middle of the handlers, with seven stations of `b` for the rest, `rackok` for the OK reply start | 320 |
+| Narrow `adds`/`subs`/`muls`/`movs` for 50 wide forms where the flags are dead | 100 |
+| Literal pools placed by dynamic programming over the pool points (236 words, was 254); 32-bit constants into high registers from the pools | 80 |
+| `dig3` (never called) and glyph's double-width path (no caller passes size 2) | 116 |
+| Smaller: `lklocked`, `evbyte`, the field tables next to their users (one assembly pass now), six leaf routines without push/pop, a branch to the next instruction, vkey's swallow branches | 84 |
+
+The flag checks are static: for every `cbz`/`cbnz` and every narrowed
+instruction, each path from it (branches followed to their labels) sets
+the flags before anything reads them, and no routine returns flags. All
+169 `cbz`/`cbnz` in the code pass it.
+
+How identity was shown: each step was built at VER `0x04A1` and
+`test_same.py` compared it with the 0.10A release build: the emulator
+suite, 77 pictures, 160 random play view states, the SysEx session (202
+replies, events, hits, the 5-pin queue, the peripheral SRAM) and the
+training session, all byte for byte. The compacted build at `0x04A1`
+(LDSP_UPD.DAT sha256 `64702480bcbef8ec...`) passes all of it. The build is
+reproducible: the role names had come in set order, now sorted.
+
+Tests added: every card role code and all 209 built-in sample names read
+their role as the Python model does; `test_same.py` also compares the
+training list with each error code (with and without a line) and with no
+lessons (31 screens). Coverage of the patch's instructions over the
+emulator tests and `test_same.py`, measured with unicorn block hooks: 98.0 %
+in 0.10A, 98.7 % in 0.10B. What is not reached is error branches the tests
+do not provoke (a busy card layer, some out-of-range SysEx arguments) and
+strings the disassembly reads as code.
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

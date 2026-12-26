@@ -173,11 +173,17 @@ for on in (0, 1):
     m.mu.mem_write(B.FB, bytes(3600)); T.sensdraw(m, 16, on)
     png(m, f'key-ud-sens-{"on" if on else "off"}', (0, 86, 95, 101))
 
-# Left+Right: the kit lock, from the scanner's key bits: the arrows point in, a padlock; Left / Right do nothing
-m = demo(num=15); T.keys(m); T.loop(m, 1); T.draw(m); png(m, 'key-lrlock-before', KITBOX)
-T.keys(m, LEFT, RIGHT); T.loop(m, 1); T.keys(m); assert T.lk(m) == 1
+# Left+Right held 1 s: the kit lock, from the scanner's key bits: the arrows point in, a padlock; Left / Right do nothing
+m = demo(num=15); T.at(m, 20000); T.keys(m); T.loop(m, 1); T.draw(m); png(m, 'key-lrlock-before', KITBOX)
+T.keys(m, LEFT, RIGHT); T.loop(m, 1); T.at(m, 20000 + B.LKLONG); T.loop(m, 1); T.keys(m); T.loop(m, 1); assert T.lk(m) == 1 and T.mr(m) == 0
 assert T.key(m, 1, RIGHT, 5) == bytes([1, 0xFF])               # locked: the click is swallowed
 T.draw(m); png(m, 'key-lrlock-after', KITBOX)
+# 0.8: Left+Right short: the pan mirror (released before 1 s), its mark at the kit cell's top left
+m = demo(num=15); T.at(m, 20000); T.keys(m); T.loop(m, 1); T.draw(m); png(m, 'key-lrmirror-before', KITBOX)
+T.keys(m, LEFT, RIGHT); T.loop(m, 1); T.at(m, 20300); T.keys(m); T.loop(m, 1); assert T.mr(m) == 1 and T.lk(m) == 0
+T.draw(m); png(m, 'key-lrmirror-after', KITBOX)
+# all three corner marks: mirror, S+, lock
+m = demo(metro=1); T.setmr(m, 1); m.mu.mem_write(B.SBON, b'\1'); m.mu.mem_write(B.LOCK, bytes([3, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); T.draw(m); png(m, 'tile-kit-marks', KITBOX)
 # ...and the stock home screen's kit line (the stock routine, run for real), view off: 'L' beside the card 'C'
 for lock in (0, 1):
     m = T.on(T.M()); T.sample(m); T.kline(m, lock=lock)

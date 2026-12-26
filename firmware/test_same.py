@@ -170,6 +170,20 @@ def sweep(n=160):
         out.append(T.fb(m))
     return out
 
+def trlist():
+    """0.10B: the training list's bottom line with each error code (1..9, a line or none) and the list with no
+    lessons, which no picture shows. -> the framebuffers"""
+    out = []
+    lessons = {'A1': T.GOOD, 'A2': b'SN: x-', 'A3': T.GOOD.replace(b'Rock Beat 1', b'Third')}
+    for err in range(10):
+        for line in (0, 7, 300):
+            m = T.trm(lessons); T.thold(m)
+            T.key(m, 1, T.DOWN, 5)
+            m.mu.mem_write(B.TR + B.T_ERR, bytes([err])); m.mu.mem_write(B.TR + B.T_ELINE, struct.pack('<H', line))
+            T.draw(m); out.append(T.fb(m))
+    m = T.trm({}); T.thold(m); T.draw(m); out.append(T.fb(m))
+    return out
+
 # ---- the pictures -------------------------------------------------------------------------------------------
 def pictures(path, out):
     argv = sys.argv
@@ -190,9 +204,10 @@ res = {}
 with tempfile.TemporaryDirectory() as tmp:
     for name, path in (('old', OLD), ('new', NEW)):
         load(path)
-        res[name] = (pictures(path, os.path.join(tmp, name)), session(), train_session() if TRAIN else None, sweep())
+        res[name] = (pictures(path, os.path.join(tmp, name)), session(), train_session() if TRAIN else None, sweep(),
+                     trlist() if TRAIN else None)
     load(NEW)
-(po, so, to, wo), (pn, sn, tn, wn) = res['old'], res['new']
+(po, so, to, wo, lo), (pn, sn, tn, wn, ln) = res['old'], res['new']
 check(f'{len(pn)} pictures and animations, the same names', sorted(pn), sorted(po))
 if not TRAIN:
     skip = [n for n in pn if 'train' in n or n.startswith('start.') or n == 'tile-kit-pass.png']
@@ -209,5 +224,7 @@ check('SysEx session: the peripheral SRAM state (0.5 to 0.9) the same', sn[2], s
 if TRAIN:
     check(f'training session: {len(tn[0])} messages the same', tn[0], to[0])
     check('training session: the training state the same', tn[1], to[1])
+    check(f'training list: {len(ln)} screens (each error code, no lessons; {len(set(ln))} different), the same framebuffer',
+          [k for k in range(len(ln)) if ln[k] != lo[k]], [])
 print('ALL PASS' if ok else 'SOME FAILED')
 sys.exit(0 if ok else 1)

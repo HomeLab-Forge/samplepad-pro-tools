@@ -104,9 +104,10 @@ for i, gap, v in ((0, 1000, 118), (2, 1250, 96), (3, 500, 70), (5, 0, 40), (6, 6
     T.hitat(m, i, 20000, v)
 show(m, 'hits', ('tile-pad-hit', cellbox(0)), ('tile-ext1-hit', TILE['ext1']), ('tile-kick-hit', TILE['kick']))
 
-# metronome on at 96 BPM (an 8th = 625 ticks): offsets in ms from the nearest 8th, out of time (past 30 ms) inverted
+# metronome on at 96 BPM (a beat = 1250 ticks, a 16th 312.5): the count each hit landed on and its surplus in ms,
+# out of time (past min(TOL_MAX_MS, TOL_PCT % of a 16th): 50 ms at 96 BPM) inverted. The click is on beat 1: 2& +6, 3 -8, 4 +63 (flashed), 1e +2, 3e -4
 m = demo(metro=1)
-for i, dt, v in ((0, 3 * 625 + 20, 110), (2, 2 * 625 - 16, 90), (3, 4 * 625 + 80, 100), (6, 625 + 4, 70), (11, 625 - 8, 120)):
+for i, dt, v in ((0, 1250 + 625 + 12, 110), (2, 2 * 1250 - 16, 90), (3, 3 * 1250 + 125, 100), (6, 312 + 4, 70), (11, 2 * 1250 + 312 - 8, 120)):
     T.metro_hit(m, i, 30000, dt, bpm=96)
     if i < 8: m.mu.mem_write(B.VS + 8 + i, bytes([v]))
 show(m, 'metronome', ('tile-kit-metronome', KITBOX), ('tile-pad-late', cellbox(0)), ('tile-pad-flash', cellbox(3)))
@@ -172,11 +173,17 @@ for on in (0, 1):
     m.mu.mem_write(B.FB, bytes(3600)); T.sensdraw(m, 16, on)
     png(m, f'key-ud-sens-{"on" if on else "off"}', (0, 86, 95, 101))
 
-# Left+Right: the kit lock, from the scanner's key bits: the arrows point in, a padlock; Left / Right do nothing
-m = demo(num=15); T.keys(m); T.loop(m, 1); T.draw(m); png(m, 'key-lrlock-before', KITBOX)
-T.keys(m, LEFT, RIGHT); T.loop(m, 1); T.keys(m); assert T.lk(m) == 1
+# Left+Right held 1 s: the kit lock, from the scanner's key bits: the arrows point in, a padlock; Left / Right do nothing
+m = demo(num=15); T.at(m, 20000); T.keys(m); T.loop(m, 1); T.draw(m); png(m, 'key-lrlock-before', KITBOX)
+T.keys(m, LEFT, RIGHT); T.loop(m, 1); T.at(m, 20000 + B.LKLONG); T.loop(m, 1); T.keys(m); T.loop(m, 1); assert T.lk(m) == 1 and T.mr(m) == 0
 assert T.key(m, 1, RIGHT, 5) == bytes([1, 0xFF])               # locked: the click is swallowed
 T.draw(m); png(m, 'key-lrlock-after', KITBOX)
+# 0.8: Left+Right short: the pan mirror (released before 1 s), its mark at the kit cell's top left
+m = demo(num=15); T.at(m, 20000); T.keys(m); T.loop(m, 1); T.draw(m); png(m, 'key-lrmirror-before', KITBOX)
+T.keys(m, LEFT, RIGHT); T.loop(m, 1); T.at(m, 20300); T.keys(m); T.loop(m, 1); assert T.mr(m) == 1 and T.lk(m) == 0
+T.draw(m); png(m, 'key-lrmirror-after', KITBOX)
+# all three corner marks: mirror, S+, lock
+m = demo(metro=1); T.setmr(m, 1); m.mu.mem_write(B.SBON, b'\1'); m.mu.mem_write(B.LOCK, bytes([3, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); T.draw(m); png(m, 'tile-kit-marks', KITBOX)
 # ...and the stock home screen's kit line (the stock routine, run for real), view off: 'L' beside the card 'C'
 for lock in (0, 1):
     m = T.on(T.M()); T.sample(m); T.kline(m, lock=lock)
@@ -246,12 +253,14 @@ if Image:
     hs += [(t0 + 200, 0, 118), (t0 + 2200, 0, 110), (t0 + 1450, 6, 70), (t0 + 3200, 5, 90), (t0 + 3450, 8, 85)]
     anims.append(('anim-hits', run(m, t0, 4200 + 2400, hits(m, *hs), every=120)))
 
-    # 3. metronome on at 96 BPM: the stock metronome is not emulated, so its click time (VS2 + 56) is set by hand
-    #    on each beat; hits in time show their offset, out of time (past 30 ms) invert the cell for ~150 ms.
+    # 3. metronome on at 96 BPM: the stock metronome is not emulated, so its click time (VS2 + 56) and beat (MBEAT)
+    #    are set by hand on each beat; hits show their count and surplus, out of time (past the limit) invert the cell
+    #    for ~150 ms.
     #    Then Up held through the key scanner: the patch's repeat steps the tempo (the stock +1 routine stubbed).
     m = demo(metro=1, bpm=96); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.IRQTICK, bytes(4))
     t0 = 20000; T.at(m, t0); T.loop(m, 1)
-    clk = [(t0 + 1250 * n, lambda tt: m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt))) for n in range(8)]
+    clk = [(t0 + 1250 * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
+           for n in range(8)]
     e8 = 625
     hs = [(t0 + 1 * e8 + 10, 11, 120), (t0 + 2 * e8 + 150, 2, 100), (t0 + 3 * e8 - 8, 11, 118), (t0 + 4 * e8 - 140, 0, 110),
           (t0 + 5 * e8 + 20, 3, 90), (t0 + 6 * e8 + 170, 6, 80)]
@@ -284,6 +293,32 @@ if Image:
     for num, k in ((1, LEFT), (0, LEFT), (1, RIGHT), (17, None), (18, RIGHT), (19, RIGHT), (18, LEFT)): kit(num, k)
     fr[2] = (fr[2][0], 1400); fr[6] = (fr[6][0], 1400)
     anims.append(('anim-kits', fr))
+
+    # 6. pad backlight (0.5): the pads as the unit has them (1 and 2 either side of the screen, 3-5, 6-8 below),
+    #    each outline as bright as the emulated PWM lights it: the timer interrupt's hook and the stock-scan model
+    #    from the tests, 32 ticks (4 periods) a frame. Hits go through the stock LED routine (0x150BC), as every
+    #    stock hit path calls it. Pad 8 is in LOOP mode: on at its first hit, off at the second
+    from PIL import ImageDraw
+    m = T.lbm([1] * 7 + [2], t=10000); T.lbloop(m); fr = []
+    BOX = {0: (0, 0), 1: (2, 0), 2: (0, 1), 3: (1, 1), 4: (2, 1), 5: (0, 2), 6: (1, 2), 7: (2, 2)}
+    def lframe(lit):
+        im = Image.new('RGB', (3 * 130 + 10, 3 * 90 + 10), (24, 24, 28)); d = ImageDraw.Draw(im)
+        d.rectangle((140, 12, 270, 92), fill=(10, 10, 12), outline=(60, 60, 66))
+        d.text((178, 46), 'screen', fill=(90, 90, 96))
+        for p, (c, r) in BOX.items():
+            x, y = 10 + c * 130, 10 + r * 90
+            k = (lit[p] / 32) ** (1 / 2.2)                   # perceived brightness of the duty cycle
+            col = tuple(int(a + (b - a) * k) for a, b in zip((34, 38, 48), (60, 140, 255)))
+            d.rounded_rectangle((x + 4, y + 4, x + 120, y + 80), radius=10, fill=(44, 44, 50), outline=col, width=6)
+            d.text((x + 14, y + 12), str(p + 1) + (' LOOP' if p == 7 else ''), fill=(200, 200, 205))
+        return im
+    ev = {240: [2], 880: [5], 960: [6], 1120: [7], 1920: [2], 2640: [0, 4], 4400: [7], 5200: [1]}   # ticks, on the 80-tick frames
+    for t in range(10000, 10000 + 8400, 80):
+        for p in ev.get(t - 10000, []):
+            T.at(m, t)
+            for _ in range(3 if p == 7 else 1): T.ledset(m, p)    # a hit lights its pad up to 3 times
+        T.lbloop(m, t); fr.append((lframe(T.duty(m)), 40))
+    anims.append(('anim-backlight', fr))
 
     for name, fr in anims:
         p = gif(name, fr)

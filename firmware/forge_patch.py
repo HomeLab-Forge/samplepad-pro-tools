@@ -2667,13 +2667,13 @@ xs_sk:
 
 x_kits:
     cmp r7, #2
-    bne x_len
+    bne xe_len1
     bl kitcount
     mov r10, r0
     cmp r8, #0
-    beq x_range
+    beq xe_range2
     cmp r8, r10
-    bhi x_range
+    bhi xe_range2
     ldrb r9, [r6, #1]
     sub r0, r10, r8
     adds r0, #1
@@ -2715,9 +2715,9 @@ xk_l:
 
 x_kit:
     cmp r7, #1
-    bne x_len
+    bne xe_len1
     cmp r8, #0
-    beq x_range
+    beq xe_range2
     subs r0, r8, #1
     mov r9, r8
 xk_sel:
@@ -2729,19 +2729,28 @@ xk_nak:
     mov r1, r0
     b x_nak
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_len1:
+    b x_len
+xe_range2:
+    b x_range
+xe_busy3:
+    b x_busy
+xe_ack4:
+    b x_ack1
 x_kitstep:
     cmp r7, #0
-    bne x_len
+    bne xe_len1
     {lit('r0', KITP)}
     ldr r0, [r0]
     cmp r0, #0
-    beq x_busy
+    beq xe_busy3
     add.w r0, r0, #0x7000
     ldrb.w r0, [r0, #0xec4]
     cmp r5, #{C_KITNEXT}
     beq xk_next
     cmp r0, #0
-    beq x_range
+    beq xe_range2
     subs r0, #1
     b xk_go
 xk_next:
@@ -2752,9 +2761,9 @@ xk_go:
 
 x_kitname:
     cmp r7, #0
-    beq x_len
+    beq xe_len1
     cmp r7, #12
-    bhi x_len
+    bhi xe_len1
     bl kitcount
     mov r10, r0
     movs r9, #0
@@ -2804,11 +2813,11 @@ x_lock:
     ldrb r9, [r10]
     and r9, r9, #1
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack4
     cmp r8, #1
-    bhi x_range
+    bhi xe_range2
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack4
     ldrb r0, [r10]
     eor r0, r0, #1
     strb r0, [r10]
@@ -2822,11 +2831,11 @@ x_lock:
     bl vsget
     ldrb r0, [r0, #4]
     cmp r0, #1
-    beq x_ack1
+    beq xe_ack5
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_ack1
+    bne xe_ack5
     bl #{KITLINE:#x}
     b x_ack1
 
@@ -2838,18 +2847,18 @@ x_metro:
     moveq r9, #1
     movne r9, #0
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack5
     cmp r8, #1
-    bhi x_range
+    bhi xe_range6
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
     beq xm_ok
     cmp r0, #{MPAGE}
-    bne x_busy
+    bne xe_busy7
 xm_ok:
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack5
     mov r9, r8
     cmp r8, #1
     bne xm_stop
@@ -2863,13 +2872,13 @@ x_tempo:
     cmp r7, #0
     beq xt_rep
     cmp r7, #2
-    bne x_len
+    bne xe_len8
     ldrb r0, [r6, #1]
     orr r0, r0, r8, lsl #7
     cmp r0, #{TMIN}
-    blo x_range
+    blo xe_range6
     cmp r0, #{TMAX}
-    bhi x_range
+    bhi xe_range6
     bl settempo
 xt_rep:
     mov r0, r5
@@ -2881,11 +2890,20 @@ xt_rep:
     bl rsend
     b x_out
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_ack5:
+    b x_ack1
+xe_range6:
+    b x_range
+xe_busy7:
+    b x_busy
+xe_len8:
+    b x_len
 x_tstep:
     cmp r7, #1
-    bne x_len
+    bne xe_len8
     cmp r8, #1
-    bhi x_range
+    bhi xe_range6
     {lit('r0', SCRQ)}
     ldrb r10, [r0]
     cmp r8, #1
@@ -2907,11 +2925,11 @@ x_mpage:
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_busy
+    bne xe_busy7
     {lit('r0', 0x10002AA4)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_busy
+    bne xe_busy7
     bl vsget
     movs r1, #1
     strb r1, [r0, #7]
@@ -2932,9 +2950,9 @@ xf_flag:
     movne r9, #1
     moveq r9, #0
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack5
     cmp r8, #1
-    bhi x_range
+    bhi xe_range6
     mov r9, r8
     ldrb r0, [r11, #4]
     bic r0, r0, r10
@@ -2957,22 +2975,22 @@ x_boost:
     it ne
     movne r9, #1
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack9
     cmp r8, #1
-    bhi x_range
+    bhi xe_range10
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack9
     strb r8, [r10]
     mov r9, r8
     bl sbsync
     bl vsget
     ldrb r0, [r0, #4]
     cmp r0, #1
-    beq x_ack1
+    beq xe_ack9
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_ack1
+    bne xe_ack9
     bl #{SENSDRAW:#x}
     b x_ack1
 
@@ -3014,19 +3032,26 @@ xtl_l:
     adds r8, #1
     b xtl_l
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_ack9:
+    b x_ack1
+xe_range10:
+    b x_range
+xe_len11:
+    b x_len
 x_tstart:
     @ 0.9: (lesson 1.., [the kind: 0 guided, 1 wait for me; 0.9A: 2 graduation, 3 free]) training on (if off), the
     @ lesson read and its run started
     cmp r7, #1
-    blo x_len
+    blo xe_len11
     cmp r7, #2
-    bhi x_len
+    bhi xe_len11
     movs r9, #0
     cmp r7, #2
     bne xts_1
     ldrb r9, [r6, #1]
     cmp r9, #{K_FREE}
-    bhi x_range
+    bhi xe_range10
 xts_1:
     bl trget
     mov r10, r0
@@ -3153,11 +3178,11 @@ x_mirror:
     bl pmon
     mov r9, r0
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack12
     cmp r8, #1
-    bhi x_range
+    bhi xe_range13
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack12
     mov r9, r8
     movs r0, #1
     bl pmswitch
@@ -3172,11 +3197,11 @@ x_grid:
     moveq r9, #1
     movne r9, #0
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack12
     cmp r8, #1
-    bhi x_range
+    bhi xe_range13
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack12
     mov r9, r8
     movs r0, #1
     cmp r8, #0
@@ -3190,20 +3215,29 @@ xg_off:
     strb r0, [r10, #4]
     b x_ack1
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_ack12:
+    b x_ack1
+xe_range13:
+    b x_range
+xe_len14:
+    b x_len
+xe_busy15:
+    b x_busy
 x_getpad:
     cmp r7, #1
-    bne x_len
+    bne xe_len14
     cmp r8, #0
-    beq x_range
+    beq xe_range13
     cmp r8, #{NIN}
-    bhi x_range
+    bhi xe_range13
     {lit('r0', KITP)}
     ldr r0, [r0]
     cmp r0, #0
-    beq x_busy
+    beq xe_busy15
     ldr r0, [r0]
     cmp r0, #0
-    beq x_busy
+    beq xe_busy15
     sub r9, r8, #1
     mov r0, r5
     movs r1, #{ST_OK}
@@ -3237,34 +3271,39 @@ xg_l:
     bl rsend
     b x_out
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_busy16:
+    b x_busy
+xe_range17:
+    b x_range
 x_setpad:
     cmp r7, #3
-    bne x_len
+    bne xe_len14
     cmp r8, #0
-    beq x_range
+    beq xe_range13
     cmp r8, #{NIN}
-    bhi x_range
+    bhi xe_range13
     sub r9, r8, #1
     ldrb r10, [r6, #1]
     ldrb r11, [r6, #2]
     cmp r10, #0
-    beq x_range
+    beq xe_range13
     cmp r10, #12
-    bhi x_range
+    bhi xe_range13
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_busy
+    bne xe_busy16
     bl kloading
     cmp r0, #0
-    bne x_busy
+    bne xe_busy16
     {lit('r0', KITP)}
     ldr r0, [r0]
     cmp r0, #0
-    beq x_busy
+    beq xe_busy16
     ldr r1, [r0]
     cmp r1, #0
-    beq x_busy
+    beq xe_busy16
     cmp r10, #9
     bhs xp_vel
     {tabaddr('r2', padtab + 4 - 12)}
@@ -3276,16 +3315,16 @@ x_setpad:
     subne r11, r11, #64
     ldrsb r3, [r2, #9]
     cmp r11, r3
-    blt x_range
+    blt xe_range17
     ldrsb r3, [r2, #10]
     cmp r11, r3
-    bgt x_range
+    bgt xe_range17
     mov r0, r9
     mov r1, r10
     mov r2, r11
     bl padstep
     cmp r0, r11
-    bne x_busy
+    bne xe_busy16
     b xp_rep
 xp_vel:
     @ velocity ranges: card samples only, each layer's min not above its max
@@ -3299,7 +3338,7 @@ xp_vel:
     cmp r0, #0
     beq xp_unsup
     cmp r11, #127
-    bhi x_range
+    bhi xe_range17
     adds r0, #0x26
     add.w r0, r0, r9, lsl #2
     sub r1, r10, #9
@@ -3310,12 +3349,12 @@ xp_vel:
     add r3, r2, #1
     ldrb r3, [r0, r3]
     cmp r11, r3
-    bhi x_range
+    bhi xe_range18
     b xp_wr
 xp_max:
     ldrb r3, [r0, r2]
     cmp r11, r3
-    blo x_range
+    blo xe_range18
 xp_wr:
     strb r11, [r0, r1]
 xp_rep:
@@ -3361,11 +3400,11 @@ xgg_l:
 
 x_setglob:
     cmp r7, #3
-    bne x_len
+    bne xe_len19
     cmp r8, #0
-    beq x_range
+    beq xe_range18
     cmp r8, #{NGLOB}
-    bhi x_range
+    bhi xe_range18
     ldrb r1, [r6, #1]
     ldrb r0, [r6, #2]
     orr r1, r0, r1, lsl #7
@@ -3384,18 +3423,25 @@ x_setglob:
     bl rsend
     b x_out
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_range18:
+    b x_range
+xe_len19:
+    b x_len
+xe_busy20:
+    b x_busy
 x_save:
     cmp r7, #1
-    bne x_len
+    bne xe_len19
     cmp r8, #1
     bne xsv_no
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_busy
+    bne xe_busy20
     bl kloading
     cmp r0, #0
-    bne x_busy
+    bne xe_busy20
     bl #{GSAVE:#x}
     movs r9, #1
     b x_ack1
@@ -3483,10 +3529,10 @@ x_keys:
     cmp r7, #1
     beq xj_1
     cmp r7, #3
-    bne x_len
+    bne xe_len21
 xj_1:
     cmp r8, #16
-    bhs x_range
+    bhs xe_range22
     movs r9, #0
     cmp r7, #3
     bne xj_set
@@ -3528,6 +3574,13 @@ xj_r:
     bl rsend
     b x_out
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_len21:
+    b x_len
+xe_range22:
+    b x_range
+xe_busy23:
+    b x_busy
 x_hit:
     @ 0.10: (location 1..17, velocity 1..127): a hit as the trigger scan delivers one, to the page's input handler
     @ (INHAND) with timer 1 held off, and velhook giving it this velocity -> location, velocity, the input the
@@ -3535,18 +3588,18 @@ x_hit:
     @ (1..12), 0x0C with the pedal state 0..2 at +0x19 (13..15, the hi-hat open, half, closed), 0x0F (16 the pedal
     @ chick, 17 the splash: SPLASH set for the call, then as it was); +0x12 the raw reading. No handler: busy
     cmp r7, #2
-    bne x_len
+    bne xe_len21
     sub r9, r8, #1
     cmp r9, #{NIN}
-    bhs x_range
+    bhs xe_range22
     ldrb r10, [r6, #1]
     sub r0, r10, #1
     cmp r0, #127
-    bhs x_range
+    bhs xe_range22
     {lit('r0', INHAND)}
     ldr r11, [r0]
     cmp r11, #0
-    beq x_busy
+    beq xe_busy23
     bl xget
     mov r4, r0
     add.w r6, r4, #{X_EV}
@@ -3598,17 +3651,22 @@ xh_ev:
     bl rsend
     b x_out
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_len24:
+    b x_len
+xe_range25:
+    b x_range
 x_screen:
     @ 0.10: [band 0..14] -> that band of the framebuffer, else all 15 in turn, each its own reply (xband): the first
     @ now if there is room, the rest from mxpoll. A new request replaces one still running
     cmp r7, #1
-    bhi x_len
+    bhi xe_len24
     movs r9, #0
     movs r10, #15
     cmp r8, #{QUERY}
     beq xsc_go
     cmp r8, #15
-    bhs x_range
+    bhs xe_range25
     mov r9, r8
     movs r10, #1
 xsc_go:

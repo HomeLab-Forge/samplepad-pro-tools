@@ -39,8 +39,9 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.4 patch adds a play view, kit sorting by `KITS/ORDER.TXT`, an
-adjustable hi-hat pedal, a sensitivity boost, a kit lock and a USB MIDI debug log.
+The 0.4A patch adds a play view, kit sorting by `KITS/ORDER.TXT`, an
+adjustable hi-hat pedal, a sensitivity boost, a kit lock, the metronome count
+of each hit and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
 ### Screens
@@ -49,7 +50,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 |---|---|
 | ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view |
 | ![Loading](docs/img/loading.png)<br>Kit loading | ![Hits](docs/img/hits.png)<br>After hits |
-| ![Metronome](docs/img/metronome.png)<br>Metronome on | ![S+](docs/img/boost.png)<br>Sensitivity boost |
+| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit | ![S+](docs/img/boost.png)<br>Sensitivity boost |
 | ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
 
 ### Animations
@@ -57,7 +58,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | | |
 |---|---|
 | ![Kit loading](docs/img/anim-loading.gif)<br>Kit loading | ![Hits](docs/img/anim-hits.gif)<br>Hits, hit tempo |
-| ![Metronome](docs/img/anim-metronome.gif)<br>Metronome: offsets, Up held | ![Pedal](docs/img/anim-pedal.gif)<br>Hi-hat pedal sweep |
+| ![Metronome](docs/img/anim-metronome.gif)<br>Metronome: counts, out-of-time flashes, Up held | ![Pedal](docs/img/anim-pedal.gif)<br>Hi-hat pedal sweep |
 | ![Kit switch](docs/img/anim-kits.gif)<br>Kit switch: Left / Right | |
 
 ### Hotkeys
@@ -80,7 +81,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | | | |
 |---|---|---|
 | ![](docs/img/tile-pad-waiting.png)<br>Waiting | ![](docs/img/tile-pad-loading.png)<br>Loading | ![](docs/img/tile-pad-hit.png)<br>After hits |
-| ![](docs/img/tile-pad-late.png)<br>In time | ![](docs/img/tile-pad-flash.png)<br>Out of time | ![](docs/img/tile-pad-na.png)<br>`N/A` |
+| ![](docs/img/tile-pad-late.png)<br>In time: `2& +6` | ![](docs/img/tile-pad-flash.png)<br>Out of time (over 35 % of a 16th, at most 50 ms): flashes | ![](docs/img/tile-pad-na.png)<br>`N/A` |
 | ![](docs/img/tile-hihat-opn.png)<br>Hi-hat open | ![](docs/img/tile-hihat-mid.png)<br>Hi-hat mid | ![](docs/img/tile-hihat-cls.png)<br>Hi-hat closed |
 | ![](docs/img/tile-kit-first.png)<br>First kit | ![](docs/img/tile-kit.png)<br>Middle kit | ![](docs/img/tile-kit-last.png)<br>Last kit |
 
@@ -94,7 +95,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.3Z and 0.4 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.3Z, 0.4 and 0.4A are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. Images:

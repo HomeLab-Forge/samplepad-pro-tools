@@ -8186,14 +8186,14 @@ vkey:
     ldrb r6, [r5, #5]
     cbz r6, vk_main
     cmp r3, #{NOKEY}
-    bne vk_swallow
+    bne vk_swa
     movs r6, #0
     strb r6, [r5, #5]
 vk_main:
     @ 0.9: the training screens take every key; while a lesson runs, Left + Down
     bl trkey
     cmp r0, #0
-    bne vk_swallow
+    bne vk_swa
     @ 0.3X: Up+Down is read from the scanner's raw key bits (KEYS, bit k = key k down), not from
     @ HELD: on home Up/Down need not be "held" keys, so the stock queues no combination event for
     @ them (0.3V armed on one and never fired on the unit). The boost is switched in vloop on the
@@ -8203,12 +8203,12 @@ vk_main:
     {mov32('r0', SBARM)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne vk_swallow
+    bne vk_swa
     {mov32('r0', KEYS)}
     ldrb r0, [r0]
     and r0, r0, #3
     cmp r0, #3
-    beq vk_swallow
+    beq vk_swa
 vk_nud:
     @ 0.4 kit lock: Left+Right, read from the raw key bits like Up+Down; vloop switches it. Every Left/Right event
     @ is swallowed while both are down and until LKARM has run out, unless the press came while a kit loaded
@@ -8224,7 +8224,7 @@ vk_nud:
     bne vk_nlr
     ldrb r0, [r0, #1]
     cmp r0, #0
-    bne vk_swallow
+    bne vk_swa
     tst r6, #2
     beq vk_nlr
     {mov32('r0', KEYS)}
@@ -8234,6 +8234,7 @@ vk_nud:
     bne vk_lkblk
     bl kloading
     cbnz r0, vk_nlr
+vk_swa:                   @ 0.10B: vk_swa, vk_swb: a b vk_swallow in narrow reach of the branches before it
     b vk_swallow
 vk_lkblk:
     @ locked: a Left/Right click (or repeat) that would change the kit does nothing. With the view on, on home,
@@ -8249,7 +8250,7 @@ vk_lkblk:
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    beq vk_swallow
+    beq vk_swb
 vk_lktab:
     {mov32('r0', HTAB)}
     cmp r2, #{K_RIGHT}
@@ -8258,10 +8259,10 @@ vk_lktab:
     ldrne r0, [r0, #0x24]
     {mov32('r6', KITNEXT | 1)}
     cmp r0, r6
-    beq vk_swallow
+    beq vk_swb
     {mov32('r6', KITPREV | 1)}
     cmp r0, r6
-    beq vk_swallow
+    beq vk_swb
 vk_nlr:
     @ Up+Right on home, view on or off (0.3M; the stock has no such shortcut: it arrives as type 2, the
     @ second key while the other is held, and the pages ignore it). Short: armed here, the metronome is
@@ -8290,6 +8291,7 @@ vk_urok:
     beq vk_urlong
     movs r0, #1
     strb r0, [r5, #32]
+vk_swb:
     b vk_swallow
 vk_urlong:
     movs r0, #0

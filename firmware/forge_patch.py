@@ -3033,11 +3033,9 @@ xts_2:
 xts_nf:
     movs r1, #{ST_NOTFOUND}
     b x_nak
+    @ 0.10B: the exits, in the middle of the handlers so that their branches reach
 xts_bad:
     movs r1, #{ST_BAD}
-    b x_nak
-
-    @ 0.10B: the exits, in the middle of the handlers so that their branches reach
 x_nak:
     mov r0, r5
     bl nakmsg

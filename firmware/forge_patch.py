@@ -1094,7 +1094,11 @@ def mx_asm(padtab, globtab):
     to the wide form; check_refs now checks that each branch reaches its label, so keystone picks the size."""
     return mx_asm0(padtab, globtab)
 
+XCMD = [('C_HELLO', 'x_hello'), ('C_STATE', 'x_state'), ('C_KITS', 'x_kits'), ('C_KIT', 'x_kit'), ('C_KITNAME', 'x_kitname'), ('C_KITNEXT', 'x_kitstep'), ('C_KITPREV', 'x_kitstep'), ('C_LOCK', 'x_lock'), ('C_METRO', 'x_metro'), ('C_TEMPO', 'x_tempo'), ('C_TSTEP', 'x_tstep'), ('C_MPAGE', 'x_mpage'), ('C_TRANSPORT', 'x_transport'), ('C_BOOST', 'x_boost'), ('C_GRID', 'x_grid'), ('C_MIRROR', 'x_mirror'), ('C_GETPAD', 'x_getpad'), ('C_SETPAD', 'x_setpad'), ('C_GETGLOB', 'x_getglob'), ('C_SETGLOB', 'x_setglob'), ('C_SAVE', 'x_save'), ('C_METRICS', 'x_metrics'), ('C_MRESET', 'x_mreset'), ('C_STREAM', 'x_stream'), ('C_EVENTS', 'x_events'), ('C_TLIST', 'x_tlist'), ('C_TSTART', 'x_tstart'), ('C_TSTOP', 'x_tstop'), ('C_TSTATE', 'x_tstate'), ('C_KEYS', 'x_keys'), ('C_HIT', 'x_hit'), ('C_SCREEN', 'x_screen')]   # 0.10B: mxexec's commands and their handlers
+
 def mx_asm0(padtab, globtab):
+    XTAB = '\n'.join(f'    .short ({l} - dat_xtab) / 2' for _, l in XCMD)
+    XCMDS = ', '.join(str(globals()[c]) for c, _ in XCMD)
     vers = ''.join(f'    movs r0, #{ord(c)}\n    bl rbyte\n' for c in VERSION[:6])
     return f"""
 mxget:
@@ -2465,70 +2469,25 @@ mxexec:
     cmp r7, #0
     it eq
     moveq r8, #{QUERY}
-    cmp r5, #{C_HELLO}
-    beq x_hello
-    cmp r5, #{C_STATE}
-    beq x_state
-    cmp r5, #{C_KITS}
-    beq x_kits
-    cmp r5, #{C_KIT}
-    beq x_kit
-    cmp r5, #{C_KITNAME}
-    beq x_kitname
-    cmp r5, #{C_KITNEXT}
-    beq x_kitstep
-    cmp r5, #{C_KITPREV}
-    beq x_kitstep
-    cmp r5, #{C_LOCK}
-    beq x_lock
-    cmp r5, #{C_METRO}
-    beq x_metro
-    cmp r5, #{C_TEMPO}
-    beq x_tempo
-    cmp r5, #{C_TSTEP}
-    beq x_tstep
-    cmp r5, #{C_MPAGE}
-    beq x_mpage
-    cmp r5, #{C_TRANSPORT}
-    beq x_transport
-    cmp r5, #{C_BOOST}
-    beq x_boost
-    cmp r5, #{C_GRID}
-    beq x_grid
-    cmp r5, #{C_MIRROR}
-    beq x_mirror
-    cmp r5, #{C_GETPAD}
-    beq x_getpad
-    cmp r5, #{C_SETPAD}
-    beq x_setpad
-    cmp r5, #{C_GETGLOB}
-    beq x_getglob
-    cmp r5, #{C_SETGLOB}
-    beq x_setglob
-    cmp r5, #{C_SAVE}
-    beq x_save
-    cmp r5, #{C_METRICS}
-    beq x_metrics
-    cmp r5, #{C_MRESET}
-    beq x_mreset
-    cmp r5, #{C_STREAM}
-    beq x_stream
-    cmp r5, #{C_EVENTS}
-    beq x_events
-    cmp r5, #{C_TLIST}
-    beq x_tlist
-    cmp r5, #{C_TSTART}
-    beq x_tstart
-    cmp r5, #{C_TSTOP}
-    beq x_tstop
-    cmp r5, #{C_TSTATE}
-    beq x_tstate
-    cmp r5, #{C_KEYS}
-    beq x_keys
-    cmp r5, #{C_HIT}
-    beq x_hit
-    cmp r5, #{C_SCREEN}
-    beq x_screen
+    @ 0.10B: the handler from the table: xcmds the command bytes (0 ends it), dat_xtab the handlers in the same order
+    adr r0, xcmds
+    movs r1, #0
+x_find:
+    ldrb r2, [r0, r1]
+    cbz r2, x_unk
+    cmp r2, r5
+    beq x_go
+    adds r1, #1
+    b x_find
+x_go:
+    tbh [pc, r1, lsl #1]
+dat_xtab:
+{XTAB}
+xcmds:
+    .byte {XCMDS}, 0
+    .align 1
+dat_xtab_end:
+x_unk:
     movs r1, #{ST_UNKNOWN}
 x_nak:
     mov r0, r5
@@ -10449,6 +10408,7 @@ def assemble():
     LABELS, calls = check_refs(ASM, bytes(enc))
     code = fix_abs_calls(bytes(enc), calls)
     data = [(CODE + code.find(t), len(t)) for t in DATA]
+    data += [(a, LABELS[l + '_end'] - a) for l, a in LABELS.items() if l.startswith('dat_') and not l.endswith('_end')]   # 0.10B: tables made by the source
     assert all(o > CODE for o, _ in data)
     pools = [(a, 4) for l, a in LABELS.items() if l.startswith('zz_lp')]
     ins = disasm(code, data + pools)

@@ -1273,6 +1273,13 @@ rbyte:
 rb_out:
     pop {{r4, pc}}
 
+evbyte:
+    @ 0.10B: (field) its value (evval) as one reply byte
+    push {{lr}}
+    bl evval
+    bl rbyte
+    pop {{pc}}
+
 r14:
     @ 0.6: (v): two bytes, bits 7-13 then 0-6
     push {{r4, lr}}
@@ -2533,8 +2540,7 @@ x_state:
     add.w r10, r9, #0x7000
 xs_nokit:
     movs r0, #1
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #0
     cmp r10, #0
     beq xs_nc
@@ -2542,17 +2548,13 @@ xs_nokit:
 xs_nc:
     bl rbyte
     movs r0, #2
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #3
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #4
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #5
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #6
     bl evval
     bl r14
@@ -2569,11 +2571,9 @@ xs_nc:
     movhs r0, #4
     bl rbyte
     movs r0, #7
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #8
-    bl evval
-    bl rbyte
+    bl evbyte
     {lit('r0', PSTATE)}
     ldrb r0, [r0]
     bl rbyte
@@ -2656,8 +2656,7 @@ xs_sk:
     bl rname
     @ 0.8: the pan mirror, after the names
     movs r0, #9
-    bl evval
-    bl rbyte
+    bl evbyte
     bl rsend
     b x_out
 

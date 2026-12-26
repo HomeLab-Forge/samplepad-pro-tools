@@ -1,0 +1,7 @@
+# Single paradiddle: L R L L  R L R R, the accent on the first note of each group.
+# Bars 3-4 move the accents to tom 1.
+NAME=PARADIDDLE
+BPM=50-100
+SIG=4/4 GRID=16
+SN : XxxxXxxxXxxxXxxx | XxxxXxxxXxxxXxxx | -xxx-xxx-xxx-xxx | -xxx-xxx-xxx-xxx
+T1 : ---------------- | ---------------- | X---X---X---X--- | X---X---X---X---

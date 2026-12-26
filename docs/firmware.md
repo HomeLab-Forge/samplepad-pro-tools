@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.8A)
+# Firmware notes and the patch (0.9)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -38,6 +38,7 @@ way restores the stock firmware.
 | `0x20000000`..`0x20000048` | Peripheral SRAM, unused by the firmware (no code, literal, pointer table or scatter-load region reaches it): 0.5's pad backlight state |
 | `0x20000100`..`0x20000C64` | Peripheral SRAM: 0.6's MIDI control state (SysEx buffers, reply ring, hit queue, metrics) |
 | `0x20000C64`..`0x20000C74` | Peripheral SRAM: 0.8's pan mirror state (on, pans to send, the Left+Right press time, the engine message) |
+| `0x20000C74`..`0x20001674` | Peripheral SRAM: 0.9's training state (mode, lesson clock, counters, guide levels, hit ring, the lesson list and the parsed lesson) |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -1862,6 +1863,129 @@ hollow shaft) is now a filled one, a 1 px shaft 7 high with a 3 px head on its s
 evenly spaced, 1 px apart. The mark is 9 px wide instead of 11 (`KX + 3..11`). Nothing else changes.
 
 Tests: the mark's columns, its width, the column after it clear, and the corners with the mirror and the lock.
+
+### 0.9
+
+VER `0x0490` (`V0.9`). **Training mode**: lessons from the card, a demo
+played by the unit itself, and a guided run that lights the next pads. The
+lesson format is in [lessons.md](lessons.md); the starter lessons are in
+`lessons/`.
+
+![Lesson list](img/train-list.png) ![Mode](img/train-mode.png)
+
+**Keys** (`trkey`, from `vkey`; `trpoll` every main-loop pass for the hold).
+
+- Left + Down held `LKLONG` (1 s, the same as the 0.8 lock) enters training:
+  the metronome's switch and the tempo are kept, the lesson list read, the
+  list screen shown (`trenter`). Held again, at any point in training, it
+  stops: guide off, tempo and metronome as they were (`trexit`). A short Left +
+  Down still toggles the play view; during training it does nothing.
+- List (mode 1): Up / Down move (9 rows, scrolling; a bad file marked `!`),
+  Right reads the lesson, sets its start tempo, switches the metronome on and
+  plays its demo (mode 2, the name flashes). A bad file shows `ERROR`, its name
+  and line on the bottom line instead.
+- Demo: Left back to the list (the metronome as it was), Right: the mode screen (3), the lesson's BPM,
+  signature and bars, `GUIDED` or `GUIDED, WAIT FOR ME` (Up / Down). Left back
+  to the list, Right starts (mode 4).
+- The tempo is the lesson's start BPM and the metronome on (switched through
+  its page's SWITCH routines, `trmet`, as 0.3M does); the grid comes back with a target mark (7x7, a ring with a 3 px cross,
+  `trmark`) in the kit cell's free top-right corner, `KX + 71..77`, `GY +
+  3..9`. On the list, demo and mode screens every key event is ours.
+
+![Guided grid with the target mark](img/train-grid.png)
+
+**The lesson clock** (`trtick`, every main-loop pass while training). It
+follows the metronome's beat clicks, as 0.4A does (the click time at `VS2 +
+56`): the first click takes the metronome's beat (`MBEAT`) so the lesson's
+bar starts on the metronome's bar, after a count-in; each click is the next
+beat, and the lesson loops. The step is beat x steps per beat plus the part of
+a beat since the click, `(now - click) x spb / (120000 / tempo)`. So the
+lesson runs only while the metronome does, at its tempo: Up / Down change both.
+
+**Demo playback** (`trnote`). Each step's notes go to the stock per-layer
+play `0x2B518(input, velocity)` with `PADP + 0x20C` set to the input, as the
+MIDI note-in path does (`0x1C5E4` -> `0x2C404`), with timer 1 (IRQ 2, the pad
+scan) held off around the call. Nothing plays while a kit loads (`LDSTATE`
+`0x10000370`, the kit flag 2, or `0x10002AA4`). Velocities: `g` 40, `x` 96,
+`X` 127. The hi-hat plays input 12 + its pedal state (12 open, 13 half, 14
+closed). The demo's own notes do not light the pads.
+
+**Guided** (mode 4).
+
+- The guide glow: the pads of the next step with notes, up to a beat ahead,
+  get `T_GUIDE[p]` = `GUIDE` = 6 of the 32 backlight levels (`GUIDE_PCT` 20 %,
+  a constant), silent. 0.5's `ledtick` takes the larger of its own level and
+  the guide (`trglev` at `lk_set`), so a hit still lights its pad full and
+  fades over the glow.
+- Hi-hat: a cell marked with a state (`c`, `h`, `o`) makes the hi-hat tile
+  blink that word (`trhh`; on SWITCH `OPN` stands for open and half-open,
+  `CLS` for closed); open and half-open make pad 8's guide pulse.
+- Kick and Ext inputs have no LED: their tile inverts for 120 ms (`TRFLT`) when
+  a note is due (`trflash`, beside 0.4A's out-of-time flash).
+- Hits (`trhit`, from `velhook` in the timer interrupt) go into an 8-entry
+  ring; `trtick` matches each to the nearest step with the 0.4A tolerance,
+  min(50 ms, 35 % of a 16th): the right input on time, early or late past the
+  tolerance, or wrong (no note there). Inputs 12..14 are the `HH` role; the
+  pedal (15, 16) is ignored. Counters per bar and totals (bars, on time,
+  early, late, wrong, expected) are kept for 0.9A/B.
+- At each bar's end the kit cell shows the bar's result for 2 s in place of
+  `BPM: n`, `on time/expected tempo` (`14/14 60`), and `t(5, ...)` is logged.
+- Wait for me: no clock; the step waits until every note of it has been hit
+  (wrong pads count, nothing moves), then the next one is guided.
+
+**Card.** The KITS scan's capture hook (`0x22CF6`) also notes a folder entry
+named `TRAIN` and keeps its cluster (`T_TCM` = `TRCL`, `T_TCL`); `post`
+clears it before each scan. `trscan` reads the folder as a file with the
+stock read `0x1E8B0` (2048 bytes, 64 entries), takes each `.TXT` (not deleted,
+a folder or a long-name entry), up to 24, sorted by 8.3 name, and reads each
+one through `trload` for its name and whether it is good. `trload` reads at
+most 4095 bytes into the kit scratch buffer and parses it into 12 rows of 128
+cells (one row per role).
+
+**SysEx** (0.6 protocol).
+
+| Cmd | Data | Reply |
+|---|---|---|
+| `60` | | the lessons (read from the card when training is off): count, error; then per lesson (`7F` items) number, bad, name (16) |
+| `61` | lesson 1.., [wait 0/1] | training on, the lesson read and started guided; `5` no such lesson, `7` rejected (`train state` has why) |
+| `62` | | training off -> 0 |
+| `63` | | mode (0 off, 1 list, 2 demo, 3 mode screen, 4 guided), lesson, lessons, wait, error, its line u14, tempo u14, start u14, goal u14, beats, steps a bar, bars, step (127 none), last bar on time, expected, totals 6 x u14, this bar's counters 4, name (16) |
+
+Event 10 reports each change: mode | lesson index << 3. `spadctl.py train
+list|start N [wait]|stop|state`. Log tag `t(event, value)`: 1 lessons shown
+(count), 2 off, 3 demo (lesson), 4 start (lesson | wait << 8), 5 bar (on time
+| expected << 8), 6 rejected (error | line << 8).
+
+RAM: `TR` = `0x20000C74`, 2560 bytes after 0.8's state, to `0x20001674`:
+state and counters (`+0..183`, magic `TRN9`), the folder (`+184`), the list
+(`+192`, 24 x 32), the cells (`+1024`, 12 x 128). The new code ends at
+`0x3F270` (25456 bytes from `0x38F00`), which leaves 3472 bytes below
+`0x40000`; 0.9A-C will need to be careful with space.
+
+Tests: the hold (a tick short and at 1 s, a short press, from power-on, one
+switch per press, the exit), the list, demo and mode keys, the metronome and
+tempo saved, set and restored (on and off before); the folder capture; the
+parser on a good file, the limits (4 bars of 32, 15-character names, 3/4 in
+12, a role continued) and 15 bad ones (each error and its line) and a failed
+read; all 14 starter lessons in `lessons/`, parsed by the firmware; demo notes,
+velocities, the hi-hat by pedal state and step timing against the clicks and
+count-in; the guide level and its lookahead, the hit lighting full over it,
+the pad 8 pulse; the hi-hat tile blink on SWITCH and VARIABLE; the Kick tile
+flash; the target mark's pixels; hit matching (on time, early, late, wrong,
+the hi-hat locations); the bar result and log; wait for me; the screens;
+SysEx `60`-`63` and event 10. With training off the grid is 0.8A's: all 66
+earlier doc images render identical with both builds, except the start-up
+banner.
+
+Not checked on the unit: everything above. In particular: reading a folder as
+a file through `0x1E8B0` (the stock reads only files), the peripheral SRAM
+being there up to `0x20001674` (2 x 16 KB on the larger LPC177x/8x parts),
+calling `0x2B518` from the main loop (the stock calls it from MIDI input in
+the main loop too, so it should), whether the first click's `MBEAT` lines the
+bar up with the metronome's, and the guide level (20 % may need 25).
+Known limits: a hit counted twice if the scanner reports it twice; a late hit
+in the last step counts in the next bar; a folder named `TRAIN` in another
+scanned folder could be taken instead of `KITS/TRAIN`.
 
 ### Velocity
 

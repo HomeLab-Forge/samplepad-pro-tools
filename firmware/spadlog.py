@@ -15,6 +15,8 @@ TAGS = {
     'A': 'sensitivity boost on=%d (%d) 0.3V',
     'k': 'kit lock    locked=%d kit=%d 0.4 (0.8: Left+Right held 1 s)',
     'm': 'pan mirror  on=%d source=%d (0 Left+Right short press, 1 SysEx) 0.8',
+    't': 'training    event=%d value=%#06x (1 lessons shown count, 2 off, 3 demo lesson, 4 start lesson|wait<<8, '
+         '5 bar on time|expected<<8, 6 rejected error|line<<8) 0.9',
     '@': 'start kit   found=%d (1 found, 2 not in the list) kit=%d 0.4',
     '#': 'start kit   result=%d (1 selected and locked, 0 gave up, 2 kit changed while loading) kit=%d 0.4',
     'F': 'hh pedal mode variable=%d (0 switch) state byte offset=%#x 0.3W',

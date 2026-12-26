@@ -1,0 +1,7 @@
+# Four 8th-note groove variations, one a bar: the kick moves to the ands.
+NAME=8TH GROOVES
+BPM=60-120
+SIG=4/4 GRID=16
+HH : X-x-X-x-X-x-X-x- | X-x-X-x-X-x-X-x- | X-x-X-x-X-x-X-x- | X-x-X-x-X-x-X-x-
+SN : ----X-------X--- | ----X-------X--- | ----X-------X--- | ----X-------X---
+KK : X-------X-X----- | X-----X-X------- | X-X-----X-X----- | X-----X---X---X-

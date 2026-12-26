@@ -39,10 +39,10 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.8A patch adds a play view, an adjustable hi-hat pedal, a sensitivity
+The 0.9 patch adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a kit lock with a start-up kit, a left/right pan mirror, the metronome
-count of each hit, pad backlights that follow hits, control over MIDI SysEx
-and a USB MIDI debug log.
+count of each hit, pad backlights that follow hits, a training mode with
+lessons from the card, control over MIDI SysEx and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
 ### Screens
@@ -61,6 +61,17 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | ![Kit loading](docs/img/anim-loading.gif)<br>Kit loading | ![Hits](docs/img/anim-hits.gif)<br>Hits, hit tempo |
 | ![Metronome](docs/img/anim-metronome.gif)<br>Metronome: counts, out-of-time flashes, Up held | ![Pedal](docs/img/anim-pedal.gif)<br>Hi-hat pedal sweep |
 | ![Kit switch](docs/img/anim-kits.gif)<br>Kit switch: Left / Right | ![Backlight](docs/img/anim-backlight.gif)<br>Pad backlight (emulated PWM): hits fade, pad 8 in LOOP mode |
+
+### Training mode (0.9)
+
+| | |
+|---|---|
+| ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: demo, Right: mode, Right: start | ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash |
+| ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads | ![Grid](docs/img/train-grid.png)<br>Target mark: training on; the bar's score replaces `BPM` |
+
+Lessons are text files in `KITS/TRAIN/` ([format](docs/lessons.md)); starter
+lessons in [`lessons/`](lessons). Training sets the lesson's tempo and turns the
+metronome on; leaving puts both back. Left + Down held again stops.
 
 ### Pad backlight
 
@@ -88,6 +99,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | Up + Down, pad screen | ![](docs/img/key-ud-sens-off.png) | ![](docs/img/key-ud-sens-on.png) |
 | Left + Right short: pan mirror (left/right flipped, every kit) | ![](docs/img/key-lrmirror-before.png) | ![](docs/img/key-lrmirror-after.png) |
 | Left + Right held 1 s: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
+| Left + Down held 1 s: training (lessons from `KITS/TRAIN`) | ![](docs/img/tile-kit.png) | ![](docs/img/tile-kit-train.png) |
 | Left + Right held 1 s, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
 
 `@LOCK=SMDRUMS` in `KITS/ORDER.TXT`: start on that kit, locked. Card kits
@@ -109,6 +121,7 @@ port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
 | `clock on\|off\|send`, `transport on\|off` | stock Ext. Clock (RECEIVE follows MIDI clock); FA/FC start/stop |
 | `boost on\|off`, `grid on\|off` | S+ and the play view |
 | `mirror on\|off\|toggle\|query` | pan mirror (0.8) |
+| `train list`, `train start 3 [wait]`, `train stop`, `train state` | training mode: lessons, start one guided, stop, progress and scores (0.9) |
 | `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |
 | `get globals`, `set global hh_open 100`, `save globals` | the Options pages (17 settings), Save Global |
 | `metrics [reset]`, `stream on\|off`, `events on\|off`, `watch` | hit counts and timing per pad; live hits and state changes |
@@ -134,7 +147,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.4A and 0.5 run on the unit; 0.6 and 0.8 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.6, 0.8 and 0.9 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and

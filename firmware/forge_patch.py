@@ -126,9 +126,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0409
+VER = 0x0490
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -486,6 +486,65 @@ LKLONG = 2000             # ticks (1 s) Left+Right must be held for the kit lock
 C_MIRROR = 0x32
 ABS = ABS + (ENGSEND,)
 
+# ---- 0.9: training mode (lessons from the card, demo, guided) ---------------------------------------------------------
+# Hold Left + Down (LKLONG, as the kit lock) to enter and to leave. Lessons are text files KITS/TRAIN/*.TXT
+# (docs/lessons.md); the list, the demo (played through the stock per-layer play, as a MIDI note in is), the mode
+# screen and the guided run with the pads' guide glow, the hi-hat state and the Kick / Ext tiles. State in the
+# peripheral SRAM after 0.8's; the folder's cluster from the stock KITS scan (capture)
+PLAY = 0x2B518            # 0.9: the stock per-layer play (input, velocity), with PADP + 0x20C = the input (as 0x2C404 calls it)
+LDBUSY = 0x10002AA4       # 0.9: set while the stock loads (the MIDI note path 0x1C5E4 plays nothing then, nor do we)
+TR = PM + PMSIZE          # 0.9 state, TRSIZE bytes from 0x20000C74
+TRMAGIC = 0x394E5254      # 'TRN9'
+TCMAGIC = 0x4C435254      # 'TRCL': the KITS/TRAIN folder's cluster below is valid
+T_MODE, T_CUR, T_N, T_MCUR, T_ERR, T_HOLD, T_SMET, T_WAIT = 4, 5, 6, 7, 8, 9, 10, 11
+T_TPRESS, T_STEMPO, T_ELINE, T_CLK, T_BEAT, T_LASTP, T_WPOS, T_FM, T_WMASK = 12, 16, 18, 20, 24, 26, 28, 29, 30
+T_BM, T_BEA, T_BLA, T_BWR, T_RM, T_RE, T_HQ, T_LES = 32, 33, 34, 35, 36, 37, 38, 39
+T_RT, T_FT, T_DSIG, T_HW, T_HR = 40, 44, 48, 52, 53
+T_TOT = 56                # halfwords: bars, matched, early, late, wrong, expected (0.9A/B score from these)
+T_GUIDE = 68              # the guide level per pad (0..LBMAX), ledtick takes the larger of it and its own
+T_HITS = 76               # hit ring, 8 x (time u32, input u8, velocity u8, 2 spare)
+T_NAME, T_BPMLO, T_BPMHI, T_BEATS, T_GRID, T_SPB, T_NBARS, T_NSTEPS, T_BEXP, T_CNT = 140, 156, 158, 160, 161, 162, 163, 164, 166, 170
+T_TCM, T_TCL = 184, 188   # the folder magic and cluster (not cleared with the state: the scan sets them)
+TRCLR = 184               # bytes a fresh state clears
+T_LIST = 192              # lessons, 32 bytes each: name (15 + NUL), the 8.3 name (8), first cluster, size (byte 31: bad)
+MAXL = 24
+T_CELLS = 1024            # MAXR rows of MAXS cells, row = role
+MAXS, MAXR, MAXBARS = 128, 12, 4
+TRSIZE = T_CELLS + MAXR * MAXS
+TRMAXF = 4096             # bytes of a lesson read (BUF, the kit scratch buffer)
+TRDIRB = 2048             # bytes of the folder read: 64 entries
+TRROWS = 9                # lesson rows on the list screen
+GUIDE_PCT = 20            # the guide glow, % of full (try 25 on the unit)
+GUIDE = (LBMAX * GUIDE_PCT + 50) // 100
+TRFLT = 240               # ticks a Kick / Ext tile stays inverted when its hit is due (120 ms)
+TRRES = 4000              # ticks the kit cell shows a bar's result (2 s)
+TRTAG = 0x74              # log tag 't': (event, value)
+TRSENT = -32768           # T_BEAT before the first click
+# roles: row index = the input it is played on (pads 1..8, Ext1 A/B, Ext2, Kick); the hi-hat plays 12 + pedal state
+ROLES9 = ['CR', 'RD', 'T1', 'T2', 'FT', 'KK', 'SN', 'HH', 'E1A', 'E1B', 'E2', 'KP']
+KEYS9 = ['NAME', 'BPM', 'SIG', 'GRID']
+TRWORDS_BIN = b''.join(w.encode().ljust(4, b'\0') for w in ROLES9 + KEYS9)
+# cell characters and codes: bits 0-1 the dynamic (1 ghost, 2 normal, 3 accent), bits 2-3 the hi-hat pedal state + 1
+# (1 open, 2 half, 3 closed), bit 4 the hi-hat tile shows that state. Only the first five on rows other than HH
+CELLCH = '-.gxXcCoOhH'
+CELLCODE = [0, 0, 13, 14, 15, 30, 31, 22, 23, 26, 27]
+VEL9 = [0, 40, 96, 127]   # the demo's velocity for ghost, normal, accent
+MARK9 = [0x1C, 0x22, 0x49, 0x5D, 0x49, 0x22, 0x1C]   # 0.9: a target, 7x7: a ring and a 3 px cross at its centre
+E_NOLES, E_READ, E_SYNTAX, E_NAME, E_CELL, E_VALUE, E_ROWS, E_LONG, E_EMPTY = range(1, 10)
+ERRNAMES = ['NO LESSONS', 'READ FAILED', 'SYNTAX', 'UNKNOWN NAME', 'BAD CELL', 'BAD VALUE', 'ROWS DIFFER',
+            'TOO LONG', 'NO ROWS']
+TRSTR = [('t9z_title', 'TRAINING'), ('t9z_none', 'NO LESSONS IN KITS/TRAIN'),
+         ('t9z_h1', 'UP/DOWN, RIGHT: DEMO.  HOLD LEFT+DOWN: EXIT'), ('t9z_h2', 'DEMO.  LEFT: BACK  RIGHT: CHOOSE'),
+         ('t9z_h3', 'LEFT: BACK  RIGHT: START'), ('t9z_err', 'ERROR'), ('t9z_line', 'LINE'),
+         ('t9z_bpm', 'BPM'), ('t9z_q', '/4'), ('t9z_bars', 'BARS OF'), ('t9z_g1', 'GUIDED'),
+         ('t9z_g2', 'GUIDED, WAIT FOR ME'), ('t9z_dash', '-'), ('t9z_errs', '\0'.join(ERRNAMES))]
+TRDATA_BIN = (TRWORDS_BIN + CELLCH.encode() + bytes(CELLCODE) + bytes(VEL9) + bytes(MARK9) + b'\0'
+              + b''.join(s.encode() + b'\0' for _, s in TRSTR))
+C_TLIST, C_TSTART, C_TSTOP, C_TSTATE = 0x60, 0x61, 0x62, 0x63
+ST_BAD = 7                # 0.9: the lesson file was rejected (train state has the error and its line)
+EVFIELDS = EVFIELDS + ['train']
+ABS = ABS + (PLAY,)
+
 def border_asm():
     """0.3P: a grid line between two inverted cells (the kit cell, a flashed pad or strip) is inverted too, so
     the two stay apart. Cells: 'k' the kit cell (inverted whenever a kit is there), else the group whose flag 2
@@ -608,6 +667,21 @@ vg_tk{k}:
     movs r1, #{y0 + 2}
     movs r3, #9
     bl xfill
+    @ 0.9: the hi-hat state a training note needs blinks inverted (trhh): OPN for open and half-open, CLS for closed
+    bl trhh
+    cmp r0, #3
+    bhs vg_ts{g}
+    cmp r0, #2
+    ite eq
+    moveq r0, #{hi - LW[2] - 2}
+    movne r0, #{lo - 2}
+    ite eq
+    moveq r2, #{LW[2] + 4}
+    movne r2, #{LW[0] + 4}
+    movs r1, #{y0 + 2}
+    movs r3, #9
+    bl xfill
+vg_ts{g}:
 {pedal}    cmp r7, #0
     beq vg_sd{g}
     movs r0, #{bx}
@@ -675,6 +749,25 @@ vg_hv{g}:
     movs r1, #{y0 + 2}
     movs r3, #9
     bl xfill
+    @ 0.9: the hi-hat state a training note needs, its word blinking inverted (trhh)
+    bl trhh
+    cmp r0, #3
+    bhs vg_th{g}
+    mov r1, r0
+    sub.w r0, r6, #2
+    movs r2, #{LW[1] + 4}
+    cmp r1, #0
+    itt eq
+    subeq.w r0, r10, #2
+    moveq r2, #{LW[0] + 4}
+    cmp r1, #2
+    itt eq
+    subeq.w r0, r5, #2
+    moveq r2, #{LW[2] + 4}
+    movs r1, #{y0 + 2}
+    movs r3, #9
+    bl xfill
+vg_th{g}:
 {pedal}{ticks}    ldrb.w r0, [r11, #33]
     movs r1, #{hw}
     bl pfill
@@ -764,9 +857,10 @@ vg_sr{g}:
     movs r3, #3
     bl fill
 """
-        flash = '' if hat else f"""    {mov32('r0', VS2 + 44 + grp)}
-    ldrb r0, [r0]
-    tst r0, #2
+        flash = '' if hat else f"""    @ 0.9: out of time, or a training hit due (trflash)
+    movs r0, #{grp - 8}
+    bl trflash
+    cmp r0, #0
     beq vg_nf{g}
     {FA(x0 + 1, y0 + 1, 119 if x0 == 0 else 118, 18).replace('bl fill', 'bl xfill')}
 vg_nf{g}:
@@ -1059,8 +1153,12 @@ r28:
 
 rname:
     @ 0.6: (string or 0): 12 bytes, the name up to its NUL, then zeros
-    push {{r4, r5, r6, lr}}
+    movs r1, #12
+rnamen:
+    @ 0.9: (string or 0, length) the same with that many bytes
+    push {{r4, r5, r6, r7, lr}}
     mov r4, r0
+    mov r7, r1
     movs r5, #0
     movs r6, #0
 rn_l:
@@ -1078,9 +1176,9 @@ rn_z:
 rn_b:
     bl rbyte
     adds r5, #1
-    cmp r5, #12
+    cmp r5, r7
     blo rn_l
-    pop {{r4, r5, r6, pc}}
+    pop {{r4, r5, r6, r7, pc}}
 
 rsend:
     @ 0.6: ends the message (F7) and sends it where the command came from: the reply ring (USB), or the 5-pin out
@@ -1626,7 +1724,16 @@ ev_8:
     b ev_out
 ev_9:
     @ 0.8: the pan mirror
+    cmp r4, #9
+    bne ev_10
     bl pmon
+    b ev_out
+ev_10:
+    @ 0.9: training: mode | lesson index << 3
+    bl trget
+    ldrb r1, [r0, #{T_CUR}]
+    ldrb r0, [r0, #{T_MODE}]
+    orr r0, r0, r1, lsl #3
 ev_out:
     pop {{r4, pc}}
 
@@ -2101,6 +2208,14 @@ mxexec:
     beq x_stream
     cmp r5, #{C_EVENTS}
     beq x_events
+    cmp r5, #{C_TLIST}
+    beq x_tlist
+    cmp r5, #{C_TSTART}
+    beq x_tstart
+    cmp r5, #{C_TSTOP}
+    beq x_tstop
+    cmp r5, #{C_TSTATE}
+    beq x_tstate
     movs r1, #{ST_UNKNOWN}
 x_nak:
     mov r0, r5
@@ -2602,6 +2717,168 @@ x_boost:
     bl #{SENSDRAW:#x}
     b x_ack1
 
+x_tlist:
+    @ 0.9: the lessons (read from the card when training is off): count, error; per lesson (7F) number, bad, name
+    bl trget
+    mov r10, r0
+    ldrb r0, [r10, #{T_MODE}]
+    cmp r0, #0
+    bne xtl_go
+    bl trscan
+xtl_go:
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    ldrb r9, [r10, #{T_N}]
+    mov r0, r9
+    bl rbyte
+    ldrb r0, [r10, #{T_ERR}]
+    bl rbyte
+    bl rsend
+    movs r8, #0
+xtl_l:
+    cmp r8, r9
+    bhs x_out
+    mov r0, r5
+    movs r1, #{ST_ITEM}
+    bl rack
+    adds r0, r8, #1
+    bl rbyte
+    add.w r11, r10, #{T_LIST}
+    add.w r11, r11, r8, lsl #5
+    ldrb.w r0, [r11, #31]
+    bl rbyte
+    mov r0, r11
+    movs r1, #16
+    bl rnamen
+    bl rsend
+    adds r8, #1
+    b xtl_l
+
+x_tstart:
+    @ 0.9: (lesson 1.., [wait for me 0 / 1]) training on (if off), the lesson read and its guided run started
+    cmp r7, #1
+    blo x_len
+    cmp r7, #2
+    bhi x_len
+    movs r9, #0
+    cmp r7, #2
+    bne xts_1
+    ldrb r9, [r6, #1]
+    cmp r9, #1
+    bhi x_range
+xts_1:
+    bl trget
+    mov r10, r0
+    ldrb r0, [r10, #{T_MODE}]
+    cmp r0, #0
+    bne xts_2
+    bl trenter
+xts_2:
+    ldrb r0, [r10, #{T_N}]
+    cmp r8, #0
+    beq xts_nf
+    cmp r8, r0
+    bhi xts_nf
+    subs r0, r8, #1
+    strb r0, [r10, #{T_CUR}]
+    bl trload
+    cmp r0, #0
+    bne xts_bad
+    mov r0, r9
+    bl trstart
+    mov r9, r8
+    b x_ack1
+xts_nf:
+    movs r1, #{ST_NOTFOUND}
+    b x_nak
+xts_bad:
+    movs r1, #{ST_BAD}
+    b x_nak
+
+x_tstop:
+    @ 0.9: training off (the tempo and metronome back) -> 0
+    bl trget
+    ldrb r0, [r0, #{T_MODE}]
+    cmp r0, #0
+    beq xtp_0
+    bl trexit
+xtp_0:
+    movs r9, #0
+    b x_ack1
+
+x_tstate:
+    @ 0.9: mode, lesson, lessons, wait, error, its line u14, tempo u14, BPM start u14, goal u14, beats, steps a bar,
+    @ bars, the step (127 none), the last bar's result (on time, expected), the totals u14 (bars, on time, early,
+    @ late, wrong, expected), this bar's counters (on time, early, late, wrong), the lesson's name (16)
+    bl trget
+    mov r10, r0
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    ldrb r0, [r10, #{T_MODE}]
+    bl rbyte
+    ldrb r0, [r10, #{T_CUR}]
+    adds r0, #1
+    bl rbyte
+    ldrb r0, [r10, #{T_N}]
+    bl rbyte
+    ldrb r0, [r10, #{T_WAIT}]
+    bl rbyte
+    ldrb r0, [r10, #{T_ERR}]
+    bl rbyte
+    ldrh r0, [r10, #{T_ELINE}]
+    bl r14
+    {lit('r0', TEMPO)}
+    ldrh r0, [r0]
+    bl r14
+    ldrh.w r0, [r10, #{T_BPMLO}]
+    bl r14
+    ldrh.w r0, [r10, #{T_BPMHI}]
+    bl r14
+    ldrb.w r0, [r10, #{T_BEATS}]
+    bl rbyte
+    ldrb.w r0, [r10, #{T_GRID}]
+    bl rbyte
+    ldrb.w r0, [r10, #{T_NBARS}]
+    bl rbyte
+    movs r0, #127
+    ldrb r1, [r10, #{T_LES}]
+    cmp r1, #0xFF
+    beq xst_p
+    ldrsh.w r1, [r10, #{T_LASTP}]
+    cmp r1, #0
+    blt xst_p
+    mov r0, r1
+    bl tridx
+xst_p:
+    bl rbyte
+    ldrb r0, [r10, #{T_RM}]
+    bl rbyte
+    ldrb r0, [r10, #{T_RE}]
+    bl rbyte
+    movs r8, #0
+xst_t:
+    add.w r0, r10, #{T_TOT}
+    ldrh r0, [r0, r8]
+    bl r14
+    adds r8, #2
+    cmp r8, #12
+    blo xst_t
+    movs r8, #0
+xst_b:
+    add.w r0, r10, r8
+    ldrb r0, [r0, #{T_BM}]
+    bl rbyte
+    adds r8, #1
+    cmp r8, #4
+    blo xst_b
+    add.w r0, r10, #{T_NAME}
+    movs r1, #16
+    bl rnamen
+    bl rsend
+    b x_out
+
 x_mirror:
     @ 0.8: the pan mirror, as the short Left+Right press switches it
     bl pmon
@@ -2938,6 +3215,1794 @@ x_out:
 
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
 
+def tr_asm():
+    """The 0.9 training code (docs/firmware.md, 0.9)."""
+    labels = ''.join(f'{lab}:\n    .byte {", ".join(str(b) for b in s.encode() + bytes(1))}\n' for lab, s in TRSTR)
+    return f"""
+trget:
+    @ 0.9: r0 = TR; a state without TRMAGIC (power-on garbage, or the banner's clear) is cleared: training off,
+    @ no lesson, no press. Only r0 changes
+    push {{r1, r2, lr}}
+    {mov32('r0', TR)}
+    ldr r1, [r0]
+    {mov32('r2', TRMAGIC)}
+    cmp r1, r2
+    beq t9g_out
+    str r2, [r0]
+    movs r1, #0
+    movs r2, #4
+t9g_z:
+    str r1, [r0, r2]
+    adds r2, #4
+    cmp r2, #{TRCLR}
+    blo t9g_z
+    movs r1, #0xFF
+    strb r1, [r0, #{T_LES}]
+t9g_out:
+    pop {{r1, r2, pc}}
+
+trpoll:
+    @ 0.9: once a vloop pass. Left + Down physically down (KEYS bits 3 and 1), after they were seen not both down:
+    @ a press begins (now() in T_TPRESS); held LKLONG ticks, training starts or stops, once per press
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    ldrb r1, [r4, #{T_HOLD}]
+    {mov32('r2', KEYS)}
+    ldrb r2, [r2]
+    and r2, r2, #0x0A
+    cmp r2, #0x0A
+    beq t9p_both
+    movs r1, #1
+    strb r1, [r4, #{T_HOLD}]
+    b t9p_out
+t9p_both:
+    tst r1, #1
+    beq t9p_out
+    tst r1, #2
+    bne t9p_held
+    orr r1, r1, #2
+    strb r1, [r4, #{T_HOLD}]
+    bl now
+    str r0, [r4, #{T_TPRESS}]
+    b t9p_out
+t9p_held:
+    tst r1, #4
+    bne t9p_out
+    bl now
+    ldr r1, [r4, #{T_TPRESS}]
+    subs r0, r0, r1
+    movw r1, #{LKLONG}
+    cmp r0, r1
+    blo t9p_out
+    ldrb r1, [r4, #{T_HOLD}]
+    orr r1, r1, #4
+    strb r1, [r4, #{T_HOLD}]
+    ldrb r0, [r4, #{T_MODE}]
+    cmp r0, #0
+    beq t9p_in
+    bl trexit
+    b t9p_out
+t9p_in:
+    bl trenter
+t9p_out:
+    pop {{r4, pc}}
+
+trview:
+    @ 0.9: the play view on, redrawn, and the latch set so the keys still held do nothing until they are let go
+    push {{lr}}
+    bl vsget
+    movs r1, #1
+    strb r1, [r0, #4]
+    strb r1, [r0, #5]
+    strb r1, [r0, #7]
+    pop {{pc}}
+
+trmet:
+    @ 0.9: (0 / 1) the metronome off or on, through its page's SWITCH routines, when it is not already
+    push {{r4, lr}}
+    mov r4, r0
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    ite eq
+    moveq r0, #1
+    movne r0, #0
+    cmp r0, r4
+    beq t9m_out
+    cmp r4, #0
+    beq t9m_stop
+    bl #{METROSTART:#x}
+    b t9m_out
+t9m_stop:
+    bl #{METROSTOP:#x}
+t9m_out:
+    pop {{r4, pc}}
+
+trenter:
+    @ 0.9: training starts: the metronome and tempo kept to put back, the lesson list read, the list screen
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    ite eq
+    moveq r0, #1
+    movne r0, #0
+    strb r0, [r4, #{T_SMET}]
+    {mov32('r0', TEMPO)}
+    ldrh r0, [r0]
+    strh r0, [r4, #{T_STEMPO}]
+    movs r0, #1
+    strb r0, [r4, #{T_MODE}]
+    bl trscan
+    ldrb r0, [r4, #{T_CUR}]
+    ldrb r1, [r4, #{T_N}]
+    cmp r0, r1
+    itt hs
+    movhs r0, #0
+    strbhs r0, [r4, #{T_CUR}]
+    bl trview
+    ldrb r2, [r4, #{T_N}]
+    movs r1, #1
+    movs r0, #{TRTAG}
+    bl log
+    pop {{r4, pc}}
+
+trexit:
+    @ 0.9: training stops: guide off, the tempo and the metronome as they were before, the normal play view
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    movs r0, #0
+    strb r0, [r4, #{T_MODE}]
+    str r0, [r4, #{T_GUIDE}]
+    str r0, [r4, #{T_GUIDE + 4}]
+    strb r0, [r4, #{T_FM}]
+    strb r0, [r4, #{T_HQ}]
+    ldrh r0, [r4, #{T_STEMPO}]
+    bl settempo
+    ldrb r0, [r4, #{T_SMET}]
+    bl trmet
+    bl trview
+    movs r2, #0
+    movs r1, #2
+    movs r0, #{TRTAG}
+    bl log
+    pop {{r4, pc}}
+
+trkey:
+    @ 0.9: from vkey (r1 type, r2 key, r3 key held; r1..r3 kept) -> r0 1: the event is ours, swallow it. On the list,
+    @ demo and mode screens every event is ours and a click (or repeat) acts; while a lesson runs only Left + Down
+    @ (no grid toggle during training)
+    push {{r1, r2, r3, r4, r5, lr}}
+    bl trget
+    mov r4, r0
+    ldrb r5, [r4, #{T_MODE}]
+    movs r0, #0
+    cmp r5, #0
+    beq t9k_out
+    cmp r5, #4
+    bne t9k_ui
+    cmp r2, #{K_DOWN}
+    bne t9k_out
+    cmp r3, #{K_LEFT}
+    bne t9k_out
+    b t9k_sw
+t9k_ui:
+    cmp r1, #1
+    bne t9k_sw
+    cmp r5, #1
+    bne t9k_m2
+    ldrb r0, [r4, #{T_CUR}]
+    cmp r2, #{K_UP}
+    bne t9k_l1
+    cmp r0, #0
+    beq t9k_sw
+    subs r0, #1
+    b t9k_lset
+t9k_l1:
+    cmp r2, #{K_DOWN}
+    bne t9k_l2
+    adds r0, #1
+    ldrb r1, [r4, #{T_N}]
+    cmp r0, r1
+    bhs t9k_sw
+t9k_lset:
+    strb r0, [r4, #{T_CUR}]
+    movs r0, #0
+    strb r0, [r4, #{T_ERR}]
+    b t9k_sw
+t9k_l2:
+    cmp r2, #{K_RIGHT}
+    bne t9k_sw
+    bl trpick
+    b t9k_sw
+t9k_m2:
+    cmp r2, #{K_LEFT}
+    bne t9k_m2r
+    movs r0, #1
+    strb r0, [r4, #{T_MODE}]
+    ldrb r0, [r4, #{T_SMET}]
+    bl trmet
+    b t9k_sw
+t9k_m2r:
+    cmp r5, #2
+    bne t9k_m3
+    cmp r2, #{K_RIGHT}
+    bne t9k_sw
+    movs r0, #3
+    strb r0, [r4, #{T_MODE}]
+    b t9k_sw
+t9k_m3:
+    cmp r2, #{K_RIGHT}
+    bne t9k_m3u
+    ldrb r0, [r4, #{T_MCUR}]
+    bl trstart
+    b t9k_sw
+t9k_m3u:
+    ldrb r0, [r4, #{T_MCUR}]
+    eor r0, r0, #1
+    strb r0, [r4, #{T_MCUR}]
+t9k_sw:
+    movs r0, #1
+t9k_out:
+    pop {{r1, r2, r3, r4, r5, pc}}
+
+trpick:
+    @ 0.9: Right on the list: the lesson is read; good, the demo plays it (the item flashes), else its error shows
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    ldrb r0, [r4, #{T_CUR}]
+    ldrb r1, [r4, #{T_N}]
+    cmp r0, r1
+    bhs t9pk_out
+    bl trload
+    cmp r0, #0
+    bne t9pk_err
+    movs r0, #2
+    strb r0, [r4, #{T_MODE}]
+    bl trgo
+    ldrb r2, [r4, #{T_CUR}]
+    adds r2, #1
+    movs r1, #3
+    b t9pk_log
+t9pk_err:
+    ldrh r2, [r4, #{T_ELINE}]
+    orr r2, r0, r2, lsl #8
+    movs r1, #6
+t9pk_log:
+    movs r0, #{TRTAG}
+    bl log
+t9pk_out:
+    pop {{r4, pc}}
+
+trstart:
+    @ 0.9: (wait for me 0 / 1) the guided run of the lesson read: the grid with the target mark, the guide, the counters
+    push {{r4, lr}}
+    mov r1, r0
+    bl trget
+    mov r4, r0
+    strb r1, [r4, #{T_WAIT}]
+    movs r0, #4
+    strb r0, [r4, #{T_MODE}]
+    bl trgo
+    ldrb r2, [r4, #{T_CUR}]
+    adds r2, #1
+    ldrb r0, [r4, #{T_WAIT}]
+    orr r2, r2, r0, lsl #8
+    movs r1, #4
+    movs r0, #{TRTAG}
+    bl log
+    pop {{r4, pc}}
+
+trgo:
+    @ 0.9: the lesson's start tempo, the metronome on, the clock and counters from the start
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    ldrh.w r0, [r4, #{T_BPMLO}]
+    bl settempo
+    movs r0, #1
+    bl trmet
+    {mov32('r0', VS2 + 56)}
+    ldr r0, [r0]
+    str r0, [r4, #{T_CLK}]
+    movw r0, #0x8000
+    strh r0, [r4, #{T_BEAT}]
+    strh r0, [r4, #{T_LASTP}]
+    movs r0, #0
+    str r0, [r4, #{T_BM}]
+    str r0, [r4, #{T_TOT}]
+    str r0, [r4, #{T_TOT + 4}]
+    str r0, [r4, #{T_TOT + 8}]
+    strb r0, [r4, #{T_RE}]
+    strb r0, [r4, #{T_FM}]
+    strh r0, [r4, #{T_WMASK}]
+    str r0, [r4, #{T_GUIDE}]
+    str r0, [r4, #{T_GUIDE + 4}]
+    movs r0, #255
+    strb r0, [r4, #{T_WPOS}]
+    ldrb r0, [r4, #{T_HW}]
+    strb r0, [r4, #{T_HR}]
+    pop {{r4, pc}}
+
+trhit:
+    @ 0.9: from velhook in the timer 1 interrupt (input, velocity): while a lesson runs, the hit and its time go into
+    @ the ring trtick reads (8 entries; a full ring drops it)
+    push {{r4, r5, lr}}
+    mov r5, r0
+    {mov32('r4', TR)}
+    ldr r0, [r4]
+    {mov32('r1', TRMAGIC)}
+    cmp r0, r1
+    bne t9h_out
+    ldrb r0, [r4, #{T_MODE}]
+    cmp r0, #4
+    bne t9h_out
+    bl now
+    ldrb r2, [r4, #{T_HW}]
+    add.w r3, r4, #{T_HITS}
+    add.w r3, r3, r2, lsl #3
+    str r0, [r3]
+    strb r5, [r3, #4]
+    adds r2, #1
+    and r2, r2, #7
+    ldrb r1, [r4, #{T_HR}]
+    cmp r2, r1
+    beq t9h_out
+    strb r2, [r4, #{T_HW}]
+t9h_out:
+    pop {{r4, r5, pc}}
+
+tridx:
+    @ 0.9: (step, 0 or more) -> r0 the step in the lesson (mod its steps). r1, r2 change
+    {mov32('r1', TR)}
+    ldrb.w r1, [r1, #{T_NSTEPS}]
+    {udiv('r2', 'r0', 'r1')}
+    mls r0, r2, r1, r0
+    bx lr
+
+trmsk:
+    @ 0.9: (step in the lesson) -> r0 the roles with a note there (bit = role), r1 the HH cell. r2, r3 kept
+    push {{r2, r3, r4, lr}}
+    {mov32('r4', TR + T_CELLS)}
+    add r4, r0
+    movs r0, #0
+    movs r3, #0
+t9mk_l:
+    ldrb r1, [r4]
+    cbz r1, t9mk_n
+    movs r1, #1
+    lsls r1, r3
+    orrs r0, r1
+t9mk_n:
+    adds r4, #{MAXS}
+    adds r3, #1
+    cmp r3, #{MAXR}
+    blo t9mk_l
+    sub.w r4, r4, #{(MAXR - 7) * MAXS}
+    ldrb r1, [r4]
+    pop {{r2, r3, r4, pc}}
+
+trfmap:
+    @ 0.9: (roles) -> r0 the strips they flash: bit 0 Ext1 (E1A, E1B), bit 1 Ext2, bit 2 Kick (KP). r1 changes
+    lsrs r0, r0, #8
+    orr r1, r0, r0, lsr #1
+    and r1, r1, #1
+    ubfx r0, r0, #1, #3
+    and r0, r0, #6
+    orrs r0, r1
+    bx lr
+
+trguide:
+    @ 0.9: (roles, HH cell) the guide level for the pads among the roles, 0 for the others; the hi-hat state the tile
+    @ shows (T_HQ = pedal state + 1) for a cell marked so; open and half-open pulse pad 8's guide
+    push {{r4, r5, r6, lr}}
+    mov r5, r0
+    mov r6, r1
+    bl trget
+    mov r4, r0
+    movs r3, #0
+t9gd_l:
+    lsr.w r0, r5, r3
+    ands r0, r0, #1
+    it ne
+    movne r0, #{GUIDE}
+    adds r1, r4, r3
+    strb.w r0, [r1, #{T_GUIDE}]
+    adds r3, #1
+    cmp r3, #8
+    blo t9gd_l
+    movs r0, #0
+    tst r5, #0x80
+    beq t9gd_hq
+    tst r6, #16
+    beq t9gd_hq
+    ubfx r0, r6, #2, #2
+    cmp r0, #3
+    beq t9gd_hq
+    push {{r0}}
+    bl now
+    tst r0, #0x200
+    pop {{r0}}
+    beq t9gd_hq
+    movs r1, #0
+    strb.w r1, [r4, #{T_GUIDE + 7}]
+t9gd_hq:
+    strb r0, [r4, #{T_HQ}]
+    pop {{r4, r5, r6, pc}}
+
+trnote:
+    @ 0.9: (input, velocity) plays it as a MIDI note in does (0x1C5E4 -> 0x2C404): the stock per-layer play with the
+    @ input made the one handled, timer 1 held off; not while anything loads
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    mov r5, r1
+    {mov32('r0', LDSTATE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne t9n_out
+    bl kloading
+    cmp r0, #0
+    bne t9n_out
+    {mov32('r0', LDBUSY)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne t9n_out
+    movs r0, #{TIMER1}
+    bl #{IRQOFF:#x}
+    {mov32('r0', PADP)}
+    ldr r0, [r0]
+    ldrb.w r6, [r0, #0x20c]
+    strb.w r4, [r0, #0x20c]
+    mov r0, r4
+    mov r1, r5
+    bl #{PLAY:#x}
+    {mov32('r0', PADP)}
+    ldr r0, [r0]
+    strb.w r6, [r0, #0x20c]
+    movs r0, #{TIMER1}
+    bl #{IRQON:#x}
+t9n_out:
+    pop {{r4, r5, r6, pc}}
+
+trplay:
+    @ 0.9: (step in the lesson) the demo plays every note of it: the role's input (HH: 12 + its pedal state), the
+    @ velocity of its dynamic
+    push {{r4, r5, r6, lr}}
+    {mov32('r4', TR + T_CELLS)}
+    add r4, r0
+    movs r5, #0
+t9pl_l:
+    ldrb r6, [r4]
+    cbz r6, t9pl_n
+    mov r0, r5
+    cmp r5, #7
+    bne t9pl_v
+    ubfx r0, r6, #2, #2
+    adds r0, #11
+t9pl_v:
+    and r1, r6, #3
+    adr r2, t9vel
+    ldrb r1, [r2, r1]
+    bl trnote
+t9pl_n:
+    adds r4, #{MAXS}
+    adds r5, #1
+    cmp r5, #{MAXR}
+    blo t9pl_l
+    pop {{r4, r5, r6, pc}}
+
+trbar:
+    @ 0.9: (the bar just ended, 0-based) its result into T_RM / T_RE for the kit cell (on time, capped at the notes
+    @ expected), the totals, t(5, matched | expected << 8); the bar counters start again. Not in wait for me
+    push {{r4, r5, r6, lr}}
+    mov r5, r0
+    bl trget
+    mov r4, r0
+    ldrb r0, [r4, #{T_WAIT}]
+    cmp r0, #0
+    bne t9b_clr
+    adds r1, r4, r5
+    ldrb.w r1, [r1, #{T_BEXP}]
+    ldrb r0, [r4, #{T_BM}]
+    cmp r0, r1
+    it hi
+    movhi r0, r1
+    strb r0, [r4, #{T_RM}]
+    strb r1, [r4, #{T_RE}]
+    add.w r6, r4, #{T_TOT}
+    ldrh r2, [r6]
+    adds r2, #1
+    strh r2, [r6]
+    ldrh r2, [r6, #2]
+    add r2, r0
+    strh r2, [r6, #2]
+    ldrh r2, [r6, #10]
+    add r2, r1
+    strh r2, [r6, #10]
+    movs r3, #0
+t9b_t:
+    adds r2, r4, r3
+    ldrb.w r2, [r2, #{T_BEA}]
+    add.w ip, r6, r3, lsl #1
+    ldrh.w r5, [ip, #4]
+    add r5, r2
+    strh.w r5, [ip, #4]
+    adds r3, #1
+    cmp r3, #3
+    blo t9b_t
+    orr r5, r0, r1, lsl #8
+    bl now
+    str r0, [r4, #{T_RT}]
+    mov r2, r5
+    movs r1, #5
+    movs r0, #{TRTAG}
+    bl log
+t9b_clr:
+    movs r0, #0
+    str r0, [r4, #{T_BM}]
+    pop {{r4, r5, r6, pc}}
+
+trtick:
+    @ 0.9: once a vloop pass while training. The demo and the guided run follow the metronome's beat clicks (VS2 + 56,
+    @ 0.4A): the first click sets the beat from the metronome's (MBEAT) so the lesson's bar starts on its bar, a
+    @ count-in first; each click is the next beat, looping the lesson. The step is the beat x steps per beat plus the
+    @ part of a beat since the click. A new step: the demo plays it; the guided run flashes the Kick / Ext tiles of
+    @ its notes. Hits from the ring are matched to the nearest step; the guide shows the next step with notes, up to a
+    @ beat ahead (wait for me: the step waiting for its hits). Then the redraw signature
+    push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
+    bl trget
+    mov r4, r0
+    ldrb r5, [r4, #{T_MODE}]
+    cmp r5, #0
+    beq t9t_out
+    cmp r5, #2
+    beq t9t_go
+    cmp r5, #4
+    bne t9t_disp
+t9t_go:
+    ldrb r0, [r4, #{T_LES}]
+    cmp r0, #0xFF
+    beq t9t_disp
+    ldrsh.w r6, [r4, #{T_BEAT}]
+    ldrb.w r8, [r4, #{T_BEATS}]
+    ldrb.w r9, [r4, #{T_SPB}]
+    {mov32('r0', VS2 + 56)}
+    ldr r0, [r0]
+    ldr r1, [r4, #{T_CLK}]
+    cmp r0, r1
+    beq t9t_nc
+    str r0, [r4, #{T_CLK}]
+    add.w r0, r6, #0x8000
+    cmp r0, #0
+    bne t9t_inc
+    @ the first click: the metronome's beat in its bar (its beats when it accents and is 1..9, else 4), the beat
+    @ that many before the lesson's first (a count-in to the metronome's next bar)
+    {mov32('r0', MSTATE)}
+    ldrb r2, [r0, #3]
+    ldrb r0, [r0, #6]
+    cmp r2, #0
+    it ne
+    movne r0, #4
+    subs r2, r0, #1
+    cmp r2, #9
+    it hs
+    movhs r0, #4
+    {mov32('r2', MBEAT)}
+    ldrb r2, [r2]
+    {udiv('r1', 'r2', 'r0')}
+    mls r2, r1, r0, r2
+    sub.w r6, r2, r8
+    b t9t_setb
+t9t_inc:
+    adds r0, r6, #1
+    ldrb.w r1, [r4, #{T_NBARS}]
+    mul r1, r1, r8
+    cmp r0, r1
+    it ge
+    movge r0, #0
+    mov r1, r6
+    mov r6, r0
+    cmp r1, #0
+    blt t9t_setb
+    {udiv('r1', 'r0', 'r8')}
+    mls r1, r1, r8, r0
+    cmp r1, #0
+    bne t9t_setb
+    ldrsh.w r0, [r4, #{T_BEAT}]
+    {udiv('r0', 'r0', 'r8')}
+    bl trbar
+t9t_setb:
+    strh r6, [r4, #{T_BEAT}]
+t9t_nc:
+    @ beat ticks, 120000 / tempo; the step: beat x steps per beat + the steps since the click (at most the beat's last)
+    {mov32('r0', TEMPO)}
+    ldrh r0, [r0]
+    {mov32('r1', 120000)}
+    {udiv('r11', 'r1', 'r0')}
+    add.w r0, r6, #0x8000
+    cmp r0, #0
+    beq t9t_hits
+    bl now
+    ldr r1, [r4, #{T_CLK}]
+    subs r0, r0, r1
+    mul r0, r0, r9
+    {udiv('r0', 'r0', 'r11')}
+    cmp r0, r9
+    it hs
+    subhs r0, r9, #1
+    mla r10, r6, r9, r0
+t9t_hits:
+    @ the hits: a role (HH for the hi-hat locations 12..14, pedal and splash none)
+    ldrb r0, [r4, #{T_HR}]
+    ldrb r1, [r4, #{T_HW}]
+    cmp r0, r1
+    beq t9t_step
+    add.w r2, r4, #{T_HITS}
+    add.w r2, r2, r0, lsl #3
+    adds r0, #1
+    and r0, r0, #7
+    strb r0, [r4, #{T_HR}]
+    cmp r5, #4
+    bne t9t_hits
+    ldr r7, [r2]
+    ldrb r0, [r2, #4]
+    cmp r0, #12
+    blo t9t_role
+    cmp r0, #15
+    bhs t9t_hits
+    movs r0, #7
+t9t_role:
+    mov r8, r0
+    ldrb r1, [r4, #{T_WAIT}]
+    cmp r1, #0
+    bne t9t_hwait
+    add.w r1, r6, #0x8000
+    cmp r1, #0
+    beq t9t_hits
+    @ x = (hit - click) x spb + 2 spb x bt; the nearest step n = (2x + bt) / 2bt - 2 spb; its offset x - (n + 2 spb) bt
+    ldr r1, [r4, #{T_CLK}]
+    subs r7, r7, r1
+    mul r7, r7, r9
+    lsls r0, r9, #1
+    mla r7, r0, r11, r7
+    cmp r7, #0
+    blt t9t_hits
+    lsls r1, r7, #1
+    add r1, r11
+    lsl.w r2, r11, #1
+    {udiv('r1', 'r1', 'r2')}
+    mls r7, r1, r11, r7
+    subs r1, r1, r0
+    mla r0, r6, r9, r1
+    cmp r0, #0
+    blt t9t_hits
+    bl tridx
+    add.w r0, r0, r8, lsl #7
+    add r0, r4
+    ldrb.w r0, [r0, #{T_CELLS}]
+    cmp r0, #0
+    beq t9t_wrong
+    @ in time within min(TOL_MAX_MS, TOL_PCT % of a 16th), as 0.4A; else early or late
+    {mov32('r1', TEMPO)}
+    ldrh r1, [r1]
+    movw r2, #{TOL_PCT * 150}
+    add.w r2, r2, r1, lsr #1
+    {udiv('r2', 'r2', 'r1')}
+    cmp r2, #{TOL_MAX_MS}
+    it hi
+    movhi r2, #{TOL_MAX_MS}
+    lsls r2, r2, #1
+    mul r2, r2, r9
+    cmp r7, #0
+    ite lt
+    rsblt r0, r7, #0
+    movge r0, r7
+    movs r1, #{T_BM}
+    cmp r0, r2
+    bls t9t_cnt
+    movs r1, #{T_BEA}
+    cmp r7, #0
+    it gt
+    movgt r1, #{T_BLA}
+    b t9t_cnt
+t9t_hwait:
+    ldrh r0, [r4, #{T_WMASK}]
+    movs r1, #1
+    lsl.w r1, r1, r8
+    tst r0, r1
+    beq t9t_wrong
+    bic.w r0, r0, r1
+    strh r0, [r4, #{T_WMASK}]
+    movs r1, #{T_BM}
+    b t9t_cnt
+t9t_wrong:
+    movs r1, #{T_BWR}
+t9t_cnt:
+    ldrb r0, [r4, r1]
+    adds r0, #1
+    strb r0, [r4, r1]
+    b t9t_hits
+t9t_step:
+    add.w r0, r6, #0x8000
+    cmp r0, #0
+    beq t9t_guide
+    ldrsh.w r0, [r4, #{T_LASTP}]
+    cmp r0, r10
+    beq t9t_guide
+    strh r10, [r4, #{T_LASTP}]
+    cmp r10, #0
+    blt t9t_guide
+    mov r0, r10
+    bl tridx
+    cmp r5, #2
+    bne t9t_fl
+    bl trplay
+    b t9t_disp
+t9t_fl:
+    bl trmsk
+    bl trfmap
+    cmp r0, #0
+    beq t9t_guide
+    strb r0, [r4, #{T_FM}]
+    bl now
+    str r0, [r4, #{T_FT}]
+t9t_guide:
+    cmp r5, #4
+    bne t9t_disp
+    ldrb r0, [r4, #{T_WAIT}]
+    cmp r0, #0
+    bne t9t_wait
+    @ timed: the first step with notes after this one, up to a beat ahead
+    add.w r0, r6, #0x8000
+    cmp r0, #0
+    beq t9t_g0
+    movs r7, #1
+t9t_la:
+    add.w r0, r10, r7
+    cmp r0, #0
+    blt t9t_lan
+    bl tridx
+    bl trmsk
+    cmp r0, #0
+    bne t9t_gset
+t9t_lan:
+    adds r7, #1
+    cmp r7, r9
+    bls t9t_la
+t9t_g0:
+    movs r0, #0
+    movs r1, #0
+t9t_gset:
+    bl trguide
+    @ a due Kick / Ext tile stays inverted TRFLT ticks
+    ldrb r0, [r4, #{T_FM}]
+    cmp r0, #0
+    beq t9t_disp
+    bl now
+    ldr r1, [r4, #{T_FT}]
+    subs r0, r0, r1
+    cmp r0, #{TRFLT}
+    blo t9t_disp
+    movs r0, #0
+    strb r0, [r4, #{T_FM}]
+    b t9t_disp
+t9t_wait:
+    @ wait for me: the step whose hits are all in moves on to the next step with notes
+    ldrh r0, [r4, #{T_WMASK}]
+    cmp r0, #0
+    bne t9t_wg
+    ldrb r7, [r4, #{T_WPOS}]
+    ldrb.w r8, [r4, #{T_NSTEPS}]
+    mov r6, r8
+t9t_wn:
+    adds r7, #1
+    cmp r7, r8
+    it hs
+    movhs r7, #0
+    mov r0, r7
+    bl trmsk
+    cmp r0, #0
+    bne t9t_wset
+    subs r6, #1
+    bne t9t_wn
+t9t_wset:
+    strb r7, [r4, #{T_WPOS}]
+    strh r0, [r4, #{T_WMASK}]
+t9t_wg:
+    ldrb r0, [r4, #{T_WPOS}]
+    bl trmsk
+    ldrh r0, [r4, #{T_WMASK}]
+    push {{r0}}
+    bl trguide
+    pop {{r0}}
+    @ the Kick / Ext tiles of the waiting step blink
+    bl trfmap
+    mov r6, r0
+    bl now
+    tst r0, #0x200
+    it ne
+    movne r6, #0
+    strb r6, [r4, #{T_FM}]
+t9t_disp:
+    @ the redraw signature: what the training screens and the grid's training parts show
+    ldrb r0, [r4, #{T_MODE}]
+    ldrb r1, [r4, #{T_CUR}]
+    orr r0, r0, r1, lsl #3
+    ldrb r1, [r4, #{T_MCUR}]
+    orr r0, r0, r1, lsl #11
+    ldrb r1, [r4, #{T_ERR}]
+    orr r0, r0, r1, lsl #12
+    ldrb r1, [r4, #{T_FM}]
+    orr r0, r0, r1, lsl #16
+    ldrb r1, [r4, #{T_HQ}]
+    orr r0, r0, r1, lsl #19
+    ldrb r1, [r4, #{T_N}]
+    orr r0, r0, r1, lsl #21
+    mov r6, r0
+    bl now
+    mov r7, r0
+    cmp r5, #2
+    beq t9t_ph
+    ldrb r1, [r4, #{T_HQ}]
+    cmp r1, #0
+    beq t9t_noph
+t9t_ph:
+    and r1, r7, #0x200
+    orr r6, r6, r1, lsl #18
+t9t_noph:
+    ldrb r1, [r4, #{T_RE}]
+    cmp r1, #0
+    beq t9t_nores
+    ldr r1, [r4, #{T_RT}]
+    subs r1, r7, r1
+    cmp r1, #{TRRES}
+    it lo
+    orrlo r6, r6, #0x40000000
+t9t_nores:
+    ldr r1, [r4, #{T_DSIG}]
+    cmp r1, r6
+    beq t9t_out
+    str r6, [r4, #{T_DSIG}]
+    bl vsget
+    movs r1, #1
+    strb r1, [r0, #7]
+t9t_out:
+    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+trglev:
+    @ 0.9: from ledtick (level r0, pad r3) -> r0 the larger of it and the pad's guide level. r1..r3 kept
+    push {{r1, r2, r3, lr}}
+    mov r1, r0
+    bl trget
+    add r0, r3
+    ldrb.w r0, [r0, #{T_GUIDE}]
+    cmp r0, r1
+    it lo
+    movlo r0, r1
+    pop {{r1, r2, r3, pc}}
+
+trflash:
+    @ 0.9: (strip 0 Ext1, 1 Ext2, 2 Kick) -> r0 non-zero when its tile is inverted: out of time (VS2 + 44 + 8 + strip,
+    @ flag 2) or a training hit due (T_FM)
+    push {{r4, lr}}
+    mov r4, r0
+    {mov32('r1', VS2 + 52)}
+    ldrb r1, [r1, r0]
+    and r1, r1, #2
+    bl trget
+    ldrb r0, [r0, #{T_FM}]
+    lsrs r0, r4
+    and r0, r0, #1
+    orrs r0, r1
+    pop {{r4, pc}}
+
+trhh:
+    @ 0.9: -> r0 the hi-hat state (0 open, 1 mid, 2 closed) the tile flashes now, 3 none (blinking: none half the time)
+    push {{r4, lr}}
+    bl trget
+    ldrb r4, [r0, #{T_HQ}]
+    movs r0, #3
+    cbz r4, t9hh_out
+    bl now
+    tst r0, #0x200
+    ite eq
+    subeq r0, r4, #1
+    movne r0, #3
+t9hh_out:
+    pop {{r4, pc}}
+
+trdec:
+    @ 0.9: (value 0..999, buffer) -> r0 the buffer after its digits (no NUL)
+    push {{r4, lr}}
+    movs r4, #0
+    cmp r0, #100
+    blo t9d_10
+    movs r3, #100
+    {udiv('r2', 'r0', 'r3')}
+    mls r0, r2, r3, r0
+    adds r2, #0x30
+    strb r2, [r1], #1
+    movs r4, #1
+t9d_10:
+    movs r3, #10
+    {udiv('r2', 'r0', 'r3')}
+    mls r0, r2, r3, r0
+    orrs r4, r2
+    beq t9d_1
+    adds r2, #0x30
+    strb r2, [r1], #1
+t9d_1:
+    adds r0, #0x30
+    strb r0, [r1], #1
+    mov r0, r1
+    pop {{r4, pc}}
+
+trpnum:
+    @ 0.9: (x, y, value) the value in 5x7 -> r0 x after it, 3 px on (a space)
+    push {{r4, r5, lr}}
+    sub sp, #8
+    mov r4, r0
+    mov r5, r1
+    mov r0, r2
+    mov r1, sp
+    bl trdec
+    movs r1, #0
+    strb r1, [r0]
+    mov r0, r4
+    mov r1, r5
+    mov r2, sp
+    bl ptext
+    adds r0, #4
+    add sp, #8
+    pop {{r4, r5, pc}}
+
+trdec2:
+    @ 0.9: (x, y, value) as trpnum, 1 px on ('60-110': a '-' follows)
+    push {{lr}}
+    bl trpnum
+    subs r0, #3
+    pop {{pc}}
+
+trtxt:
+    @ 0.9: (x, y, string) ptext -> r0 x after it, 3 px on (a space)
+    push {{lr}}
+    bl ptext
+    adds r0, #4
+    pop {{pc}}
+
+bpmpre:
+    @ 0.9: (buffer) the kit cell's tempo line before the number -> r0 its length: 'BPM: ', or while a lesson runs
+    @ and for TRRES ticks after a bar, its result 'matched/expected '
+    push {{r4, r5, lr}}
+    mov r4, r0
+    bl trget
+    mov r5, r0
+    ldrb r0, [r5, #{T_MODE}]
+    cmp r0, #4
+    bne t9bp_std
+    ldrb r0, [r5, #{T_RE}]
+    cmp r0, #0
+    beq t9bp_std
+    bl now
+    ldr r1, [r5, #{T_RT}]
+    subs r0, r0, r1
+    cmp r0, #{TRRES}
+    bhs t9bp_std
+    ldrb r0, [r5, #{T_RM}]
+    mov r1, r4
+    bl trdec
+    movs r1, #0x2F
+    strb r1, [r0], #1
+    mov r1, r0
+    ldrb r0, [r5, #{T_RE}]
+    bl trdec
+    movs r1, #0x20
+    strb r1, [r0], #1
+    subs r0, r0, r4
+    pop {{r4, r5, pc}}
+t9bp_std:
+    {mov32('r0', 0x3A4D5042)}
+    str r0, [r4]
+    movs r0, #0x20
+    strb r0, [r4, #4]
+    movs r0, #5
+    pop {{r4, r5, pc}}
+
+trmark:
+    @ 0.9: the target (a ring and a 3 px cross, 7x7) at the kit cell's top right (KX + 71..77, GY + 3..9) while a
+    @ lesson runs
+    push {{r4, r5, lr}}
+    bl trget
+    ldrb r0, [r0, #{T_MODE}]
+    cmp r0, #4
+    bne t9mm_out
+    adr r4, t9mark
+    movs r5, #0
+t9mm_l:
+    ldrb r2, [r4, r5]
+    add.w r0, r5, #{KX + CW - 9}
+    movs r1, #{GY + 3}
+    bl col
+    adds r5, #1
+    cmp r5, #{len(MARK9)}
+    blo t9mm_l
+t9mm_out:
+    pop {{r4, r5, pc}}
+
+trscr:
+    @ 0.9: in vdraw in place of the grid -> r0 1 when it drew a training screen: the list (mode 1; 2 the demo, the
+    @ picked lesson flashing) or the mode screen (3)
+    push {{r4, r5, r6, r7, r8, r9, lr}}
+    sub sp, #20
+    bl trget
+    mov r4, r0
+    ldrb r5, [r4, #{T_MODE}]
+    subs r0, r5, #1
+    cmp r0, #3
+    bhs t9s_no
+    {FA(0, 11, 240, 1)}{FA(0, 107, 240, 1)}
+    cmp r5, #3
+    beq t9s_mode
+    adr r2, t9z_title
+    movs r0, #3
+    movs r1, #2
+    bl trtxt
+    ldrb r6, [r4, #{T_N}]
+    cmp r6, #0
+    beq t9s_none
+    mov r7, r0
+    ldrb r0, [r4, #{T_CUR}]
+    adds r0, #1
+    mov r1, sp
+    bl trdec
+    movs r1, #0x2F
+    strb r1, [r0], #1
+    mov r1, r0
+    mov r0, r6
+    bl trdec
+    movs r1, #0
+    strb r1, [r0]
+    mov r0, r7
+    movs r1, #2
+    mov r2, sp
+    bl ptext
+    @ the rows: from the cursor - 4, kept inside the list
+    ldrb r7, [r4, #{T_CUR}]
+    subs r8, r7, #4
+    it lt
+    movlt r8, #0
+    subs r0, r6, #{TRROWS}
+    it lt
+    movlt r0, #0
+    cmp r8, r0
+    it gt
+    movgt r8, r0
+    movs r9, #14
+t9s_row:
+    cmp r8, r6
+    bhs t9s_hint
+    cmp r9, #{14 + 10 * TRROWS}
+    bhs t9s_hint
+    add.w r2, r4, #{T_LIST}
+    add.w r2, r2, r8, lsl #5
+    ldrb r0, [r2, #31]
+    cmp r0, #0
+    beq t9s_ok
+    @ a lesson the parser rejects: '!' before its name
+    movs r0, #0x21
+    str r0, [sp, #16]
+    push {{r2}}
+    add r2, sp, #20
+    movs r0, #3
+    mov r1, r9
+    bl ptext
+    pop {{r2}}
+t9s_ok:
+    movs r0, #10
+    mov r1, r9
+    bl ptext
+    cmp r8, r7
+    bne t9s_nx
+    cmp r5, #2
+    bne t9s_inv
+    bl now
+    tst r0, #0x200
+    bne t9s_nx
+t9s_inv:
+    movs r0, #0
+    sub.w r1, r9, #2
+    movs r2, #240
+    movs r3, #10
+    bl xfill
+t9s_nx:
+    add.w r8, r8, #1
+    add.w r9, r9, #10
+    b t9s_row
+t9s_none:
+    adr r2, t9z_none
+    movs r0, #3
+    movs r1, #30
+    bl ptext
+t9s_hint:
+    @ the bottom line: an error (code, name, line), or what the keys do
+    ldrb r6, [r4, #{T_ERR}]
+    cmp r6, #0
+    beq t9s_h
+    adr r2, t9z_err
+    movs r0, #3
+    movs r1, #110
+    bl trtxt
+    mov r2, r6
+    movs r1, #110
+    bl trpnum
+    adr r2, t9z_errs
+t9s_en:
+    subs r6, #1
+    beq t9s_ename
+t9s_es:
+    ldrb r1, [r2], #1
+    cmp r1, #0
+    bne t9s_es
+    b t9s_en
+t9s_ename:
+    movs r1, #110
+    bl trtxt
+    ldrh r6, [r4, #{T_ELINE}]
+    cmp r6, #0
+    beq t9s_yes
+    adr r2, t9z_line
+    movs r1, #110
+    bl trtxt
+    mov r2, r6
+    movs r1, #110
+    bl trpnum
+    b t9s_yes
+t9s_h:
+    cmp r5, #2
+    beq t9s_h2
+    adr r2, t9z_h1
+    b t9s_ht
+t9s_h2:
+    adr r2, t9z_h2
+    b t9s_ht
+t9s_mode:
+    @ the mode screen: the lesson's name, its tempo, metre and length, then the modes
+    add.w r2, r4, #{T_NAME}
+    movs r0, #3
+    movs r1, #2
+    bl ptext
+    ldrh.w r2, [r4, #{T_BPMLO}]
+    movs r0, #3
+    movs r1, #16
+    bl trdec2
+    adr r2, t9z_dash
+    movs r1, #16
+    bl ptext
+    adds r0, #2
+    ldrh.w r2, [r4, #{T_BPMHI}]
+    movs r1, #16
+    bl trpnum
+    adr r2, t9z_bpm
+    movs r1, #16
+    bl trtxt
+    adds r0, #6
+    ldrb.w r2, [r4, #{T_BEATS}]
+    movs r1, #16
+    bl trdec2
+    adr r2, t9z_q
+    movs r1, #16
+    bl trtxt
+    adds r0, #6
+    ldrb.w r2, [r4, #{T_NBARS}]
+    movs r1, #16
+    bl trpnum
+    adr r2, t9z_bars
+    movs r1, #16
+    bl trtxt
+    ldrb.w r2, [r4, #{T_GRID}]
+    movs r1, #16
+    bl trpnum
+    adr r2, t9z_g1
+    movs r0, #10
+    movs r1, #40
+    bl ptext
+    adr r2, t9z_g2
+    movs r0, #10
+    movs r1, #54
+    bl ptext
+    ldrb r0, [r4, #{T_MCUR}]
+    movs r1, #14
+    mul r1, r0, r1
+    adds r1, #38
+    movs r0, #0
+    movs r2, #240
+    movs r3, #11
+    bl xfill
+    adr r2, t9z_h3
+t9s_ht:
+    movs r0, #3
+    movs r1, #110
+    bl ptext
+t9s_yes:
+    movs r0, #1
+    b t9s_out
+t9s_no:
+    movs r0, #0
+t9s_out:
+    add sp, #20
+    pop {{r4, r5, r6, r7, r8, r9, pc}}
+
+trscan:
+    @ 0.9: the lesson list: the KITS/TRAIN folder (its cluster from the KITS scan, capture) read as a file, up to
+    @ TRDIRB bytes; each .TXT file (not deleted, not a folder, label or long-name entry) up to MAXL, sorted by
+    @ its 8.3 name, then each one read and checked (trload) for its name and whether it is good. T_ERR = E_NOLES
+    @ when there is none
+    push {{r4, r5, r6, r7, r8, r9, lr}}
+    sub sp, #12
+    bl trget
+    mov r4, r0
+    movs r5, #0
+    ldr.w r1, [r4, #{T_TCM}]
+    {mov32('r2', TCMAGIC)}
+    cmp r1, r2
+    bne t9c_sorted
+    movs r6, #0
+t9c_rd:
+    add.w r0, r6, #512
+    str r0, [sp]
+    ldr.w r0, [r4, #{T_TCL}]
+    mov r1, r6
+    {mov32('r2', BUF)}
+    add r2, r6
+    mov.w r3, #512
+    bl #{READ:#x}
+    cmp r0, #0
+    bne t9c_got
+    add.w r6, r6, #512
+    cmp r6, #{TRDIRB}
+    blo t9c_rd
+t9c_got:
+    {mov32('r7', BUF)}
+    add.w r8, r7, r6
+t9c_ent:
+    cmp r7, r8
+    bhs t9c_sort
+    ldrb r0, [r7]
+    cmp r0, #0
+    beq t9c_sort
+    cmp r0, #0xE5
+    beq t9c_next
+    ldrb r0, [r7, #11]
+    tst r0, #0x18
+    bne t9c_next
+    ldr r0, [r7, #8]
+    bic r0, r0, #0xFF000000
+    {mov32('r1', 0x545854)}
+    cmp r0, r1
+    bne t9c_next
+    cmp r5, #{MAXL}
+    bhs t9c_sort
+    add.w r9, r4, #{T_LIST}
+    add.w r9, r9, r5, lsl #5
+    ldr r0, [r7]
+    str.w r0, [r9, #16]
+    ldr r0, [r7, #4]
+    str.w r0, [r9, #20]
+    ldrh r0, [r7, #0x1a]
+    ldrh r1, [r7, #0x14]
+    orr r0, r0, r1, lsl #16
+    str.w r0, [r9, #24]
+    ldr r0, [r7, #0x1c]
+    bic r0, r0, #0xFF000000
+    str.w r0, [r9, #28]
+    adds r5, #1
+t9c_next:
+    adds r7, #32
+    b t9c_ent
+t9c_sort:
+    @ insertion sort by the 8.3 name (bytes 16..23, compared as big-endian words)
+    movs r6, #1
+t9c_i:
+    cmp r6, r5
+    bhs t9c_sorted
+    mov r7, r6
+t9c_j:
+    cmp r7, #0
+    beq t9c_in
+    add.w r0, r4, #{T_LIST}
+    add.w r0, r0, r7, lsl #5
+    sub.w r1, r0, #32
+    ldr r2, [r1, #16]
+    rev r2, r2
+    ldr r3, [r0, #16]
+    rev r3, r3
+    cmp r2, r3
+    bhi t9c_sw
+    bne t9c_in
+    ldr r2, [r1, #20]
+    rev r2, r2
+    ldr r3, [r0, #20]
+    rev r3, r3
+    cmp r2, r3
+    bls t9c_in
+t9c_sw:
+    movs r2, #0
+t9c_w:
+    ldr r3, [r0, r2]
+    ldr.w ip, [r1, r2]
+    str.w ip, [r0, r2]
+    str r3, [r1, r2]
+    adds r2, #4
+    cmp r2, #32
+    blo t9c_w
+    subs r7, #1
+    b t9c_j
+t9c_in:
+    adds r6, #1
+    b t9c_i
+t9c_sorted:
+    strb r5, [r4, #{T_N}]
+    @ each lesson read: its name (NAME= or the file name) and a bad mark
+    movs r6, #0
+t9c_nm:
+    cmp r6, r5
+    bhs t9c_done
+    mov r0, r6
+    bl trload
+    add.w r9, r4, #{T_LIST}
+    add.w r9, r9, r6, lsl #5
+    cmp r0, #0
+    it ne
+    movne r0, #1
+    strb.w r0, [r9, #31]
+    add.w r1, r4, #{T_NAME}
+    movs r2, #0
+t9c_cp:
+    ldr r3, [r1, r2]
+    str.w r3, [r9, r2]
+    adds r2, #4
+    cmp r2, #16
+    blo t9c_cp
+    adds r6, #1
+    b t9c_nm
+t9c_done:
+    movs r0, #0xFF
+    strb r0, [r4, #{T_LES}]
+    movs r0, #0
+    cmp r5, #0
+    it eq
+    moveq r0, #{E_NOLES}
+    strb r0, [r4, #{T_ERR}]
+    movs r0, #0
+    strh r0, [r4, #{T_ELINE}]
+    add sp, #12
+    pop {{r4, r5, r6, r7, r8, r9, pc}}
+
+trsp:
+    @ 0.9: r7 past spaces and tabs (r0 the next character)
+    ldrb r0, [r7]
+    cmp r0, #0x20
+    beq t9sp_1
+    cmp r0, #9
+    bne t9sp_out
+t9sp_1:
+    adds r7, #1
+    b trsp
+t9sp_out:
+    bx lr
+
+trtok:
+    @ 0.9: r7 -> r0 the word of up to 4 letters and digits there, letters upper case, packed little-endian; a longer
+    @ one is -1, none 0. r7 past it; r1..r3 kept
+    push {{r1, r2, r3, lr}}
+    movs r0, #0
+    movs r1, #0
+t9tk_l:
+    ldrb r2, [r7]
+    sub.w r3, r2, #0x30
+    cmp r3, #10
+    blo t9tk_ok
+    bic r2, r2, #0x20
+    sub.w r3, r2, #0x41
+    cmp r3, #26
+    bhs t9tk_out
+t9tk_ok:
+    adds r7, #1
+    cmp r1, #32
+    bhs t9tk_bad
+    lsls r2, r1
+    orrs r0, r2
+    adds r1, #8
+    b t9tk_l
+t9tk_bad:
+    mov.w r0, #-1
+    b t9tk_l
+t9tk_out:
+    pop {{r1, r2, r3, pc}}
+
+trnum:
+    @ 0.9: r7 -> r0 the decimal number there, r1 its digits; r7 past it
+    push {{r2, r3, lr}}
+    movs r0, #0
+    movs r1, #0
+    movs r3, #10
+t9nm_l:
+    ldrb r2, [r7]
+    subs r2, #0x30
+    cmp r2, #10
+    bhs t9nm_out
+    mla r0, r0, r3, r2
+    adds r1, #1
+    adds r7, #1
+    b t9nm_l
+t9nm_out:
+    pop {{r2, r3, pc}}
+
+trload:
+    @ 0.9: (lesson index) -> r0 0, or the error (T_ERR, its line T_ELINE). Reads the file into BUF (at most TRMAXF - 1
+    @ bytes) and parses it (docs/lessons.md): header lines KEY=VALUE (NAME, BPM, SIG, GRID, more than one per line),
+    @ rows ROLE: cells (a role again goes on where it ended), '#' comments; then the checks. T_LES = index when good
+    push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
+    sub sp, #12
+    str r0, [sp, #4]
+    mov r10, r0
+    bl trget
+    mov r4, r0
+    movs r0, #0xFF
+    strb r0, [r4, #{T_LES}]
+    add.w r9, r4, #{T_LIST}
+    add.w r9, r9, r10, lsl #5
+    movs r8, #0
+    ldr.w r6, [r9, #28]
+    bic r6, r6, #0xFF000000
+    movw r0, #{TRMAXF - 1}
+    cmp r6, r0
+    it hi
+    movhi r6, r0
+    movs r5, #0
+t9l_rd:
+    cmp r5, r6
+    bhs t9l_rok
+    add.w r0, r5, #512
+    str r0, [sp]
+    ldr.w r0, [r9, #24]
+    mov r1, r5
+    {mov32('r2', BUF)}
+    add r2, r5
+    mov.w r3, #512
+    bl #{READ:#x}
+    cmp r0, #0
+    it ne
+    movne r0, #{E_READ}
+    bne t9l_err
+    add.w r5, r5, #512
+    b t9l_rd
+t9l_rok:
+    {mov32('r7', BUF)}
+    movs r0, #0
+    strb r0, [r7, r6]
+    @ defaults: the file name, 60 BPM, 4/4, 16 steps a bar; no cells
+    add.w r1, r4, #{T_NAME}
+    movs r2, #0
+t9l_fn:
+    add.w r3, r9, r2
+    ldrb r3, [r3, #16]
+    cmp r3, #0x20
+    beq t9l_fne
+    strb r3, [r1, r2]
+    adds r2, #1
+    cmp r2, #8
+    blo t9l_fn
+t9l_fne:
+    strb r0, [r1, r2]
+    movs r1, #60
+    strh.w r1, [r4, #{T_BPMLO}]
+    strh.w r0, [r4, #{T_BPMHI}]
+    movs r1, #4
+    strb.w r1, [r4, #{T_BEATS}]
+    movs r1, #16
+    strb.w r1, [r4, #{T_GRID}]
+    add.w r1, r4, #{T_CNT}
+    str r0, [r1]
+    str r0, [r1, #4]
+    str r0, [r1, #8]
+    add.w r1, r4, #{T_CELLS}
+    movs r2, #0
+t9l_cz:
+    str r0, [r1, r2]
+    adds r2, #4
+    cmp r2, #{MAXR * MAXS}
+    blo t9l_cz
+    movs r8, #1
+t9l_line:
+    bl trsp
+    cmp r0, #0
+    beq t9l_end
+    cmp r0, #13
+    beq t9l_eol
+    cmp r0, #10
+    beq t9l_eol
+    cmp r0, #0x23
+    beq t9l_skip
+t9l_kv:
+    bl trtok
+    mov r10, r0
+    bl trsp
+    cmp r10, #0
+    beq t9l_syn
+    cmp r0, #0x3D
+    beq t9l_key
+    cmp r0, #0x3A
+    beq t9l_row
+t9l_syn:
+    movs r0, #{E_SYNTAX}
+    b t9l_err
+t9l_key:
+    adds r7, #1
+    bl trfind
+    cmp r0, #{MAXR}
+    beq t9l_name
+    cmp r0, #{MAXR + 1}
+    beq t9l_bpm
+    cmp r0, #{MAXR + 2}
+    beq t9l_sig
+    cmp r0, #{MAXR + 3}
+    beq t9l_grid
+t9l_bad:
+    movs r0, #{E_NAME}
+    b t9l_err
+t9l_name:
+    bl trsp
+    add.w r1, r4, #{T_NAME}
+    movs r2, #0
+    movs r3, #0
+t9l_nc:
+    ldrb r0, [r7]
+    cmp r0, #0x20
+    blo t9l_ne
+    adds r7, #1
+    cmp r2, #15
+    bhs t9l_nc
+    strb r0, [r1, r2]
+    adds r2, #1
+    cmp r0, #0x20
+    it ne
+    movne r3, r2
+    b t9l_nc
+t9l_ne:
+    movs r0, #0
+    strb r0, [r1, r3]
+    b t9l_skip
+t9l_bpm:
+    bl trnum
+    cmp r1, #0
+    beq t9l_val
+    strh.w r0, [r4, #{T_BPMLO}]
+    ldrb r0, [r7]
+    cmp r0, #0x2D
+    bne t9l_more
+    adds r7, #1
+    bl trnum
+    cmp r1, #0
+    beq t9l_val
+    strh.w r0, [r4, #{T_BPMHI}]
+    b t9l_more
+t9l_sig:
+    bl trnum
+    strb.w r0, [r4, #{T_BEATS}]
+    ldrb r0, [r7]
+    cmp r0, #0x2F
+    bne t9l_val
+    adds r7, #1
+    bl trnum
+    cmp r0, #4
+    bne t9l_val
+    b t9l_more
+t9l_grid:
+    bl trnum
+    cmp r1, #0
+    beq t9l_val
+    strb.w r0, [r4, #{T_GRID}]
+t9l_more:
+    bl trsp
+    cmp r0, #0x20
+    bhs t9l_kv
+    b t9l_line
+t9l_val:
+    movs r0, #{E_VALUE}
+    b t9l_err
+t9l_row:
+    adds r7, #1
+    bl trfind
+    cmp r0, #{MAXR}
+    bhs t9l_bad
+    mov r10, r0
+    add.w r11, r4, #{T_CELLS}
+    add.w r11, r11, r0, lsl #7
+t9l_cell:
+    ldrb r0, [r7]
+    cmp r0, #0x20
+    beq t9l_csp
+    cmp r0, #9
+    beq t9l_csp
+    cmp r0, #0x7C
+    beq t9l_csp
+    cmp r0, #0x20
+    blo t9l_line
+    adr r2, t9cell
+    movs r1, #0
+t9l_cf:
+    ldrb r3, [r2, r1]
+    cmp r3, r0
+    beq t9l_cok
+    adds r1, #1
+    cmp r1, #{len(CELLCH)}
+    blo t9l_cf
+t9l_cbad:
+    movs r0, #{E_CELL}
+    b t9l_err
+t9l_cok:
+    cmp r10, #7
+    beq t9l_chh
+    cmp r1, #5
+    bhs t9l_cbad
+t9l_chh:
+    add r2, r1
+    ldrb r3, [r2, #{len(CELLCH)}]
+    add.w r2, r4, #{T_CNT}
+    ldrb.w r1, [r2, r10]
+    cmp r1, #{MAXS}
+    bhs t9l_long
+    strb.w r3, [r11, r1]
+    adds r1, #1
+    strb.w r1, [r2, r10]
+t9l_csp:
+    adds r7, #1
+    b t9l_cell
+t9l_skip:
+    ldrb r0, [r7]
+    cmp r0, #0
+    beq t9l_end
+    cmp r0, #10
+    beq t9l_eol
+    adds r7, #1
+    b t9l_skip
+t9l_eol:
+    ldrb r0, [r7]
+    cmp r0, #0
+    beq t9l_end
+    adds r7, #1
+    cmp r0, #10
+    it eq
+    addeq r8, r8, #1
+    b t9l_line
+t9l_long:
+    movs r0, #{E_LONG}
+    b t9l_err
+t9l_end:
+    @ the checks: SIG 1..9 beats, GRID 1..32 a multiple of them; BPM 30..280, the goal (0: none) not below the start;
+    @ every row the same length, whole bars, at most MAXBARS
+    movs r8, #0
+    ldrb.w r0, [r4, #{T_BEATS}]
+    subs r1, r0, #1
+    cmp r1, #9
+    bhs t9l_val
+    ldrb.w r1, [r4, #{T_GRID}]
+    subs r2, r1, #1
+    cmp r2, #32
+    bhs t9l_val
+    {udiv('r2', 'r1', 'r0')}
+    mls r3, r2, r0, r1
+    cmp r3, #0
+    bne t9l_val
+    strb.w r2, [r4, #{T_SPB}]
+    ldrh.w r0, [r4, #{T_BPMLO}]
+    subs r2, r0, #{TMIN}
+    cmp r2, #{TMAX - TMIN + 1}
+    bhs t9l_val
+    ldrh.w r2, [r4, #{T_BPMHI}]
+    cmp r2, #0
+    it eq
+    moveq r2, r0
+    cmp r2, r0
+    blo t9l_val
+    cmp r2, #{TMAX}
+    bhi t9l_val
+    strh.w r2, [r4, #{T_BPMHI}]
+    add.w r2, r4, #{T_CNT}
+    movs r3, #0
+    movs r0, #0
+t9l_rl:
+    ldrb.w ip, [r2, r3]
+    cmp.w ip, #0
+    beq t9l_rn
+    cmp r0, #0
+    it eq
+    moveq r0, ip
+    cmp r0, ip
+    bne t9l_rows
+t9l_rn:
+    adds r3, #1
+    cmp r3, #{MAXR}
+    blo t9l_rl
+    cmp r0, #0
+    bne t9l_have
+    movs r0, #{E_EMPTY}
+    b t9l_err
+t9l_have:
+    {udiv('r2', 'r0', 'r1')}
+    mls r3, r2, r1, r0
+    cmp r3, #0
+    bne t9l_rows
+    cmp r2, #{MAXBARS}
+    bhi t9l_long
+    strb.w r0, [r4, #{T_NSTEPS}]
+    strb.w r2, [r4, #{T_NBARS}]
+    @ the notes each bar expects
+    movs r2, #0
+    str.w r2, [r4, #{T_BEXP}]
+t9l_e:
+    mov r0, r2
+    bl trmsk
+    movs r3, #0
+t9l_ec:
+    lsrs r0, r0, #1
+    adc r3, r3, #0
+    bne t9l_ec
+    ldrb.w r1, [r4, #{T_GRID}]
+    {udiv('r0', 'r2', 'r1')}
+    add r0, r4
+    ldrb.w ip, [r0, #{T_BEXP}]
+    add ip, r3
+    strb.w ip, [r0, #{T_BEXP}]
+    adds r2, #1
+    ldrb.w r0, [r4, #{T_NSTEPS}]
+    cmp r2, r0
+    blo t9l_e
+    ldr r0, [sp, #4]
+    strb r0, [r4, #{T_LES}]
+    movs r0, #0
+    movs r8, #0
+    b t9l_err
+t9l_rows:
+    movs r0, #{E_ROWS}
+t9l_err:
+    strb r0, [r4, #{T_ERR}]
+    strh r8, [r4, #{T_ELINE}]
+    add sp, #12
+    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+trfind:
+    @ 0.9: (word r10) -> r0 its index in t9words (roles 0..11, then NAME BPM SIG GRID), 16 when none. r1, r2 change
+    adr r1, t9words
+    movs r0, #0
+t9f_l:
+    ldr.w r2, [r1, r0, lsl #2]
+    cmp r2, r10
+    beq t9f_out
+    adds r0, #1
+    cmp r0, #16
+    blo t9f_l
+t9f_out:
+    bx lr
+
+    .align 2
+t9words:
+    .byte {', '.join(str(b) for b in TRWORDS_BIN)}
+t9cell:
+    .byte {', '.join(str(b) for b in CELLCH.encode() + bytes(CELLCODE))}
+t9vel:
+    .byte {', '.join(str(b) for b in VEL9)}
+t9mark:
+    .byte {', '.join(str(b) for b in MARK9 + [0])}
+{labels}    .align 2
+"""
+
 ASM0 = f"""
     b.w capture
     b.w post
@@ -2968,10 +5033,11 @@ ASM0 = f"""
     b.w pan6
     b.w pan5
 {{MXCODE}}
+{{TRCODE}}
 
 capture:
     cmp r5, #3
-    blt cap_known
+    blt cap_dir
     push {{r0, r1, r2, r3, lr}}
     adr r0, ordname
     movs r1, #0
@@ -3005,14 +5071,46 @@ cap_done:
     {mov32('lr', SKIP_TO | 1)}
 cap_known:
     bx lr
+cap_dir:
+    @ 0.9: a folder (type 0) named TRAIN: its first cluster, for the lesson list (trscan)
+    cmp r5, #0
+    bne cap_known
+    push {{r0, r1, r2, r3, lr}}
+    adr r0, trname
+    movs r1, #0
+cd_loop:
+    ldrb r2, [r4, r1]
+    ldrb r3, [r0, r1]
+    cmp r2, r3
+    bne cd_out
+    adds r1, #1
+    cmp r1, #11
+    blo cd_loop
+    {mov32('r0', TR + T_TCM)}
+    {mov32('r1', TCMAGIC)}
+    str r1, [r0]
+    ldrh r1, [r4, #0x1a]
+    ldrh r2, [r4, #0x14]
+    orr r1, r1, r2, lsl #16
+    str r1, [r0, #4]
+cd_out:
+    pop {{r0, r1, r2, r3, pc}}
 
     .align 2
 ordname:
     .ascii "ORDER   TXT"
     .byte 0
+    .align 2
+trname:
+    .ascii "TRAIN      "
+    .byte 0
 
 post:
     push {{r4, lr}}
+    @ 0.9: the TRAIN folder is looked for again in this scan
+    {mov32('r0', TR + T_TCM)}
+    movs r1, #0
+    str r1, [r0]
     bl lsget
     ldrb r1, [r0, #0x18]
     bl l2count
@@ -3846,6 +5944,9 @@ vh_kit:
     ldr r0, [sp, #4]
     mov r1, r4
     bl mxhit
+    ldr r0, [sp, #4]
+    mov r1, r4
+    bl trhit
     pop {{r0, r1}}
     cmp r1, #8
     bhs vh_grp
@@ -4550,6 +6651,7 @@ lk_fade:
     subs r1, #1
     {udiv('r0', 'r1', 'r0')}
 lk_set:
+    bl trglev
     add.w r1, r4, r3
     strb r0, [r1, #16]
     adds r3, #1
@@ -5506,6 +7608,10 @@ vkey:
     movs r6, #0
     strb r6, [r5, #5]
 vk_main:
+    @ 0.9: the training screens take every key; while a lesson runs, Left + Down
+    bl trkey
+    cmp r0, #0
+    bne vk_swallow
     @ 0.3X: Up+Down is read from the scanner's raw key bits (KEYS, bit k = key k down), not from
     @ HELD: on home Up/Down need not be "held" keys, so the stock queues no combination event for
     @ them (0.3V armed on one and never fired on the unit). The boost is switched in vloop on the
@@ -5833,6 +7939,8 @@ vl_nosb:
     bl sbsync
     bl ledtick
     bl mxpoll
+    bl trpoll
+    bl trtick
     @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)
     @ fall by one per VSTEP ticks (0.5: 24, 127 to 0 in FADE_MS; 0.3N: 16, about 1 s; the ticks left over carry to
     @ the next step), and the hi-hat pedal is sampled. Both change the redraw signature, so fading and the pedal
@@ -6166,9 +8274,13 @@ vd_draw:
     movs r1, #0
     strb r1, [r11, #7]
     bl fbclear
+    bl trscr
+    cmp r0, #0
+    bne vd_tr
     mov r0, r11
     bl vgrid
     bl vborders
+vd_tr:
     bl dirtyall
     mov r0, r11
     bl vsig
@@ -6569,13 +8681,12 @@ vg_bpm:
     ldrb r0, [r0]
     cmp r0, #1
     bne vg_out
-    {mov32('r0', 0x3A4D5042)}
-    str r0, [sp]
-    movs r0, #0x20
-    strb.w r0, [sp, #4]
+    @ 0.9: 'BPM: ', or a training bar's result (bpmpre)
+    mov r0, sp
+    bl bpmpre
+    mov r3, r0
     {mov32('r0', TEMPO)}
     ldrh r7, [r0]
-    movs r3, #5
     mov r1, sp
     movs r2, #10
     cmp r7, #100
@@ -6639,6 +8750,8 @@ vg_kbar:
     movs r3, #3
     bl fill
 vg_out:
+    @ 0.9: the target mark at the top right while a lesson runs
+    bl trmark
     @ 0.8: the mirror mark at the top left while the pan mirror is on (the number line's free corner)
     bl pmon
     cbz r0, vg_nomr
@@ -7177,6 +9290,9 @@ banner:
     @ 0.8: the pan mirror starts off
     {mov32('r0', PM)}
     str r1, [r0]
+    @ 0.9: training off
+    {mov32('r0', TR)}
+    str r1, [r0]
     bl sbsync
     {mov32('r0', FONTST)}
     movs r1, #0
@@ -7687,7 +9803,7 @@ def fix_abs_calls(code, base):
     got = [i for i in md.disasm(bytes(code), base) if i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) < CODE and not indata(i.address)]
     assert len(got) == len(want), (len(got), len(want))
     for i, w in zip(got, want):
-        assert abs(int(i.op_str.lstrip('#'), 0) - w) <= 64, (hex(i.address), i.op_str, hex(w))
+        assert abs(int(i.op_str.lstrip('#'), 0) - w) <= 1024, (hex(i.address), i.op_str, hex(w))   # 0.9: keystone is off by more past 0x3B000
         code[i.address - base:i.address - base + 4] = bl(i.address, w)
     return bytes(code)
 
@@ -7697,10 +9813,10 @@ ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE +
          'kgnext': CODE + 56, 'kgprev': CODE + 60, 'kgsel': CODE + 64, 'lctext': CODE + 68, 'lbtext': CODE + 72,
          'ledisr': CODE + 76, 'ledtap': CODE + 80, 'ledsoff': CODE + 84, 'ledusb': CODE + 88,
          'usbrx': CODE + 92, 'dinrx': CODE + 96, 'pan0': CODE + 100, 'pan6': CODE + 104, 'pan5': CODE + 108}
-DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN)   # tables in the code: skipped by the call checks
+DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN)   # tables in the code: skipped by the call checks
 
 def full_asm(padtab=CODE, globtab=CODE):
-    return ASM0.replace('{MXCODE}', mx_asm(padtab, globtab))
+    return ASM0.replace('{MXCODE}', mx_asm(padtab, globtab)).replace('{TRCODE}', tr_asm())
 ASM = full_asm()
 
 def assemble():
@@ -7734,7 +9850,7 @@ def assemble():
             continue                       # table bytes that happen to decode as instructions
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0'), ('adr', hex(i.address), hex(t))
+            assert any(o <= t - CODE < o + n for o, n in data) or code[t - CODE:t - CODE + 5] in (b'ORDER', b'TRAIN', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0'), ('adr', hex(i.address), hex(t))
     for n in ('pan0', 'pan6', 'pan5'):
         assert addrs[first[n]].mnemonic == 'ldrsb.w', n
     for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx', 'dinrx'):
@@ -7746,7 +9862,7 @@ def assemble():
             t = int(i.op_str.lstrip('#'), 0)
             if t in ABS:
                 continue
-            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'movw', 'add.w'), ('bad call', hex(i.address), hex(t))
+            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'movw', 'add.w', 'lsrs', 'ldrb', 'adr', 'adr.w', 'movs'), ('bad call', hex(i.address), hex(t))
     return code, first
 
 HOOKS = [  # site, original target (None = the scanner type test), our entry

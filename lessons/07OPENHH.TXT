@@ -1,0 +1,8 @@
+# Open hi-hat on the and of 4 (o), closed again on the next 1 (c). The hi-hat tile
+# shows the pedal state each note needs; pad 8 pulses where the hat is open.
+NAME=OPEN HI-HAT
+BPM=60-110
+SIG=4/4 GRID=16
+HH : c-x-x-x-x-x-x-o- | c-x-x-o-c-x-x-o-
+SN : ----X-------X--- | ----X-------X---
+KK : X-------X-X----- | X-------X-X-----

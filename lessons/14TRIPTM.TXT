@@ -1,0 +1,10 @@
+# Solo part: an 8th-note triplet roll around the toms, three notes a beat,
+# snare to floor tom and back, with the kick on each beat.
+NAME=TRIPLET TOMS
+BPM=50-100
+SIG=4/4 GRID=12
+SN : Xxx--------- | ---------Xxx
+T1 : ---Xxx------ | ------Xxx---
+T2 : ------Xxx--- | ---Xxx------
+FT : ---------Xxx | Xxx---------
+KK : X--X--X--X-- | X--X--X--X--

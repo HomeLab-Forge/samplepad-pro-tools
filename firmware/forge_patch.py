@@ -2517,7 +2517,13 @@ x_ack1:
     @ an OK reply with one byte, r9
     bl rackok
     mov r0, r9
+x_rbend:
+    @ 0.10B: the handlers' shared ends: a last byte (x_rbend) or 14-bit value (x_r14end), then the reply is sent
     bl rbyte
+    b x_send
+x_r14end:
+    bl r14
+x_send:
     bl rsend
     b x_out
 
@@ -2527,8 +2533,7 @@ x_hello:
     bl rbyte
     movw r0, #{VER}
     bl r14
-{vers}    bl rsend
-    b x_out
+{vers}    b x_send
 
 x_state:
     bl rackok
@@ -2657,8 +2662,7 @@ xs_sk:
     @ 0.8: the pan mirror, after the names
     movs r0, #9
     bl evbyte
-    bl rsend
-    b x_out
+    b x_send
 
 x_kits:
     cmp r7, #2
@@ -2872,9 +2876,7 @@ xt_rep:
     bl rackok
     {lit('r0', TEMPO)}
     ldrh r0, [r0]
-    bl r14
-    bl rsend
-    b x_out
+    b x_r14end
 
     @ 0.10B: error exits within reach of the handlers around them
 xe_ack5:
@@ -3146,9 +3148,7 @@ xst_b:
     ldrb.w r0, [r10, #{T_LOW}]
     bl rbyte
     ldrh.w r0, [r10, #{T_NHIT}]
-    bl r14
-    bl rsend
-    b x_out
+    b x_r14end
 
 x_mirror:
     @ 0.8: the pan mirror, as the short Left+Right press switches it
@@ -3242,9 +3242,7 @@ xg_l:
     rsb r1, r9, r9, lsl #3
     add.w r0, r0, r1, lsl #1
     ldrb r0, [r0, #0xd]
-    bl rbyte
-    bl rsend
-    b x_out
+    b x_rbend
 
     @ 0.10B: error exits within reach of the handlers around them
 xe_busy16:
@@ -3346,9 +3344,7 @@ xp_rep:
     cmp r10, #4
     it eq
     addeq r0, #64
-    bl rbyte
-    bl rsend
-    b x_out
+    b x_rbend
 xp_unsup:
     movs r1, #{ST_UNSUP}
     b x_nak
@@ -3365,8 +3361,7 @@ xgg_l:
     adds r9, #1
     cmp r9, #{NGLOB + 1}
     blo xgg_l
-    bl rsend
-    b x_out
+    b x_send
 
 x_setglob:
     cmp r7, #3
@@ -3387,9 +3382,7 @@ x_setglob:
     bl rbyte
     mov r0, r8
     bl globrd
-    bl r14
-    bl rsend
-    b x_out
+    b x_r14end
 
     @ 0.10B: error exits within reach of the handlers around them
 xe_range18:
@@ -3532,9 +3525,7 @@ xj_q:
     lsrs r9, r0, #1
 xj_r:
     mov r0, r9
-    bl r14
-    bl rsend
-    b x_out
+    b x_r14end
 
     @ 0.10B: error exits within reach of the handlers around them
 xe_len21:
@@ -3607,9 +3598,7 @@ xh_ev:
     add.w r0, r11, #1
     bl rbyte
     lsrs r0, r10, #7
-    bl rbyte
-    bl rsend
-    b x_out
+    b x_rbend
 
     @ 0.10B: error exits within reach of the handlers around them
 xe_len24:

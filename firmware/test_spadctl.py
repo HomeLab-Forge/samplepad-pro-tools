@@ -84,7 +84,13 @@ check('metrics: summary and an item', (m['loads'], m['last_load_ms'], m['command
 check('the command bytes match the firmware', C.CMD, {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11, 'kitnext': 0x12, 'kitprev': 0x13,
       'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24, 'boost': 0x30, 'grid': 0x31, 'mirror': 0x32,
       'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43, 'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
-      'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63})
+      'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63, 'keys': 0x70, 'hit': 0x71, 'screen': 0x72})
+raw = bytes(range(0, 256, 3))[:80] + bytes([0xFF, 0x80, 0x7F] * 54)[:160]
+packed, k = [], 0
+while k < len(raw):
+    g = raw[k:k + 7]; packed += [sum((x >> 7) << i for i, x in enumerate(g))] + [x & 0x7F for x in g]; k += 7
+check('screen band (0.10): 240 bytes in 275, unpacked again', (len(packed), C.unpack7(packed, 240)), (275, raw))
+check('screen band (0.10): band, frame u14, bytes', C.decode_band([3, 1, 2] + packed), (3, 130, raw))
 try:
     import forge_patch as B
     check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),
@@ -95,6 +101,8 @@ try:
     check('the training commands, status and error names match the firmware (0.9)',
           ([C.CMD[k] for k in ('tlist', 'tstart', 'tstop', 'tstate')], C.STATUS[B.ST_BAD].split()[:2], [e.lower() for e in B.ERRNAMES]),
           ([B.C_TLIST, B.C_TSTART, B.C_TSTOP, B.C_TSTATE], ['lesson', 'rejected'], C.TERRORS[1:]))
+    check('the test hook commands and event match the firmware (0.10)', ([C.CMD[k] for k in ('keys', 'hit', 'screen')], C.EVENT[11]),
+          ([B.C_KEYS, B.C_HIT, B.C_SCREEN], B.EVFIELDS[10]))
 except ImportError:
     print('SKIP firmware table check (keystone not installed)')
 

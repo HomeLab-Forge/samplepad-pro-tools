@@ -2180,6 +2180,99 @@ stock calls it from the main loop, in the MIDI parsers), and whether a note off
 at the next step cuts a long sample short (the stock passes note offs it
 receives the same way).
 
+### 0.10
+
+Three SysEx commands for testing the unit from a host: keys and hits as if
+pressed and played, and the screen read back. With none of them used, 0.10
+does what 0.9A does.
+
+| Command | Data | Reply |
+|---|---|---|
+| `70` | [keys 0..15 [ms u14]] | keys injected (bit 0 Up, 1 Down, 2 Right, 3 Left), ms left before they are released (0: held until `70 00`). No data: the same, a query. `00` releases |
+| `71` | location 1..17, velocity 1..127 | location, velocity, the input the handler took + 1, 1 if the velocity stage ran; no input handler: busy |
+| `72` | [band 0..14] | one reply per band: band, frame counter u14, the band's 240 bytes packed (275 bytes); no data: all 15 bands |
+
+Event 11 (`keys`) is the injected keys, sent when they change, so a host sees
+a timed press end. A real key never sends it.
+
+**Keys.** The key scanner `0x149A0` reads the raw key byte through the pointer
+at `0x100027D0` (`ldr.w sb, [r0]`, then `ldrb r1, [sb], #1`, one byte) and
+keeps it in `KEYS` (`0x100027D4`) for the press, hold and release timing. Its
+one call, `bl 0x149A0` at `0x14F2E` in `0x14F1E`, runs from the main loop
+(`0xDDC2`), the menu loop (`0x16186`) and the USB storage loop (`0x2F78C`).
+0.10 replaces that call with `keyscan`. With keys injected it points
+`0x100027D0` at a copy of the raw byte OR'ed with them, calls the scanner and
+points it back. The real keys still work, and with nothing injected the stock
+call runs alone. Only the two scanner functions load the pointer (its two
+literal pool entries are at `0x14A88` and `0x14F50`), and the timer 0 key scan
+writes the raw byte without it, so swapping it for the call is safe. A timed
+injection is released by `keyscan` once it falls due, so it ends in a menu too,
+where the SysEx parser does not run. The injected keys go through the stock's
+own timing: a hold opens what the same hold opens (Left + Down for 1 s: the
+training list; Left + Right: the lock).
+
+**Hits.** The trigger scan in the timer 1 interrupt (`0x287F2`) builds a 32-byte
+event per hit (`0x283A4` for the hi-hat: byte 0, `+0x12` the scaled raw reading,
+`+0x19` the pedal state) and calls the input handler of the page shown,
+`*0x1000044C` (`0x2B9DA` on the home page). That handler reads only bytes 0,
+`+0x12` and `+0x19`, and dispatches on byte 0: `0x0C` the hi-hat, the input 12,
+13 or 14 from `+0x19` (open, half, closed); `0x0F` the pedal, input 15 (chick),
+or 16 (splash) when `0x1000045B` is set, which it then clears; any other value
+is the input itself (`0x2C0A2`). It stores the input in `*(0x100009A8) + 0x20C`
+and calls the velocity curve `0x2B9B4` from `velhook`. `71` builds such an event
+in its own buffer (locations 1..12 byte 0 = location - 1; 13..15 `0x0C` with
+the state; 16 and 17 `0x0F` with `0x1000045B` cleared or set for the call, then
+put back as it was) and calls the handler from the main loop with timer 1 held
+off, as a hit at that moment would run. `velhook` returns the requested
+velocity in place of the curve's, so the stock plays it at that velocity and
+the hit tempo (0.3O), the metronome count (0.4A), the backlight (0.5), the
+metrics and hit stream (0.6) and the training scorer (0.9) all take it as a
+real hit. All 17 locations can be injected. Two things differ from a real hit.
+The handler is called whatever page is shown, so off the home page the page's
+own handler gets it, as a real hit would. A pad in HAT mode plays its hi-hat
+location, but `hatpad` does not credit the pad's cell because the event is not
+in the pad's slot. The byte at `*(0x100009A8) + 0x210`, which `0x283A4` sets to
+the channel, is left alone: the handler does not read it.
+
+**Screen.** The framebuffer at `0xA0000000` is 240 x 120, 1 bit per pixel, in 15
+bands of 240 bytes (byte `band x 240 + x`, bit `y & 7` the row). A reply is
+`F0 7D 53 seq 'r' 72 00 band frame_hi frame_lo` and 275 bytes, `F7`: 286 bytes,
+longer than the reply builder takes (92), so `xband` builds it apart and queues
+it whole. The packing takes 7 bytes at a time: first a byte of their top bits
+(bit i = byte i's bit 7), then their low 7 bits (the last group has 2 bytes).
+The first band goes out at once if the reply ring has room (96 packets, and an
+event's kept free); `mxpoll` sends the rest, one a pass. Over 5-pin, a band
+waits until it fits whole in the 1024-byte out queue (about 0.1 s a band at
+31250 baud). The frame counter is the number of LCD pushes (both push hooks,
+`vd_push`), so if two bands carry different counters the screen changed
+between them. A new `72` replaces a dump still going.
+
+State: `0x20001674` (after 0.9's), magic `Z10A`. The banner clears the magic
+and the keys, the pending velocity and the frame counter at start-up.
+
+Code: 24088 bytes from `0x38F00` to `0x3ED18`, 828 more than 0.9A; 4840 bytes
+left below `0x40000`.
+
+Tests: Left + Down injected and held 1 s opens the training list as the same
+raw key byte does (the scanner stubbed to copy the byte it is pointed at), and
+the pointer is restored after each scan. Injected keys are OR'ed with real ones,
+`70 00` releases them, a timed press is released at its tick and not before, a
+query gives the ms left, event 11 is sent, and garbage state injects nothing.
+For hits: the stock bytes of `0x2B9DA`'s dispatch, then each of locations 1..17
+through a handler that follows it. Each gets input location - 1 at the velocity
+asked, with timer 1 held off. The metrics count them, `0x1000045B` is put back,
+there are range, length and busy errors, and a training run of each kind
+scores them as `hitt` does. For the screen: the frame counter on both pushes,
+15 bands that reassemble to the framebuffer, a single band, a push during the
+dump showing in the counter, and a band over 5-pin. `test_same.py` against
+0.9A, with 0.10 built at VER `0x0491` so the version cannot differ, is all
+identical.
+
+Not checked on the unit: everything above. In particular, that the stock's key
+timing takes the swapped byte as a real one, and that calling the input handler
+from the main loop with timer 1 held off plays as a hit does. The stock calls it
+from that interrupt, which can preempt the main loop at any point, so it should.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

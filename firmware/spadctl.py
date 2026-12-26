@@ -26,13 +26,14 @@ CMD = {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11,
        'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24,
        'boost': 0x30, 'grid': 0x31, 'mirror': 0x32, 'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43,
        'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
-       'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63}
+       'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63,
+       'keys': 0x70, 'hit': 0x71, 'screen': 0x72}   # 0.10: test hooks (docs/firmware.md, 0.10)
 CMDNAME = {v: k for k, v in CMD.items()}
 STATUS = {0: 'ok', 1: 'unknown command', 2: 'wrong length', 3: 'out of range', 4: 'busy (not on the home page, '
           'or a kit request or load in progress)', 5: 'not found', 6: 'not supported',
           7: 'lesson rejected (train state has the error and its line)', 0x7F: 'item'}
 EVENT = {1: 'kit', 2: 'lock', 3: 'boost', 4: 'grid', 5: 'metro', 6: 'tempo', 7: 'ext_clock', 8: 'pedal_mode', 9: 'mirror',
-         10: 'train'}
+         10: 'train', 11: 'keys'}
 # 0.9 training: modes, and the lesson file errors (docs/lessons.md)
 TMODES = ['off', 'list', 'demo', 'mode', 'run']   # 0.9A: 2 the mode screen with the demo playing, 3 without
 TKINDS = ['guided', 'wait', 'grad', 'free']        # 0.9A: the kind of run (0.9: guided, wait for me)
@@ -66,6 +67,17 @@ def u14(v): return [v >> 7 & 0x7F, v & 0x7F]
 def get14(b, i): return b[i] << 7 | b[i + 1]
 def get21(b, i): return b[i] << 14 | b[i + 1] << 7 | b[i + 2]
 def get28(b, i): return b[i] << 21 | b[i + 1] << 14 | b[i + 2] << 7 | b[i + 3]
+def unpack7(b, n):
+    """0.10: n bytes from groups of a top-bits byte (bit i = byte i's bit 7) and up to 7 low-7-bit bytes."""
+    out, i = [], 0
+    while len(out) < n:
+        hi, grp = b[i], b[i + 1:i + 8][:n - len(out)]
+        out += [x | (hi >> k & 1) << 7 for k, x in enumerate(grp)]
+        i += 1 + len(grp)
+    return bytes(out)
+def decode_band(d):
+    """0.10: the data of a screen reply (after the status) -> (band 0..14, frame counter, its 240 framebuffer bytes)."""
+    return d[0], get14(d, 1), unpack7(d[3:], 240)
 def name(b): return bytes(b).split(b'\0')[0].decode('ascii', 'replace').rstrip()
 
 

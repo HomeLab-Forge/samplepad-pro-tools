@@ -114,6 +114,9 @@ kit cell is drawn as a mark (rising bars, an up arrow). State in the peripheral 
 what the unit does: the 0.2 to 0.3 diagnostic log messages and the unused kread are gone, 32-bit constants load from
 literal pools (litpools), keystone sizes every branch, the grid lines and borders are tables, and check_refs checks
 that every branch, cbz, call, adr and literal load reaches the label it names.
+0.10 (VER 0x04A0): test hooks over SysEx (docs/firmware.md, 0.10): 70 keys injected into the raw byte the key scanner
+reads (0x14F2E: keyscan), 71 a hit on any location at a given velocity through the page's input handler (velhook gives
+it the velocity), 72 the framebuffer in 15 packed bands with a frame counter (the pushes). State at 0x20001674.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -130,9 +133,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0491
+VER = 0x04A0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -665,6 +668,25 @@ VLAB_BIN = b''.join(v.encode().ljust(4, b'\0') for v in VERDS)
 TRDATA_BIN = TRWORDS_BIN + VLAB_BIN + TRDATA_BIN[len(TRWORDS_BIN):]   # t9vlab sits after t9words
 assert len(TRDATA_BIN) % 2 == 0   # the code after it must start on a halfword (the build's disassembly skips the table)
 ABS = ABS + (LEDSET,)
+# ---- 0.10: test hooks over SysEx: key inject, hit inject, screen dump -------------------------------------------------
+KEYSCAN = 0x149A0         # 0.10: the key scanner: reads the raw key byte through *KEYPTR (one byte, bit k = key k down)
+KEYSITE = 0x14F2E         #   into KEYS; its one call, in 0x14F1E (main loop 0xDDC2, menu loop 0x16186, USB storage 0x2F78C)
+KEYPTR = 0x100027D0
+INHAND = 0x1000044C       # 0.10: *: the input handler of the page shown (0x2B9DA on the home page), (event) from timer 1
+SPLASH = 0x1000045B       # 0.10: 0x2BC0A: an event with byte 0 = 0x0F plays input 16 (and clears this) when it is set, else 15
+X10 = TR + TRSIZE         # 0.10 state, X10SIZE bytes in the peripheral SRAM after 0.9's (0x20001674)
+X10MAGIC = 0x4130315A     # 'Z10A'
+X_INJ, X_OVR, X_FRAME, X_DL, X_DLON, X_DSRC, X_DB, X_DN = 4, 5, 6, 8, 12, 13, 14, 15
+#   +4 the injected keys (bit k = key k, OR'ed into the raw byte), +5 the velocity a hit inject asks for (bit 7: velhook
+#   used it), +6 LCD pushes (u16, the frame counter), +8 the tick the keys are released at, +12 that release is armed,
+#   +13 where the screen dump goes (0 USB, 1 5-pin), +14 its next band, +15 bands still to send
+X_KEYB, X_EV, X_MSG = 16, 32, 64   # the key byte 0x149A0 reads while keys are injected; the event; the band message
+XBAND = 10 + (240 // 7) * 8 + 240 % 7 + 1 + 1   # F0 7D 53 seq 'r' 72 00 band frame u14, 275 packed bytes, F7: 286
+X10SIZE = X_MSG + XBAND + 2
+XRING = (XBAND + 2) * 171 // 512 + EVMIN    # reply-ring packets a band needs, with room kept for an event
+C_KEYS, C_HIT, C_SCREEN = 0x70, 0x71, 0x72
+EVFIELDS = EVFIELDS + ['keys']
+ABS = ABS + (KEYSCAN,)
 
 def border_seg():
     """0.3P: a grid line between two inverted cells (the kit cell, a flashed pad or strip) is inverted too, so
@@ -1824,6 +1846,8 @@ ev_9:
     bl pmon
     b ev_out
 ev_10:
+    cmp r4, #10
+    bne ev_11
     @ 0.9: training: mode | lesson index << 3 (0.9A: | the kind << 8 | graduation passed << 10)
     bl trget
     ldrb r1, [r0, #{T_CUR}]
@@ -1833,6 +1857,11 @@ ev_10:
     orr r0, r0, r1, lsl #3
     orr r0, r0, r2, lsl #8
     orr r0, r0, r3, lsl #10
+    b ev_out
+ev_11:
+    @ 0.10: the keys injected
+    bl xget
+    ldrb r0, [r0, #{X_INJ}]
 ev_out:
     pop {{r4, pc}}
 
@@ -2074,7 +2103,175 @@ mp_hl:
     subs r6, #1
     bne mp_hl
 mp_out:
+    bl xpoll
     pop {{r4, r5, r6, r7, r8, pc}}
+
+xget:
+    @ 0.10: r0 = X10; a state without X10MAGIC (power-on garbage, or cleared by the banner) is cleared: no keys
+    @ injected, no velocity pending, no screen dump. Only r0 changes
+    push {{r1, r2, r3, lr}}
+    {lit('r0', X10)}
+    ldr r1, [r0]
+    {lit('r2', X10MAGIC)}
+    cmp r1, r2
+    beq xz_out
+    movs r1, #0
+    movs r3, #{X_KEYB}
+xz_l:
+    subs r3, #4
+    str r1, [r0, r3]
+    bne xz_l
+    str r2, [r0]
+xz_out:
+    pop {{r1, r2, r3, pc}}
+
+keyscan:
+    @ 0.10: in place of the key scanner's call (0x14F2E; the main, menu and USB storage loops). With keys injected the
+    @ scanner reads the raw byte OR them: KEYPTR points at a copy for the call. A timed injection ends here, so it
+    @ ends in any loop. Nothing injected: the stock call alone
+    push {{r4, r5, r6, lr}}
+    bl xget
+    mov r4, r0
+    ldrb r0, [r4, #{X_INJ}]
+    cbz r0, kj_plain
+    ldrb r0, [r4, #{X_DLON}]
+    cbz r0, kj_inj
+    bl now
+    ldr r1, [r4, #{X_DL}]
+    subs r0, r0, r1
+    bmi kj_inj
+    movs r0, #0
+    strb r0, [r4, #{X_INJ}]
+    strb r0, [r4, #{X_DLON}]
+kj_plain:
+    bl #{KEYSCAN:#x}
+    pop {{r4, r5, r6, pc}}
+kj_inj:
+    {lit('r5', KEYPTR)}
+    ldr r6, [r5]
+    ldrb r0, [r6]
+    ldrb r1, [r4, #{X_INJ}]
+    orrs r0, r1
+    strb r0, [r4, #{X_KEYB}]
+    add.w r0, r4, #{X_KEYB}
+    str r0, [r5]
+    bl #{KEYSCAN:#x}
+    str r6, [r5]
+    pop {{r4, r5, r6, pc}}
+
+xpack:
+    @ 0.10: (bytes, out, n) -> r0 past the last byte written: 7 bytes at a time as their top bits (bit i = byte i's
+    @ bit 7), then the 7 bytes' low 7 bits; the last group shorter
+    push {{r4, r5, r6, lr}}
+xpk_g:
+    cbz r2, xpk_out
+    mov r4, r1
+    adds r1, #1
+    movs r5, #0
+    movs r6, #0
+xpk_b:
+    ldrb r3, [r0], #1
+    lsr.w r12, r3, #7
+    lsl.w r12, r12, r6
+    orr.w r5, r5, r12
+    and r3, r3, #0x7f
+    strb r3, [r1], #1
+    adds r6, #1
+    subs r2, #1
+    beq xpk_e
+    cmp r6, #7
+    blo xpk_b
+xpk_e:
+    strb r5, [r4]
+    b xpk_g
+xpk_out:
+    mov r0, r1
+    pop {{r4, r5, r6, pc}}
+
+xband:
+    @ 0.10: (band 0..14) -> r0 1 sent, 0 no room yet: F0 7D 53 seq 'r' 72 00 band, the frame counter u14, the band's
+    @ 240 framebuffer bytes packed (xpack), F7, to where the dump was asked from. Room: XRING reply-ring packets (an
+    @ event's kept free), or the whole message in the 5-pin out queue
+    push {{r4, r5, r6, lr}}
+    mov r5, r0
+    bl xget
+    mov r4, r0
+    ldrb r0, [r4, #{X_DSRC}]
+    cmp r0, #1
+    beq xb_din
+    bl rrfree
+    cmp r0, #{XRING}
+    blo xb_no
+    b xb_go
+xb_din:
+    {lit('r2', DINOW)}
+    ldr r3, [r2]
+    ldr r0, [r2, #4]
+    subs r0, r0, r3
+    subs r0, #1
+    ubfx r0, r0, #0, #10
+    cmp r0, #{XBAND}
+    blo xb_no
+xb_go:
+    bl mxget
+    ldrb r3, [r0, #0x3f]
+    adds r3, #1
+    and r3, r3, #0x7f
+    strb r3, [r0, #0x3f]
+    add.w r6, r4, #{X_MSG}
+    {lit('r0', 0x537DF0)}
+    orr r0, r0, r3, lsl #24
+    str r0, [r6]
+    movw r0, #{0x72 | C_SCREEN << 8}
+    orr r0, r0, r5, lsl #24
+    str r0, [r6, #4]
+    ldrh r0, [r4, #{X_FRAME}]
+    ubfx r1, r0, #7, #7
+    strb r1, [r6, #8]
+    and r0, r0, #0x7f
+    strb r0, [r6, #9]
+    {lit('r0', FB)}
+    movs r1, #240
+    mla r0, r5, r1, r0
+    add.w r1, r6, #10
+    movs r2, #240
+    bl xpack
+    movs r1, #0xf7
+    strb r1, [r0], #1
+    subs r1, r0, r6
+    mov r0, r6
+    ldrb r2, [r4, #{X_DSRC}]
+    cmp r2, #1
+    beq xb_dout
+    bl remit
+    b xb_ok
+xb_dout:
+    bl dinout
+xb_ok:
+    movs r0, #1
+    pop {{r4, r5, r6, pc}}
+xb_no:
+    movs r0, #0
+    pop {{r4, r5, r6, pc}}
+
+xpoll:
+    @ 0.10, from mxpoll and the screen command: the screen dump's next band, when there is room for it
+    push {{r4, lr}}
+    bl xget
+    mov r4, r0
+    ldrb r0, [r4, #{X_DN}]
+    cbz r0, xq_out
+    ldrb r0, [r4, #{X_DB}]
+    bl xband
+    cbz r0, xq_out
+    ldrb r0, [r4, #{X_DB}]
+    adds r0, #1
+    strb r0, [r4, #{X_DB}]
+    ldrb r0, [r4, #{X_DN}]
+    subs r0, #1
+    strb r0, [r4, #{X_DN}]
+xq_out:
+    pop {{r4, pc}}
 
 usbrx:
     @ 0.6: in place of the bl of the stock USB MIDI parser (r0 its record, r1 the byte ring, r2 the write index, r3
@@ -2309,6 +2506,12 @@ mxexec:
     beq x_tstop
     cmp r5, #{C_TSTATE}
     beq x_tstate
+    cmp r5, #{C_KEYS}
+    beq x_keys
+    cmp r5, #{C_HIT}
+    beq x_hit
+    cmp r5, #{C_SCREEN}
+    beq x_screen
     movs r1, #{ST_UNKNOWN}
 x_nak:
     mov r0, r5
@@ -3293,6 +3496,154 @@ xmr_l:
     bl #{IRQON:#x}
     movs r9, #1
     b x_ack1
+
+x_keys:
+    @ 0.10: [keys 0..15 (bit 0 Up, 1 Down, 2 Right, 3 Left) [ms u14]] -> the keys injected, ms until they are
+    @ released (0: held until 70 00). The keys are OR'ed into what the key scanner reads, as if held
+    bl xget
+    mov r10, r0
+    cmp r7, #0
+    beq xj_q
+    cmp r7, #1
+    beq xj_1
+    cmp r7, #3
+    bne x_len
+xj_1:
+    cmp r8, #16
+    bhs x_range
+    movs r9, #0
+    cmp r7, #3
+    bne xj_set
+    ldrb r0, [r6, #1]
+    ldrb r1, [r6, #2]
+    orr r9, r1, r0, lsl #7
+xj_set:
+    strb r8, [r10, #{X_INJ}]
+    movs r0, #0
+    strb r0, [r10, #{X_DLON}]
+    cmp r9, #0
+    beq xj_q
+    cmp r8, #0
+    beq xj_q
+    bl now
+    add.w r0, r0, r9, lsl #1
+    str r0, [r10, #{X_DL}]
+    movs r0, #1
+    strb r0, [r10, #{X_DLON}]
+xj_q:
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    ldrb r0, [r10, #{X_INJ}]
+    bl rbyte
+    movs r9, #0
+    ldrb r0, [r10, #{X_DLON}]
+    cmp r0, #0
+    beq xj_r
+    bl now
+    ldr r1, [r10, #{X_DL}]
+    subs r0, r1, r0
+    cmp r0, #0
+    ble xj_r
+    lsrs r9, r0, #1
+xj_r:
+    mov r0, r9
+    bl r14
+    bl rsend
+    b x_out
+
+x_hit:
+    @ 0.10: (location 1..17, velocity 1..127): a hit as the trigger scan delivers one, to the page's input handler
+    @ (INHAND) with timer 1 held off, and velhook giving it this velocity -> location, velocity, the input the
+    @ handler took + 1 (PADP + 0x20C), 1 if the velocity stage ran. The event as 0x283A4 builds it: byte 0 the input
+    @ (1..12), 0x0C with the pedal state 0..2 at +0x19 (13..15, the hi-hat open, half, closed), 0x0F (16 the pedal
+    @ chick, 17 the splash: SPLASH set for the call, then as it was); +0x12 the raw reading. No handler: busy
+    cmp r7, #2
+    bne x_len
+    sub r9, r8, #1
+    cmp r9, #{NIN}
+    bhs x_range
+    ldrb r10, [r6, #1]
+    sub r0, r10, #1
+    cmp r0, #127
+    bhs x_range
+    {lit('r0', INHAND)}
+    ldr r11, [r0]
+    cmp r11, #0
+    beq x_busy
+    bl xget
+    mov r4, r0
+    add.w r6, r4, #{X_EV}
+    mov r3, r9
+    movs r2, #0
+    movs r7, #0
+    cmp r9, #12
+    blo xh_ev
+    movs r3, #0x0C
+    sub r2, r9, #12
+    cmp r9, #15
+    blo xh_ev
+    movs r3, #0x0F
+    movs r2, #0
+    sub r7, r9, #15
+xh_ev:
+    strb r3, [r6]
+    strb r10, [r6, #0x12]
+    strb r2, [r6, #0x19]
+    movs r0, #{TIMER1}
+    bl #{IRQOFF:#x}
+    {lit('r8', SPLASH)}
+    ldrb r0, [r8]
+    strb r7, [r8]
+    mov r7, r0
+    strb r10, [r4, #{X_OVR}]
+    mov r0, r6
+    blx r11
+    strb r7, [r8]
+    ldrb r10, [r4, #{X_OVR}]
+    movs r0, #0
+    strb r0, [r4, #{X_OVR}]
+    {lit('r0', PADP)}
+    ldr r0, [r0]
+    ldrb.w r11, [r0, #0x20c]
+    movs r0, #{TIMER1}
+    bl #{IRQON:#x}
+    mov r0, r5
+    movs r1, #{ST_OK}
+    bl rack
+    add.w r0, r9, #1
+    bl rbyte
+    mov r0, r10
+    bl rbyte
+    add.w r0, r11, #1
+    bl rbyte
+    lsrs r0, r10, #7
+    bl rbyte
+    bl rsend
+    b x_out
+
+x_screen:
+    @ 0.10: [band 0..14] -> that band of the framebuffer, else all 15 in turn, each its own reply (xband): the first
+    @ now if there is room, the rest from mxpoll. A new request replaces one still running
+    cmp r7, #1
+    bhi x_len
+    movs r9, #0
+    movs r10, #15
+    cmp r8, #{QUERY}
+    beq xsc_go
+    cmp r8, #15
+    bhs x_range
+    mov r9, r8
+    movs r10, #1
+xsc_go:
+    bl xget
+    strb r9, [r0, #{X_DB}]
+    strb r10, [r0, #{X_DN}]
+    {lit('r1', MXSRC)}
+    ldrb r1, [r1]
+    strb r1, [r0, #{X_DSRC}]
+    bl xpoll
+    b x_out
 
 x_out:
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
@@ -5429,6 +5780,7 @@ ASM0 = f"""
     b.w pan0
     b.w pan6
     b.w pan5
+    b.w keyscan
 {{MXCODE}}
 {{TRCODE}}
 
@@ -6209,6 +6561,14 @@ velhook:
     mov r5, r0
     bl #{VEL:#x}
     mov r4, r0
+    @ 0.10: a hit inject's velocity in place of the curve's (bit 7 marks it used)
+    {mov32('r1', X10 + X_OVR)}
+    ldrb r2, [r1]
+    cbz r2, vh_inj
+    orr r3, r2, #0x80
+    strb r3, [r1]
+    and r4, r2, #0x7f
+vh_inj:
     bl vsget
     {mov32('r1', KITP)}
     ldr r1, [r1]
@@ -8392,6 +8752,11 @@ vd_tr:
     bl vsig
     str r0, [r11, #16]
 vd_push:
+    @ 0.10: count the pushes (the screen dump's frame counter)
+    {mov32('r4', X10 + X_FRAME)}
+    ldrh r5, [r4]
+    adds r5, #1
+    strh r5, [r4]
     pop.w {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     {mov32('ip', PUSH | 1)}
     bx ip
@@ -9478,6 +9843,10 @@ banner:
     @ 0.9: training off
     {mov32('r0', TR)}
     str r1, [r0]
+    @ 0.10: no keys injected, no hit velocity pending, the frame counter at 0
+    {mov32('r0', X10)}
+    str r1, [r0]
+    str r1, [r0, #4]
     bl sbsync
     {mov32('r0', FONTST)}
     movs r1, #0
@@ -10000,7 +10369,7 @@ def disasm(code, skip):
 ENTRY = {n: CODE + 4 * k for k, n in enumerate(   # the veneers at the start of the code, in this order (0.9 clean: kread gone)
     ['capture', 'post', 'inshook', 'flush', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal',
      'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx',
-     'dinrx', 'pan0', 'pan6', 'pan5'])}
+     'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan'])}
 DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN)   # tables in the code: skipped by the call checks
 
 def full_asm(padtab=CODE, globtab=CODE, flush=None):
@@ -10057,7 +10426,7 @@ def check_refs(asm, code):
         ins = list(md.disasm(code[a - CODE:a - CODE + 24], a))
         i = ins[k]
         if lab.startswith('0x'):                      # a firmware routine: fix_abs_calls re-encodes it
-            assert i.mnemonic == 'bl' and abs(int(i.op_str.lstrip('#'), 0) - int(lab, 0)) <= 1024, (hex(a), i.mnemonic, i.op_str, st)
+            assert i.mnemonic == 'bl' and abs(int(i.op_str.lstrip('#'), 0) - int(lab, 0)) <= 2048, (hex(a), i.mnemonic, i.op_str, st)
             calls.append((i.address, int(lab, 0)))
             continue
         t = addr.get(lab)
@@ -10144,6 +10513,7 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x2F798, USBLED, 'ledusb'),     # 0.5: USB storage loop: the LEDs go back to the stock (its animation) at once
     (USBSITE, USBPARSE, 'usbrx'),    # 0.6: USB MIDI bytes to the SysEx command parser, then the stock parser
     (DINSITE, DINPARSE, 'dinrx'),    # 0.6: 5-pin MIDI In: the stock parser, then the bytes it took to the SysEx parser
+    (KEYSITE, KEYSCAN, 'keyscan'),   # 0.10: the key scanner reads the raw key byte OR the injected keys
 ]
 
 JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)

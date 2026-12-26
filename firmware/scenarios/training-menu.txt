@@ -1,0 +1,27 @@
+# The training menu by keys: Left + Down held opens the list, Up / Down move, Right opens the
+# mode screen, Right on GUIDED starts it, Left + Down held stops it. Needs 2 or more lessons.
+expect train.mode == off
+hold left+down 1200
+expect train.mode == list within 500
+expect train.lessons >= 2
+expect train.error == none
+press down
+mark train
+press up
+expect train.lesson == @train.lesson - 1
+screenshot list
+press right
+expect train.mode in demo,mode within 500
+# GUIDED is the top entry; Up stops there
+press up
+press up
+press up
+press up
+press up
+screenshot modes
+press right
+expect train.mode == run within 500
+expect train.kind == guided
+wait 1000
+hold left+down 1200
+expect train.mode == off within 500

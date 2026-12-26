@@ -3043,7 +3043,7 @@ check('0.10 hit: 0x2B9DA dispatches on byte 0: 0x0C, 0x0F, else 0x2C0A2: the inp
 check('0.10 hit: the hi-hat by +0x19: 0 -> 12, 1 -> 13, 2 -> 14; 0x0F: SPLASH clear -> 15, set -> 16 (and cleared)',
       (dis(0x2B9EE, 1)[0], dis(0x2BA06, 1)[0], dis(0x2BA12, 1)[0], dis(0x2B9FA, 1)[0], dis(0x2BC12, 1)[0], dis(0x2BF02, 1)[0], dis(0x2BEFC, 3)[2]),
       (('ldrb', 'r0, [r5, #0x19]'), ('movs', 'r0, #0xc'), ('movs', 'r0, #0xd'), ('movs', 'r0, #0xe'), ('movs', 'r0, #0xf'), ('movs', 'r0, #0x10'), ('strb', 'r0, [r1]')))
-HAND = 0x1000A000
+HAND = 0x1000B000                  # clear of the USB and 5-pin test rings (0x10009A00 + 0x800, 0x10009D00 + 0x800)
 ks = B.keystone.Ks(B.keystone.KS_ARCH_ARM, B.keystone.KS_MODE_THUMB)
 hand, _ = ks.asm(f"""
     push {{r4, r5, lr}}
@@ -3133,6 +3133,76 @@ q = bytes(m.mu.mem_read(0x10005844, 1024)); w = rd(m.mu, B.DINOW, '<I')
 check('0.10 screen: asked over 5-pin: the band into the 5-pin out queue', (w, q[:4], q[4:7], C.decode_band(list(q[7:w - 1]))[2] == pic[720:960], q[w - 1]),
       (286, bytes([0xF0, 0x7D, 0x53, q[3]]), bytes([0x72, B.C_SCREEN, OKS]), True, 0xF7))
 check('0.10 the command bytes and event', (B.C_KEYS, B.C_HIT, B.C_SCREEN, B.EVFIELDS[10]), (0x70, 0x71, 0x72, 'keys'))
+
+# spadctl's scenario runner (spadtest.py) on the emulated unit: a transport that feeds USB in, takes the replies
+# out, and keeps the clock: sleeping runs the main loop, and the metronome's beat clicks while it is on
+import spadtest, tempfile
+class Emu:
+    timed = True
+    def __init__(s, m, last_click=None, beat=0, every=40):
+        s.m, s.inbox, s.click, s.beat, s.every = m, [], last_click, beat, every   # a main-loop pass every `every` ticks
+    def now(s): return tnow(s.m) / 2000
+    def pull(s): replies(s.m); s.inbox += [list(x) for x in MXMSGS]
+    def send(s, msg):
+        if s.m.usbw > 0x180: s.m.usbw = 0           # the ring index back to its start between messages, so that a long
+        usb(s.m, list(msg)); s.pull()               # session's bytes stay off the 5-pin ring state at 0x10009C00
+    def transact(s, msg, cmd=None, n=1, wait=1.0):
+        mark = len(s.inbox); s.send(msg)
+        for _ in range(40):
+            if n and len(C.replies(s.inbox[mark:], cmd)) >= n: break
+            loop(s.m, 1); s.pull()
+        return s.inbox[mark:]
+    def sleep(s, sec):
+        end = tnow(s.m) + int(sec * 2000)
+        while True:
+            t = tnow(s.m)
+            on = rd(s.m.mu, B.METRO, '<B') or trmode(s.m) == 4     # (the stock metronome a run switches on is not emulated)
+            if on and s.click is None: s.click, s.beat = t + 20 - 120000 // rd(s.m.mu, B.TEMPO), -1   # switched on: a first click now
+            if not on: s.click = None
+            nxt = s.click + 120000 // rd(s.m.mu, B.TEMPO) if s.click is not None else None
+            if nxt is not None and nxt <= end and nxt <= t + s.every:
+                s.click, s.beat = nxt, s.beat + 1; click(s.m, nxt, s.beat % 4)
+            elif t + s.every < end and (nxt is None or t + s.every < nxt):
+                at(s.m, t + s.every); kpass(s.m)
+            else:
+                at(s.m, end); kpass(s.m); s.pull(); return
+            s.pull()
+    def close(s): pass
+def scen(name=None, text=None, upto=None, every=40, lessons=None):
+    """A scenario from scenarios/ (its steps before the line `upto`) or a text, on a fresh emulated unit with two
+    lessons on its card; lessons/ for play holds GOOD. -> (failures, the report lines, the screenshots folder)"""
+    steps, restore = spadtest.parse(text if text is not None else open(os.path.join(spadtest.SCENARIOS, name + '.txt')).read())
+    if upto:
+        steps = steps[:[' '.join(w) for _, w in steps].index(upto)]
+    em = Emu(hm(sx(trm(lessons or {'B1': GOOD, 'B2': GOOD}))), every=every)
+    out, d = [], tempfile.mkdtemp()
+    open(os.path.join(d, '01ROCK.TXT'), 'wb').write(GOOD)
+    fails = spadtest.Runner(C.Unit(em), shots=os.path.join(d, 'shots'), lessons=d, out=out.append).run(steps, restore, name or 'text')
+    scen.em = em
+    return fails, out, os.path.join(d, 'shots')
+def note(out, k): return next((l.rsplit('(', 1)[-1].rstrip(')') for l in out if l.startswith('PASS  %3d ' % k)), out)   # step k's note
+fails, out, d = scen('smoke')
+check('0.10 runner: smoke on the emulated unit: every step passes, the screenshot is a PNG, all put back',
+      (fails, out[-2:], open(os.path.join(d, 'home.png'), 'rb').read()[:4]),
+      (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
+fails, out, d = scen('guided')
+check('0.10 runner: guided: play takes the lesson file, syncs to the run\'s step and plays 2 bars, all 28 notes on time, none wrong',
+      (fails, note(out, 8), note(out, 10), os.path.isfile(os.path.join(d, 'guided.png'))), (0, 'hits 28', 'got 28', True))
+fails, out, d = scen('graduation')
+check('0.10 runner: graduation: 4 bars on time raise the tempo 60 -> 65', (fails, note(out, 8)), (0, 'got 65'))
+fails, out, d = scen('free')
+check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12)), (0, 'hits 4'))
+fails, out, d = scen('hotkeys', upto='press left+down', every=2)
+check('0.10 runner: hotkeys: S+, the mirror and the lock by injected keys, each on and off again (not the play view: it '
+      'goes through the stock key events, which the emulator does not run)', (fails, out[-1]), (0, 'hotkeys: PASS, 18 steps passed, 0 failed'))
+fails, out, d = scen('training-menu', upto='press down')
+check('0.10 runner: training menu: Left + Down held opens the list (Up / Down / Right are stock key events: not emulated)', (fails, out[-1]),
+      (0, 'training-menu: PASS, 5 steps passed, 0 failed'))
+fails, out, d = scen(text='set boost on\nset mirror on\nexpect boost == off\nset lock on\nrestore:\nset tempo 100\n')
+u = C.Unit(scen.em)
+check('0.10 runner: a failed step stops the run (the rest skipped), the restore steps run, then all is put back as it was',
+      ([l[:4] for l in out], u.onoff('boost'), u.onoff('mirror'), u.onoff('lock'), u.tempo()),
+      (['PASS', 'PASS', 'FAIL', 'SKIP', 'PASS', 'PASS', 'text'], 0, 0, 0, 96))
 
 def writepng(m, path):
     import zlib

@@ -288,6 +288,32 @@ if Image:
     fr[2] = (fr[2][0], 1400); fr[6] = (fr[6][0], 1400)
     anims.append(('anim-kits', fr))
 
+    # 6. pad backlight (0.5): the pads as the unit has them (1 and 2 either side of the screen, 3-5, 6-8 below),
+    #    each outline as bright as the emulated PWM lights it: the timer interrupt's hook and the stock-scan model
+    #    from the tests, 32 ticks (4 periods) a frame. Hits go through the stock LED routine (0x150BC), as every
+    #    stock hit path calls it. Pad 8 is in LOOP mode: on at its first hit, off at the second
+    from PIL import ImageDraw
+    m = T.lbm([1] * 7 + [2], t=10000); T.lbloop(m); fr = []
+    BOX = {0: (0, 0), 1: (2, 0), 2: (0, 1), 3: (1, 1), 4: (2, 1), 5: (0, 2), 6: (1, 2), 7: (2, 2)}
+    def lframe(lit):
+        im = Image.new('RGB', (3 * 130 + 10, 3 * 90 + 10), (24, 24, 28)); d = ImageDraw.Draw(im)
+        d.rectangle((140, 12, 270, 92), fill=(10, 10, 12), outline=(60, 60, 66))
+        d.text((178, 46), 'screen', fill=(90, 90, 96))
+        for p, (c, r) in BOX.items():
+            x, y = 10 + c * 130, 10 + r * 90
+            k = (lit[p] / 32) ** (1 / 2.2)                   # perceived brightness of the duty cycle
+            col = tuple(int(a + (b - a) * k) for a, b in zip((34, 38, 48), (60, 140, 255)))
+            d.rounded_rectangle((x + 4, y + 4, x + 120, y + 80), radius=10, fill=(44, 44, 50), outline=col, width=6)
+            d.text((x + 14, y + 12), str(p + 1) + (' LOOP' if p == 7 else ''), fill=(200, 200, 205))
+        return im
+    ev = {240: [2], 880: [5], 960: [6], 1120: [7], 1920: [2], 2640: [0, 4], 4400: [7], 5200: [1]}   # ticks, on the 80-tick frames
+    for t in range(10000, 10000 + 8400, 80):
+        for p in ev.get(t - 10000, []):
+            T.at(m, t)
+            for _ in range(3 if p == 7 else 1): T.ledset(m, p)    # a hit lights its pad up to 3 times
+        T.lbloop(m, t); fr.append((lframe(T.duty(m)), 40))
+    anims.append(('anim-backlight', fr))
+
     for name, fr in anims:
         p = gif(name, fr)
         print(f'{name}: {len(fr)} frames, {os.path.getsize(p) // 1024} KB')

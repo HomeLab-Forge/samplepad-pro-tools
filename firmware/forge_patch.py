@@ -13,12 +13,12 @@ the official firmware (hold Up + Left while switching on). Flashing the official
 files the same way undoes it: the updater lives in a bootloader the update
 never rewrites.
 
-What 0.4A does (details in docs/firmware.md):
-- Card kits ordered by KITS/ORDER.TXT (NAME=PRIORITY lines), then by name; a line @LOCK=NAME selects
-  that kit at start-up and locks it.
+What 0.5 does (details in docs/firmware.md):
+- A line @LOCK=NAME in KITS/ORDER.TXT selects that kit at start-up and locks it. Card kits stay in the stock
+  order (by file name); 0.2B..0.4A sorted them by NAME=PRIORITY lines, which 0.5 ignores.
 - A play view: a 3x3 grid (kit, and per pad the drum role the last hit played, its hit tempo
   in BPM on the right (metronome on: the 16th-note count the hit landed on and its surplus in ms,
-  '2& +6', the cell flashing when out by more than min(50 ms, 35 % of a 16th)), and a velocity bar that fades over about 1 s) between a strip for Ext1 | Ext2
+  '2& +6', the cell flashing when out by more than min(50 ms, 35 % of a 16th)), and a velocity bar that fades with the pad's light) between a strip for Ext1 | Ext2
   on top and the hi-hat pedal tile (OPN MID CLS over their zones, the stock pedal state
   inverted; a bar of how far the pedal is pressed with ticks where the stock switches) | Kick
   at the bottom.
@@ -27,6 +27,8 @@ What 0.4A does (details in docs/firmware.md):
   the metronome on/off, held opens its page. Up+Down: a +3 sensitivity boost. Left+Right: a kit lock
   (every kit change blocked; arrows point in at the kit number and a padlock in the play view, an 'L'
   beside the card 'C' on the stock home screen; off at power-on).
+- Pad backlight: dark at idle; a hit lights its pad full, fading to dark over one beat of the pad's hit tempo in
+  40 BPM steps (at most 1.5 s); a LOOP pad stays full while its loop plays, a CLK pad shows the metronome.
 - A debug log sent as SysEx over USB MIDI; decode it with spadlog.py.
 - Start-up screen: "Base: LDSP V1.1.00 2025-02-27" / "Patch: HomeLab Forge V0.3I" (from VER) / "Src: HomeLab-Forge/samplepad-pro-tools".
 
@@ -94,6 +96,10 @@ with neither sample layer reads N/A in the play view.
 0.4A (VER 0x0404): with the metronome on, a hit snaps to the nearest 16th of the beat clicks and shows its count in
 the bar ('1', '1e', '1&', '1a', '2' ...) and the surplus in ms; out of time past min(50 ms, 35 % of a 16th) instead of
 min(30 ms, 20 % of an 8th).
+0.5 (VER 0x0405): the pad backlight follows hits (dark at idle, a hit full then a fade as long as one beat of the pad's
+tempo in 40 BPM steps, at most 1.5 s, the velocity bar with it; LOOP pads on while the loop plays, CLK pads show the
+metronome). State in the peripheral SRAM at 0x20000000. The kit sort by NAME=PRIORITY is gone: card kits keep the
+stock order (by file name), ORDER.TXT is read once a boot for its @LOCK line only.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -110,9 +116,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0404
+VER = 0x0405
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -167,8 +173,19 @@ SKTAGP, SKTAGO = 0x40, 0x23   # 0.4: log '@' (the parse: 1 found / 0 no line / 2
                           # '#' (the outcome: 1 selected and locked / 0 gave up / 2 the kit changed during its load, kit number + 1)
 KITREQ = 0x1A784          # 0.4: the stock select-by-number request (r0 = kit number): refuses unless home, no load, no request pending
 KREQ = 0x100001FF         # 0.4: the kit request state machine 0x1A7B6: state, mode (2 by number), number
+LB = 0x20000000           # 0.5 pad backlight, LBSIZE bytes in the peripheral SRAM (main SRAM is full: data to 0x1000FA20, the
+                          # stack to 0x1000FE20, the patch's own state to the end). No code, literal, pointer table or scatter
+                          # region of the firmware touches 0x20000000..: +0 LBMAGIC, +4 halfword ticks the timer interrupt still owns the LEDs
+                          # (LBOWN, refilled every main-loop pass), +6 loop bits (pads whose loop plays), +7 fade bits (pads
+                          # fading), +8 the PWM level per pad 0..8 (the interrupt's, copied to LEDBUF every tick), +16 the
+                          # level the main loop wants per pad 0..LBMAX, +24 dither remainders 0..3, +32 per pad the hit time
+                          # (now() & 0xFFFF, halfwords), +48 now() of the last loop toggle (word), +52 its pad, +54 the pads in
+                          # CLK mode, +55 those of them lit (metronome on), +56 per pad the fade length in ticks its last hit set
+                          # (halfwords; 0 reads as FADE_TICKS), also the length of its velocity bar's fade
+LBSIZE = 72
 LOCK = RING + 4 * N       # 0.4 kit lock, 4 bytes to 0x10010000: +0 flags (bit 0 locked, bit 1 ready: Left+Right seen not both
                           # down since start-up, bit 2 this press came while a kit loaded: the stock's), +1 LKARM, +2 LKMAGIC
+assert LOCK == 0x1000FFFC and LB % 4 == 0
 LKARM = LOCK + 1          # 0.4: Left+Right switched: counts down from LKHOLD once both keys are up (Left/Right swallowed till 0)
 LKMAGIC = 0x4B4C          # 'LK': anything else (power-on garbage) reads as unlocked, not ready
 LKHOLD = 200              # vloop passes, as SBHOLD
@@ -181,6 +198,25 @@ SBOOST, SMAX = 6, 28      # 0.3V: +3 levels, at most level 8
 SCANLIT = {0x27388: (0x2701A, 0x271BE), 0x28064: (0x27E64, 0x27E98, 0x27ED6, 0x27F1E, 0x27F86, 0x27FBA, 0x27FF4),
            0x28478: (0x28090, 0x280CA, 0x2810A, 0x282F4, 0x28376, 0x2841E, 0x28464)}
 FLASH = 300               # ticks (about 150 ms) an out-of-time cell stays inverted
+LEDBUF = 0x100001D4       # 0.5: the stock pad backlight levels, one byte per pad (0x150BC / 0x15130 write them)
+LEDSCAN = 0x14FEA         # 0.5: the LED and key scan, from the timer 0 interrupt (0xE592): pad p lights on P2.p for the first
+                          # LEDBUF[p] of every 8 ticks (0..8: 9 levels, 4 ms PWM period), keys read once per period
+LEDSTEP = 0x100029A8      # 0.5: its tick in the period, 0..7 on entry (0: a period starts)
+LEDSET = 0x150BC          # 0.5: stock (LED, level, others): every LED to `others`, then that one to `level`; a hit calls (pad, 8, 1)
+SNDOFF = 0x29370          # 0.5: stock all sound off (CC 120 to the sound engine, metronome stop): a STOP pad, a kit load
+USBLED = 0x2F06E          # 0.5: the USB storage loop's LED animation step (called at 0x2F798 on every pass of 0x2F768)
+LBMAGIC = 0x3544454C      # 'LED5'
+LBOWN = 2000              # ticks (1 s) the interrupt keeps owning the LEDs after the last main-loop pass
+LBMAX = 32                # (ledtick multiplies by it as lsl #5) levels the main loop asks for: 4 per PWM step, dithered over 4 periods (16 ms)
+LOOPMODE = 2              # a pad's mode byte (kit settings + 0x0A): 0 MONO, 1 POLY, 2 LOOP, 3 STOP, 4 TMP, 5 CLK, 6 HAT
+CLKMODE = 5               # a CLK pad switches the metronome (0x2C0E2): its light shows the metronome, on or off
+FADE_STEP_BPM = 40        # 0.5: a pad's fade lasts one beat of its hit tempo taken down to a multiple of this,
+TEMPOFADE = 120000        # TEMPOFADE / step ticks (60000 / step ms), at most FADE_TICKS: 0-79 BPM 1.5 s, 80-119 750 ms,
+                          # 120-159 500, 160-199 375, 200-239 300, 240-279 250, 280-300 214
+def fade_ticks(bpm):
+    step = bpm // FADE_STEP_BPM * FADE_STEP_BPM
+    return FADE_TICKS if step == 0 else min(FADE_TICKS, TEMPOFADE // step)
+LDEB = 40                 # ticks: stock LED calls for the same loop pad this close together are one hit (up to 3 per hit)
 TOL_MAX_MS, TOL_PCT = 50, 35   # 0.4A: a hit within min(TOL_MAX_MS, TOL_PCT % of a 16th) ms of its 16th is in time, rounded
                           # (0.3P: min(30 ms, 20 % of an 8th)); a 16th is 15000 / BPM ms: 96 BPM 50 ms, 120 44, 200 26, 280 19
 def tol_ms(bpm): return min(TOL_MAX_MS, (TOL_PCT * 150 + bpm // 2) // bpm)
@@ -207,8 +243,6 @@ BUSY_RC = 10              # file command refused: card layer busy (0x248f2 / 0x2
 MAX_TRIES = 60000         # main-loop passes to wait for the card layer
 DRVSTATE = 0x100070FD     # card drive state byte: 0x248F2 lets a read through only at 2
 FSSTATE = 0x100070E9      # file system state byte (0x10006C58+0x491): 0x22738 refuses at 2, 3, 6, 8
-IDX = BUF + 0x400
-PRI = BUF + 0x600
 MAGIC = 0x5244524F        # 'ORDR'
 DIRCTX = 0x10005DEC
 READ = 0x1E8B0
@@ -276,7 +310,7 @@ K_UP, K_RIGHT = 0, 2
 METROSTART = 0x166A0      # metronome page SWITCH field, one way: off -> queue the start (0x2D50A(3, ...))
 METROSTOP = 0x15E1C       # the other way: on -> queue the stop (0x2D50A(8, ...)); the engine's answer sets 0x1000E378
 METROPAGE = 0x1678A       # Options -> Metronome: the stock entry of the metronome page
-ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART, METROSTOP, METROPAGE, SENSDRAW, HOMELR, KITNEXT, KITPREV, KITSEL, KITLINE, KITREQ)
+ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART, METROSTOP, METROPAGE, SENSDRAW, HOMELR, KITNEXT, KITPREV, KITSEL, KITLINE, KITREQ, LEDSCAN, USBLED)
 
 def mov32(reg, v):
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
@@ -323,6 +357,10 @@ HHTHR = 0x1000045D                    # the raw thresholds 0x2724C derives from 
 TICK = 0x1000602C                     # 0x15208: timer ticks, back to 0 past 2000 (one 0x10006030 step, about 1 s)
 WSTEP = 500                           # 0.3T: ticks per step of the waiting dot (about 250 ms)
 FADEQ = 80                            # ticks between two fade steps (about 40 ms: at most 25 redraws a second from fading)
+FADE_MS = 1500                        # 0.5: a velocity bar and a pad's backlight both fade to dark over this long
+FADE_TICKS = 2 * FADE_MS              # in timer ticks (0.5 ms)
+VSTEP = round(FADE_TICKS / 127)       # ticks per velocity step: 127 x 24 = 3048 ticks, 1.52 s (0.3N: 16, about 1 s)
+assert LBMAX == 32 and FADE_TICKS < 4096 and (LBMAX * FADE_TICKS ** 2 + FADE_TICKS ** 2) < 1 << 32
 STATES = ('CLS', 'MID', 'OPN')
 
 def border_asm():
@@ -695,6 +733,10 @@ ASM = f"""
     b.w kgsel
     b.w lctext
     b.w lbtext
+    b.w ledisr
+    b.w ledtap
+    b.w ledsoff
+    b.w ledusb
 
 capture:
     cmp r5, #3
@@ -791,7 +833,7 @@ flush:
     bne fl_booted
     orr r0, r0, #1
     strb r0, [r7, #10]
-    @ 0.4: the start-up kit state, on the first main-loop pass (before any sort)
+    @ 0.4: the start-up kit state, on the first main-loop pass (before any ORDER.TXT read)
     {mov32('r1', SK)}
     movs r0, #0
     str r0, [r1]
@@ -800,12 +842,12 @@ flush:
     ldrb r2, [r7, #9]
     bl log
 fl_booted:
-    @ the sort does not wait for the log: with no host reading the USB port the
+    @ the ORDER.TXT read does not wait for the log: with no host reading the USB port the
     @ busy flag never clears, and 0.2B..0.3G then never sorted (0.3H)
     ldrb r0, [r7, #10]
     tst r0, #2
     beq fl_log
-    bl sortkits
+    bl orderread
     cmp r0, #0
     bne fl_log
     ldrb r0, [r7, #10]
@@ -1060,7 +1102,10 @@ em_done:
 em_out:
     pop {{r4, r5, r6, r7, pc}}
 
-sortkits:
+orderread:
+    @ 0.5 (0.2B..0.4A sorted the card kits here by NAME=PRIORITY lines; those lines are ignored now): after a
+    @ rebuild, reads KITS/ORDER.TXT for its @LOCK line (skparse, on the list in the stock order), once a boot:
+    @ with the start-up kit settled (SK state not 0) the record is dropped unread. -> r0 1 while the read waits
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     sub sp, #12
     bl lsget
@@ -1069,6 +1114,13 @@ sortkits:
     {mov32('r2', MAGIC)}
     cmp r1, r2
     bne s_out
+    {mov32('r2', SK)}
+    ldrb r2, [r2]
+    cbz r2, s_rec
+    movs r1, #0
+    str r1, [r0]
+    b s_out
+s_rec:
     movs r1, #0x31
     strb r1, [r0, #12]
     ldr r6, [r0, #8]
@@ -1136,68 +1188,6 @@ s_tried:
     bl lsget
     movs r2, #0x34
     strb r2, [r0, #0x18]
-    {mov32('r7', IDX)}
-    {mov32('r8', PRI)}
-    ldrh.w r0, [r4, #0x10e]
-    movs r9, #0
-s_walk:
-    movw r1, #0xffff
-    cmp r0, r1
-    beq s_walked
-    cmp r9, r5
-    bhs s_out
-    strh.w r0, [r7, r9, lsl #1]
-    bl entry
-    mov r10, r0
-    add.w r0, r0, #0xd
-    bl prio
-    strb.w r0, [r8, r9]
-    ldrh.w r0, [r10, #0x2a]
-    add.w r9, r9, #1
-    b s_walk
-s_walked:
-    cmp r9, r5
-    bne s_out
-    bl lsget
-    movs r2, #0x39
-    strb r2, [r0, #0x18]
-    movw r10, #0xffff
-    movs r6, #1
-s_pass:
-    movs r11, #0
-s_scan:
-    cmp r11, r5
-    bhs s_next_p
-    ldrb.w r0, [r8, r11]
-    cmp r0, r6
-    bne s_skip
-    ldrh.w r0, [r7, r11, lsl #1]
-    mov r9, r0
-    bl entry
-    strh.w r10, [r0, #0x28]
-    movw r1, #0xffff
-    cmp r10, r1
-    bne s_link
-    strh.w r9, [r4, #0x10e]
-    b s_linked
-s_link:
-    mov r0, r10
-    bl entry
-    strh.w r9, [r0, #0x2a]
-s_linked:
-    mov r10, r9
-s_skip:
-    add.w r11, r11, #1
-    b s_scan
-s_next_p:
-    adds r6, #1
-    cmp r6, #256
-    blo s_pass
-    mov r0, r10
-    bl entry
-    movw r1, #0xffff
-    strh.w r1, [r0, #0x2a]
-    strh.w r10, [r4, #0x114]
     bl skparse
 s_out:
     movs r0, #0
@@ -1265,9 +1255,9 @@ entry:
     bx lr
 
 skparse:
-    @ 0.4: once a boot, after the first sort (r4 = the kit list, BUF the ORDER.TXT text): a line '@LOCK=NAME'
+    @ 0.4: once a boot, after the first read of ORDER.TXT (r4 = the kit list, BUF its text): a line '@LOCK=NAME'
     @ (any case, spaces around '='; NAME as the kit file name, without .KIT) gives the start-up kit: its number
-    @ is 10 + its place in the sorted card list. '@' logged; SK state 1 (the request, from vloop) or 5
+    @ is 10 + its place in the card list (0.5: the stock order, by file name). '@' logged; SK state 1 (the request, from vloop) or 5
     push {{r4, r5, r6, r7, lr}}
     {mov32('r0', SK)}
     ldrb r1, [r0]
@@ -1511,94 +1501,6 @@ sk_log:
 sk_out:
     pop {{r4, r5, r6, pc}}
 
-prio:
-    push {{r4, r5, r6, r7, lr}}
-    mov r7, r0
-    {mov32('r4', BUF)}
-p_line:
-    ldrb r1, [r4]
-    cmp r1, #0
-    beq p_none
-    cmp r1, #32
-    bhi p_name
-    adds r4, #1
-    b p_line
-p_name:
-    movs r5, #0
-p_cmp:
-    ldrb r2, [r7, r5]
-    cmp r5, #12
-    bhs p_nameend
-    cmp r2, #0
-    beq p_nameend
-    cmp r2, #0x2e
-    beq p_nameend
-    ldrb r1, [r4, r5]
-    sub.w r3, r1, #0x61
-    cmp r3, #25
-    it ls
-    subls r1, #0x20
-    sub.w r3, r2, #0x61
-    cmp r3, #25
-    it ls
-    subls r2, #0x20
-    cmp r1, r2
-    bne p_skipline
-    adds r5, #1
-    b p_cmp
-p_nameend:
-    add r4, r5
-p_sp1:
-    ldrb r1, [r4]
-    cmp r1, #32
-    bne p_eq
-    adds r4, #1
-    b p_sp1
-p_eq:
-    cmp r1, #0x3d
-    bne p_skipline
-    adds r4, #1
-p_sp2:
-    ldrb r1, [r4]
-    cmp r1, #32
-    bne p_num
-    adds r4, #1
-    b p_sp2
-p_num:
-    movs r6, #0
-    movs r5, #0
-p_dig:
-    ldrb r1, [r4]
-    sub.w r1, r1, #0x30
-    cmp r1, #9
-    bhi p_numend
-    movs r2, #10
-    mla r6, r6, r2, r1
-    adds r4, #1
-    adds r5, #1
-    cmp r5, #4
-    bhs p_none
-    b p_dig
-p_numend:
-    cmp r5, #0
-    beq p_none
-    cmp r6, #1
-    blo p_none
-    cmp r6, #254
-    bhi p_none
-    mov r0, r6
-    pop {{r4, r5, r6, r7, pc}}
-p_skipline:
-    ldrb r1, [r4]
-    cmp r1, #0
-    beq p_none
-    adds r4, #1
-    cmp r1, #10
-    bne p_skipline
-    b p_line
-p_none:
-    movs r0, #255
-    pop {{r4, r5, r6, r7, pc}}
 
 sbsync:
     @ 0.3V: SARR[channel] = the table's sensitivity (SENSTAB + 8 x channel + 1), plus SBOOST at most SMAX while
@@ -2065,6 +1967,346 @@ pb_u:
     sub.w r0, r4, #3
     add sp, #8
     pop {{r4, r5, r6, pc}}
+
+ledisr:
+    @ 0.5: replaces bl LEDSCAN in the timer 0 interrupt (every tick, 0.5 ms). While the main loop owns the LEDs
+    @ (LB holds its magic and the countdown at +4 is not 0): at the start of a PWM period each pad's PWM level
+    @ (+8) becomes (wanted level + remainder) / 4, the remainder kept (+24), so a level between two PWM steps
+    @ alternates over 4 periods; then, on every tick, the 8 levels go into LEDBUF. Whatever the stock wrote there
+    @ since (a hit: the pad 8, the others 1) never reaches the scan. Then the stock scan, as before
+    push {{r4, lr}}
+    {mov32('r0', LB)}
+    ldr r1, [r0]
+    {mov32('r2', LBMAGIC)}
+    cmp r1, r2
+    bne li_scan
+    ldrh r1, [r0, #4]
+    cbz r1, li_scan
+    subs r1, #1
+    strh r1, [r0, #4]
+    {mov32('r2', LEDSTEP)}
+    ldr r2, [r2]
+    cbnz r2, li_copy
+    movs r3, #0
+li_dith:
+    add.w r4, r0, r3
+    ldrb r1, [r4, #16]
+    ldrb r2, [r4, #24]
+    add r1, r2
+    and r2, r1, #3
+    strb r2, [r4, #24]
+    lsrs r1, r1, #2
+    strb r1, [r4, #8]
+    adds r3, #1
+    cmp r3, #8
+    blo li_dith
+li_copy:
+    ldr r1, [r0, #8]
+    ldr r2, [r0, #12]
+    {mov32('r3', LEDBUF)}
+    str r1, [r3]
+    str r2, [r3, #4]
+li_scan:
+    bl #{LEDSCAN:#x}
+    pop {{r4, pc}}
+
+ledtap:
+    @ 0.5: entered by b.w from LEDSET (r0 the LED, r1 its level, r2 the others' level). (pad, 8, 1) is how every
+    @ stock hit path lights the pad it played (pads, a HAT-mode pad, MIDI notes in): note the hit (ledhit). Then
+    @ the stock routine's own first two instructions and on, so the stock levels stay as the stock keeps them
+    push {{r0, r1, r2, r3, r4, lr}}
+    cmp r2, #1
+    bne lt_stock
+    cmp r1, #8
+    bne lt_stock
+    cmp r0, #8
+    bhs lt_stock
+    bl ledhit
+lt_stock:
+    pop {{r0, r1, r2, r3, r4, lr}}
+    push {{r4, r5, r6, lr}}
+    mov r3, r1
+    {mov32('ip', (LEDSET + 4) | 1)}
+    bx ip
+
+ledhit:
+    @ (pad 0..7), from ledtap: in the timer 1 interrupt (a pad hit) or the main loop (a MIDI note in). A pad in
+    @ LOOP mode toggles its loop bit (+6), once per hit: the stock lights the pad up to 3 times for one hit, so a
+    @ call for the pad that toggled last, under LDEB ticks after it, is the same hit. Any other pad: its hit time
+    @ (+32) is now and its fade bit (+7) set; ledtick fades it from there. The bit bytes change with ldrexb /
+    @ strexb: an interrupt in between clears the exclusive monitor and the change is made again. Only while the
+    @ main loop owns the LEDs: a hit in the USB storage loop is the stock's alone
+    push {{r4, r5, r6, r7, lr}}
+    mov r5, r0
+    {mov32('r4', LB)}
+    ldr r0, [r4]
+    {mov32('r1', LBMAGIC)}
+    cmp r0, r1
+    bne lh_out
+    ldrh r0, [r4, #4]
+    cmp r0, #0
+    beq lh_out
+    bl now
+    mov r6, r0
+    @ the fade length: one beat of the pad's hit tempo (the grid's running mean, bpmof) taken down to a multiple
+    @ of FADE_STEP_BPM, at most FADE_TICKS; FADE_TICKS with no tempo (a first hit, none for HITWIN), under
+    @ FADE_STEP_BPM, or with the metronome on (the grid shows counts then)
+    mov r0, r5
+    bl bpmof
+    movw r2, #{FADE_TICKS}
+    tst r1, #1
+    beq lh_len
+    tst r1, #4
+    bne lh_len
+    movs r1, #{FADE_STEP_BPM}
+    {udiv('r0', 'r0', 'r1')}
+    muls r0, r1, r0
+    cbz r0, lh_len
+    {mov32('r1', TEMPOFADE)}
+    {udiv('r1', 'r1', 'r0')}
+    cmp r1, r2
+    it lo
+    movlo r2, r1
+lh_len:
+    add.w r0, r4, r5, lsl #1
+    strh r2, [r0, #56]
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    ldr r0, [r0]
+    adds r0, #0x12
+    rsb r1, r5, r5, lsl #3
+    add.w r0, r0, r1, lsl #1
+    ldrb r7, [r0, #0xa]
+    movs r1, #1
+    lsls r1, r5
+    cmp r7, #{LOOPMODE}
+    bne lh_fade
+    ldrb r0, [r4, #52]
+    cmp r0, r5
+    bne lh_tog
+    ldr r0, [r4, #48]
+    subs r0, r6, r0
+    cmp r0, #{LDEB}
+    blo lh_out
+lh_tog:
+    str r6, [r4, #48]
+    strb r5, [r4, #52]
+    adds r3, r4, #6
+lh_tx:
+    ldrexb r0, [r3]
+    eors r0, r1
+    strexb r2, r0, [r3]
+    cmp r2, #0
+    bne lh_tx
+    b lh_out
+lh_fade:
+    add.w r0, r4, r5, lsl #1
+    strh r6, [r0, #32]
+    adds r3, r4, #7
+lh_fx:
+    ldrexb r0, [r3]
+    orrs r0, r1
+    strexb r2, r0, [r3]
+    cmp r2, #0
+    bne lh_fx
+lh_out:
+    pop {{r4, r5, r6, r7, pc}}
+
+ledsoff:
+    @ 0.5: entered by b.w from SNDOFF, the stock all sound off (a STOP pad, a kit load): every loop stops, so every
+    @ loop bit goes. Then its own push and literal load, and on
+    push {{r4, lr}}
+    {mov32('r4', LB + 6)}
+    mov.w ip, #0
+    strb.w ip, [r4]
+    {mov32('r4', 0x335D8)}
+    {mov32('ip', (SNDOFF + 4) | 1)}
+    bx ip
+
+ledusb:
+    @ 0.5: replaces bl USBLED in the USB storage loop, which never runs the main loop: the interrupt stops owning
+    @ the LEDs at once, so the stock animation shows; the main loop takes them back when it runs again
+    push {{r4, lr}}
+    {mov32('r0', LB + 4)}
+    movs r1, #0
+    strh r1, [r0]
+    bl #{USBLED:#x}
+    pop {{r4, pc}}
+
+padfade:
+    @ 0.5: (steps of VSTEP ticks) the pads' velocity bars (VS + 8..15) fall by steps x VSTEP x 127 / L, L the pad's
+    @ fade length (LB + 56; FADE_TICKS when 0 or with no backlight state), so a bar and its light go dark together
+    push {{r4, r5, r6, r7, lr}}
+    movs r1, #{VSTEP}
+    mul r6, r0, r1
+    movs r1, #127
+    mul r6, r6, r1
+    {mov32('r4', VS + 8)}
+    {mov32('r5', LB)}
+    ldr r0, [r5]
+    {mov32('r1', LBMAGIC)}
+    cmp r0, r1
+    it ne
+    movne r5, #0
+    movs r3, #0
+pf_pad:
+    movs r0, #0
+    cbz r5, pf_def
+    add.w r0, r5, r3, lsl #1
+    ldrh r0, [r0, #56]
+pf_def:
+    cbnz r0, pf_len
+    movw r0, #{FADE_TICKS}
+pf_len:
+    {udiv('r0', 'r6', 'r0')}
+    ldrb r1, [r4, r3]
+    subs r1, r1, r0
+    it lo
+    movlo r1, #0
+    strb r1, [r4, r3]
+    adds r3, #1
+    cmp r3, #8
+    blo pf_pad
+    pop {{r4, r5, r6, r7, pc}}
+
+ledtick:
+    @ 0.5: from vloop, every main-loop pass. A fresh state (power-on garbage) is zeroed, then the magic. The
+    @ interrupt owns the LEDs for LBOWN ticks more. Loop bits stay only for pads still in LOOP mode, and a fade
+    @ bit goes FADE_TICKS after its hit (both with ldrexb / strexb, as ledhit, and only loads in between). Then per
+    @ pad the wanted level (+16): LBMAX while its loop plays; a CLK pad LBMAX while the metronome is on, else 0;
+    @ else while it fades ceil(LBMAX x r^2 / L^2) with L its fade length (+56) and r = L - ticks since its hit
+    @ (LBMAX at the hit, 1 just before L), else 0
+    push {{r4, r5, r6, r7, r8, lr}}
+    {mov32('r4', LB)}
+    ldr r0, [r4]
+    {mov32('r1', LBMAGIC)}
+    cmp r0, r1
+    beq lk_ok
+    movs r0, #0
+    movs r2, #4
+lk_zero:
+    str r0, [r4, r2]
+    adds r2, #4
+    cmp r2, #{LBSIZE}
+    blo lk_zero
+    str r1, [r4]
+lk_ok:
+    movw r0, #{LBOWN}
+    strh r0, [r4, #4]
+    bl now
+    uxth r6, r0
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    ldr r7, [r0]
+    adds r7, #0x1C
+    movs r5, #0
+    mov.w r8, #0
+    movs r3, #0
+lk_mode:
+    ldrb r1, [r7]
+    movs r2, #1
+    lsls r2, r3
+    cmp r1, #{LOOPMODE}
+    it eq
+    orreq r5, r2
+    cmp r1, #{CLKMODE}
+    it eq
+    orreq r8, r8, r2
+    adds r7, #14
+    adds r3, #1
+    cmp r3, #8
+    blo lk_mode
+    strb.w r8, [r4, #54]
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    it ne
+    movne.w r8, #0
+    strb.w r8, [r4, #55]
+    adds r2, r4, #6
+lk_lx:
+    ldrexb r0, [r2]
+    ands r0, r5
+    strexb r1, r0, [r2]
+    cmp r1, #0
+    bne lk_lx
+    add.w r8, r4, #7
+lk_fx:
+    ldrexb r7, [r8]
+    movs r3, #0
+lk_fpad:
+    movs r2, #1
+    lsls r2, r3
+    tst r7, r2
+    beq lk_fnext
+    add.w r1, r4, r3, lsl #1
+    ldrh r0, [r1, #56]
+    cbnz r0, lk_flen
+    movw r0, #{FADE_TICKS}
+lk_flen:
+    ldrh r1, [r1, #32]
+    subs r1, r6, r1
+    uxth r1, r1
+    cmp r1, r0
+    it hs
+    bichs r7, r2
+lk_fnext:
+    adds r3, #1
+    cmp r3, #8
+    blo lk_fpad
+    strexb r1, r7, [r8]
+    cmp r1, #0
+    bne lk_fx
+    ldrb r5, [r4, #6]
+    movs r3, #0
+lk_pad:
+    movs r2, #1
+    lsls r2, r3
+    tst r5, r2
+    beq lk_nloop
+    movs r0, #{LBMAX}
+    b lk_set
+lk_nloop:
+    ldrb r0, [r4, #54]
+    tst r0, r2
+    beq lk_nclk
+    ldrb r0, [r4, #55]
+    tst r0, r2
+    ite ne
+    movne r0, #{LBMAX}
+    moveq r0, #0
+    b lk_set
+lk_nclk:
+    movs r0, #0
+    tst r7, r2
+    beq lk_set
+    add.w r1, r4, r3, lsl #1
+    ldrh r0, [r1, #56]
+    cbnz r0, lk_len
+    movw r0, #{FADE_TICKS}
+lk_len:
+    ldrh r1, [r1, #32]
+    subs r1, r6, r1
+    uxth r1, r1
+    cmp r1, r0
+    blo lk_fade
+    movs r0, #0
+    b lk_set
+lk_fade:
+    subs r1, r0, r1
+    mul r1, r1, r1
+    lsls r1, r1, #5
+    mul r0, r0, r0
+    add r1, r0
+    subs r1, #1
+    {udiv('r0', 'r1', 'r0')}
+lk_set:
+    add.w r1, r4, r3
+    strb r0, [r1, #16]
+    adds r3, #1
+    cmp r3, #8
+    blo lk_pad
+    pop {{r4, r5, r6, r7, r8, pc}}
 
 mclick:
     @ 0.3P: entered by b.w from MCLICK, the metronome's sequencer callback (r0, r1 = its slot); notes a click,
@@ -3118,9 +3360,11 @@ vl_nosb:
     bl skpoll
     bl tempo_rpt
     bl sbsync
+    bl ledtick
     @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)
-    @ fall by one per 16 ticks, 127 to 0 in about 1 s, and the hi-hat pedal is sampled. Both change the redraw
-    @ signature, so fading and the pedal redraw the grid at most once per FADEQ ticks
+    @ fall by one per VSTEP ticks (0.5: 24, 127 to 0 in FADE_MS; 0.3N: 16, about 1 s; the ticks left over carry to
+    @ the next step), and the hi-hat pedal is sampled. Both change the redraw signature, so fading and the pedal
+    @ redraw the grid at most once per FADEQ ticks
     {mov32('r0', TICK)}
     ldr r0, [r0]
     ldrh r1, [r4, #34]
@@ -3130,12 +3374,21 @@ vl_nosb:
     addlt r2, r2, r3
     cmp r2, #{FADEQ}
     blo vl_nofade
-    strh r0, [r4, #34]
-    lsrs r2, r2, #4
+    movs r3, #{VSTEP}
+    {udiv('r2', 'r2', 'r3')}
+    mul r3, r2, r3
+    add r1, r3
+    movw r3, #2001
+    cmp r1, r3
+    it hs
+    subhs r1, r1, r3
+    strh r1, [r4, #34]
     push {{r2}}
     bl hitage
+    ldr r0, [sp]
+    bl padfade
     pop {{r2}}
-    movs r3, #8
+    movs r3, #40
 vl_fade:
     ldrb r1, [r4, r3]
     subs r1, r1, r2
@@ -3143,9 +3396,6 @@ vl_fade:
     movlo r1, #0
     strb r1, [r4, r3]
     adds r3, #1
-    cmp r3, #16
-    it eq
-    moveq r3, #40
     cmp r3, #44
     blo vl_fade
     @ the pedal: the raw reading into VS + 33, the largest seen into VS2 + 62; a change of the stock state
@@ -4954,7 +5204,8 @@ def fix_abs_calls(code, base):
 ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
          'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
          'banner': CODE + 40, 'mclick': CODE + 44, 'hhcal': CODE + 48, 'senstext': CODE + 52,
-         'kgnext': CODE + 56, 'kgprev': CODE + 60, 'kgsel': CODE + 64, 'lctext': CODE + 68, 'lbtext': CODE + 72}
+         'kgnext': CODE + 56, 'kgprev': CODE + 60, 'kgsel': CODE + 64, 'lctext': CODE + 68, 'lbtext': CODE + 72,
+         'ledisr': CODE + 76, 'ledtap': CODE + 80, 'ledsoff': CODE + 84, 'ledusb': CODE + 88}
 
 def assemble():
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
@@ -4980,7 +5231,7 @@ def assemble():
         if i.mnemonic.startswith('adr'):
             t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
             assert code[t - CODE:t - CODE + 5] in (b'ORDER', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0'), ('adr', hex(i.address), hex(t))
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext'):
+    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb'):
         assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start
     starts = {first[n] for n in first}
@@ -5015,11 +5266,15 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (0x191F8, KITPREV, 'kgprev'),
     (0x10F90, TEXT, 'lctext'),       # 0.4: home kit line, card kit: 'C' -> 'LC' while locked
     (0x11006, TEXT, 'lbtext'),       # 0.4: home kit line, built-in kit (the name): then an inverted 'L' at the right while locked
+    (0xE592, LEDSCAN, 'ledisr'),     # 0.5: timer 0 interrupt: our pad levels into LEDBUF, then the stock LED and key scan
+    (0x2F798, USBLED, 'ledusb'),     # 0.5: USB storage loop: the LEDs go back to the stock (its animation) at once
 ]
 
 JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)
     (MCLICK, bytes.fromhex('2de9f041'), 'mclick'),   # push.w {r4-r8, lr}
     (HHCAL, bytes.fromhex('91f800c0'), 'hhcal'),     # ldrb.w ip, [r1] (0.3U)
+    (LEDSET, bytes.fromhex('70b50b46'), 'ledtap'),   # push {r4-r6, lr}; mov r3, r1 (0.5)
+    (SNDOFF, bytes.fromhex('10b57b4c'), 'ledsoff'),   # push {r4, lr}; ldr r4, [pc, #0x1ec] (0.5)
 ]
 
 def load_official(path):

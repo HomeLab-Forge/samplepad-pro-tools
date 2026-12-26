@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.4A)
+# Firmware notes and the patch (0.5)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -35,6 +35,7 @@ way restores the stock firmware.
 | `0x38E52`..`0x40000` | Zero padding, free for new code (0.4 uses `0x38F00`..`0x3C03C`) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.4: the start-up kit in its last word, `0x1000FE3C`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
+| `0x20000000`..`0x20000048` | Peripheral SRAM, unused by the firmware (no code, literal, pointer table or scatter-load region reaches it): 0.5's pad backlight state |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -122,6 +123,16 @@ the first 511 bytes are read.
 
 Card kits are still only sorted among themselves.
 
+**0.5 drops the sort.** With `@LOCK=NAME` picking the start-up kit, an order of
+the card kits made no sense any more. `NAME=PRIORITY` lines are ignored, and
+the card kits keep the stock order: the scan inserts each one with `0x227D6`,
+an insertion sort by `strcmp` (`0x3007C`) on the entry's name (`+0x0D`, the
+kit file name without `.KIT`, upper case as FAT stores it). So card kits run
+by file name in byte order: digits before letters, `_` after `Z`. Kit
+numbers on the unit change accordingly (card kits from 11 in that order).
+`ORDER.TXT` is still captured and read the same way, once a boot, for its
+`@LOCK` line (see 0.4); after that the record is dropped unread.
+
 The read goes through the firmware's own file read (`0x1E8B0`) with the
 file's first cluster as the handle, the same value the firmware's open
 command (`0x24942`, command `0x1A`) returns for a kit file.
@@ -167,7 +178,7 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 | `Y` | once a boot, when the default view comes on (0.3Q); 0.3U: also each time the largest raw gives new thresholds | Position Settings OPEN \| CLOSE << 8 (`0x10000455`, 0..127); 0.3U: `0xFF00` \| the largest raw; 0.3X: the steady rest reading; 0.3Y: rest \| low << 8 | raw thresholds open \| closed << 8 (`0x1000045D`) |
 
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
-read, `0x34` list checked, `0x39` sorted, `0` nothing captured.
+read, `0x34` list checked, `0x39` sorted (before 0.5), `0` nothing captured.
 
 A dump follows the first pass, every rebuild and every sort. Events queue in an
 67-packet ring (84 before 0.3O, 68 before 0.4), so they are kept from before USB is up. When the ring is full,
@@ -1376,6 +1387,122 @@ in time at the limit and out 1 ms past it, the wrap past beat 4 into the next ba
 same arithmetic in Python (non-integer 16ths at 96 and 280); the drawn fields
 (`2 +55` inverted, `2 -20`, `2& +6`, `3 0`, `4a -44`, the role cut before
 them); metronome off unchanged; the flash, borders and fade as in 0.3P.
+
+### 0.5
+
+VER `0x0405` (`V0.5`). The pad backlights (the blue line around each pad)
+follow the hits.
+
+**How the stock drives them** (read off the disassembly). Eight GPIO lines,
+`P2.0`..`P2.7`, one per pad, with `P3.27` as the common enable (`0x14F54`
+sets the pins up; `P3.27`..`P3.30` could select four rows, only row 0 is
+used). No LED driver, no timer PWM: the timer 0 interrupt (`0xE568`, every
+tick, 0.5 ms) calls `0x14FEA`, a software PWM that also reads the keys. Pad
+`p` is lit on the ticks of an 8-tick period (4 ms, 250 Hz) whose place in it
+(`0x100029A8`, 0..7) is below its level, the byte `0x100001D4 + p` (0..8):
+nine levels. The period's last tick reads the keys from `P3.16`..`P3.23`.
+
+The stock sets the levels with `0x150BC(led, level, others)` (every LED to
+`others`, then that one to `level`) and `0x15130(level)` (all). At start-up
+`0xDC3E` sets all to 1 (dim). Every hit path (pads `0x2C2AC`, the hi-hat branch
+for a HAT-mode pad, the per-layer play `0x2B518`, MIDI notes in `0x1C5E4` and
+`0x1CF30`) calls `0x150BC(pad, 8, 1)`: the pad hit last stays full, the others
+dim, until the next hit. A hit on a trigger input calls `0x15130(1)`. Hits are
+handled in the timer 1 interrupt (`0x287F2` calls the input handler, `0x2B9DA`
+on the home page); `0x150BC` can run up to three times for one hit. The USB
+storage loop (`0x2F768`) runs its own animation (`0x2F06E`, a chase, then all
+off). The menus have no backlight setting; the only other user is the factory
+`LED TEST`. Nothing else shares those pins.
+
+**Pad modes** (kit settings `+ 0x12 + 14 x pad + 0x0A`, the strings `MONO`
+`POLY` `LOOP` `STOP` `TMP` `CLK` `HAT` in that order):
+
+| Value | Mode | What the stock does on a hit | Light |
+|---|---|---|---|
+| 0 | MONO | plays the sample, a new hit cuts the last | fade |
+| 1 | POLY | plays the sample, hits overlap | fade |
+| 2 | LOOP | plays it looping; the sound engine (a separate chip, fed SysEx and notes) starts and stops it, the ARM keeps no state | on while the loop plays, off when not |
+| 3 | STOP | no sound: all sound off (`0x29370`: CC 120, metronome stop) | fade (it stops every loop) |
+| 4 | TMP | plays the sample and taps the tempo (`0x2B828`, 4 taps) | fade |
+| 5 | CLK | no sound: the metronome on or off (`0x2C0E2`) | on while the metronome runs |
+| 6 | HAT | plays the hi-hat location the pedal picks | fade |
+
+No mode holds a sample while the pad is held. Since the ARM cannot see the
+engine's loops, the patch keeps a bit per pad: a hit on a LOOP pad toggles it,
+all sound off (a STOP pad, a kit load: `0x18CCE`, `0x1A236` and others) clears
+every bit, and a pad no longer in LOOP mode loses it. Not modelled: a loop the
+engine cuts through a mute group.
+
+**What 0.5 does.**
+
+- `ledtap`, at the first instruction of `0x150BC`: a call `(pad, 8, 1)` is a
+  hit on that pad (`ledhit`), then the stock routine runs as before. A LOOP
+  pad toggles its loop bit (calls for the pad that toggled last within
+  `LDEB` = 40 ticks are the same hit); any other pad gets its hit time and a
+  fade bit. The fade length is taken at the hit: the pad's hit tempo (the
+  grid's running mean, `bpmof`) down to a multiple of `FADE_STEP_BPM` = 40,
+  one beat of that, `120000 / step` ticks, at most `FADE_TICKS` (`FADE_MS` =
+  1500); no tempo, under 80 BPM or the metronome on (the grid shows counts):
+  1.5 s. 80-119 BPM 750 ms, 120-159 500, 160-199 375, 200-239 300, 240-279 250,
+  280 and up 214. A tempo that changes later does not touch a running fade.
+- `ledtick`, every main-loop pass from `vloop`: the wanted level per pad,
+  0..32: 32 while its loop plays; a CLK pad 32 while the metronome is on;
+  else, fading, `ceil(32 r^2 / L^2)` with `L` its length and `r = L - ticks
+  since the hit` (full at the hit, dark at `L`); else 0.
+- `ledisr`, in place of `bl 0x14FEA` in the timer 0 interrupt: at a period's
+  start each pad's PWM level becomes `(wanted + remainder) / 4`, the remainder
+  kept, so 32 levels show as the stock's 9, alternating over 4 periods (16 ms);
+  on every tick the 8 levels go into `0x100001D4` before the stock scan reads
+  them. What the stock writes there in between (a hit's 8 and 1s, the start-up
+  1s) never reaches the pins: no flicker during a load or a hit.
+- Ownership: the main loop gives the interrupt 1 s (`LBOWN` ticks) on each
+  pass. `ledusb`, in place of `bl 0x2F06E` in the USB storage loop, ends it at
+  once, so the stock animation shows; a hit there is the stock's alone. A main
+  loop that stalls holds the levels still, past 1 s the stock's show.
+- `ledsoff`, at the first instruction of `0x29370`: clears the loop bits.
+- The velocity bars fade over the same length per pad (`padfade`: a step of
+  `VSTEP` = 24 ticks takes `24 x 127 / L` off), so a bar and its light go dark
+  together; Ext, Kick and the hi-hat fall one per 24 ticks, 127 to 0 in 1.52 s
+  (was one per 16, about 1 s). The ticks left over carry to the next step.
+- Applies on every page, grid on or off. The stock's "last hit pad stays lit"
+  is gone, also on the pad edit pages.
+
+**Kit order.** The card kit sort by `NAME=PRIORITY` lines is gone (see
+**ORDER.TXT**): card kits keep the stock order, by file name, and `ORDER.TXT`
+is read once a boot for the `@LOCK` line only (`orderread`, in place of
+`sortkits`; `prio` removed). The `@LOCK` kit's number is 10 + its place in the
+stock list. Tests: the order untouched by `NAME=PRIORITY` lines, the `@LOCK`
+numbers in the stock list (SMDRUMS 16, USER_001 19), no second read once the
+start-up kit is settled.
+
+**RAM.** Main SRAM is full (data to `0x1000FA20`, the stack to `0x1000FE20`,
+the patch to the end), and the log ring cannot shrink without losing the boot
+dump. The state (72 bytes at `0x20000000`, the peripheral SRAM) starts with
+the magic `LED5`; power-on garbage reads as no state, and the interrupt leaves
+the LEDs alone until the main loop has run. Every LPC177x/8x and 407x/8x part
+with 64 KB of main SRAM has at least 16 KB there, with no power bit; that it
+is there on this unit is read off the part's family, not checked on it. The
+bit bytes change with `ldrexb`/`strexb`, as both interrupts and the main loop
+touch them.
+
+Tests: power-on garbage (the interrupt leaves the stock levels), idle dark
+(the stock's 1s replaced), a hit (the stock routine unchanged, pad full, the
+rest dark), the fade every 40 ticks against the formula, lit just before
+1.5 s and dark at it, the PWM ticks over 4 periods equal to the wanted level
+(18 as 4, 5, 4, 5), a retrigger, two pads on their own, calls that are not
+hits, a LOOP pad (3 calls one toggle, held 10 s, off at the next hit, two
+loops, all sound off, a mode change), a stalled main loop, ownership ending
+and coming back, the USB loop; the lengths at the step edges (0, 39, 40, 79,
+80, 119, 120 ... 300 BPM), lit 1 tick before and dark at the length for 0..280
+BPM, the metronome on, a tempo change mid-fade, the bar and light ending
+together at 0, 120 and 240 BPM, and each mode (MONO, POLY, STOP, TMP, HAT fade,
+CLK follows the metronome). The stock scan is a Python model in the tests.
+
+Not checked on the unit: everything above. In particular that the peripheral
+SRAM is there (if not, the unit would hang at start-up: flash the official
+files to recover), that `P2.n` is pad `n + 1` (the stock lights the pad it
+plays, so the mapping is the stock's), how 1/32 steps look, and that the
+engine toggles a LOOP pad on each hit as the bit does.
 
 ### Velocity
 

@@ -1,0 +1,11 @@
+# Solo part: sextuplets, hand hand kick (L R K), cascading snare, tom 1, tom 2, floor.
+# Six notes a beat. With a kick pedal, rename KK to KP.
+NAME=SEXTUPLET TOMS
+BPM=50-90
+SIG=4/4 GRID=24
+CR : X----------------------- | ------------------------
+SN : Xx-xx------------------- | Xx-xx-------------------
+T1 : ------Xx-xx------------- | ------Xx-Xx-------------
+T2 : ------------Xx-xx------- | ------------Xx-Xx-------
+FT : ------------------Xx-xx- | ------------------XxXXxX
+KK : --x--x--x--x--x--x--x--x | --x--x--x--x--x--x------

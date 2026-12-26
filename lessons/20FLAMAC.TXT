@@ -1,0 +1,8 @@
+# Solo part: flam accents in triplets (accent, tap, tap), leading hand alternating.
+# The flam is split over two pads: a ghost on tom 1 a hair before the snare accent.
+NAME=FLAM ACCENTS
+BPM=50-90
+SIG=4/4 GRID=12
+SN : XxxXxxXxxXxx | XxxXxxXxxXxx
+T1 : g--g--g--g-- | g--g--g--g--
+KK : X-----X----- | X-----X-----

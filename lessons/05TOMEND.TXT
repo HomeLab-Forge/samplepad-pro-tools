@@ -1,0 +1,11 @@
+# Beat 1, but the open hat on the and of 4 becomes a tom: tom 1, tom 2,
+# floor tom, then the snare, one per bar.
+NAME=BEAT 1 TOM ENDS
+BPM=60-120
+SIG=4/4 GRID=8
+HH : xxxxxxx- | xxxxxxx- | xxxxxxx- | xxxxxxx-
+SN : --X---X- | --X---X- | --X---X- | --X---XX
+T1 : -------X | -------- | -------- | --------
+T2 : -------- | -------X | -------- | --------
+FT : -------- | -------- | -------X | --------
+KK : X---XX-- | X---XX-- | X---XX-- | X---XX--

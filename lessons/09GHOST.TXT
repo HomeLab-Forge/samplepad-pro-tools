@@ -1,0 +1,8 @@
+# Beat 1 in 16ths with ghost notes (g, very soft) on the snare between the
+# backbeats. Keep the ghosts under the accents.
+NAME=BEAT 1 + GHOSTS
+BPM=55-100
+SIG=4/4 GRID=16
+HH : x-x-x-x-x-x-x-o- | x-x-x-x-x-x-x-o-
+SN : ---gX--g--g-X--g | ---gX--g--g-X--g
+KK : X-------X-X----- | X-------X-X-----

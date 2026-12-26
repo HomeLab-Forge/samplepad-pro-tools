@@ -1,0 +1,8 @@
+# Your first beat, in 8th notes: kick and closed hat on 1, snare on 2 and 4,
+# kick on 3 and its and, open hat on the and of 4, closed again on the next 1.
+NAME=BEAT 1
+BPM=60-120
+SIG=4/4 GRID=8
+HH : xxxxxxxo
+SN : --X---X-
+KK : X---XX--

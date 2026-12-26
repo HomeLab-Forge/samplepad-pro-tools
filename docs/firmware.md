@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.9)
+# Firmware notes and the patch (0.11)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -2431,6 +2431,175 @@ steady past 2 s in guided, graduation (not passed) and free, and the next
 bar's result replacing it.
 
 Not checked on the unit: everything above.
+
+### 0.11
+
+VER `0x04B0` (`V0.11`). Metronome help, for a beginner's report: "I lose the
+1, drift off and can't get back, and can't fit in the 50 ms window".
+
+![Count-in, beat on the pads, drift](img/anim-metronome-help.gif)
+
+**The beat on the pads** (`mpulse`, from `trglev`). While the metronome runs,
+a pad that nothing else lights (no hit fading, no loop, no CLK, no guide
+glow) gets `PULSE1` = 12 of the 32 backlight levels for `PULSE_T` = 160 ticks
+(80 ms) after the bar's first beat click, and `PULSE0` = 4 after the other
+beat clicks. The click time is 0.4A's (`VS2 + 56`), the beat `MBEAT` taken
+mod the bar's beats (`nbeats`, the 0.4A rule, now one routine for its four
+readers). Hits and the guide win because the pulse only fills a level of 0.
+Off with the setting, and in a silent bar of the drop-out.
+
+**A louder 1** (`moutb`, `mouts`). How the stock clicks (0.3P, 0.4A): the
+callback `0x2C758` sends `0x91, note, velocity` through `*0x10000A3C`. The
+velocity is `0x34642[level]` (the Level 0..10 of the metronome page, kit
+`+ 0x7ED3`): the same for every click. The note: with the Sound `VOICE`
+(`MSTATE + 5` = 0) beat 1 is `0x15` and beats 2..9 are `0x16`..`0x1D` (the
+voice counting), the clicks between the beats `0x1E`..`0x22`; with the other
+sounds (`METRONOME`, `CLAVES`, `STICKS`, `COWBELL`, `BEEP`) the first click
+is `0x363FE[2 x sound + MSTATE + 3]` and the rest `0x363FE[2 x sound + 1]`, a
+pair per sound (`0x23`/`0x24` ...). So the stock already plays its own sample
+on 1 (accent on: `MSTATE + 3` clear, which every signature 1..9 gives), but
+at the same level. The time signature is the stock's (Options -> Metronome ->
+Time, 1/2 .. 9/16) and is kept; 0.11 adds no signature of its own.
+The callback's eight `ldr r3, [r3]; blx r3` sends (six beat sends: `0x2C796`,
+`0x2C7D4`, `0x2C830`, `0x2C868`, `0x2C8A8`, `0x2C8FE`; two between the beats:
+`0x2C808`, `0x2C8D4`) each become `bl moutb` / `bl mouts`, which change the
+velocity and then load and call the synth's input with the same registers and
+return address. With the accent on, the bar's first beat goes out `ACCENT` =
+40 louder (at most 127) and every other click at most 87, so beat 1 stands out
+at every level: level 6 sends 117 / 77, level 10 127 / 87 (the other clicks
+are quieter than the stock's from level 8 up). Level 0 stays silent. Whether
+the sound engine scales the click with the velocity is not checked on the unit;
+the stock's own level setting goes only through it, so it should.
+
+**The count-in** (`trtick`, `trcnt`). A run already waited for the
+metronome's next bar (0.9). Now it is always a full bar: started on the
+metronome's 1 (as a run that switches it on is), one bar; off the 1, the rest
+of the bar and one bar more. Hits in it are taken (`hits_scored`) and not
+scored. While it lasts, its beat (1 .. the lesson's beats) is drawn twice the
+size (10 x 14 px, the 5x7 font's digit through `fill`) in the kit cell in
+place of the number and the name; the BPM line stays. The beat is in the
+training redraw signature, so the cell changes on each click.
+
+**The drift** (`dradd`, `drclose`, `drtxt`). Two records of a sum of errors
+in ms and a hit count, closed at a bar's end into the bar's hits and mean
+(rounded half away from 0):
+
+- a run (`T_DR`): each hit on a note adds its offset from the step
+  (`trtick`, `r7 / 2 spb`, so the lesson's grid, not the 16th), closed in
+  `trbar`. The kit cell reads `13/13 ▶18 60`: the score, then the drift.
+- free play (`T_FR`): each hit the 0.4A count takes adds its surplus
+  (`hitbpm`); `mcheck` closes it at the bar's first beat click (`mbar`) and
+  asks for a redraw. With no lesson running, the kit cell reads `◀18 96` in
+  place of `BPM: 96` while the last bar had hits.
+
+`◀` (0x80) is early, rushing; `▶` (0x81) late, dragging; `=0` on the beat; at
+most 99. The two arrows are new 5x7 glyphs after the font's 96 (`ptext` takes
+them; `glyph`, which kit names go through, does not). The longest line,
+`128/128 ◀99 280`, fills the 16-byte buffer with its NUL. The records are
+updated with interrupts held off (`cpsid i`): the free one is written from the
+timer 1 interrupt (hits) and the sequencer's (the bar's end).
+
+| | |
+|---|---|
+| ![Late](img/tile-kit-drift.png) | ![Early](img/tile-kit-drift-early.png) |
+| ![Free play](img/tile-kit-free-drift.png) | ![Goal](img/tile-kit-goal.png) |
+
+**The window** (`tolms`, for both the 0.4A count and the training scorer).
+NORMAL is 0.4A's min(50 ms, 35 % of a 16th); TIGHT half of it; EASY
+(420 - 2 x BPM) / 3 ms, at least 40. EASY is the default:
+
+| BPM | 30 | 60 | 96 | 120 | 150 | 200 | 280 |
+|---|---|---|---|---|---|---|---|
+| EASY | 120 | 100 | 76 | 60 | 40 | 40 | 40 |
+| NORMAL | 50 | 50 | 50 | 44 | 35 | 26 | 19 |
+| TIGHT | 25 | 25 | 25 | 22 | 17 | 13 | 9 |
+
+The 0.4A count snaps to the nearest 16th, so where half a 16th is under the
+window (EASY from about 190 BPM) every counted hit is in time. Graduation
+steps the tempo with the window in use; at the goal its 4 passing bars pass
+the lesson (`T_PASS` 1, `PASS`, `t(7, lesson)`) only with NORMAL or TIGHT. In
+EASY they set `T_PASS` 2: `GOAL` in the kit cell, `t(9, lesson)`, event 10's
+bit 11; 4 passing bars at the goal in NORMAL later still pass it.
+
+**The drop-out.** With it on, the clicks of bars 2, 4, 6 ... after the
+metronome starts (`T_BAR`, counted at the bar's first beat click in `mbar`;
+0 after a gap of `MGAP` = 4 s between beat clicks, and from the next bar after a
+run starts) are not sent, and the pads do not pulse in them. So the first two
+bars click, then every other one. The clock, the scoring and the drift go on
+as usual.
+
+**Settings.** The mode screen has a sixth entry, `METRONOME HELP`; Right on it
+opens the settings screen (training mode 5): Up / Down a row, Right its next
+value, Left back to the mode screen. It also shows the window in ms at the
+current tempo. Over SysEx they are globals 18..21 (`42` / `43`, as 0.6's):
+`window` 0 EASY, 1 NORMAL, 2 TIGHT; `pulse` and `accent` 0 on, 1 off (they are
+kept as off flags so a cleared state is the default); `dropout` 0 off, 1 on.
+They live at `TR + 1000..1003` (after the training list, `T_DR` and `T_FR` at
+`TR + 984` and `992`, the settings row and the bar count at `+1004`, `+1005`),
+cleared with a fresh training state, so every power-on starts EASY, pulse on,
+accent on, drop-out off. Keeping them on the card (a line like `@LOCK` in
+ORDER.TXT) was left out: it would need a second parse at start-up and a write
+path for the settings screen, for four values that take a few key presses.
+
+![Settings](img/train-settings.png)
+
+The state reply (`02`) ends with 12 more bytes: window, pulse off, accent
+off, drop-out, the settings row, the bar count, then free play's last bar
+(hits, mean + 8192 as u14) and the run's. `spadctl.py set window
+easy|normal|tight`, `set pulse|accent|dropout on|off`; `state` shows them and
+the drifts, `train state` a `goal` field. `spadtest` sets them (`set window
+easy`) and puts them back after a scenario; `play ... offset MS` keeps its
+offset through the latency correction (before, the correction took it back
+out). `scenarios/metronome.txt` checks the count-in, EASY against NORMAL with
+2 bars played 80 ms late, and the drifts.
+
+Code: 24180 bytes from `0x38F00` to `0x3ED74`, 1212 more than 0.10C; 4748
+bytes left below `0x40000`.
+
+Tests: the window's limits at 30 to 150 BPM in all three, in time at the limit
+and out 1 ms past it, both sides; 80 ms late at 60 BPM in EASY and NORMAL, 30
+ms in TIGHT; guided scoring in each window; the accent's velocities on beat 1,
+other beats, between the beats, a level of 0, the next bar's beat, and off;
+the drop-out on bars 0..4 and 255 and off; the bar count and its reset after a
+gap; free play's drift (mean, reset, redraw, the kit line `◀15 96`, `▶25`,
+`=0`, back to `BPM:` after a bar without hits); the pulse's levels and length,
+a hit over it, the guide winning, none with it off, the metronome off or a
+silent bar; the count-in on and off the metronome's 1, its digits and the
+lesson after it, a hit in it unscored; graduation in EASY (`GOAL`, `t(9)`)
+then NORMAL (`PASS`); the settings screen's keys and picture; SysEx globals
+18..21 and the state reply; a fresh state's defaults. The tests before 0.11
+run with the window NORMAL and the pulse off, as 0.10C behaves; their kit-line
+checks now include the drift.
+
+`test_same.py` against 0.10C, every difference:
+
+- start-up picture and the hello reply: the version;
+- `train-mode.png`, `anim-train-menu.gif`: the sixth entry;
+- `train-grid.png`, `tile-kit-train.png`, `anim-train-guided.gif`,
+  `anim-train-free.gif`: the count-in's big beat, then the drift after the
+  bar's score (all start in the count-in);
+- the six new pictures, which `render_docs.py` also makes from 0.10C (without
+  any of it): `anim-metronome-help.gif`, `train-settings.png`,
+  `tile-kit-drift.png`, `tile-kit-drift-early.png`, `tile-kit-free-drift.png`,
+  `tile-kit-goal.png`;
+- the SysEx session: the state replies 12 bytes longer, the globals reply 21
+  entries, global 18 (a range error before) now set, so one NAK fewer in the
+  metrics summary; with the longer replies, the 5-pin out queue and the 0.6
+  state in the peripheral SRAM (its reply ring and buffers); and the training
+  state's bytes 0.10C does not use (`TR + 992..1001`: free play's drift
+  record from the session's hits, and the pulse setting);
+- the training session: the state reply's 12 bytes; the training state's
+  window, pulse and bar bytes (`TR + 1000`, `1001`, `1005`), which 0.10C did not
+  use.
+
+The 160 random play view states and the 31 training list screens are the
+same. All other pictures are byte for byte the same.
+
+Not checked on the unit: everything above. In particular whether a louder
+velocity makes the click louder, whether the 80 ms pulse is visible at 12
+and 4 of 32 (try 16 and 6), and the first-click flag coming at every bar
+(0.4A); the bar count, the accent and the pulse take the beat mod the bar's
+beats either way.
 
 ### Velocity
 

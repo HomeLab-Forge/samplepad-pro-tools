@@ -226,6 +226,19 @@ T.draw(m); png(m, 'train-free')
 m = trdemo({'01BEAT': LESSONS['01BEAT']}); T.thold(m); press(m, RIGHT, DOWN, DOWN, RIGHT)
 m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.TR + B.T_PASS, b'\1')
 T.loop(m, 2); T.draw(m); png(m, 'train-grad', ); png(m, 'tile-kit-pass', KITBOX)
+# 0.11 metronome help: the settings screen (the mode screen's METRONOME HELP), the drift in the kit cell after a
+# lesson's bar and in free play, and GOAL for a graduation that got there in EASY
+m = trdemo({'01BEAT': LESSONS['01BEAT']}); T.sets(m, win=0, pulse=1); m.mu.mem_write(B.TEMPO, struct.pack('<H', 60))
+T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, DOWN, DOWN, RIGHT); T.loop(m, 2); T.draw(m); png(m, 'train-settings')
+m = trdemo({'01BEAT': LESSONS['01BEAT']}); T.sets(m, win=0, pulse=1); T.thold(m); press(m, RIGHT, RIGHT)
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 60))
+m.mu.mem_write(B.TR + B.T_BEAT, struct.pack('<h', 5)); m.mu.mem_write(B.TR + B.T_RM, bytes([13, 13]))
+m.mu.mem_write(B.TR + B.T_DR + 5, bytes([13]) + struct.pack('<h', 18)); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-drift', KITBOX)
+m.mu.mem_write(B.TR + B.T_DR + 5, bytes([13]) + struct.pack('<h', -25)); m.mu.mem_write(B.VS + 7, b'\1'); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-drift-early', KITBOX)
+m.mu.mem_write(B.TR + B.T_WAIT, bytes([B.K_GRAD])); m.mu.mem_write(B.TR + B.T_PASS, b'\2'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
+T.at(m, T.tnow(m) + B.TRRES + 10); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-goal', KITBOX)
+m = demo(metro=1, bpm=96); m.mu.mem_write(B.TR + B.T_FR + 5, bytes([4]) + struct.pack('<h', -18)); m.mu.mem_write(B.VS + 7, b'\1')
+T.draw(m); png(m, 'tile-kit-free-drift', KITBOX)
 
 # ---- animations: emulated time stepped through the main-loop hook, a frame drawn every so often ---------------
 # GIFs need Pillow; without it the stills above are still written.
@@ -439,6 +452,19 @@ if Image:
     seq = [5, 7, 7, 2, 6, 7, 7, 5, 7, 7, 6, 7]          # step 0 kick + hat, 2 hat, a wrong tom 1, 4 snare + hat ...
     hs = [(t0 + 600 + 700 * n, hp(m, i, i)) for n, i in enumerate(seq)]
     anims.append(('anim-train-wait', trrun(m, t0, 700 * len(seq) + 1400, hs, every=100)))
+
+    # 10. 0.11 metronome help: lesson 1 guided at 60 BPM, the window EASY, the pulse on: the count-in's beats big in the
+    #     kit cell, every pad pulsing on the beat (brighter on 1) where nothing else lights it, one bar played a little
+    #     late, then the bar's result and its drift (dragging, in ms) in the kit cell
+    m = trdemo({'01BEAT': LESSONS['01BEAT']}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.sets(m, win=0, pulse=1)
+    T.thold(m); press(m, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
+    bt = 120000 // 60; t0 = 100000; b1 = t0 + 4 * bt
+    clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
+           for n in range(11)]
+    hs, late = [], (50, 36, 64, 44, 58, 40, 70, 48, 54, 62, 38, 46, 60)
+    for k, (i, st) in enumerate(sorted([(7, n) for n in range(8)] + [(6, 2), (6, 6), (5, 0), (5, 4), (5, 5)], key=lambda x: x[1])):
+        hs.append((b1 + st * bt // 2 + late[k], hp(m, i, i)))
+    anims.append(('anim-metronome-help', trrun(m, t0 - 200, 10 * bt + 200, clk + hs, every=80)))
 
     for name, fr in anims:
         p = gif(name, fr)

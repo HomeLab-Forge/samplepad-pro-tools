@@ -117,6 +117,8 @@ that every branch, cbz, call, adr and literal load reaches the label it names.
 0.10 (VER 0x04A0): test hooks over SysEx (docs/firmware.md, 0.10): 70 keys injected into the raw byte the key scanner
 reads (0x14F2E: keyscan), 71 a hit on any location at a given velocity through the page's input handler (velhook gives
 it the velocity), 72 the framebuffer in 15 packed bands with a frame counter (the pushes). State at 0x20001674.
+0.10A (VER 0x04A1): a 72 dump sends every band from a copy of the framebuffer taken when it starts (0x200017D4), so
+all 15 carry one frame counter and make one picture even while the screen animates.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -133,9 +135,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x04A0
+VER = 0x04A1
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -683,6 +685,9 @@ X_INJ, X_OVR, X_FRAME, X_DL, X_DLON, X_DSRC, X_DB, X_DN = 4, 5, 6, 8, 12, 13, 14
 X_KEYB, X_EV, X_MSG = 16, 32, 64   # the key byte 0x149A0 reads while keys are injected; the event; the band message
 XBAND = 10 + (240 // 7) * 8 + 240 % 7 + 1 + 1   # F0 7D 53 seq 'r' 72 00 band frame u14, 275 packed bytes, F7: 286
 X10SIZE = X_MSG + XBAND + 2
+X_SFR = 18                # 0.10A: the frame counter when the dump's snapshot was taken (u16)
+XSNAP = X10 + X10SIZE     # 0.10A: the snapshot of the framebuffer a dump sends from (3600 bytes, to 0x200025E4)
+assert XSNAP % 4 == 0 and XSNAP + 3600 <= 0x20004000
 XRING = (XBAND + 2) * 171 // 512 + EVMIN    # reply-ring packets a band needs, with room kept for an event
 C_KEYS, C_HIT, C_SCREEN = 0x70, 0x71, 0x72
 EVFIELDS = EVFIELDS + ['keys']
@@ -2225,12 +2230,12 @@ xb_go:
     movw r0, #{0x72 | C_SCREEN << 8}
     orr r0, r0, r5, lsl #24
     str r0, [r6, #4]
-    ldrh r0, [r4, #{X_FRAME}]
+    ldrh r0, [r4, #{X_SFR}]
     ubfx r1, r0, #7, #7
     strb r1, [r6, #8]
     and r0, r0, #0x7f
     strb r0, [r6, #9]
-    {lit('r0', FB)}
+    {lit('r0', XSNAP)}
     movs r1, #240
     mla r0, r5, r1, r0
     add.w r1, r6, #10
@@ -3636,7 +3641,18 @@ x_screen:
     mov r9, r8
     movs r10, #1
 xsc_go:
+    @ 0.10A: the bands go out from a copy taken now, with the frame counter of now, so they are one picture
     bl xget
+    ldrh r1, [r0, #{X_FRAME}]
+    strh r1, [r0, #{X_SFR}]
+    {lit('r1', FB)}
+    {lit('r2', XSNAP)}
+    movw r3, #3600
+xsc_cp:
+    subs r3, #4
+    ldr r12, [r1, r3]
+    str r12, [r2, r3]
+    bne xsc_cp
     strb r9, [r0, #{X_DB}]
     strb r10, [r0, #{X_DN}]
     {lit('r1', MXSRC)}

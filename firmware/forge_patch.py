@@ -9715,25 +9715,6 @@ pr_out:
     pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
 
 
-dig3:
-    @ (value, buffer): three digits of min(value, 127)
-    push {{r4, lr}}
-    cmp r0, #127
-    it hi
-    movhi r0, #127
-    movs r3, #100
-    {udiv('r2', 'r0', 'r3')}
-    mls r0, r2, r3, r0
-    adds r2, #0x30
-    strb r2, [r1]
-    movs r3, #10
-    {udiv('r2', 'r0', 'r3')}
-    mls r0, r2, r3, r0
-    adds r2, #0x30
-    strb r2, [r1, #1]
-    adds r0, #0x30
-    strb r0, [r1, #2]
-    pop {{r4, pc}}
 
 kitprog:
     @ r0 = width (0..KBAR) of the kit-wide load bar while the kit loads, else -1. Only layers that
@@ -10267,10 +10248,11 @@ t_out:
     pop {{r4, r5, r6, r7, r8, pc}}
 
 glyph:
-    push {{r4, r5, r6, r7, r8, r9, lr}}
+    @ (x, y, character, flags): one 5x7 glyph at x, y; flags bit 4 keeps lowercase (else it is drawn as a capital).
+    @ 0.10B: one size only (the double-width path had no caller)
+    push {{r4, r5, r6, r7, lr}}
     mov r4, r0
     mov r5, r1
-    and r8, r3, #0xf
     tst r3, #0x10
     bne g_case
     sub.w r6, r2, #0x61
@@ -10290,40 +10272,13 @@ g_col:
     cmp r7, #5
     bhs g_out
     ldrb r2, [r6, r7]
-    cmp r8, #2
-    bne g_one
-    movs r1, #0
-    movs r3, #0
-g_exp:
-    lsr.w r0, r2, r3
-    and r0, r0, #1
-    add.w r0, r0, r0, lsl #1
-    lsl.w ip, r3, #1
-    lsl.w r0, r0, ip
-    orrs r1, r0
-    adds r3, #1
-    cmp r3, #8
-    blo g_exp
-    mov r9, r1
-    add.w r0, r4, r7, lsl #1
-    mov r1, r5
-    mov r2, r9
-    bl col
-    add.w r0, r4, r7, lsl #1
-    adds r0, #1
-    mov r1, r5
-    mov r2, r9
-    bl col
-    b g_next
-g_one:
     adds r0, r4, r7
     mov r1, r5
     bl col
-g_next:
     adds r7, #1
     b g_col
 g_out:
-    pop {{r4, r5, r6, r7, r8, r9, pc}}
+    pop {{r4, r5, r6, r7, pc}}
 
     .align 2
 font:

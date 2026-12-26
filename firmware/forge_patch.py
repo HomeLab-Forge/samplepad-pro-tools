@@ -302,14 +302,26 @@ ROLES = [('CRS', 'Crash'), ('CR2', 'Crash 2'), ('RID', 'Ride'), ('RDB', 'Ride'),
          ('RTM', 'Rack Tom'), ('FTM', 'Floor Tom'), ('TM1', 'Tom 1'), ('TM2', 'Tom 2'), ('TM3', 'Tom 3'),
          ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('HCF', 'Hi-Hat'), ('HTM', 'High Tom'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
          ('STK', 'Stick'), ('CLP', 'Clap')]
-ROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') for c, r in ROLES) + bytes(16)
-assert all(len(r) < 12 and len(c) <= 4 for c, r in ROLES)
-ROLES_ASM = '    .byte ' + ', '.join(str(b) for b in ROLES_BIN)
 # 0.3U: built-in sample names (0x35088) -> role, the first pattern found anywhere in the name ('14AcHHOp', '22AcBd1')
 BROLES = [('HH', 'Hi-Hat'), ('Bd', 'Kick'), ('Sn', 'Snare'), ('Tm', 'Tom'), ('Tom', 'Tom'), ('Cr', 'Crash'), ('Rd', 'Ride'),
           ('Spl', 'Splash'), ('Chn', 'China')]
-BROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') for c, r in BROLES) + bytes(16)
-BROLES_ASM = '    .byte ' + ', '.join(str(b) for b in BROLES_BIN)
+# 0.10B: both tables as words, the code (or pattern) in bytes 0-2 and in byte 3 where its role's name starts in
+# RNAMES_BIN, the names once each (a name that ends another one is that one's end: Tom in Rack Tom), NUL-terminated
+def rnames():
+    blob, at = b'', {}
+    for r in sorted({r for _, r in ROLES + BROLES}, key=len, reverse=True):
+        k = blob.find(r.encode() + b'\0')
+        if k < 0:
+            k = len(blob)
+            blob += r.encode() + b'\0'
+        at[r] = k
+    return blob, at
+RNAMES_BIN, RNAME_AT = rnames()
+assert all(0 < len(c) <= 3 for c, _ in ROLES + BROLES) and len(RNAMES_BIN) <= 256
+ROLES_BIN = b''.join(c.encode().ljust(3, b'\0') + bytes([RNAME_AT[r]]) for c, r in ROLES) + bytes(4)
+BROLES_BIN = b''.join(c.encode().ljust(3, b'\0') + bytes([RNAME_AT[r]]) for c, r in BROLES) + bytes(4)
+RNAMES_BIN += bytes(len(RNAMES_BIN) % 2)   # the code after the tables starts on a halfword
+ROLES_ASM, BROLES_ASM, RNAMES_ASM = ('    .byte ' + ', '.join(str(b) for b in t) for t in (ROLES_BIN, BROLES_BIN, RNAMES_BIN))
 # strip blocks in VS + 40.. order: (label, first input, inputs, left x, top line y, hi-hat)
 SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 120, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('Hi-Hat', 12, 5, 0, GY + 3 * CH, 1)]
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
@@ -9610,20 +9622,17 @@ pr_cw:
 pr_cwd:
     cmp r1, #0
     beq pr_name
-    b pr_tab
 pr_tab:
     adr r0, roles
 pr_tl:
     ldr r1, [r0]
     cmp r1, #0
     beq pr_name
+    bic r1, r1, #0xff000000
     cmp r1, r2
-    beq pr_hit
-    adds r0, #16
+    beq pr_bhit
+    adds r0, #4
     b pr_tl
-pr_hit:
-    add.w r8, r0, #4
-    b pr_name
 pr_bi:
     @ 0.3U: a built-in name: the role of the first BROLES pattern found in it, else the name
     adr r0, broles
@@ -9636,6 +9645,8 @@ pr_bp:
     cbz r1, pr_bnext
     movs r3, #0
 pr_bc:
+    cmp r3, #3
+    bhs pr_bhit
     ldrb r1, [r0, r3]
     cbz r1, pr_bhit
     ldrb.w ip, [r2, r3]
@@ -9647,10 +9658,14 @@ pr_bmis:
     adds r2, #1
     b pr_bp
 pr_bnext:
-    adds r0, #16
+    adds r0, #4
     b pr_bl
 pr_bhit:
-    add.w r8, r0, #4
+    @ (card codes too) r0 at the table entry: its name in rnames
+    ldrb r1, [r0, #3]
+    adr r0, rnames
+    add r0, r1
+    mov r8, r0
 pr_bnone:
     movs r3, #0
 pr_name:
@@ -10288,6 +10303,8 @@ roles:
 {ROLES_ASM}
 broles:
 {BROLES_ASM}
+rnames:
+{RNAMES_ASM}
     .align 2
 na_text:
     .byte 0x4E, 0x2F, 0x41, 0, 0, 0, 0, 0
@@ -10341,7 +10358,7 @@ ENTRY = {n: CODE + 4 * k for k, n in enumerate(   # the veneers at the start of 
     ['capture', 'post', 'inshook', 'flush', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal',
      'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx',
      'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan'])}
-DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN)   # tables in the code: skipped by the call checks
+DATA = (FONT, ROLES_BIN, BROLES_BIN, RNAMES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN)   # tables in the code: skipped by the call checks
 
 def full_asm(padtab=CODE, globtab=CODE, flush=None):
     a = ASM0.replace('{MXCODE}', mx_asm(padtab, globtab)).replace('{TRCODE}', tr_asm())

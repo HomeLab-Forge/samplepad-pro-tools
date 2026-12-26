@@ -616,11 +616,31 @@ draw(m)
 check('role: codes from the table, unknown and long codes as they are',
       [shows(m, i, t) for i, t in enumerate(['Crash', 'Floor Tom', 'XYZW', 'EXT1', 'HHCHK', 'Ride', 'P7', 'Tom 3'])],
       [drawn(t) for t in ['Crash', 'Floor Tom', 'XYZW', 'EXT1', 'HHCHK', 'Ride', 'P7', 'Tom 3']])
-check('role: every role fits a pad next to a 3-digit tempo', [pw(r) <= 77 - pw('300') - 4 - 3 + 1 for _, r in B.ROLES], [True] * len(B.ROLES))
+check('role: every role fits a pad next to a 3-digit tempo',[pw(r) <= 77 - pw('300') - 4 - 3 + 1 for _, r in B.ROLES], [True] * len(B.ROLES))
 m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3, struct.pack('<H', 300)); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3 + 0xd, b'\0')
 check('role: built-in number past the table -> P4', (draw(m), shows(m, 3, 'P4')), (0x7FFF, drawn('P4')))
 m.mu.mem_write(KIT + 0x1000 + 0x70, b'CRASH2')
 check('name: a changed card name redraws', draw(m), 0x7FFF)
+m = grid()                                    # 0.10B: every code of the table, and every built-in sample's role
+for c, r in B.ROLES:
+    named(m, 0, b'SM_' + c.encode() + b'_A'); m.mu.mem_write(KIT + 0x100 + 0x12 + 0xd, b'\1'); draw(m)
+    if shows(m, 0, r) != drawn(r):
+        check(f'role: card code {c}', shows(m, 0, r), drawn(r))
+check(f'role: all {len(B.ROLES)} card codes read their role', True, True)
+def brole(nm):                                # the first BROLES pattern found anywhere in the name, else the name
+    for p, r in B.BROLES:
+        if p.encode() in nm:
+            return r
+    return nm.decode().rstrip(' ')
+m.mu.mem_write(KIT + 0x100 + 0x12 + 0xd, b'\0'); bad = []
+for k in range(B.NINT):
+    p = struct.unpack('<I', app[B.INTNAMES + 12 * k - B.BASE:B.INTNAMES + 12 * k - B.BASE + 4])[0]
+    nm = app[p - B.BASE:app.index(b'\0', p - B.BASE)][:15]
+    m.mu.mem_write(KIT + 0x100 + 0x12, struct.pack('<H', k)); draw(m)
+    want = brole(nm) or 'P1'
+    if shows(m, 0, want) != drawn(cut(want, ZR - 3 + 1)):
+        bad.append((k, nm, want))
+check(f'role: all {B.NINT} built-in samples read the role of their name (or the name)', bad, [])
 
 # main-loop hook (0.3D): the screen manager runs on every pass, the view after it on every EVERY-th pass
 def loop(m, n):

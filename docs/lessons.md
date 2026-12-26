@@ -1,7 +1,7 @@
 # Lesson files (0.9 training mode)
 
 A lesson is a text file in `KITS/TRAIN/` on the card, with an 8.3 name ending
-in `.TXT` (`04ROCK.TXT`). The unit lists up to 24 of them, sorted by file name.
+in `.TXT` (`14ROCK.TXT`). The unit lists up to 24 of them, sorted by file name.
 The starter lessons are in [`lessons/`](../lessons): copy the folder's files
 to `KITS/TRAIN/` on the card.
 
@@ -116,20 +116,30 @@ starter lessons are under 1 KB.
 
 | File | Lesson | BPM | Grid |
 |---|---|---|---|
-| `01SINGLE.TXT` | single strokes, 8ths then 16ths | 50-120 | 16 |
-| `02DOUBLE.TXT` | double strokes | 50-100 | 16 |
-| `03PARADD.TXT` | single paradiddle, then accents on tom 1 | 50-100 | 16 |
-| `04ROCK.TXT` | basic rock beat | 60-120 | 16 |
-| `05ROCK8.TXT` | four 8th-note groove variations | 60-120 | 16 |
-| `06GHOST.TXT` | ghost notes on the snare | 55-100 | 16 |
-| `07OPENHH.TXT` | open hi-hat on the and of 4 | 60-110 | 16 |
-| `08TOMFIL.TXT` | three bars of groove and a 16th tom fill | 60-110 | 16 |
-| `09SEXTUP.TXT` | solo part: sextuplet cascade, hand hand kick | 50-90 | 24 |
-| `10FLAMAC.TXT` | solo part: flam accents in triplets (flam split over tom 1 and snare) | 50-90 | 12 |
-| `11LINEAR.TXT` | solo part: linear funk | 55-100 | 16 |
-| `12THREE4.TXT` | solo part: groups of three over 4/4, 3 bars | 50-90 | 16 |
-| `13ROLL32.TXT` | solo part: 32nd snare roll into the toms | 50-80 | 32 |
-| `14TRIPTM.TXT` | solo part: triplet roll around the toms | 50-100 | 12 |
+| `01BEAT.TXT` | beat 1: kick and closed hat on 1, snare 2 and 4, kick on 3 and its and, open hat on the and of 4 | 60-120 | 8 |
+| `02CRASH.TXT` | beat 1 with a crash on the first 1 | 60-120 | 8 |
+| `03RIDE.TXT` | beat 1 on the ride | 60-120 | 8 |
+| `04FLOOR.TXT` | beat 1 with the right hand on the floor tom | 60-110 | 8 |
+| `05TOMEND.TXT` | beat 1 with a tom on the and of 4: tom 1, tom 2, floor, snare | 60-120 | 8 |
+| `06FILL8.TXT` | three bars of beat 1 and an 8th tom fill | 60-110 | 8 |
+| `07FILL16.TXT` | beat 1 in 16ths and a 16th fill down the kit | 55-100 | 16 |
+| `08HALF.TXT` | beat 1 half-time, snare on 3 | 60-120 | 8 |
+| `09GHOST.TXT` | beat 1 with snare ghost notes | 55-100 | 16 |
+| `10EXAM.TXT` | all of the above in four bars | 60-110 | 16 |
+| `11SINGLE.TXT` | single strokes, 8ths then 16ths | 50-120 | 16 |
+| `12DOUBLE.TXT` | double strokes | 50-100 | 16 |
+| `13PARADD.TXT` | single paradiddle, then accents on tom 1 | 50-100 | 16 |
+| `14ROCK.TXT` | basic rock beat | 60-120 | 16 |
+| `15ROCK8.TXT` | four 8th-note groove variations | 60-120 | 16 |
+| `16GHOST.TXT` | ghost notes on the snare | 55-100 | 16 |
+| `17OPENHH.TXT` | open hi-hat on the and of 4 | 60-110 | 16 |
+| `18TOMFIL.TXT` | three bars of groove and a 16th tom fill | 60-110 | 16 |
+| `19SEXTUP.TXT` | solo part: sextuplet cascade, hand hand kick | 50-90 | 24 |
+| `20FLAMAC.TXT` | solo part: flam accents in triplets (flam split over tom 1 and snare) | 50-90 | 12 |
+| `21LINEAR.TXT` | solo part: linear funk | 55-100 | 16 |
+| `22THREE4.TXT` | solo part: groups of three over 4/4, 3 bars | 50-90 | 16 |
+| `23ROLL32.TXT` | solo part: 32nd snare roll into the toms | 50-80 | 32 |
+| `24TRIPTM.TXT` | solo part: triplet roll around the toms | 50-100 | 12 |
 
 The pads cannot tell hands apart, so sticking (L R L L ...) is in each file's
 comments; keep it yourself. Lessons use the kick pad (`KK`); with a kick pedal

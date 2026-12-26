@@ -1,0 +1,8 @@
+# Beat 1 twice, with a crash instead of the hat on the first 1.
+NAME=BEAT 1 + CRASH
+BPM=60-120
+SIG=4/4 GRID=8
+CR : X------- | --------
+HH : -xxxxxxo | xxxxxxxo
+SN : --X---X- | --X---X-
+KK : X---XX-- | X---XX--

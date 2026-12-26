@@ -1,0 +1,12 @@
+# Three bars of beat 1 and an 8th-note fill down the toms: tom 1, tom 2,
+# floor tom, two each. The crash on the next 1 lands it.
+NAME=BEAT 1 8TH FILL
+BPM=60-110
+SIG=4/4 GRID=8
+CR : X------- | -------- | -------- | --------
+HH : -xxxxxxo | xxxxxxxo | xxxxxxxo | --------
+SN : --X---X- | --X---X- | --X---X- | XX------
+T1 : -------- | -------- | -------- | --XX----
+T2 : -------- | -------- | -------- | ----XX--
+FT : -------- | -------- | -------- | ------XX
+KK : X---XX-- | X---XX-- | X---XX-- | X---X---

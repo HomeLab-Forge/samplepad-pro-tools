@@ -195,7 +195,7 @@ LDIR = os.path.join(HERE, '..', 'lessons')
 for fn in sorted(os.listdir(LDIR)):
     LESSONS[fn.split('.')[0]] = open(os.path.join(LDIR, fn), 'rb').read()
 # for the guided pictures: the open hi-hat lesson with a kick pedal row added, so the Kick tile has notes to flash
-OHH = LESSONS['07OPENHH'] + b'KP : ------------X--- | ------------X---\n'
+OHH = LESSONS['17OPENHH'] + b'KP : ------------X--- | ------------X---\n'
 # the kit laid out as the lesson roles expect: 1 crash, 2 ride, 3-5 toms, 6 kick, 7 snare, 8 hi-hat
 TRCODES = ['CRS', 'RID', 'TM1', 'TM2', 'FTM', 'KCK', 'SNR', 'HHC', 'CR2', 'CHN', 'TM3', 'KCK', 'HHO', 'HHO', 'HHC', 'HHC', 'HHO']
 def trdemo(lessons, metro=0, bpm=96):
@@ -211,7 +211,7 @@ def press(m, *ks):
     for k in ks: T.key(m, 1, k, 5)
 m = trdemo(LESSONS); T.thold(m); press(m, DOWN, DOWN, DOWN); T.draw(m); png(m, 'train-list')
 press(m, RIGHT, RIGHT, DOWN); T.draw(m); png(m, 'train-mode')
-m = trdemo({'07OPENHH': OHH}); T.thold(m); press(m, RIGHT, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
+m = trdemo({'17OPENHH': OHH}); T.thold(m); press(m, RIGHT, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
 T.click(m, 100000, beat=0)
 for n in (1, 2, 3): T.click(m, 100000 + 2000 * n)
 T.at(m, 100000 + 6010); T.loop(m, 2); T.draw(m); png(m, 'train-grid'); png(m, 'tile-kit-train', KITBOX)
@@ -388,7 +388,7 @@ if Image:
     #    level (GUIDE_PCT) a step ahead, a hit lights its pad full and fades (the stock LED routine, as a hit calls it);
     #    the hi-hat tile flashes the state each hi-hat note needs, pad 8 pulses for the open one, the Kick tile
     #    flashes for the pedal; the kit cell shows the bar's result
-    m = trdemo({'07OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, RIGHT, RIGHT)
+    m = trdemo({'17OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, RIGHT, RIGHT)
     m.mu.mem_write(B.METRO, b'\1')
     bt = 120000 // 60; s16 = bt // 4; t0 = 100000
     clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
@@ -408,7 +408,7 @@ if Image:
     anims.append(('anim-train-guided', trrun(m, t0 + 3 * bt, 7 * bt, clk + hs, every=100)))
 
     # 9. wait for me: no clock, each step waits for its pads; a wrong pad (tom 1) is counted and nothing moves
-    m = trdemo({'04ROCK': LESSONS['04ROCK']}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m)
+    m = trdemo({'14ROCK': LESSONS['14ROCK']}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m)
     press(m, RIGHT, RIGHT, DOWN, RIGHT); m.mu.mem_write(B.METRO, b'\1'); t0 = 120000
     seq = [5, 7, 7, 2, 6, 7, 7, 5, 7, 7, 6, 7]          # step 0 kick + hat, 2 hat, a wrong tom 1, 4 snare + hat ...
     hs = [(t0 + 600 + 700 * n, hp(m, i, i)) for n, i in enumerate(seq)]

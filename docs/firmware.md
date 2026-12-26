@@ -1967,7 +1967,7 @@ switch per press, the exit), the list, demo and mode keys, the metronome and
 tempo saved, set and restored (on and off before); the folder capture; the
 parser on a good file, the limits (4 bars of 32, 15-character names, 3/4 in
 12, a role continued) and 15 bad ones (each error and its line) and a failed
-read; all 14 starter lessons in `lessons/`, parsed by the firmware; demo notes,
+read; all 24 starter lessons in `lessons/`, parsed by the firmware; demo notes,
 velocities, the hi-hat by pedal state and step timing against the clicks and
 count-in; the guide level and its lookahead, the hit lighting full over it,
 the pad 8 pulse; the hi-hat tile blink on SWITCH and VARIABLE; the Kick tile

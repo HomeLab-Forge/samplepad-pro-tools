@@ -2816,8 +2816,7 @@ x_lock:
     beq xe_ack5
     {lit('r0', PAGE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne xe_ack5
+    cbnz r0, xe_ack5
     bl #{KITLINE:#x}
     b x_ack1
 
@@ -7857,8 +7856,7 @@ lp_both:
     tst r1, #8
     bne lp_held
     ldrb r2, [r4, #1]
-    cmp r2, #0
-    bne lp_hold
+    cbnz r2, lp_hold
     bl kloading
     cbz r0, lp_new
     orr r1, r1, #4
@@ -9670,8 +9668,7 @@ kitprog:
     cmp r4, #{NIN}
     bhs kp_full
     ldr r5, [r5, #4]
-    cmp r5, #0
-    beq kp_full
+    cbz r5, kp_full
     adds r5, #0x6c
     movs r7, #0                 @ layers present
     mov.w r8, #0                @ layers done

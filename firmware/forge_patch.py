@@ -1261,7 +1261,6 @@ rstart:
 
 rbyte:
     @ 0.6: (v): appends v & 0x7F (r0..r2 change)
-    push {{r4, lr}}
     {lit('r1', MXRBUF)}
     ldrb.w r2, [r1, #{MXRLEN - MXRBUF}]
     cmp r2, #{RBMAX}
@@ -1271,7 +1270,7 @@ rbyte:
     adds r2, #1
     strb.w r2, [r1, #{MXRLEN - MXRBUF}]
 rb_out:
-    pop {{r4, pc}}
+    bx lr
 
 evbyte:
     @ 0.10B: (field) its value (evval) as one reply byte
@@ -1392,7 +1391,6 @@ nakmsg:
 
 kitcount:
     @ 0.6: r0 = kits there are: the 10 built-in ones and, with a card, its kits (to kit 99)
-    push {{r4, lr}}
     movs r0, #10
     {lit('r1', CARDIN)}
     ldrb r1, [r1]
@@ -1408,7 +1406,7 @@ kitcount:
     movhi r1, #89
     add r0, r1
 kc_out:
-    pop {{r4, pc}}
+    bx lr
 
 kitname:
     @ 0.6: (kit number, 0-based) -> r0 its name (a built-in kit's from the stock table 0x34688 + 256 x n + 4, a card
@@ -1617,7 +1615,6 @@ ps_q:
 qfix:
     @ 0.6: (page, saved queue index): the stock handler just called queued a redraw of that page; drop it unless that
     @ page is the one shown (command n draws page n's fields whatever is on screen)
-    push {{r4, lr}}
     {lit('r2', PAGE)}
     ldrb r2, [r2]
     cmp r2, r0
@@ -1625,7 +1622,7 @@ qfix:
     {lit('r2', SCRQ)}
     strb r1, [r2]
 qf_out:
-    pop {{r4, pc}}
+    bx lr
 
 settempo:
     @ 0.6: (BPM 30..280): through the stock tempo step (TEMPOUP from BPM - 1, or TEMPODN from 31), which clamps,
@@ -1656,7 +1653,6 @@ st_q:
 
 globaddr:
     @ 0.6: (id 1..NGLOB) -> r0 the byte's address (0 when there is none), r1 the table entry
-    push {{r4, lr}}
     adr.w r1, globtab - 4
     add.w r1, r1, r0, lsl #3
     ldrb r2, [r1]
@@ -1679,7 +1675,7 @@ ga_2:
     it ne
     movne r0, #0
 ga_out:
-    pop {{r4, pc}}
+    bx lr
 
 globrd:
     @ 0.6: (id) -> r0 the setting (0x3FFF when it cannot be read)
@@ -6605,7 +6601,6 @@ hp_out:
 
 now:
     @ () -> timer ticks since power-on: 0x10006030 x 2000 + 0x1000602C (about 0.5 ms each)
-    push {{lr}}
     {mov32('r1', SECS)}
     ldr r1, [r1]
     {mov32('r0', TICK)}
@@ -6615,7 +6610,7 @@ now:
     {mov32('r1', IRQTICK)}
     ldr r1, [r1]
     add r0, r1
-    pop {{pc}}
+    bx lr
 
 hitbpm:
     @ (input): the hit of its group (pads 0..7, Ext1 8 for inputs 8 and 9, Ext2 9, Kick 10; the hi-hat none).
@@ -6799,7 +6794,6 @@ ha_next:
 bpmof:
     @ (group) -> r0 the value its first line shows on the right (0.4A: a count and surplus as stored; a mean interval becomes
     @ 120000 / mean BPM, 0 outside 30..300), r1 its flags (bit 0 clear: show '0')
-    push {{r4, lr}}
     {mov32('r2', VS2)}
     add.w r3, r2, #44
     ldrb r1, [r3, r0]
@@ -6809,7 +6803,7 @@ bpmof:
     tst r1, #4
     beq bo_bpm
     ldrh.w r0, [r2, r0, lsl #1]
-    pop {{r4, pc}}
+    bx lr
 bo_bpm:
     ldrh.w r0, [r2, r0, lsl #1]
     cbz r0, bo_none
@@ -6820,11 +6814,11 @@ bo_bpm:
     movw r2, #300
     cmp r0, r2
     bhi bo_none
-    pop {{r4, pc}}
+    bx lr
 bo_none:
     movs r0, #0
     movs r1, #0
-    pop {{r4, pc}}
+    bx lr
 
 pbpm:
     @ (group, right x, y): its hit tempo (or, 0.4A, its count and surplus) right-aligned to the right x -> r0 = the right x left for the role
@@ -10334,7 +10328,7 @@ def assemble():
             t = int(i.op_str.lstrip('#'), 0)
             if t in ABS:
                 continue
-            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'mov', 'movw', 'add.w', 'lsrs', 'ldrb', 'ldr', 'adr', 'adr.w', 'movs', 'cmp'), ('bad call', hex(i.address), hex(t))
+            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'mov', 'movw', 'add.w', 'addw', 'lsrs', 'ldrb', 'ldr', 'adr', 'adr.w', 'movs', 'cmp'), ('bad call', hex(i.address), hex(t))
     return code, first
 
 HOOKS = [  # site, original target (None = the scanner type test), our entry

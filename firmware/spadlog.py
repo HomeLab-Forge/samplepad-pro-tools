@@ -4,13 +4,17 @@
     amidi -p hw:3,0,0 -d | python3 -u spadlog.py | tee log.txt
 
 Messages: F0 7D 53 seq tag a2 a1 a0 b2 b1 b0 F7, names F0 7D 53 seq 'N' idx c0..c7 F7.
+0.6 replies, events and hits (tags r, e, h) are decoded as spadctl.py does.
 Anything else (pad notes, clock) is printed as raw bytes.
 """
-import sys, time, re
+import os, sys, time, re
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spadctl                          # 0.6 replies (r), events (e) and hits (h)
 
 TAGS = {
     'A': 'sensitivity boost on=%d (%d) 0.3V',
-    'k': 'kit lock    locked=%d kit=%d 0.4',
+    'k': 'kit lock    locked=%d kit=%d 0.4 (0.8: Left+Right held 1 s)',
+    'm': 'pan mirror  on=%d source=%d (0 Left+Right short press, 1 SysEx) 0.8',
     '@': 'start kit   found=%d (1 found, 2 not in the list) kit=%d 0.4',
     '#': 'start kit   result=%d (1 selected and locked, 0 gave up, 2 kit changed while loading) kit=%d 0.4',
     'F': 'hh pedal mode variable=%d (0 switch) state byte offset=%#x 0.3W',
@@ -39,7 +43,7 @@ TAGS = {
     'Y': 'hh settings OPEN|CLOSE<<8=%#06x (0.3U: 0xffNN = auto; NN the largest raw, 0.3X the steady rest; 0.3Y: rest|low<<8) raw thresholds open|closed<<8=%#06x 0.3Q',
 }
 STATUS = {0x30: 'captured', 0x31: 'record-found', 0x32: 'read-failed', 0x33: 'read-ok',
-          0x34: 'list-ok', 0x39: 'sorted', 0: 'none'}
+          0x34: 'list-ok', 0x39: 'sorted (before 0.5)', 0: 'none'}
 
 def fmt(m):
     if m[:3] != [0xF0, 0x7D, 0x53]:
@@ -47,6 +51,8 @@ def fmt(m):
     seq, tag = m[3], chr(m[4])
     if tag == 'N' and len(m) == 15:
         return '#%3d   kit %2d     %s' % (seq, m[5], bytes(m[6:14]).rstrip(b'\0').decode('ascii', 'replace'))
+    if tag in 'reh':
+        return '#%3d   0.6 %s' % (seq, spadctl.parse(m))
     if len(m) != 12:
         return 'bad  ' + ' '.join('%02X' % x for x in m)
     a = (m[5] << 14) | (m[6] << 7) | m[7]

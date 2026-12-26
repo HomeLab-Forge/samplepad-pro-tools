@@ -39,8 +39,10 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.4 patch adds a play view, kit sorting by `KITS/ORDER.TXT`, an
-adjustable hi-hat pedal, a sensitivity boost, a kit lock and a USB MIDI debug log.
+The 0.8A patch adds a play view, an adjustable hi-hat pedal, a sensitivity
+boost, a kit lock with a start-up kit, a left/right pan mirror, the metronome
+count of each hit, pad backlights that follow hits, control over MIDI SysEx
+and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
 ### Screens
@@ -49,7 +51,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 |---|---|
 | ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view |
 | ![Loading](docs/img/loading.png)<br>Kit loading | ![Hits](docs/img/hits.png)<br>After hits |
-| ![Metronome](docs/img/metronome.png)<br>Metronome on | ![S+](docs/img/boost.png)<br>Sensitivity boost |
+| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit | ![S+](docs/img/boost.png)<br>Sensitivity boost |
 | ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
 
 ### Animations
@@ -57,8 +59,22 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | | |
 |---|---|
 | ![Kit loading](docs/img/anim-loading.gif)<br>Kit loading | ![Hits](docs/img/anim-hits.gif)<br>Hits, hit tempo |
-| ![Metronome](docs/img/anim-metronome.gif)<br>Metronome: offsets, Up held | ![Pedal](docs/img/anim-pedal.gif)<br>Hi-hat pedal sweep |
-| ![Kit switch](docs/img/anim-kits.gif)<br>Kit switch: Left / Right | |
+| ![Metronome](docs/img/anim-metronome.gif)<br>Metronome: counts, out-of-time flashes, Up held | ![Pedal](docs/img/anim-pedal.gif)<br>Hi-hat pedal sweep |
+| ![Kit switch](docs/img/anim-kits.gif)<br>Kit switch: Left / Right | ![Backlight](docs/img/anim-backlight.gif)<br>Pad backlight (emulated PWM): hits fade, pad 8 in LOOP mode |
+
+### Pad backlight
+
+| Pad mode | Light |
+|---|---|
+| MONO, POLY, STOP, TMP, HAT | full on a hit, then fades to dark |
+| LOOP | full while its loop plays, dark when stopped |
+| CLK | full while the metronome runs |
+
+| Pad tempo | Fade (velocity bar too) |
+|---|---|
+| none, under 80 BPM, metronome on | 1.5 s |
+| 80-119 / 120-159 / 160-199 BPM | 750 / 500 / 375 ms |
+| 200-239 / 240-279 / 280+ BPM | 300 / 250 / 214 ms |
 
 ### Hotkeys
 
@@ -70,17 +86,41 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | Up / Down: tempo ±1 (hold: repeat) | ![](docs/img/key-up-before.png) | ![](docs/img/key-up-after.png) |
 | Up + Down: sensitivity +3 | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
 | Up + Down, pad screen | ![](docs/img/key-ud-sens-off.png) | ![](docs/img/key-ud-sens-on.png) |
-| Left + Right: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
-| Left + Right, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
+| Left + Right short: pan mirror (left/right flipped, every kit) | ![](docs/img/key-lrmirror-before.png) | ![](docs/img/key-lrmirror-after.png) |
+| Left + Right held 1 s: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
+| Left + Right held 1 s, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
 
-`@LOCK=SMDRUMS` in `KITS/ORDER.TXT`: start on that kit, locked.
+`@LOCK=SMDRUMS` in `KITS/ORDER.TXT`: start on that kit, locked. Card kits
+keep the stock order, by file name (0.2B to 0.4A sorted them by `NAME=PRIORITY`
+lines; 0.5 ignores those).
+
+### MIDI control (0.6)
+
+`firmware/spadctl.py` sends SysEx (`F0 7D 43 cmd ... F7`) over USB or the
+5-pin MIDI In with `amidi` and prints the reply. Only one program can hold the
+port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
+
+| Command | Does |
+|---|---|
+| `version`, `state`, `kits` | patch version; kit, lock, tempo, pedal, loading, uptime...; the kit list |
+| `kit 15`, `kit SALAMNDR`, `next`, `prev` | select a kit (also while locked; the lock stays) |
+| `lock on\|off` | kit lock (also blocks Program Change) |
+| `metro on\|off`, `tempo 96`, `tempo +1`, `mpage` | metronome, tempo 30-280, its page |
+| `clock on\|off\|send`, `transport on\|off` | stock Ext. Clock (RECEIVE follows MIDI clock); FA/FC start/stop |
+| `boost on\|off`, `grid on\|off` | S+ and the play view |
+| `mirror on\|off\|toggle\|query` | pan mirror (0.8) |
+| `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |
+| `get globals`, `set global hh_open 100`, `save globals` | the Options pages (17 settings), Save Global |
+| `metrics [reset]`, `stream on\|off`, `events on\|off`, `watch` | hit counts and timing per pad; live hits and state changes |
+
+Protocol: [docs/firmware.md, 0.6](docs/firmware.md#06).
 
 ### Tiles
 
 | | | |
 |---|---|---|
 | ![](docs/img/tile-pad-waiting.png)<br>Waiting | ![](docs/img/tile-pad-loading.png)<br>Loading | ![](docs/img/tile-pad-hit.png)<br>After hits |
-| ![](docs/img/tile-pad-late.png)<br>In time | ![](docs/img/tile-pad-flash.png)<br>Out of time | ![](docs/img/tile-pad-na.png)<br>`N/A` |
+| ![](docs/img/tile-pad-late.png)<br>In time: `2& +6` | ![](docs/img/tile-pad-flash.png)<br>Out of time (over 35 % of a 16th, at most 50 ms): flashes | ![](docs/img/tile-pad-na.png)<br>`N/A` |
 | ![](docs/img/tile-hihat-opn.png)<br>Hi-hat open | ![](docs/img/tile-hihat-mid.png)<br>Hi-hat mid | ![](docs/img/tile-hihat-cls.png)<br>Hi-hat closed |
 | ![](docs/img/tile-kit-first.png)<br>First kit | ![](docs/img/tile-kit.png)<br>Middle kit | ![](docs/img/tile-kit-last.png)<br>Last kit |
 
@@ -94,10 +134,11 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.3Z and 0.4 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.6 and 0.8 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
-`python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT`. Images:
+`python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and
+`python3 firmware/test_spadctl.py`. Images:
 `python3 firmware/render_docs.py out/LDSP_UPD.DAT`. Build history:
 [docs/history.md](docs/history.md). Versions: a feature bumps the number
 (0.4, 0.5), a fix adds a letter (0.4A).

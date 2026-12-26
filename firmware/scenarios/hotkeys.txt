@@ -21,9 +21,10 @@ expect lock == on within 500
 expect mirror == off
 hold left+right 1300
 expect lock == off within 500
-# Left + Down short: the play view
-press left+down
+# Left, then Down with Left held: the play view. The order matters: the toggle is Down while Left is held, and
+# keys set in one scan reach the stock Down first, so left>down presses Left a scan before Down
+press left>down
 expect grid == on within 500
 screenshot grid
-press left+down
+press left>down
 expect grid == off within 500

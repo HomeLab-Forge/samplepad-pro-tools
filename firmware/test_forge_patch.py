@@ -831,14 +831,14 @@ check('start-up: both lines start at the label column (x 2..3)', (min(l1) in (2,
 check('start-up: values start at x 54 on both lines', (min(x for x in l1 if x >= 50), min(x for x in l2 if x >= 50)), (min(x for x in l1 if x >= 50), min(x for x in l1 if x >= 50)))
 check('start-up: value column aligned (first value pixel within x 54..57)', 54 <= min(x for x in l2 if x >= 50) <= 57, True)
 check('start-up: base line not wrapped (ends before x 240, nothing on the next text row)', (max(l1) < 240, rowink(m, 0x40, 4) == []), (True, True))
-check('start-up: patch line ends where 19 characters end (x < 54 + 152)', max(l2) < 54 + 152, True)
+check('start-up: patch line ends where 20 characters end (x < 54 + 160; 0.10A is the first with 20)', max(l2) < 54 + 160, True)
 l3 = rowink(m, 0x58)
 check('start-up: Src label in the label column', min(l3) in (2, 3), True)
 check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x62', (min(x for x in l3 if x >= 40), max(l3) <= 238, rowink(m, 0x5C, 7)[-1] == max(l3), [y for y in range(0x58, 0x68) if px(m, 200, y) or px(m, 230, y)] and min(y for y in range(0x58, 0x68) for x in range(150, 239) if px(m, x, y)) >= 0x5C), (42, True, True, True))
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -2979,8 +2979,11 @@ check('0.9 the command bytes and event', (B.C_TLIST, B.C_TSTART, B.C_TSTOP, B.C_
 X10 = B.X10
 def xb(m, off, f='<B'): return rd(m.mu, X10 + off, f)
 RAWK = 0x10009E80                  # the raw key byte the stock scanner reads (through KEYPTR)
+KQ = []                            # the scanner's key changes (old KEYS, new), for kev's model of the stock events
 def keystub(uc):                   # 0x149A0, as far as it matters here: KEYS = the byte *KEYPTR points at
-    p = rd(uc, B.KEYPTR, '<I'); uc.mem_write(B.KEYS, bytes(uc.mem_read(p, 1)))
+    p = rd(uc, B.KEYPTR, '<I'); new = uc.mem_read(p, 1)[0]; old = rd(uc, B.KEYS, '<B')
+    if new != old: KQ.append((old, new))
+    uc.mem_write(B.KEYS, bytes([new]))
 def sx(m):
     """SysEx on a test unit (as mxm), and the stock key scanner (stubbed) reading RAWK"""
     stubs(m, (B.USBPARSE, B.DINPARSE, B.KITLINE, B.SENSDRAW, B.MSEND, B.GSAVE, B.KITSEL, 0x2918E, 0x2A198, 0x29428, 0x29488, B.KEYSCAN),
@@ -2991,7 +2994,29 @@ def sx(m):
     loop(m, 1); m.flush_all(); del m.sent[:]
     m.usbw = 0
     return m
-def kpass(m): m.run(ENT['keyscan']); loop(m, 1)
+def kpass(m): m.run(ENT['keyscan']); loop(m, 1); del KQ[:]
+def kev(m):
+    """0.10A: a key pass with a model of the stock's key events (0x14856 press, 0x14912 release): in one scan the
+    keys go in bit order (Up, Down, Right, Left); a press with no key held is type 0 and makes it HELD, a press
+    with one held is type 2; a release is a click (type 1) unless a second key came, and clears HELD. The events
+    are dispatched after the scan, with HELD as it is then (as the stock's main loop does), through evlog."""
+    del KQ[:]; m.run(ENT['keyscan']); evs = []
+    for old, new in KQ:
+        held = rd(m.mu, B.HELD, '<B')
+        for k in range(4):
+            if new >> k & 1 and not old >> k & 1:
+                if held == 5: held = k; evs.append((0, k)); m.combo = False
+                else: evs.append((2, k)); m.combo = True
+        for k in range(4):
+            if old >> k & 1 and not new >> k & 1:
+                if not getattr(m, 'combo', False): evs.append((1, k))
+                if k == held or not new: held = 5
+        if not new: m.combo = False
+        m.mu.mem_write(B.HELD, bytes([held]))
+    del KQ[:]
+    for typ, k in evs:
+        m.mu.mem_write(0x10009400, bytes([typ, k, 0, 0, 0, 0, 0, 0])); m.run(ENT['evlog'], regs={4: 0x10009400})
+    loop(m, 1)
 def kset(m, how, *ks):
     v = sum(1 << k for k in ks)
     if how == 'raw': m.mu.mem_write(RAWK, bytes([v]))
@@ -3124,10 +3149,16 @@ rs = dump(m, 7)
 check('0.10 screen: one band asked: that band alone', ([x[1:4] for x in rs], C.decode_band(list(rs[0][3:]))[2] == pic[7 * 240:8 * 240]), ([(B.C_SCREEN, OKS, 7)], True))
 check('0.10 screen: bad: band 15 out of range, two bytes wrong length', (one(m, B.C_SCREEN, 15), one(m, B.C_SCREEN, 1, 2)), ((B.C_SCREEN, B.ST_RANGE), (B.C_SCREEN, B.ST_LEN)))
 rs = [x for x in cmd(m, B.C_SCREEN) if x[0] == ord('r')]
-n0 = len(rs); loop(m, 1); draw(m); rs += [x for x in replies(m) if x[0] == ord('r')]
-for _ in range(20): loop(m, 1); rs += [x for x in replies(m) if x[0] == ord('r')]
-fs = [C.decode_band(list(x[3:]))[1] for x in rs]
-check('0.10 screen: a push while the bands go out shows in the frame counter (tearing seen by the host)', (len(rs), fs[0], fs[-1]), (15, fr, (fr + 1) & 0x3FFF))
+pic2 = bytes(g.getrandbits(8) for _ in range(3600))
+for k in range(20):                               # the screen animates: a new picture and a push between the bands
+    m.mu.mem_write(B.FB, pic2 if k % 2 == 0 else pic); draw(m); loop(m, 1); rs += [x for x in replies(m) if x[0] == ord('r')]
+bands = [C.decode_band(list(x[3:])) for x in rs]
+check('0.10A screen: a dump while the screen animates: 15 bands, one frame counter, the picture of when it was asked',
+      (len(rs), {b[1] for b in bands}, b''.join(b[2] for b in bands) == pic), (15, {fr}, True))
+check('0.10A screen: the snapshot sits clear of the other state, in the peripheral SRAM', (B.XSNAP, B.XSNAP >= B.X10 + B.X10SIZE), (0x200017D4, True))
+rs = dump(m, 2)
+check('0.10A screen: one band asked: from a new snapshot, with the frame counter of now',
+      (C.decode_band(list(rs[0][3:]))[1:] == (xb(m, B.X_FRAME, '<H') & 0x3FFF, pic[480:720]) if len(rs) == 1 else rs), True)
 m = mxm(); m.mu.mem_write(B.FB, pic); din(m, [0xF0, 0x7D, 0x43, B.C_SCREEN, 3, 0xF7])
 q = bytes(m.mu.mem_read(0x10005844, 1024)); w = rd(m.mu, B.DINOW, '<I')
 check('0.10 screen: asked over 5-pin: the band into the 5-pin out queue', (w, q[:4], q[4:7], C.decode_band(list(q[7:w - 1]))[2] == pic[720:960], q[w - 1]),
@@ -3139,11 +3170,14 @@ check('0.10 the command bytes and event', (B.C_KEYS, B.C_HIT, B.C_SCREEN, B.EVFI
 import spadtest, tempfile
 class Emu:
     timed = True
-    def __init__(s, m, last_click=None, beat=0, every=40):
+    def __init__(s, m, last_click=None, beat=0, every=40, lat=0.0, jit=0.0, keys=kpass):
         s.m, s.inbox, s.click, s.beat, s.every = m, [], last_click, beat, every   # a main-loop pass every `every` ticks
+        s.lat, s.jit, s.rng, s.times, s.keys = lat, jit, random.Random(5), [], keys   # 0.10A: USB latency and jitter (s)
     def now(s): return tnow(s.m) / 2000
-    def pull(s): replies(s.m); s.inbox += [list(x) for x in MXMSGS]
+    def pull(s):
+        replies(s.m); new = [list(x) for x in MXMSGS]; s.inbox += new; s.times += [s.now()] * len(new)
     def send(s, msg):
+        if s.lat or s.jit: s.sleep(max(0.0, s.lat + s.rng.uniform(-s.jit, s.jit)))   # on its way to the unit
         if s.m.usbw > 0x180: s.m.usbw = 0           # the ring index back to its start between messages, so that a long
         usb(s.m, list(msg)); s.pull()               # session's bytes stay off the 5-pin ring state at 0x10009C00
     def transact(s, msg, cmd=None, n=1, wait=1.0):
@@ -3156,25 +3190,28 @@ class Emu:
         end = tnow(s.m) + int(sec * 2000)
         while True:
             t = tnow(s.m)
-            on = rd(s.m.mu, B.METRO, '<B') or trmode(s.m) == 4     # (the stock metronome a run switches on is not emulated)
+            for a in s.m.metro[getattr(s, 'nmetro', 0):]:   # 0.10A: the engine's answer to a start or stop sets the switch
+                if a in ('start', 'stop'): s.m.mu.mem_write(B.METRO, bytes([a == 'start']))
+            s.nmetro = len(s.m.metro)
+            on = rd(s.m.mu, B.METRO, '<B') or trmode(s.m) == 4
             if on and s.click is None: s.click, s.beat = t + 20 - 120000 // rd(s.m.mu, B.TEMPO), -1   # switched on: a first click now
             if not on: s.click = None
             nxt = s.click + 120000 // rd(s.m.mu, B.TEMPO) if s.click is not None else None
             if nxt is not None and nxt <= end and nxt <= t + s.every:
                 s.click, s.beat = nxt, s.beat + 1; click(s.m, nxt, s.beat % 4)
             elif t + s.every < end and (nxt is None or t + s.every < nxt):
-                at(s.m, t + s.every); kpass(s.m)
+                at(s.m, t + s.every); s.keys(s.m)
             else:
-                at(s.m, end); kpass(s.m); s.pull(); return
+                at(s.m, end); s.keys(s.m); s.pull(); return
             s.pull()
     def close(s): pass
-def scen(name=None, text=None, upto=None, every=40, lessons=None):
+def scen(name=None, text=None, upto=None, every=40, lessons=None, **emu):
     """A scenario from scenarios/ (its steps before the line `upto`) or a text, on a fresh emulated unit with two
     lessons on its card; lessons/ for play holds GOOD. -> (failures, the report lines, the screenshots folder)"""
     steps, restore = spadtest.parse(text if text is not None else open(os.path.join(spadtest.SCENARIOS, name + '.txt')).read())
     if upto:
         steps = steps[:[' '.join(w) for _, w in steps].index(upto)]
-    em = Emu(hm(sx(trm(lessons or {'B1': GOOD, 'B2': GOOD}))), every=every)
+    em = Emu(hm(sx(trm(lessons or {'B1': GOOD, 'B2': GOOD}))), every=every, **emu)
     out, d = [], tempfile.mkdtemp()
     open(os.path.join(d, '01ROCK.TXT'), 'wb').write(GOOD)
     fails = spadtest.Runner(C.Unit(em), shots=os.path.join(d, 'shots'), lessons=d, out=out.append).run(steps, restore, name or 'text')
@@ -3183,21 +3220,36 @@ def scen(name=None, text=None, upto=None, every=40, lessons=None):
 def note(out, k): return next((l.rsplit('(', 1)[-1].rstrip(')') for l in out if l.startswith('PASS  %3d ' % k)), out)   # step k's note
 fails, out, d = scen('smoke')
 check('0.10 runner: smoke on the emulated unit: every step passes, the screenshot is a PNG, all put back',
-      (fails, out[-2:], open(os.path.join(d, 'home.png'), 'rb').read()[:4]),
+      (fails, out[-2:], open(os.path.join(d, 'home.png'), 'rb').read()[:4] if os.path.isfile(os.path.join(d, 'home.png')) else out),
       (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
-fails, out, d = scen('guided')
+J = dict(lat=0.004, jit=0.003)      # 0.10A: 4 ms of USB latency, +-3 ms of jitter, on every message to the unit
+fails, out, d = scen('guided', **J)
 check('0.10 runner: guided: play takes the lesson file, syncs to the run\'s step and plays 2 bars, all 28 notes on time, none wrong',
-      (fails, note(out, 8), note(out, 10), os.path.isfile(os.path.join(d, 'guided.png'))), (0, 'hits 28', 'got 28', True))
-fails, out, d = scen('graduation')
-check('0.10 runner: graduation: 4 bars on time raise the tempo 60 -> 65', (fails, note(out, 8)), (0, 'got 65'))
-fails, out, d = scen('free')
-check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12)), (0, 'hits 4'))
-fails, out, d = scen('hotkeys', upto='press left+down', every=2)
-check('0.10 runner: hotkeys: S+, the mirror and the lock by injected keys, each on and off again (not the play view: it '
-      'goes through the stock key events, which the emulator does not run)', (fails, out[-1]), (0, 'hotkeys: PASS, 18 steps passed, 0 failed'))
-fails, out, d = scen('training-menu', upto='press down')
-check('0.10 runner: training menu: Left + Down held opens the list (Up / Down / Right are stock key events: not emulated)', (fails, out[-1]),
-      (0, 'training-menu: PASS, 5 steps passed, 0 failed'))
+      (fails, note(out, 8).split(',')[0], note(out, 10), os.path.isfile(os.path.join(d, 'guided.png'))), (0, 'hits 28', 'got 28', True))
+fails, out, d = scen('graduation', **J)
+check('0.10A runner: graduation with USB latency and jitter: the stream times the hits (metronome on), play stops at the '
+      'bar after the tempo steps, 60 -> 65', (fails, 'timed by the unit' in note(out, 9), 'stopped at bar' in note(out, 9), note(out, 11)), (0, True, True, 'got 65'))
+fails, out, d = scen('free', **J)
+check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12).split(',')[0]), (0, 'hits 4'))
+fails, out, d = scen('hotkeys', every=2, keys=kev)
+check('0.10A runner: hotkeys whole, the stock key events modelled (kev): S+, the mirror, the lock, and the play view by '
+      'left>down, each on and off again', (fails, out[-1]), (0, 'hotkeys: PASS, 23 steps passed, 0 failed'))
+fails, out, d = scen(text='set grid off\npress left+down\nexpect grid == on within 500\n', every=2, keys=kev)
+check('0.10A runner: Left + Down set in one scan reach the stock Down first: no play view (as on the unit)', fails, 1)
+fails, out, d = scen('training-menu', every=2, keys=kev)
+check('0.10A runner: training menu whole (kev): the list, Down / Up, the mode screen, GUIDED started, stopped', (fails, out[-1]),
+      (0, 'training-menu: PASS, 24 steps passed, 0 failed'))
+fails, out, d = scen('solo', **J)
+check('0.10A runner: solo: 468 hits in 34 s at 132 BPM sent on schedule, every one answered and counted, every used location hit, '
+      'no NAK or drop, the view darker after it (velocity bars)', (fails, note(out, 10).split(',')[0], note(out, 16)), (0, 'hits 468 in 34.1 s at 132 BPM', 'got 468'))
+m = hm(sx(trm())); del MXMSGS[:]
+for k in range(48):
+    usb(m, [0xF0, 0x7D, 0x43, B.C_HIT, 1 + k % 12, 90, 0xF7])
+loop(m, 1)
+rs = [x for x in replies(m) if x[0] == ord('r') and x[1] == B.C_HIT]
+mt = [list(y) for y in cmd(m, B.C_METRICS) if y[0] == ord('r')]
+check('0.10A hit: 48 hits in one main-loop pass: each run and answered in order, none dropped (the solo peaks at 5 in 100 ms)',
+      ([x[3] for x in rs] == [1 + k % 12 for k in range(48)], C.get14(mt[0][3:], 14), C.get14(mt[0][3:], 16), sum(C.get21(i[3:], 1) for i in mt[1:])), (True, 0, 0, 48))
 fails, out, d = scen(text='set boost on\nset mirror on\nexpect boost == off\nset lock on\nrestore:\nset tempo 100\n')
 u = C.Unit(scen.em)
 check('0.10 runner: a failed step stops the run (the rest skipped), the restore steps run, then all is put back as it was',

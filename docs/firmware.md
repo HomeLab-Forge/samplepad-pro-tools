@@ -39,6 +39,8 @@ way restores the stock firmware.
 | `0x20000100`..`0x20000C64` | Peripheral SRAM: 0.6's MIDI control state (SysEx buffers, reply ring, hit queue, metrics) |
 | `0x20000C64`..`0x20000C74` | Peripheral SRAM: 0.8's pan mirror state (on, pans to send, the Left+Right press time, the engine message) |
 | `0x20000C74`..`0x20001674` | Peripheral SRAM: 0.9's training state (mode, lesson clock, counters, guide levels, hit ring, the lesson list and the parsed lesson) |
+| `0x20001674`..`0x200017D4` | Peripheral SRAM: 0.10's test hook state (injected keys, the hit event, the screen dump and its band message) |
+| `0x200017D4`..`0x200025E4` | Peripheral SRAM: 0.10A's copy of the framebuffer a screen dump sends from |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -2279,6 +2281,63 @@ Not checked on the unit: everything above. In particular, that the stock's key
 timing takes the swapped byte as a real one, and that calling the input handler
 from the main loop with timer 1 held off plays as a hit does. The stock calls it
 from that interrupt, which can preempt the main loop at any point, so it should.
+
+### 0.10A
+
+Fixes from the first tests on the unit. With no screen dump asked, 0.10A
+does what 0.10 does.
+
+**Screen.** On the unit, training redraws the screen on every LCD push, so
+the 15 bands of a `72` dump never came from one frame and `spadctl.py
+screen` gave up. Now the dump copies the framebuffer (3600 bytes) to
+`0x200017D4`, after 0.10's state in the peripheral SRAM, when it is asked
+for, and keeps the frame counter of that moment at `X10 + 18`. Every band
+is sent from the copy with that counter. A single band is copied the same
+way. The copy is a word loop of 900 in the main loop, where the screen is
+not being drawn.
+
+Code: 24132 bytes from `0x38F00` to `0x3ED44`, 44 more than 0.10; 4796
+bytes left below `0x40000`. The patch line on the start-up screen is 20
+characters (`HomeLab Forge V0.10A`), the first that long; it still ends
+before x 214.
+
+Host side ([testing.md](testing.md)):
+
+- The play view toggle is Down arriving while Left is held. Keys injected
+  in one `70` are set in one scan, and the stock scans Down before Left,
+  so Down came first and the toggle never fired. `press left>down` (and
+  `spadctl.py keys left>down`) injects Left, waits 60 ms, then Left + Down.
+  Pressed by hand as `keys left` and then, a call later, `keys left+down`,
+  Left was held alone for a second or more before Down came, and the second
+  toggle (off to on) did not fire. The emulator, with a model of the stock
+  key events, toggles both ways with Left then Down, so the likely cause is
+  what the stock does with a long Left hold on the home page with the view
+  off, which the emulator does not run. Real presses work both ways; the
+  patch's key handling is unchanged.
+- `play` keeps time with the error to the nearest lesson step (not the
+  bar), the median of the last 8 errors (not the mean), each hit's stream
+  message paired with the oldest hit at its location whether counted or
+  not, outliers dropped and the correction held within 40 % of a step and
+  150 ms. It stops at the bar after a graduation tempo step.
+- The emulator now models the metronome switch a run turns on, so the hit
+  stream counts the hits there too; before, no hit was counted in the
+  emulated runs and the correction never ran.
+- `pattern FILE` plays a pattern file of hits on schedule without waiting
+  for each reply; `scenarios/solo.txt` plays `patterns/solo.txt`.
+- `python3 -I spadctl.py test` finds `spadtest.py`.
+
+Tests: a dump while the screen changes between every band reassembles to
+the picture of when it was asked, with one frame counter. `hotkeys` and
+`training-menu` run whole on the emulator with a model of the stock's key
+events (presses in bit order, the second key type 2, a click on release
+unless a second key came, dispatched after the scan); Left + Down in one
+scan fails there as on the unit. `guided`, `graduation`, `free` and `solo`
+run with 4 ms of USB latency and +-3 ms of jitter on every message. 48
+`71` commands in one main-loop pass are all run and answered in order.
+`test_same.py` against 0.10, with 0.10A built at VER `0x04A0`, is all
+identical.
+
+Not checked on the unit: everything above.
 
 ### Velocity
 

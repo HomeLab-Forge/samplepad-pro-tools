@@ -1,0 +1,133 @@
+# A hard drum solo, about 35 s at 132 BPM, for `pattern solo` (docs/testing.md has the format).
+# SPAN ROLE CELLS ...: the next SPAN beats, each role's cells spread evenly over them; + adds layers to the same beats.
+# Cells: . rest, g ghost, x hit, X accent, f flam. Roles: the lesson roles (CR RD T1 T2 FT KK SN HH KP E1A E1B E2),
+# HO and HM the open and half-open hi-hat, CK the pedal chick. KP is the bass drum, KK the second foot, E2 the china.
+tempo 132
+beats 4
+
+# 1-2: ride groove with ghost notes and double-kick bursts
+4 RD X.x.|X.x.|X.x.|X.x.
++ SN ..g.|X.g.|.g.g|X..g
++ KP x..x|....|x.x.|..x.
++ KK ....|....|.x.x|...x
+4 RD X.x.|X.x.|X.xX|X.x.
++ SN ....|X.gg|.g..|X.g.
++ KP x.......|x.x.x.x.|........|x.x.x.x.
++ KK ........|.x.x.x.x|........|.x.x.x.x
+
+# 3: sextuplet tom cascades, down, up, down, snare to floor
+4 T1 Xx....|....xx|Xx....|..x...
++ T2 ..xx..|..xx..|..xx..|...x..
++ FT ....xx|Xx....|....xx|....xX
++ SN ......|......|......|Xx....
++ KP x.....|x.....|x.....|x.....
+
+# 4: flams around the kit on the 8ths, a kick under each, crash on one
+4 SN f.....f.
++ T1 .f...f..
++ T2 ..f.f...
++ FT ...f...f
++ KP xxxxxxxx
++ CR X.......
+
+# 5-6: linear funk: kick, snare and hats never together
+4 KP X...|X...|X..x|...x
++ SN .g.g|..xg|..x.|Xg..
++ HH ..x.|.x..|.x..|..x.
+4 KP X...|X...|X..x|....
++ SN .g.g|..xg|..x.|Xg.X
++ HH ..x.|.x..|.x..|....
++ HO ....|....|....|..x.
+
+# 7: 5 over 4: quintuplets snare to toms, kicks on the beats, five crashes across the bar
+4 SN X....|X....|X....|X....
++ T1 .x..x|.x..x|.x..x|.x..x
++ T2 ..x..|..x..|..x..|..x..
++ FT ...x.|...x.|...x.|...x.
++ KP xxxx
++ CR Xxxxx
++ CK .x.x
+
+# 8: 3 over 4: dotted-8th accents around the kit over kick 16ths, three rides across the bar
+4 CR X...|....|....|X...
++ FT ...X|....|....|...X
++ T1 ....|..X.|....|....
++ T2 ....|....|.X..|....
++ KP x.g.|x.g.|x.g.|x.g.
++ RD xxx
+
+# 9: 32nd rolls, snare then each tom, each rising
+4 SN ggxxxxXX|........|........|........
++ T1 ........|ggxxxxXX|........|........
++ T2 ........|........|ggxxxxXX|........
++ FT ........|........|........|ggxxxxXX
++ KP x...|x...|x...|x...
+
+# 10: linear sextuplets: snare, tom, kick, tom, tom, kick
+4 SN X.....|X.....|X.....|X.....
++ T1 .x.x..|.x.x..|.x.x..|.x.x..
++ KP ..x..x|..x..x|..x..x|..x..x
++ T2 ....x.|....x.|....x.|....x.
+
+# 11: a sextuplet cascade, linear with both feet: tom, kick, tom, kick, tom, kick, down the kit and back
+4 T1 X.....|....x.|X.....|....x.
++ T2 ..x...|..x...|..x...|..x...
++ FT ....x.|X.....|....x.|X.....
++ KP .x...x|...x..|.x...x|...x..
++ KK ...x..|.x...x|...x..|.x...x
++ CR X...
+
+# 12-13: double bass under crash and china: 16ths, then 16th triplets
+4 KP x.x.|x.x.|x.x.|x.x.
++ KK .x.x|.x.x|.x.x|.x.x
++ CR X.X.
++ E2 .x.x.x.x
++ SN .X.X
+4 KP x.x.x.|x.x.x.|x.x.x.|x.x.x.
++ KK .x.x.x|.x.x.x|.x.x.x|.x.x.x
++ CR X...
++ E2 .X.X
++ SN .X.X
+
+# 14: septuplets, snare and toms
+4 SN X.x.x..|X.x.x..|X.x.x..|X.x.x..
++ T1 .x.....|.x.....|.x.....|.x.....
++ T2 ...x...|...x...|...x...|...x...
++ FT .....xx|.....xx|.....xx|.....xX
++ KP x...
+
+# 15-16: two bars of 7/8, 2+2+3 then 3+2+2, then a beat of flams back to 4/4
+3.5 SN X.X.X..
++ T1 .x.x...
++ FT .....xx
++ KP x.x.x..
++ CR X......
+3.5 SN X..X.X.
++ T2 .xx.x.x
++ KP x..x.x.
++ E2 X......
+1 SN f.ff
++ KP x.x.
+
+# 17-18: hi-hat open and closed, the pedal chick closing it
+4 HH xgx.|xgx.|xgx.|xgx.
++ HO ...X|...X|...X|...X
++ CK x...|x...|x...|x...
++ KP X...|....|X.x.|....
++ SN ....|X...|....|X..g
+4 HH xxxx|xx..|xxxx|xx..
++ HO ....|..X.|....|..X.
++ CK ....|....|x...|....
++ KP X..x|..x.|X..x|..x.
++ SN ....|X..g|....|X.gg
+
+# 19-20: a 32nd run around the kit into crash, kick and floor tom together
+3 SN XxxxXxxx|........|........
++ T1 ........|XxxxXxxx|........
++ T2 ........|........|XxxxXx..
++ FT ........|........|......xx
++ KP x...x...x...
++ CK x...........
+1 CR X
++ KP X
++ FT X

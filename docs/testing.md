@@ -1,4 +1,4 @@
-# Testing on the unit (0.10)
+# Testing on the unit (0.10, 0.10A)
 
 Firmware 0.10 lets a host press the keys, play hits and read the screen over
 SysEx (commands `70`, `71`, `72`: [firmware.md, 0.10](firmware.md#010)).
@@ -9,20 +9,29 @@ scenario: a text file of steps, each reported as it passes or fails.
 
 ```
 python3 firmware/spadctl.py keys left+down --ms 1200   # held 1.2 s, then released
+python3 firmware/spadctl.py keys left>down             # Left, 60 ms later Left + Down, released after 200 ms
 python3 firmware/spadctl.py keys none                  # release now; `keys` alone asks
 python3 firmware/spadctl.py hit sn 90                  # a location (1..17, a name or a lesson role) and velocity
 python3 firmware/spadctl.py screen --out home.png      # also .pbm; --text prints # and ., --half at half size
 ```
 
 Key names are `up`, `down`, `right` and `left`, joined by `+`, or the mask
-as a number (bit 0 Up, 1 Down, 2 Right, 3 Left). Hit locations take the
+as a number (bit 0 Up, 1 Down, 2 Right, 3 Left). `>` presses in order:
+`left>down` is Left, then Down with Left still held. Keys injected
+together are set in one scan, and the stock takes them in its scan order
+(Down before Left), so a combination whose order matters, such as the play
+view's Left then Down, needs `>`. Hit locations take the
 names `spadctl.py` uses elsewhere (`pad7`, `kick`, `hh_closed`) and the
 lesson roles (`CR RD T1 T2 FT KK SN HH KP E1A E1B E2`; `HH` is the closed
 hi-hat).
 
-A screen read is 15 bands. If they carry different frame counters, the LCD
-was pushed during the read and the picture may be torn, so it is read again
-until the counters agree or two reads in a row give the same picture.
+A screen read is 15 bands. From 0.10A they are sent from a copy of the
+screen taken when the read is asked for, so they carry one frame counter
+and make one picture even while training animates the screen. On 0.10 the
+bands could carry different counters; then it is read again until the
+counters agree or two reads in a row give the same picture.
+
+`spadctl.py` also runs as `python3 -I firmware/spadctl.py ...`.
 
 ## Scenarios
 
@@ -45,12 +54,13 @@ every step passed and everything was put back. Screenshots go to
 
 | Scenario | Checks |
 |---|---|
-| `smoke` | reads only: version, state, training mode, keys, one screenshot |
-| `hotkeys` | Up + Down (S+), Left + Right short (mirror), held 1 s (lock), Left + Down short (play view), each on and off |
+| `smoke` | reads only: version, state (waits up to 15 s for a kit load), training mode, keys, one screenshot |
+| `hotkeys` | Up + Down (S+), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off |
 | `training-menu` | Left + Down held opens the list, Down / Up move, Right opens the mode screen, GUIDED started by Right, Left + Down held stops it |
 | `guided` | `train start 1 guided`, 2 bars of lesson 1 played on time: hits scored, at least 20 on time, none wrong |
-| `graduation` | `train start 1 grad`, 4 bars on time: the tempo 5 BPM up |
+| `graduation` | `train start 1 grad`, up to 8 bars on time: the tempo 5 BPM up, at least 4 bars done |
 | `free` | `train start 1 free`, three hits and a screenshot of the verdicts, then a bar of snare quarters |
+| `solo` | `patterns/solo.txt`, a 34 s solo at 132 BPM, with the play view on and the stream off: every hit answered and counted, each used location hit, the largest velocity 120, the mean 60 to 100, no NAK or drop, the view darker at the end than before (the velocity bars) |
 
 `guided` and `graduation` play the lesson the run is on from the file of the
 same position in `lessons/`, so the card's `KITS/TRAIN` must hold the same
@@ -62,7 +72,7 @@ One step a line; `#` starts a comment.
 
 | Step | Does |
 |---|---|
-| `press KEYS [MS]` | the keys for MS ms (default 150), then waits until they are released and 250 ms more |
+| `press KEYS [MS]` | the keys for MS ms (default 150), then waits until they are released and 250 ms more; `left>down` in order |
 | `hold KEYS MS` | the same, MS required: for holds (1 s or more opens what a real hold opens) |
 | `hit LOC VEL` | one hit; the reply must name the input asked |
 | `wait MS` | waits |
@@ -73,12 +83,14 @@ One step a line; `#` starts a comment.
 | `expect SRC[.FIELD] OP VALUE [within MS]` | OP `== != < <= > >= in`; asked again every 50 ms until it holds or MS have passed |
 | `play LESSON\|current [BARS] [offset MS]` | the lesson's notes on time for BARS bars (default 1), from the run's next bar |
 | `beat LOC[,LOC] every DIV for N bars [vel V]` | DIV evenly spaced hits a bar; on a run's bars if one is going, else from now |
+| `pattern FILE [bpm N]` | a pattern file from `firmware/patterns/` on schedule from now, without waiting for each reply; then every hit must be answered and taken. Marks `@pattern.hits` |
 | `screenshot NAME` | `NAME.png` in the screenshots folder |
 | `echo TEXT` | prints TEXT in the report |
 
 Sources: `state.FIELD` and `train.FIELD` (the fields `spadctl.py state` and
-`train state` print), `metrics.FIELD` (the summary, `hits` in all,
-`LOCATION_hits`), `version.protocol`, `version.name`, `tempo`, `keys`, and
+`train state` print), `metrics.FIELD` (the summary, `hits`, `vel_max` and
+`vel_avg` in all, `LOCATION_hits`, `LOCATION_vel_max`, `LOCATION_vel_avg`),
+`screen.ink` (the dark pixels), `version.protocol`, `version.name`, `tempo`, `keys`, and
 the switches `metro lock boost grid mirror stream events` (1 on, 0 off).
 VALUE is a number, `on` or `off`, a word (`list`, `guided`), another field
 (`train.bpm_start + 5`), or a marked one (`@train.lesson - 1`). `in` takes a
@@ -87,11 +99,42 @@ comma-separated list (`train.mode in demo,mode`).
 **Playing in time.** `play` and `beat` find a training run's bars by asking
 `train state` until its step changes, then send each hit at its time. With
 the hit stream on (they switch it on for the run and back after), each hit
-the unit times against the metronome comes back with its 16th and surplus,
-and the later hits are moved by the mean error so far. That takes out the
-USB latency. `play` needs a guided, graduation or free run; a wait-for-me
-run has no clock. The tempo is read once, so a graduation step ends what
-`play` can keep in time: stop at that bar.
+the unit times against the metronome comes back with its 16th and surplus.
+Its error is taken to the nearest step of the lesson (`beat`: of its
+division), and the later hits are moved by the median of the last 8 errors,
+held within 40 % of a step and 150 ms. That takes out the USB latency. Each
+stream message goes with the oldest hit sent at its location, counted or
+not; an error more than max(20 ms, an eighth of a step) off the median is
+dropped, and after 4 dropped in a row the median starts afresh, so a lasting
+change in latency is taken up. The note gives the hits, how many the unit
+timed, the mean and worst error. `play` needs a guided, graduation or free
+run; a wait-for-me run has no clock. The tempo is read once, so `play` stops
+at the bar after a tempo step (event 6, a graduation).
+
+**Patterns.** A pattern file (`firmware/patterns/`) holds hits for `pattern`:
+
+```
+tempo 132
+4 RD X.x.|X.x.|X.x.|X.x.      # SPAN ROLE CELLS: the next 4 beats, 16 cells: 16ths
++ SN ..g.|X.g.|.g.g|X..g      # + : more layers on the same beats
+4 SN X....|X....|X....|X....  # 20 cells in 4 beats: quintuplets
++ CR Xxxxx                    # 5 cells in 4 beats: 5 over 4
+1 SN f.ff                     # f: a flam, a grace of 40 30 ms before a main note of 115
+```
+
+Each line is SPAN ROLE CELLS [ROLE CELLS ...]: the next SPAN beats (`2`,
+`1/2`, `3.5`), each role's cells spread evenly over them. Cells: `.` rest,
+`g` ghost (30), `x` (90), `X` accent (120), `f` flam; `|` is ignored. Roles
+are the lesson roles and `HO`, `HM` (hi-hat open, half open), `CK` (the
+pedal chick), `SP` (splash), or any location name. The hits go out on
+schedule while the replies are collected as they come; the note gives how
+late the sends were and, over the raw port, how long the replies took.
+
+**How fast hits can go.** A `71` runs in the main loop when the stock USB
+parser hands over its bytes, so every command waiting is run in the same
+pass, and the reply goes into the 96-packet reply ring. On the emulator, 48
+in one pass were all run and answered in order. The solo peaks at 5 hits in
+100 ms and 22 in a second.
 
 ## Safety
 
@@ -109,12 +152,18 @@ Hits sound on the unit as real ones do.
 
 ## Without the unit
 
-`test_forge_patch.py` runs `smoke`, `guided`, `graduation` and `free` whole
-on the emulated unit, through a transport that feeds the USB ring and runs
-the main loop and the metronome's clicks as time passes, and checks that a
-failed step stops the run and everything is put back. `hotkeys` and
-`training-menu` run up to the steps that go through the stock's own key
-events (the play view, Up / Down / Right in the menu), which the emulator does
-not run. `test_spadctl.py` checks the key names, the screen files and
-tearing, the hit reply check, the lesson parser on every starter lesson, that
-every scenario parses, and the timing correction against a simulated clock.
+`test_forge_patch.py` runs every scenario whole on the emulated unit,
+through a transport that feeds the USB ring and runs the main loop and the
+metronome's clicks as time passes, and checks that a failed step stops the
+run and everything is put back. The timed ones (`guided`, `graduation`,
+`free`, `solo`) get 4 ms of USB latency and +-3 ms of jitter on every
+message. `hotkeys` and `training-menu` run with a model of the stock's key
+events (the emulator does not run the stock scanner): in a scan the keys
+go in bit order, a press with no key held is type 0 and becomes the held
+key, a press with one held is type 2, a release is a click unless a second
+key came; the events are dispatched after the scan. Left + Down injected
+together fails there as it does on the unit. `test_spadctl.py` checks the
+key names and ordered presses, the screen files and tearing, the hit reply
+check, the lesson and pattern parsers, that every scenario parses, `python3
+-I`, and the timing correction against a simulated clock with jitter,
+uncounted hits, lost stream messages, spikes and a jump in latency.

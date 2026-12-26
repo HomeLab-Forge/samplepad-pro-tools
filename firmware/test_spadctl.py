@@ -152,8 +152,8 @@ check('lesson files (0.10): every starter lesson parses, steps = grid x bars, ev
       [x['name'] for x in ls if len(x['steps']) != x['grid'] * x['bars'] or any(not 1 <= l <= 17 for st in x['steps'] for l, _ in st)], [])
 VERBS = set(T.VERBS)
 sc = {n: T.parse(open(T.find(n)).read()) for n in T.names()}
-check('scenarios (0.10): the six, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
-      (['free', 'graduation', 'guided', 'hotkeys', 'smoke', 'training-menu'], []))
+check('scenarios (0.10A): the seven, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
+      (['free', 'graduation', 'guided', 'hotkeys', 'smoke', 'solo', 'training-menu'], []))
 check('scenario text (0.10): comments, blank lines, the restore section', T.parse('# x\npress up\n\nwait 10  # ms\nrestore:\nset tempo 90\n'),
       ([(2, ['press', 'up']), (4, ['wait', '10'])], [(6, ['set', 'tempo', '90'])]))
 check('values (0.10): on/off as 1/0, numbers, words', [T.literal(x) for x in ('on', 'OFF', '-3', 'list', '0.10')], [1, 0, -3, 'list', '0.10'])
@@ -166,20 +166,65 @@ class Clock(Fake):
     """A unit on a 120 BPM grid from `origin` (host seconds), hits landing `late` s after they are sent; each hit
     answered and streamed with its 16th and surplus, as 0.6's hit stream does."""
     timed = True
-    def __init__(self, origin, late):
+    def __init__(self, origin, late, jitter=0.0, uncounted=(), lost=(), spikes=(), spike=0.080):
         super().__init__(); self.t, self.origin, self.late, self.err = 10.0, origin, late, []
+        import random
+        self.jitter, self.rng, self.uncounted, self.lost, self.spikes, self.spike = jitter, random.Random(3), uncounted, lost, spikes, spike
     def now(self): return self.t
     def sleep(self, s): self.t += max(0, s)
     def send(self, msg):
-        loc, vel = msg[4], msg[5]
-        ms = (self.t + self.late - self.origin) * 1000
+        loc, vel, i = msg[4], msg[5], len(self.err)
+        late = self.late + self.rng.uniform(-self.jitter, self.jitter) + (self.spike if i in self.spikes else 0)
+        ms = (self.t + late - self.origin) * 1000
         k = round(ms / 125); sur = round(ms - k * 125); self.err.append(ms - k * 125)
-        self.inbox += [frm('r', 0x71, 0, loc, vel, loc, 1), frm('h', loc, vel, 0, 1, k % 16, *divmod(sur + 512, 128))]
+        self.inbox.append(frm('r', 0x71, 0, loc, vel, loc, 1))
+        if i not in self.lost:     # the stream's queue full: no message for this hit
+            self.inbox.append(frm('h', loc, vel, 0, 0 if i in self.uncounted else 1, k % 16, *divmod(sur + 512, 128)))
 tr = Clock(origin=12.0, late=0.035)
 r = T.Runner(C.Unit(tr), out=lambda *a: None)
 note = r.perform([(b, k / 8, 7, 96) for b in range(2) for k in range(8)], 2.0, 12.0, 2000 / 8, tempo=120)
 check('play timing (0.10): hits 35 ms late (latency) are pulled onto the grid from the second on, by the stream\'s surplus',
       (note.split(',')[0], round(tr.err[0]), [round(e) for e in tr.err[1:]] == [0] * 15), ('hits 16', 35, True))
+# 0.10A: ordered presses, the pattern files, python3 -I
+check('keys (0.10A): left>down is Left, then Left + Down; up+right>left adds Left to both', (C.keyseq('left>down'), C.keyseq('up+right>left'), C.keyseq('up')),
+      ([8, 10], [5, 13], [1]))
+f = Fake([frm('r', 0x70, 0, 8, 0, 0)], [frm('r', 0x70, 0, 10, 1, 72)])
+check('keys (0.10A): press sends Left held, then Left + Down for the ms asked', (C.Unit(f).press([8, 10], 200), f.sent),
+      ((10, 200), [bytes(C.build('keys', 8)), bytes(C.build('keys', 10, 1, 72))]))
+P = T.pattern('tempo 132\n1 SN x.g.\n+ KP X\n1 T1 xxxxxx\n1/2 FT f\n2 CR xxxxx KK xxxx\n')
+ev = sorted(P['events'])
+check('pattern (0.10A): tempo, 16ths, a layer on the same beat, sextuplets, a flam (grace 30 ms early), 5 over 4',
+      (P['tempo'], P['length'], [e for e in ev if e[0] < 1], [round(e[0], 3) for e in ev if e[2] == 3][:3], [e for e in ev if e[2] == 5],
+       [round(e[0], 2) for e in ev if e[2] == 1], [e[0] for e in ev if e[2] == 6]),
+      (132, 4.5, [(0.0, 0.0, 7, 90), (0.0, 0.0, 12, 120), (0.5, 0.0, 7, 30)], [1.0, 1.167, 1.333], [(2.0, -0.03, 5, 40), (2.0, 0.0, 5, 115)],
+       [2.5, 2.9, 3.3, 3.7, 4.1], [2.5, 3.0, 3.5, 4.0]))
+for bad in ('1 SN xq', '1 ZZ x', 'x SN x', '+ SN x', '1 SN'):
+    try:
+        T.pattern(bad); check('pattern: %r refused' % bad, False, True)
+    except T.Fail:
+        pass
+P = T.pattern(open(os.path.join(T.PATTERNS, 'solo.txt')).read())
+ts = sorted(b * 60 / P['tempo'] + dt for b, dt, _, _ in P['events'])
+check('pattern (0.10A): solo.txt: 132 BPM, 76 beats (about 34.5 s), 468 hits on 12 locations, 30 ms apart at the closest',
+      (P['tempo'], P['length'], len(ts), len({e[2] for e in P['events']}), round(min(b - a for a, b in zip(ts, ts[1:]) if b - a > 1e-6) * 1000)),
+      (132, 76.0, 468, 12, 30))
+import subprocess
+r = subprocess.run([sys.executable, '-I', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'spadctl.py'), 'test', 'list'], capture_output=True, text=True)
+check('python3 -I spadctl.py test list finds spadtest (0.10A)', (r.returncode, 'solo' in r.stdout.split()), (0, True))
+# 0.10A: USB jitter of +-6 ms on 30 ms, every third hit not counted, two stream messages lost, two 80 ms spikes;
+# on the 4-step lesson grid (two locations, one a 16th later): the correction keeps to the grid and does not run away
+tr = Clock(origin=12.0, late=0.030, jitter=0.006, uncounted=range(0, 64, 3), lost=(9, 30), spikes=(12, 40))
+r = T.Runner(C.Unit(tr), out=lambda *a: None)
+ev = [(b, k / 16, 7 if k % 2 else 15, 96) for b in range(4) for k in range(0, 16, 2)] + [(b, k / 16, 6, 96) for b in range(4) for k in (1, 9)]
+note = r.perform(ev, 2.0, 12.0, 2000 / 16, tempo=120)
+late = [round(e) for i, e in enumerate(tr.err) if i > 2 and i not in (12, 40)]
+check('play timing (0.10A): with jitter, uncounted hits, lost stream messages and spikes every later hit within 10 ms',
+      (note.split(',')[0], max(map(abs, late)) <= 10, 'not counted' in note), ('hits 40', True, True))
+tr = Clock(origin=12.0, late=0.010, spikes=range(8, 40), spike=0.040)   # the latency jumps by 40 ms and stays
+r = T.Runner(C.Unit(tr), out=lambda *a: None)
+r.perform([(b, k / 8, 7, 96) for b in range(5) for k in range(8)], 2.0, 12.0, 2000 / 8, tempo=120)
+check('play timing (0.10A): a lasting jump in latency is taken up after 4 outliers (the median started afresh)',
+      [round(e) for e in tr.err[16:40]] == [0] * 24, True)
 try:
     import forge_patch as B
     check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),

@@ -10,7 +10,7 @@
     python3 spadctl.py get globals       set global hh_open 100
     python3 spadctl.py state             kits               metrics [reset]
     python3 spadctl.py stream on|off     events on|off      watch
-    python3 spadctl.py keys left+down --ms 1200   hit sn 90   screen [--out FILE.png] [--text] [--half]  (0.10)
+    python3 spadctl.py keys left+down --ms 1200   keys left>down   hit sn 90   screen [--out FILE.png] [--text] [--half]  (0.10)
     python3 spadctl.py test smoke [--shots DIR]   (0.10: a scenario from scenarios/, docs/testing.md)
 
 It sends with `amidi -p PORT -S HEX` and reads the reply in the same call (`-d -t SECONDS`). The port is the
@@ -20,7 +20,8 @@ a SamplePad controller enabled (Bitwig, for one) keeps it, so switch that contro
 Commands go out as F0 7D 43 <cmd> <data...> F7 and come back as F0 7D 53 <seq> 'r' <cmd> <status> <data...> F7.
 The 0.6 section of docs/firmware.md is the protocol.
 """
-import argparse, re, subprocess, sys, time
+import argparse, os, re, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # spadtest beside it, also under python3 -I
 
 MAKER, TO_UNIT, FROM_UNIT = 0x7D, 0x43, 0x53
 QUERY = 0x7F
@@ -291,6 +292,15 @@ def keymask(text):
     return v
 
 
+def keyseq(text):
+    """0.10A: 'left>down' -> [8, 10]: Left pressed, then Down with Left still held (each step adds its keys)."""
+    out, v = [], 0
+    for part in text.split('>'):
+        v |= keymask(part)
+        out.append(v)
+    return out
+
+
 def keynames(v): return '+'.join(k for k, b in KEYBITS.items() if v & b) or 'none'
 
 
@@ -412,6 +422,7 @@ class RawMidi:
         except OSError as e:
             raise SpadError('cannot open %s: %s (another program holding it?)' % (rawpath(port), e.strerror))
         self.inbox, self.cv, self.split, self.alive = [], threading.Condition(), Splitter(), True
+        self.times = []                   # 0.10A: when each message in inbox came (monotonic s)
         self.t = threading.Thread(target=self._read, daemon=True)
         self.t.start()
 
@@ -429,6 +440,7 @@ class RawMidi:
             if ms:
                 with self.cv:
                     self.inbox += ms
+                    self.times += [time.monotonic()] * len(ms)
                     self.cv.notify_all()
 
     def now(self): return time.monotonic()
@@ -487,6 +499,15 @@ class Unit:
         d = self.ask('keys', *([] if mask is None else [mask] + (u14(ms) if ms else [])))
         return d[0], get14(d, 1)
 
+    def press(self, seq, ms, gap=0.06):
+        """0.10A: keys pressed in order (keyseq): each step held `gap` s (a scan or more) before the next is added,
+        the last held `ms` ms, then all released by the unit. A combination whose order matters (Left, then Down:
+        the play view) needs this: keys set in one scan reach the stock in its scan order."""
+        for v in seq[:-1]:
+            self.keys(v, 0)
+            self.tr.sleep(gap)
+        return self.keys(seq[-1], ms)
+
     def hit(self, loc, vel):
         d = self.ask('hit', loc, vel)
         if d[:2] != [loc, vel] or d[2] != loc or d[3] != 1:
@@ -537,6 +558,8 @@ def commands(args, a, verb, u, port, wait):
         # 0.10: keys as if pressed: keys MASK|NAMES [--ms N]; no keys: a query; none: release
         if len(a) == 1:
             k, left = u.keys()
+        elif '>' in a[1]:
+            k, left = u.press(keyseq(a[1]), args.ms or 200)
         else:
             k, left = u.keys(keymask(a[1]), args.ms)
         print('keys', keynames(k), '(%d ms left)' % left if left else '')

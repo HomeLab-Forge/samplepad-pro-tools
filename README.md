@@ -128,7 +128,7 @@ port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
 | `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |
 | `get globals`, `set global hh_open 100`, `save globals` | the Options pages (17 settings), Save Global |
 | `metrics [reset]`, `stream on\|off`, `events on\|off`, `watch` | hit counts and timing per pad; live hits and state changes |
-| `keys left+down --ms 1200`, `hit sn 90`, `screen --out home.png` | keys pressed, a hit played, the screen read back (0.10) |
+| `keys left+down --ms 1200`, `keys left>down`, `hit sn 90`, `screen --out home.png` | keys pressed (together, or in order), a hit played, the screen read back (0.10, 0.10A) |
 | `test smoke` | a test scenario from `firmware/scenarios/`: [docs/testing.md](docs/testing.md) |
 
 Protocol: [docs/firmware.md, 0.6](docs/firmware.md#06).
@@ -152,7 +152,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.6, 0.8, 0.9A and 0.10 (test hooks over SysEx, docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A and 0.10A (fixes from those runs, docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and

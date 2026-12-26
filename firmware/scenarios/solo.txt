@@ -1,0 +1,32 @@
+# A hard drum solo, about 34 s at 132 BPM (patterns/solo.txt), played with 71 hits: the play view's velocity
+# bars, the hit tempo and the metrics take each hit as played. On the home page, no training run, a kit loaded.
+expect train.mode == off
+expect state.loading == 0 within 15000
+set grid on
+set stream off
+metrics reset
+wait 2500
+mark screen
+pattern solo
+screenshot solo
+expect screen.ink > @screen.ink
+expect metrics.naks == 0
+expect metrics.hit_drops == 0
+expect metrics.ring_drops == 0
+expect metrics.hits == @pattern.hits
+expect metrics.pad1_hits > 0
+expect metrics.pad2_hits > 0
+expect metrics.pad3_hits > 0
+expect metrics.pad4_hits > 0
+expect metrics.pad5_hits > 0
+expect metrics.pad6_hits > 0
+expect metrics.pad7_hits > 0
+expect metrics.ext2_hits > 0
+expect metrics.kick_hits > 0
+expect metrics.hh_open_hits > 0
+expect metrics.hh_closed_hits > 0
+expect metrics.hh_pedal_hits > 0
+expect metrics.vel_max == 120
+expect metrics.vel_avg >= 60
+expect metrics.vel_avg <= 100
+expect metrics.pad7_vel_max == 120

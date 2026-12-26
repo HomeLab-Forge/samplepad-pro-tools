@@ -10,10 +10,13 @@ import spadctl as C
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCENARIOS = os.path.join(HERE, 'scenarios')
 LESSONS = os.path.join(os.path.dirname(HERE), 'lessons')
+PATTERNS = os.path.join(HERE, 'patterns')
 SWITCHES = ('metro', 'lock', 'boost', 'grid', 'mirror', 'stream', 'events')
-VERBS = ('press', 'hold', 'hit', 'wait', 'set', 'train', 'metrics', 'mark', 'expect', 'play', 'beat', 'screenshot', 'echo')
+VERBS = ('press', 'hold', 'hit', 'wait', 'set', 'train', 'metrics', 'mark', 'expect', 'play', 'beat', 'pattern', 'screenshot',
+         'echo')
 OPS = ('==', '!=', '<=', '>=', '<', '>', 'in')
 SETTLE = 0.25                 # s after a timed key press is due, for the stock to act on the release
+FLAM = 0.030                  # s a flam's grace note comes before its main note (pattern files)
 
 
 class Fail(Exception):
@@ -82,6 +85,67 @@ def lesson(text):
     return {'name': hdr['NAME'], 'beats': beats, 'grid': grid, 'bars': n // grid, 'steps': steps}
 
 
+# --- pattern files (0.10A) ----------------------------------------------------------------------------------
+
+PVEL = {'g': 30, 'x': 90, 'X': 120}
+PROLES = {'ho': 13, 'hm': 14, 'ck': 16, 'sp': 17}   # beyond the lesson roles: hi-hat open, half, the pedal chick, splash
+
+
+def pattern(text):
+    """A pattern file -> {'tempo', 'beats', 'events': [(beat, seconds offset, location, velocity)], 'length' (beats)}.
+
+    `tempo N` and `beats N` set the tempo and the beats a bar (for the bar numbers in errors). Every other line is
+    SPAN ROLE CELLS [ROLE CELLS ...]: the next SPAN beats (2, 1/2, 3.5), each ROLE's cells spread evenly across them,
+    so 4 cells in a beat are 16ths, 6 sextuplets, 5 and 4 on one line 5 over 4. A line starting with + adds
+    layers to the span of the line before. Cells: . rest, g ghost (30), x (90), X accent (120), f flam (a grace
+    of 40, FLAM s before a main note of 115); | inside the cells is ignored."""
+    from fractions import Fraction
+    out = {'tempo': 120, 'beats': 4, 'events': []}
+    pos, span = Fraction(0), None
+    for n, line in enumerate(text.splitlines(), 1):
+        w = line.split('#', 1)[0].split()
+        if not w:
+            continue
+        if w[0].lower() in ('tempo', 'beats'):
+            out[w[0].lower()] = int(w[1])
+            continue
+        if w[0] == '+':
+            if span is None:
+                raise Fail('pattern line %d: + with no line before' % n)
+            pos -= span
+        else:
+            try:
+                span = Fraction(w[0])
+            except ValueError:
+                raise Fail('pattern line %d: SPAN ROLE CELLS ..., SPAN in beats' % n)
+        if len(w) < 3 or len(w) % 2 == 0:
+            raise Fail('pattern line %d: SPAN then ROLE CELLS pairs' % n)
+        for role, cells in zip(w[1::2], w[2::2]):
+            try:
+                loc = PROLES.get(role.lower()) or C.location(role)
+            except ValueError:
+                raise Fail('pattern line %d: unknown role %r' % (n, role))
+            cells = cells.replace('|', '')
+            for i, c in enumerate(cells):
+                b = float(pos + span * i / len(cells))
+                if c == '.':
+                    continue
+                if c == 'f':
+                    out['events'] += [(b, -FLAM, loc, 40), (b, 0.0, loc, 115)]
+                elif c in PVEL:
+                    out['events'].append((b, 0.0, loc, PVEL[c]))
+                else:
+                    raise Fail('pattern line %d: cell %r (. g x X f)' % (n, c))
+        pos += span
+    out['length'] = float(pos)
+    return out
+
+
+def median(v):
+    v = sorted(v)
+    return (v[len(v) // 2] + v[(len(v) - 1) // 2]) / 2
+
+
 # --- the runner ----------------------------------------------------------------------------------------------
 
 def literal(t):
@@ -114,16 +178,23 @@ class Runner:
             m = u.metrics()
             v = {k: x for k, x in m.items() if k != 'locations'}
             v['hits'] = sum(x['hits'] for x in m['locations'])
+            v['vel_max'] = max([x['vel_max'] for x in m['locations']] or [0])
+            v['vel_avg'] = sum(x['vel_sum'] for x in m['locations']) // max(1, v['hits'])
             for x in m['locations']:
-                v[C.LOCS[x['loc'] - 1] + '_hits'] = x['hits']
+                n = C.LOCS[x['loc'] - 1]
+                v[n + '_hits'], v[n + '_vel_max'] = x['hits'], x['vel_max']
+                v[n + '_vel_avg'] = x['vel_sum'] // max(1, x['hits'])
             return v
+        if src == 'screen':
+            fb = u.screen()
+            return {'ink': sum(bin(b).count('1') for b in fb)}
         if src in SWITCHES:
             return {'': u.onoff(src)}
         if src == 'tempo':
             return {'': u.tempo()}
         if src == 'keys':
             return {'': u.keys()[0]}
-        raise Fail('unknown source %r (state, train, metrics, version, tempo, keys, %s)' % (src, ', '.join(SWITCHES)))
+        raise Fail('unknown source %r (state, train, metrics, version, tempo, keys, screen, %s)' % (src, ', '.join(SWITCHES)))
 
     def get(self, ref):
         marked = ref.startswith('@')
@@ -173,10 +244,13 @@ class Runner:
 
     # keys
     def press(self, keys, ms):
-        mask = C.keymask(keys)
-        if not mask or not 0 < ms < 16384:
+        seq = C.keyseq(keys)
+        if not seq[0] or not 0 < ms < 16384:
             raise Fail('press KEYS [MS], keys not none, 1..16383 ms')
-        self.u.keys(mask, ms)
+        if len(seq) > 1:
+            self.u.press(seq, ms)           # left>down: Left, a scan later Down with it
+        else:
+            self.u.keys(seq[0], ms)
         self.tr.sleep(ms / 1000 + SETTLE)
 
     # playing in time
@@ -196,15 +270,53 @@ class Runner:
             self.tr.sleep(0.002)
         raise Fail('the training step did not move (is a guided, graduation or free run going?)')
 
-    def perform(self, events, bar_s, t0, period, offset=0.0, tempo=120):
+    def perform(self, events, bar_s, t0, period, offset=0.0, tempo=120, stop=None):
         """Send hits at t0 + (bar + frac) x bar_s: events [(bar, frac, location, velocity)]. With the hit stream on,
-        each counted hit's metronome position corrects the later ones (the mean error so far, within half a period)."""
+        each hit the unit times against the metronome gives its error to the nearest step (period ms); the later
+        hits are moved by the median of the last 8 errors (as if uncorrected), within 40 % of a step and 150 ms.
+        A stream message is paired with the oldest hit sent at its location (counted or not: one message a hit), an
+        error more than max(20 ms, period / 8) off the median is dropped, and 4 dropped in a row start it afresh.
+        stop(msg) true for a message: no more hits from the next bar on (a graduation's tempo step)."""
         if not self.tr.timed:
             raise Fail('playing in time needs replies as they come: run with --via raw')
         six_ms, bar_ms = 15000 / tempo, bar_s * 1000
-        mark, pending, raw, seen, sent = len(self.tr.inbox), [], [], [], 0
+        lim, dev = min(0.4 * period, 150), max(20, period / 8)
+        st = {'mark': len(self.tr.inbox), 'out': 0, 'uncounted': 0, 'stop_bar': None}
+        pending, raw, seen, sent = [], [], [], 0
+
+        def take(bar):
+            for msg in self.tr.inbox[st['mark']:]:
+                p = C.parse(msg)
+                if stop and st['stop_bar'] is None and stop(p):
+                    st['stop_bar'] = bar + 1
+                if not (p and p[0] == 'h'):
+                    continue
+                h = p[1]
+                i = next((i for i, x in enumerate(pending) if x[0] == h['loc']), None)
+                if i is None:
+                    continue
+                pl, pf, pc = pending.pop(i)
+                if not h['counted']:
+                    st['uncounted'] += 1
+                    continue
+                got = h['count'] * six_ms + h['surplus_ms']
+                e = (got - pf * bar_ms + period / 2) % period - period / 2
+                r = e - pc * 1000                          # as if not corrected
+                if len(raw) >= 3 and abs(r - median(raw[-8:])) > dev:
+                    st['out'] += 1
+                    if st['out'] >= 4:
+                        del raw[:]
+                    continue
+                st['out'] = 0
+                seen.append(e)
+                raw.append(r)
+            st['mark'] = len(self.tr.inbox)
+
         for bar, frac, loc, vel in sorted(events, key=lambda e: (e[0] + e[1], e[2])):
-            corr = -sum(raw[-8:]) / len(raw[-8:]) / 1000 if raw else 0
+            take(bar)
+            if st['stop_bar'] is not None and bar >= st['stop_bar']:
+                break
+            corr = max(-lim, min(lim, -median(raw[-8:]))) / 1000 if raw else 0
             due = t0 + (bar + frac) * bar_s + offset + corr
             wait = due - self.tr.now()
             if wait > 0:
@@ -212,26 +324,20 @@ class Runner:
             self.tr.send(C.build('hit', loc, vel))
             pending.append((loc, frac, corr))
             sent += 1
-            # what came back: hit replies and, with the stream on, the hits
-            for msg in self.tr.inbox[mark:]:
-                p = C.parse(msg)
-                if p and p[0] == 'h' and p[1]['counted']:
-                    h = p[1]
-                    for i, (pl, pf, pc) in enumerate(pending):
-                        if pl == h['loc']:
-                            got = h['count'] * six_ms + h['surplus_ms']
-                            e = (got - pf * bar_ms + period / 2) % period - period / 2
-                            seen.append(e)
-                            raw.append(e - pc * 1000)      # as if not corrected
-                            del pending[i]
-                            break
-            mark = len(self.tr.inbox)
         self.tr.sleep(0.3)
+        take(None)
         rs = C.replies(self.tr.inbox, 'hit')[-sent:] if sent else []
         bad = [r for r in rs if r[0] != 0 or r[1][3] != 1]
         if len(rs) < sent or bad:
             raise Fail('%d hits sent, %d replies, %d not taken' % (sent, len(rs), len(bad)))
-        return 'hits %d%s' % (sent, ', %d timed by the unit, mean %+.1f ms' % (len(seen), sum(seen) / len(seen)) if seen else '')
+        note = 'hits %d' % sent
+        if seen:
+            note += ', %d timed by the unit, mean %+.1f ms, worst %+.1f ms' % (len(seen), sum(seen) / len(seen), max(seen, key=abs))
+        if st['uncounted']:
+            note += ', %d not counted' % st['uncounted']
+        if st['stop_bar'] is not None:
+            note += ', stopped at bar %d: the tempo stepped' % (st['stop_bar'] + 1)
+        return note
 
     def with_stream(self, fn):
         was = self.u.onoff('stream')
@@ -268,7 +374,9 @@ class Runner:
             t0 = self.sync(t)
             ev = [(k // spb, (k % spb) / spb, loc, vel) for k in range(bars * spb)
                   for loc, vel in L['steps'][k % len(L['steps'])]]
-            return self.perform(ev, bar_s, t0, bar_s * 1000, offset, t['tempo'])
+            # the tempo is read once: a graduation's step (event 6) ends the playing at the next bar
+            return self.perform(ev, bar_s, t0, bar_s * 1000 / spb, offset, t['tempo'],
+                                stop=lambda p: bool(p) and p[0] == 'e' and p[1] == 6 and p[2] != t['tempo'])
         return self.with_stream(go)
 
     def beat(self, w):
@@ -292,6 +400,44 @@ class Runner:
             ev = [(b, k / div, loc, vel) for b in range(bars) for k in range(div) for loc in locs]
             return self.perform(ev, bar_s, t0, bar_s * 1000 / div, 0.0, tempo)
         return self.with_stream(go)
+
+    def pattern(self, w):
+        """pattern FILE [bpm N]: a pattern file (patterns/), its hits sent on schedule from now without waiting for
+        each reply; then every hit must have been answered and taken. Marks `pattern` (hits, the locations used)."""
+        if not w:
+            raise Fail('pattern FILE [bpm N]')
+        if not self.tr.timed:
+            raise Fail('a pattern needs replies as they come: run with --via raw')
+        path = next((p for p in (w[0], os.path.join(PATTERNS, w[0]), os.path.join(PATTERNS, w[0] + '.txt'))
+                     if os.path.isfile(p)), None)
+        if not path:
+            raise Fail('no pattern %r in %s' % (w[0], PATTERNS))
+        P = pattern(open(path, encoding='ascii', errors='replace').read())
+        bpm = int(w[w.index('bpm') + 1]) if 'bpm' in w else P['tempo']
+        beat_s = 60 / bpm
+        ev = sorted((b * beat_s + dt, loc, vel) for b, dt, loc, vel in P['events'])
+        mark, t0, sends, late = len(self.tr.inbox), self.tr.now() + 0.2 + FLAM, [], 0.0
+        for t, loc, vel in ev:
+            wait = t0 + t - self.tr.now()
+            if wait > 0:
+                self.tr.sleep(wait)
+            late = max(late, -wait)
+            sends.append(self.tr.now())
+            self.tr.send(C.build('hit', loc, vel))
+        self.tr.sleep(0.5)
+        got = [(i, C.parse(m)) for i, m in enumerate(self.tr.inbox[mark:], mark)]
+        rs = [(i, p) for i, p in got if p and p[0] == 'r' and p[1] == C.CMD['hit']]
+        bad = sum(1 for (i, p), (_, loc, vel) in zip(rs, ev) if p[2] != 0 or p[3][:4] != [loc, vel, loc, 1])
+        self.marks['pattern'] = {'hits': len(ev), 'locations': len({loc for _, loc, _ in ev})}
+        if len(rs) != len(ev) or bad:
+            raise Fail('%d hits sent, %d replies, %d not as sent or not taken' % (len(ev), len(rs), bad))
+        note = 'hits %d in %.1f s at %d BPM, %d locations, sends at most %.0f ms late' % (
+            len(ev), ev[-1][0] - ev[0][0], bpm, self.marks['pattern']['locations'], late * 1000)
+        times = getattr(self.tr, 'times', None)
+        if times is not None and len(times) >= len(self.tr.inbox):
+            lag = [(times[i] - s0) * 1000 for (i, _), s0 in zip(rs, sends)]
+            note += ', replies %.0f ms after the send at the median, %.0f ms at most' % (median(lag), max(lag))
+        return note
 
     # the steps
     def step(self, w):
@@ -332,6 +478,8 @@ class Runner:
             return self.play(a)
         elif v == 'beat':
             return self.beat(a)
+        elif v == 'pattern':
+            return self.pattern(a)
         elif v == 'screenshot':
             fb = u.screen()
             os.makedirs(self.shots, exist_ok=True)

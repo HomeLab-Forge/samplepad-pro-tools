@@ -50,8 +50,10 @@ check('parse: event mirror on (0.8)', (C.parse(frm('e', 9, 0, 1)), C.EVENT[9]), 
 # 0.9 training
 check('build: train start 3, wait for me (0.9)', C.build('tstart', 3, 1), bytes([0xF0, 0x7D, 0x43, 0x61, 3, 1, 0xF7]))
 check('parse: event train (0.9): a guided run, lesson 3', (C.parse(frm('e', 10, 0, 4 | 2 << 3)), C.EVENT[10], C.train_event(4 | 2 << 3)),
-      (('e', 10, 20), 'train', {'mode': 'run', 'lesson': 3, 'kind': 'guided', 'passed': 0}))
-check('event train (0.9A): graduation of lesson 24, passed', C.train_event(4 | 23 << 3 | 2 << 8 | 1 << 10), {'mode': 'run', 'lesson': 24, 'kind': 'grad', 'passed': 1})
+      (('e', 10, 20), 'train', {'mode': 'run', 'lesson': 3, 'kind': 'guided', 'passed': 0, 'goal': 0}))
+check('event train (0.9A): graduation of lesson 24, passed', C.train_event(4 | 23 << 3 | 2 << 8 | 1 << 10), {'mode': 'run', 'lesson': 24, 'kind': 'grad', 'passed': 1, 'goal': 1})
+check('event train (0.11): the goal reached in EASY (bit 11): goal, not passed; the settings screen is mode 5', (C.train_event(4 | 2 << 8 | 2 << 10), C.train_event(5)['mode']),
+      ({'mode': 'run', 'lesson': 1, 'kind': 'grad', 'passed': 0, 'goal': 1}, 'settings'))
 ts = [4, 3, 12, 1, 0, 0, 0, 0, 60, 0, 60, 0, 110, 4, 16, 2, 5, 12, 14] + [0, 3, 0, 40, 0, 2, 0, 1, 0, 0, 0, 42] + [6, 1, 0, 0] + list(b'ROCK BEAT 1'.ljust(16, b'\0'))
 t = C.decode_train(ts)
 check('train state (0.9)', (t['mode'], t['lesson'], t['lessons'], t['kind'], t['error'], t['tempo'], t['bpm_goal'], t['steps_per_bar'],
@@ -60,6 +62,8 @@ check('train state (0.9)', (t['mode'], t['lesson'], t['lessons'], t['kind'], t['
 t = C.decode_train(ts[:3] + [2] + ts[4:] + [1, 3, 0, 1, 5])
 check('train state (0.9A): graduation, passed, bars in a row, hits scored; a 0.9 reply has none', (t['kind'], t['passed'], t['pass_streak'], t['low_streak'], t['hits_scored'], 'passed' in C.decode_train(ts)),
       ('grad', 1, 3, 0, 133, False))
+t2 = C.decode_train(ts[:3] + [2] + ts[4:] + [2, 3, 0, 1, 5])
+check('train state (0.11): passed 2 is the goal reached in EASY: goal 1, passed 0', (t2['passed'], t2['goal'], t['goal']), (0, 1, 1))
 te = C.decode_train([0, 1, 1, 0, 5, 0, 7] + [0] * 28 + [0] * 16)
 check('train state: a rejected lesson, its error and line; no step', (te['mode'], te['error'], te['error_line'], te['step']), ('off', 'bad cell', 7, 0))
 check('build: mirror on / query (0.8)', (C.build('mirror', 1), C.build('mirror', C.QUERY)), (bytes([0xF0, 0x7D, 0x43, 0x32, 1, 0xF7]), bytes([0xF0, 0x7D, 0x43, 0x32, 0x7F, 0xF7])))
@@ -69,11 +73,22 @@ check('pad: decode', C.decode_pad([1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127,
 check('pad values: pan L2, R4, C, tune -4, mode LOOP, level 9', [C.pad_value(f, v) for f, v in (('pan', 'L2'), ('pan', 'R4'), ('pan', 'C'), ('tune', '-4'), ('mode', 'loop'), ('level', '9'))],
       [62, 68, 64, 60, 2, 9])
 check('locations', (C.location('1'), C.location('kick'), C.location('HH_PEDAL')), (1, 12, 16))
-g = [17] + sum((C.u14(v) for v in [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1]), [])
+g = [21] + sum((C.u14(v) for v in [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1, 0, 1, 0, 1]), [])
 gl = C.decode_globals(g)
 check('globals: decode', (gl['metro_sound'], gl['tempo'], gl['hh_open'], gl['rx_channel'], gl['auto_shutdown']), (2, 120, 100, 16, 1))
 check('globals: shown as the unit shows them', [C.show_global(i, gl[n]) for i, (n, _, _) in enumerate(C.GLOBALS)],
-      ['CLAVES', '120', '7', '4', '4', 'NEXT KIT', 'PREV KIT', 'CLICK', '100', '20', 'ALL', '10', 'YES', 'NO', 'RECEIVE', '4', '15 MIN'])
+      ['CLAVES', '120', '7', '4', '4', 'NEXT KIT', 'PREV KIT', 'CLICK', '100', '20', 'ALL', '10', 'YES', 'NO', 'RECEIVE', '4', '15 MIN',
+       'EASY', 'OFF', 'ON', 'ON'])
+check('globals (0.11): the metronome help from names: window tight, pulse off, accent on, dropout on; a 0.10 reply has none of them',
+      ([C.global_value(n, v) for n, v in (('window', 'tight'), ('window', 'easy'), ('pulse', 'off'), ('accent', 'on'), ('dropout', 'on'))],
+       'window' in C.decode_globals([17] + g[1:1 + 2 * 17]) or 17),
+      ([(18, 2), (18, 0), (19, 1), (20, 0), (21, 1)], 17))
+s11 = C.decode_state(st + [1] + [2, 1, 0, 1, 3, 5, 3] + C.u14(8192 - 15) + [7] + C.u14(8192 + 22))
+check('state (0.11): after the mirror the window, pulse, accent, drop-out, the settings row, the bar, the two drifts; 0.8 has none',
+      ({k: s11[k] for k in ('window', 'pulse', 'accent', 'dropout', 'settings_row', 'bar', 'drift_hits', 'drift_ms', 'run_drift_hits', 'run_drift_ms')},
+       'window' in C.decode_state(st + [1])),
+      ({'window': 'TIGHT', 'pulse': 0, 'accent': 1, 'dropout': 1, 'settings_row': 3, 'bar': 5, 'drift_hits': 3, 'drift_ms': -15,
+        'run_drift_hits': 7, 'run_drift_ms': 22}, False))
 check('globals: values from names and shown numbers', [C.global_value(n, v) for n, v in (('footswitch2', 'tempo'), ('rx_channel', 'all'), ('tx_channel', '16'), ('pad_curve', '1'), ('ext_clock', 'receive'), ('auto_shutdown', '60_min'), ('metro_sound', 'cowbell'))],
       [(7, 3), (11, 16), (12, 15), (16, 0), (15, 2), (17, 2), (1, 4)])
 summary = [0, 0, 2, 0, 0, 100, 0, 0, 7, 0, 0, 1, 0, 0, 0, 0, 0, 0]
@@ -124,6 +139,8 @@ def band(b, fr, data):
     return frm('r', 0x72, 0, b, fr >> 7, fr & 0x7F, *packed)
 pic = bytes((x * 7) & 0xFF for x in range(3600))
 dump = lambda frames: [band(b, frames[b], pic[b * 240:b * 240 + 240]) for b in range(15)]
+u = C.Unit(Fake([frm('r', 0x43, 0, 18, 0, 2)]))
+check('setting (0.11): set window tight -> SETGLOB 18 = 2, shown TIGHT', (u.setting('window', 'tight'), u.tr.sent), ('TIGHT', [C.build('setglob', 18, 0, 2)]))
 u = C.Unit(Fake(dump([5] * 15)))
 check('screen (0.10): 15 bands, one frame: the picture', u.screen(), pic)
 u = C.Unit(Fake(dump([5] * 7 + [6] * 8), dump([6] * 14 + [7])))
@@ -152,8 +169,8 @@ check('lesson files (0.10): every starter lesson parses, steps = grid x bars, ev
       [x['name'] for x in ls if len(x['steps']) != x['grid'] * x['bars'] or any(not 1 <= l <= 17 for st in x['steps'] for l, _ in st)], [])
 VERBS = set(T.VERBS)
 sc = {n: T.parse(open(T.find(n)).read()) for n in T.names()}
-check('scenarios (0.10A, 0.10C chords): the eight, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
-      (['chords', 'free', 'graduation', 'guided', 'hotkeys', 'smoke', 'solo', 'training-menu'], []))
+check('scenarios (0.10A, 0.10C chords, 0.11 metronome): the nine, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
+      (['chords', 'free', 'graduation', 'guided', 'hotkeys', 'metronome', 'smoke', 'solo', 'training-menu'], []))
 check('scenario text (0.10): comments, blank lines, the restore section', T.parse('# x\npress up\n\nwait 10  # ms\nrestore:\nset tempo 90\n'),
       ([(2, ['press', 'up']), (4, ['wait', '10'])], [(6, ['set', 'tempo', '90'])]))
 check('values (0.10): on/off as 1/0, numbers, words', [T.literal(x) for x in ('on', 'OFF', '-3', 'list', '0.10')], [1, 0, -3, 'list', '0.10'])

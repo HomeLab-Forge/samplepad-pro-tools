@@ -345,12 +345,11 @@ ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ
 
 def mov32(reg, v):
     """A 32-bit constant into reg. Into r0..r7 it is a pc-relative load from a literal pool (litpools: 2 bytes, the
-    word shared by the loads before the same pool), else movw/movt (8 bytes). Neither changes the flags."""
+    word shared by the loads before the same pool), into r8..r12 and lr a wide one (4 bytes; 0.10B, was movw/movt,
+    8 bytes). Neither changes the flags."""
     if v < 0x10000:
         return f'movw {reg}, #{v}\n'
-    if reg in LOWREGS:
-        return f'ldr {reg}, ={v:#x}\n'
-    return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
+    return f'ldr {reg}, ={v:#x}\n'
 LOWREGS = {f'r{i}' for i in range(8)}
 REGNAMES = {f'r{i}' for i in range(16)} | {'sp', 'lr', 'pc', 'ip', 'sb', 'sl', 'fp'}
 REFLINE = re.compile(r'^\s+(b(?:eq|ne|lo|hs|hi|ls|lt|gt|ge|le|mi|pl|cs|cc|vs|vc)?(?:\.w|\.n)?|bl|cbn?z|adr(?:\.w)?|ldr(?:\.w)?)'
@@ -358,7 +357,7 @@ REFLINE = re.compile(r'^\s+(b(?:eq|ne|lo|hs|hi|ls|lt|gt|ge|le|mi|pl|cs|cc|vs|vc)
 ITLINE = re.compile(r'^\s+(it[te]{0,3})\s')
 ABSLINE = re.compile(r'^\s+(bl)\s+()#(0x[0-9a-f]+)\s*$')
 
-LITLINE = re.compile(r'^(\s+)ldr\s+(r[0-7]),\s*=(0x[0-9a-f]+)\s*$')
+LITLINE = re.compile(r'^(\s+)ldr(\.w)?\s+(r\d+|ip|lr|sb|sl|fp),\s*=(0x[0-9a-f]+)\s*$')
 TERMLINE = re.compile(r'^\s+(?:b(?:\.w|\.n)?\s+[A-Za-z_]\w*|bx\s+\w+|pop(?:\.w)?\s+\{[^}]*\bpc\})\s*$')
 LABLINE = re.compile(r'^([A-Za-z_]\w*):')
 
@@ -385,12 +384,12 @@ def litpools(asm, flush=None):
         m = LITLINE.match(ln)
         st = ln.strip()
         if m:
-            v = int(m.group(3), 0)
+            v = int(m.group(4), 0)
             lab = pend.setdefault(v, f'zz_lp{npool}_{len(pend)}')
             if flush is None:
                 out.append(f'zz_ld{nld}_{v:#x}:')
             nld += 1
-            ln = f'{m.group(1)}ldr {m.group(2)}, {lab}'
+            ln = f"{m.group(1)}ldr{m.group(2) or ''} {m.group(3)}, {lab}"
         elif LABLINE.match(ln) and TERMLINE.match(last) and not it_left and k not in blocked:
             if flush is None:
                 out.append(f'zz_cp{ncp}:')

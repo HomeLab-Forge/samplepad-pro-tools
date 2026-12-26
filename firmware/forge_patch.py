@@ -1814,9 +1814,7 @@ evval:
 ev_2:
     cmp r4, #2
     bne ev_3
-    bl lkget
-    ldrb r0, [r0]
-    and r0, r0, #1
+    bl lklocked
     b ev_out
 ev_3:
     cmp r4, #3
@@ -7793,6 +7791,14 @@ lkget:
     strh ip, [r0]
     bx lr
 
+lklocked:
+    @ 0.10B: r0 = 1 while the kit is locked, else 0. Only r0 and ip change
+    push {{lr}}
+    bl lkget
+    ldrb r0, [r0]
+    and r0, r0, #1
+    pop {{pc}}
+
 kloading:
     @ 0.4: r0 = 1 while the current kit loads (its flag *kit + 8 is 2), else 0. Only r0 changes
     {mov32('r0', KITP)}
@@ -8080,20 +8086,16 @@ sbmark:
 kgnext:
     @ 0.4: the kit request state machine's and a page handler's calls of the stock kit steps: nothing while locked
     push {{r4, lr}}
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    bne kg_n
+    bl lklocked
+    cbnz r0, kg_n
     bl #{KITNEXT:#x}
 kg_n:
     pop {{r4, pc}}
 
 kgprev:
     push {{r4, lr}}
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    bne kg_p
+    bl lklocked
+    cbnz r0, kg_p
     bl #{KITPREV:#x}
 kg_p:
     pop {{r4, pc}}
@@ -8102,10 +8104,8 @@ kgsel:
     @ 0.6: while locked, only the kit a SysEx select asked for (MXBYP = its number + 1) passes; it is cleared then
     push {{r4, lr}}
     mov r4, r0
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    beq kg_go
+    bl lklocked
+    cbz r0, kg_go
     bl mxget
     ldrb r1, [r0, #5]
     adds r2, r4, #1
@@ -8144,10 +8144,8 @@ lbtext:
     push {{r4, r5, lr}}
     sub sp, #4
     bl #{TEXT:#x}
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    beq lb_out
+    bl lklocked
+    cbz r0, lb_out
     {mov32('r4', FONTST)}
     ldrh r5, [r4, #4]
     movw r0, #0x0201
@@ -9103,10 +9101,8 @@ vg_lend:
     movs r3, #1
     bl glyph
     @ 0.4: locked: both arrows point in at the number, >12<, in the same columns as the outward ones
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    beq vg_arr
+    bl lklocked
+    cbz r0, vg_arr
     movs r0, #{KX + 27}
     movs r1, #{GY + 6}
     movs r2, #4
@@ -9262,10 +9258,8 @@ vg_nomr:
     bl sbmark
 vg_nosb:
     @ 0.4: the padlock at the bottom right while locked (opposite 'S+'; not while the kit bar is on that line)
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    beq vg_nolk
+    bl lklocked
+    cbz r0, vg_nolk
     cmp r10, #0
     bge vg_nolk
     movs r0, #{KX + CW - 9}

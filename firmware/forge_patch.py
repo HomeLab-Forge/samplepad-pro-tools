@@ -354,7 +354,7 @@ def mov32(reg, v):
 LOWREGS = {f'r{i}' for i in range(8)}
 REGNAMES = {f'r{i}' for i in range(16)} | {'sp', 'lr', 'pc', 'ip', 'sb', 'sl', 'fp'}
 REFLINE = re.compile(r'^\s+(b(?:eq|ne|lo|hs|hi|ls|lt|gt|ge|le|mi|pl|cs|cc|vs|vc)?(?:\.w|\.n)?|bl|cbn?z|adr(?:\.w)?|ldr(?:\.w)?)'
-                                   r'\s+(?:(r\d+|ip|lr|sb|sl|fp),\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*$')
+                                   r'\s+(?:(r\d+|ip|lr|sb|sl|fp),\s*)?([A-Za-z_][A-Za-z0-9_]*)(\s*[-+]\s*\d+)?\s*$')
 ITLINE = re.compile(r'^\s+(it[te]{0,3})\s')
 ABSLINE = re.compile(r'^\s+(bl)\s+()#(0x[0-9a-f]+)\s*$')
 
@@ -1085,18 +1085,15 @@ FONT += bytes.fromhex(
 assert len(FONT) == 96 * 5
 LFW = max(pw('A.....'), pw('B.....'))   # 0.3T: the loading field's fixed width
 def lit(reg, v): return mov32(reg, v)
-def tabaddr(reg, v):
-    """A table's address, known only after the first pass: movw/movt, 8 bytes in both passes."""
-    return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
-
-def mx_asm(padtab, globtab):
-    """The 0.6 code, with the two tables' addresses (known after a first pass). 0.6 to 0.9 forced every branch here
-    to the wide form; check_refs now checks that each branch reaches its label, so keystone picks the size."""
-    return mx_asm0(padtab, globtab)
+def mx_asm():
+    """The 0.6 code. 0.6 to 0.9 forced every branch here to the wide form; check_refs now checks that each branch
+    reaches its label, so keystone picks the size. 0.10B: padtab and globtab sit in it, so an adr.w reaches them
+    (they were at the end, loaded by movw/movt with addresses from a first pass)."""
+    return mx_asm0()
 
 XCMD = [('C_HELLO', 'x_hello'), ('C_STATE', 'x_state'), ('C_KITS', 'x_kits'), ('C_KIT', 'x_kit'), ('C_KITNAME', 'x_kitname'), ('C_KITNEXT', 'x_kitstep'), ('C_KITPREV', 'x_kitstep'), ('C_LOCK', 'x_lock'), ('C_METRO', 'x_metro'), ('C_TEMPO', 'x_tempo'), ('C_TSTEP', 'x_tstep'), ('C_MPAGE', 'x_mpage'), ('C_TRANSPORT', 'x_transport'), ('C_BOOST', 'x_boost'), ('C_GRID', 'x_grid'), ('C_MIRROR', 'x_mirror'), ('C_GETPAD', 'x_getpad'), ('C_SETPAD', 'x_setpad'), ('C_GETGLOB', 'x_getglob'), ('C_SETGLOB', 'x_setglob'), ('C_SAVE', 'x_save'), ('C_METRICS', 'x_metrics'), ('C_MRESET', 'x_mreset'), ('C_STREAM', 'x_stream'), ('C_EVENTS', 'x_events'), ('C_TLIST', 'x_tlist'), ('C_TSTART', 'x_tstart'), ('C_TSTOP', 'x_tstop'), ('C_TSTATE', 'x_tstate'), ('C_KEYS', 'x_keys'), ('C_HIT', 'x_hit'), ('C_SCREEN', 'x_screen')]   # 0.10B: mxexec's commands and their handlers
 
-def mx_asm0(padtab, globtab):
+def mx_asm0():
     XTAB = '\n'.join(f'    .short ({l} - dat_xtab) / 2' for _, l in XCMD)
     XCMDS = ', '.join(str(globals()[c]) for c, _ in XCMD)
     vers = ''.join(f'    movs r0, #{ord(c)}\n    bl rbyte\n' for c in VERSION[:6])
@@ -1492,7 +1489,7 @@ padrd:
     adds r2, #0x12
     rsb r3, r4, r4, lsl #3
     add.w r6, r2, r3, lsl #1
-    {tabaddr('r2', padtab + 4 - 12)}
+    adr.w r2, padtab - 8
     movs r3, #12
     mla r2, r5, r3, r2
     ldrb r1, [r2, #8]
@@ -1542,7 +1539,7 @@ padstep:
     mov r4, r0
     mov r5, r1
     mov r6, r2
-    {tabaddr('r7', padtab + 4 - 12)}
+    adr.w r7, padtab - 8
     movs r0, #12
     mla r7, r5, r0, r7
     movs r0, #{TIMER1}
@@ -1637,7 +1634,7 @@ st_q:
 globaddr:
     @ 0.6: (id 1..NGLOB) -> r0 the byte's address (0 when there is none), r1 the table entry
     push {{r4, lr}}
-    {tabaddr('r1', globtab + 4 - 8)}
+    adr.w r1, globtab - 4
     add.w r1, r1, r0, lsl #3
     ldrb r2, [r1]
     ldr r0, [r1, #4]
@@ -2443,6 +2440,13 @@ mb_abort:
 mb_out:
     pop {{r4, r5, r6, r7, pc}}
 
+    @ 0.10B: the field tables, 1-based: entry n at padtab + 4 + 12 x (n - 1), globtab + 4 + 8 x (n - 1)
+    .align 2
+padtab:
+    .byte {', '.join(str(b) for b in PADTAB_BIN)}
+    .align 2
+globtab:
+    .byte {', '.join(str(b) for b in GLOBTAB_BIN)}
 mxexec:
     @ 0.6: runs the command in the record r0 (+1 its length, +4 7D 43 cmd args); every command gets a reply
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
@@ -3280,7 +3284,7 @@ x_setpad:
     beq xe_busy16
     cmp r10, #9
     bhs xp_vel
-    {tabaddr('r2', padtab + 4 - 12)}
+    adr.w r2, padtab - 8
     movs r3, #12
     mla r2, r10, r3, r2
     ldrb r3, [r2, #11]
@@ -10214,12 +10218,6 @@ rnames:
     .align 2
 na_text:
     .byte 0x4E, 0x2F, 0x41, 0, 0, 0, 0, 0
-    .align 2
-padtab:
-    .byte {', '.join(str(b) for b in PADTAB_BIN)}
-    .align 2
-globtab:
-    .byte {', '.join(str(b) for b in GLOBTAB_BIN)}
 """
 
 def bl(src, dst):
@@ -10266,8 +10264,8 @@ ENTRY = {n: CODE + 4 * k for k, n in enumerate(   # the veneers at the start of 
      'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan'])}
 DATA = (FONT, ROLES_BIN, BROLES_BIN, RNAMES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN)   # tables in the code: skipped by the call checks
 
-def full_asm(padtab=CODE, globtab=CODE, flush=None):
-    a = ASM0.replace('{MXCODE}', mx_asm(padtab, globtab)).replace('{TRCODE}', tr_asm())
+def full_asm(flush=None):
+    a = ASM0.replace('{MXCODE}', mx_asm()).replace('{TRCODE}', tr_asm())
     return litpools(a, poolplan(a) if flush is None else flush)
 ASM = None                # the source as last assembled (assemble)
 
@@ -10296,13 +10294,14 @@ def check_refs(asm, code):
         inblk = isins and it_left > 0
         if m and m.group(3) not in REGNAMES:
             name = f'zz_ref{len(refs)}'
+            off = int(m.group(4).replace(' ', '')) if m.re is REFLINE and m.group(4) else 0   # adr.w r, label - n
             if inblk:
                 out.insert(it_idx, name + ':')
                 it_idx += 1
-                refs.append((name, it_k + 1, m.group(3), st))
+                refs.append((name, it_k + 1, m.group(3), st, off))
             else:
                 out.append(name + ':')
-                refs.append((name, 0, m.group(3), st))
+                refs.append((name, 0, m.group(3), st, off))
         if inblk:
             it_left -= 1
             it_k += 1
@@ -10315,7 +10314,7 @@ def check_refs(asm, code):
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
     bad = []
     calls = []
-    for name, k, lab, st in refs:
+    for name, k, lab, st, off in refs:
         a = addr[name]
         ins = list(md.disasm(code[a - CODE:a - CODE + 24], a))
         i = ins[k]
@@ -10324,6 +10323,7 @@ def check_refs(asm, code):
             calls.append((i.address, int(lab, 0)))
             continue
         t = addr.get(lab)
+        t = t if t is None else t + off
         ops = i.op_str
         if i.mnemonic.startswith('ldr'):
             q = ops.split('[pc, #')
@@ -10343,15 +10343,8 @@ def check_refs(asm, code):
 def assemble():
     global ASM, LABELS
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
-    # 0.6: two passes, the second with the tables' addresses (tabaddr is always 8 bytes, so nothing moves)
-    plan = poolplan(ASM0.replace('{MXCODE}', mx_asm(CODE, CODE)).replace('{TRCODE}', tr_asm()))
-    ASM = full_asm(flush=plan)
+    ASM = full_asm()
     enc, _ = ks.asm(ASM, CODE)
-    first = bytes(enc)
-    pa, ga = (CODE + first.find(t) for t in (PADTAB_BIN, GLOBTAB_BIN))
-    ASM = full_asm(pa, ga, plan)
-    enc, _ = ks.asm(ASM, CODE)
-    assert len(enc) == len(first) and bytes(enc).find(PADTAB_BIN) == pa - CODE and bytes(enc).find(GLOBTAB_BIN) == ga - CODE
     LABELS, calls = check_refs(ASM, bytes(enc))
     code = fix_abs_calls(bytes(enc), calls)
     data = [(CODE + code.find(t), len(t)) for t in DATA]

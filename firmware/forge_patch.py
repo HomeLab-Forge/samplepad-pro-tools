@@ -1350,6 +1350,10 @@ rs_usb:
 rs_out:
     pop {{r4, pc}}
 
+rackok:
+    @ 0.10B: rack(r5, OK), for the command handlers (r5 the command)
+    mov r0, r5
+    movs r1, #{ST_OK}
 rack:
     @ 0.6: (command, status): starts the reply 'r' command status; a status other than OK or ITEM counts as a NAK
     push {{r4, r5, r6, lr}}
@@ -2506,18 +2510,14 @@ x_busy:
     b x_nak
 x_ack1:
     @ an OK reply with one byte, r9
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r9
     bl rbyte
     bl rsend
     b x_out
 
 x_hello:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     movs r0, #{PROTO}
     bl rbyte
     movw r0, #{VER}
@@ -2526,9 +2526,7 @@ x_hello:
     b x_out
 
 x_state:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     {lit('r9', KITP)}
     ldr r9, [r9]
     movs r10, #0
@@ -2683,9 +2681,7 @@ x_kits:
     cmp r9, #16
     it hi
     movhi r9, #16
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r10
     bl rbyte
     mov r0, r8
@@ -2876,9 +2872,7 @@ x_tempo:
     bhi xe_range6
     bl settempo
 xt_rep:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     {lit('r0', TEMPO)}
     ldrh r0, [r0]
     bl r14
@@ -2996,9 +2990,7 @@ x_tlist:
     cbnz r0, xtl_go
     bl trscan
 xtl_go:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     ldrb r9, [r10, #{T_N}]
     mov r0, r9
     bl rbyte
@@ -3088,9 +3080,7 @@ x_tstate:
     @ late, wrong, expected), this bar's counters (on time, early, late, wrong), the lesson's name (16)
     bl trget
     mov r10, r0
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     ldrb r0, [r10, #{T_MODE}]
     bl rbyte
     ldrb r0, [r10, #{T_CUR}]
@@ -3229,9 +3219,7 @@ x_getpad:
     cmp r0, #0
     beq xe_busy15
     sub r9, r8, #1
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r8
     bl rbyte
     movs r10, #1
@@ -3347,9 +3335,7 @@ xp_max:
 xp_wr:
     strb r11, [r0, r1]
 xp_rep:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r8
     bl rbyte
     mov r0, r10
@@ -3371,9 +3357,7 @@ xp_unsup:
     b x_nak
 
 x_getglob:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     movs r0, #{NGLOB}
     bl rbyte
     movs r9, #1
@@ -3401,9 +3385,7 @@ x_setglob:
     bl globset
     cmp r0, #{ST_OK}
     bne xk_nak
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r8
     bl rbyte
     mov r0, r8
@@ -3441,9 +3423,7 @@ xsv_no:
 x_metrics:
     bl mxget
     mov r10, r0
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     ldrh r0, [r10, #0x18]
     bl r21
     ldr r0, [r10, #0x14]
@@ -3541,9 +3521,7 @@ xj_set:
     movs r0, #1
     strb r0, [r10, #{X_DLON}]
 xj_q:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     ldrb r0, [r10, #{X_INJ}]
     bl rbyte
     movs r9, #0
@@ -3624,9 +3602,7 @@ xh_ev:
     ldrb.w r11, [r0, #0x20c]
     movs r0, #{TIMER1}
     bl #{IRQON:#x}
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     add.w r0, r9, #1
     bl rbyte
     mov r0, r10
@@ -10383,7 +10359,7 @@ def assemble():
             t = int(i.op_str.lstrip('#'), 0)
             if t in ABS:
                 continue
-            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'movw', 'add.w', 'lsrs', 'ldrb', 'ldr', 'adr', 'adr.w', 'movs', 'cmp'), ('bad call', hex(i.address), hex(t))
+            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'mov', 'movw', 'add.w', 'lsrs', 'ldrb', 'ldr', 'adr', 'adr.w', 'movs', 'cmp'), ('bad call', hex(i.address), hex(t))
     return code, first
 
 HOOKS = [  # site, original target (None = the scanner type test), our entry

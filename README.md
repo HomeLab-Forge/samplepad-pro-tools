@@ -128,6 +128,8 @@ port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
 | `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |
 | `get globals`, `set global hh_open 100`, `save globals` | the Options pages (17 settings), Save Global |
 | `metrics [reset]`, `stream on\|off`, `events on\|off`, `watch` | hit counts and timing per pad; live hits and state changes |
+| `keys left+down --ms 1200`, `hit sn 90`, `screen --out home.png` | keys pressed, a hit played, the screen read back (0.10) |
+| `test smoke` | a test scenario from `firmware/scenarios/`: [docs/testing.md](docs/testing.md) |
 
 Protocol: [docs/firmware.md, 0.6](docs/firmware.md#06).
 

@@ -2268,6 +2268,13 @@ dump showing in the counter, and a band over 5-pin. `test_same.py` against
 0.9A, with 0.10 built at VER `0x0491` so the version cannot differ, is all
 identical.
 
+Host side: `spadctl.py keys`, `hit` and `screen`, and `spadctl.py test
+SCENARIO`, which runs a scenario from `firmware/scenarios/` (keys, hits,
+lesson bars played on time, expectations on `state` and `train state`,
+screenshots) and puts back what it changed. [testing.md](testing.md) has
+the steps and the scenarios. `test_forge_patch.py` runs four of them whole
+on the emulated unit and two up to the stock key events.
+
 Not checked on the unit: everything above. In particular, that the stock's key
 timing takes the swapped byte as a real one, and that calling the input handler
 from the main loop with timer 1 held off plays as a hit does. The stock calls it

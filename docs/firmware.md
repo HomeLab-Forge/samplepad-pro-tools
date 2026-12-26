@@ -2063,6 +2063,123 @@ the bootloader could stop the updater itself. Before trying, read the
 bootloader (over SWD). Until then more room is cheaper elsewhere: data in the
 SPI or parallel NOR, or tables in the peripheral SRAM.
 
+### 0.9A
+
+VER `0x0491` (`V0.9A`). What 0.9 did on the unit (2026-12-26): the lesson
+list showed the 24 lessons, guided training ran, but the demo played only the
+metronome, and Right on a lesson started the demo where a choice of training
+was expected. 0.9A makes the demo audible, adds the mode screen, and two kinds
+of run: graduation and free play.
+
+![Mode screen](img/train-mode.png) ![Free play](img/train-free.png) ![Graduation passed](img/train-grad.png)
+
+**Why the demo was silent.** The stock MIDI note-in handler (`0x1C5E4`, from
+the USB parser `0x1CD2A` and the 5-pin parser `0x1C3BC`) does three things for a
+note on: `0x2C404(note, velocity)`, which for each input whose note matches
+calls `0x2B518(input, velocity)`; then, for the same inputs (`0x1C35C` collects
+their voices from the table `0x34663`), the note callback
+`(*0x100002D0)(status & 0xF0, voice, velocity)`; then the pad's light,
+`0x150BC(0x363AE[pad], 8, 1)`. `0x2B518` only checks the input's sample
+files (the `LAYER A SOUND FILE ERROR` and `NO SD CARD` messages) and lights
+LEDs on those errors. The sound is the callback: `0x100002D0` is set at
+start-up by `0x1C250` from the table at `0x335D8` to `0x1AF2C`, which puts the
+three bytes into the sound engine's queue (the ring at `0x1000020C`). 0.9
+called `0x2B518` alone, so nothing reached the engine. The tests stubbed
+`0x2B518` and could not tell.
+
+**The demo** (`trdemo`, `trplay`, `trnote`, `trsnd`, `troff`).
+
+- Each note goes the way a MIDI note in goes: `trsnd(0x90, input, velocity)`
+  sends the input's voice through `*0x100002D0`, with timer 1 held off around
+  the call, then `0x150BC(0x363AE[pad], 8, 1)` lights the pad (0.5's `ledtap`
+  makes that a hit that fades); the hi-hat (inputs 12, 13, 14 by the cell's
+  state) lights pad 8. `0x2B518` is no longer called.
+- Note offs: the inputs played are kept in a mask (`T_DOFF`); the next step
+  sends `0x80` to each first, and so do the demo's end, Left, a start and the
+  exit (`troff`).
+- The demo keeps its own clock at the lesson's **goal** tempo: the step is
+  `(now - start) x steps per beat / (120000 / goal)`. The metronome is switched
+  off for it (the tempo is left alone) and comes back as it was on Left; a run
+  switches it on. It plays at least `DEMO_BARS` (4) bars and at least twice
+  through the lesson (a 1-bar lesson 4 times, a 4-bar lesson twice), then stops.
+- Nothing plays while a kit loads (as before).
+
+**Keys.** Right on a lesson opens the **mode screen** (mode 2 while the demo
+plays, 3 once it has ended) and starts the demo. The entries, 13 px apart from
+y 30, the chosen one inverted: `GUIDED`, `GUIDED, WAIT FOR ME`,
+`GRADUATION: TEMPO UP TO THE GOAL`, `FREE: NO GUIDE, EACH HIT MARKED`,
+`DEMO, AT THE GOAL TEMPO`. Up / Down choose (`T_MCUR`, kept for the next
+lesson), Right starts the run of that kind (`trstart(kind)`, mode 4) or, on
+DEMO, plays the demo again; Left goes back to the list. The bottom line reads
+`DEMO PLAYING.  LEFT: BACK  RIGHT: START` while it plays. The list's hint is
+now `UP/DOWN, RIGHT: CHOOSE`.
+
+**The kind of run** is `T_WAIT`: 0 guided, 1 wait for me (as 0.9), 2
+graduation, 3 free. All four take hits the same way: `trhit` from `velhook`
+while the mode is 4, matched in `trtick` (0.4A's tempo-scaled window); a pad
+with no note at the nearest step counts wrong, and `T_NHIT` counts every hit
+the scorer took (`train state` shows it, to see on the unit that hits arrive).
+
+**Graduation** (`trgrad`, from `trbar` at each bar's end).
+
+- No guide glow, no Kick / Ext tile flash, no hi-hat word; the click on; the
+  target mark and the bar's result in the kit cell as in guided.
+- A bar passes with at least `GRAD_PASS` (90 %) of its notes on time and wrong
+  hits at most `GRAD_WRONG` (10 %) of its notes. `GRAD_UP` (4) passing bars in
+  a row: the tempo `GRAD_STEP` (5) BPM up, not past the goal (`t(8, tempo)`).
+  `GRAD_DN` (2) bars in a row under `GRAD_LOW` (60 %): 5 down, not below the
+  start (`t(8, tempo)`). A bar in between resets both runs.
+- At the goal (or above), 4 passing bars in a row pass the lesson: `T_PASS`,
+  `t(7, lesson)`, event 10 (bit 10), and the kit cell reads `PASS 120` in place
+  of `BPM: 120` (the bar's result still shows for 2 s after each bar). The run
+  goes on; the tempo can still step down, the pass stays.
+
+**Free play.** No guide, no tempo steps. Each hit's verdict goes to its slot
+(pads 1-8 by role, Ext1 for `E1A`/`E1B`, Ext2, Kick): the slot's `V:` label is
+replaced by `G` (in time), `E` (early), `L` (late) or `X` (wrong), inverted in
+a 9 x 9 box (`trvtxt`), until `TRVERD` (2 s) after the last hit. The kit cell
+shows each bar's result as in guided. With training off `trvtxt` draws `V:`
+exactly as before.
+
+**SysEx and log.**
+
+| Cmd | Data | Reply |
+|---|---|---|
+| `61` | lesson 1.., [kind 0 guided, 1 wait, 2 graduation, 3 free] | as 0.9; kind 4 or more: range |
+| `63` | | as 0.9, the `wait` byte now the kind; after the name: passed, passing bars in a row, low bars in a row, hits the scorer took u14 |
+
+Event 10: mode | lesson index << 3 | kind << 8 | passed << 10. Log tag `t`:
+4 start (lesson | kind << 8), and new 7 graduation passed (lesson), 8
+graduation tempo (BPM). `spadctl.py train start N [guided|wait|grad|free]`;
+`train state` shows `kind`, `passed`, the two runs of bars and `hits_scored`;
+`spadlog.py` decodes `t` 7 and 8. Training modes in `spadctl`: `off`, `list`,
+`demo` (the mode screen, demo playing), `mode`, `run`.
+
+RAM: `T_PASS` at `TR + 182` (cleared with the state), and after the list at
+`TR + 960`: the two runs of bars, `T_NHIT`, `T_DOFF`, the last verdict's time,
+a verdict count and the 11 verdicts. Code: 23260 bytes from `0x38F00` to
+`0x3E9DC`, 832 more than 0.9; 5668 bytes left below `0x40000`.
+
+Tests: the mode screen's keys (the five entries, the ends, Right on DEMO, Left
+with the metronome as it was), the demo (at once, the goal tempo's steps, the
+voices through the MIDI-in callback, note offs at the next step and at the end
+and on Left, the pads lit, nothing while loading, 4 bars for a 1-bar lesson and
+twice for a 4-bar one), hits through `velhook` in all four kinds (the counters
+and `T_NHIT`), graduation (60-70 BPM: up at bars 4 and 8, passed at 12, the log,
+`PASS 70`; missed bars down 5 every 2, not below 60; a 75 % bar and a bar with
+too many wrong hits break the run), free play (the verdicts per slot, the
+inverted letters on pads and the Kick strip, gone after 2 s, the bar result),
+the mode screen's picture and SysEx `61`/`63`. `test_same.py --train-off`
+against the 0.9 build: every picture but the training ones and the banner, the
+160 random grid states and the SysEx session without the training commands and
+the version reply are identical.
+
+Not checked on the unit: everything above; in particular that `*0x100002D0`
+from the main loop with timer 1 held off sounds as a MIDI note in does (the
+stock calls it from the main loop, in the MIDI parsers), and whether a note off
+at the next step cuts a long sample short (the stock passes note offs it
+receives the same way).
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

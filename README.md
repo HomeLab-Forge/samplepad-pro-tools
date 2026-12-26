@@ -62,16 +62,19 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | ![Metronome](docs/img/anim-metronome.gif)<br>Metronome: counts, out-of-time flashes, Up held | ![Pedal](docs/img/anim-pedal.gif)<br>Hi-hat pedal sweep |
 | ![Kit switch](docs/img/anim-kits.gif)<br>Kit switch: Left / Right | ![Backlight](docs/img/anim-backlight.gif)<br>Pad backlight (emulated PWM): hits fade, pad 8 in LOOP mode |
 
-### Training mode (0.9)
+### Training mode (0.9, 0.9A)
 
 | | |
 |---|---|
-| ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: demo, Right: mode, Right: start | ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash |
-| ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads | ![Grid](docs/img/train-grid.png)<br>Target mark: training on; the bar's score replaces `BPM` |
+| ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back |
+| ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash | ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads |
+| ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +5 BPM after 4 good bars, `PASS` at the goal |
+| ![Grid](docs/img/train-grid.png)<br>Target mark: training on; the bar's score replaces `BPM` | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 120 BPM |
 
 Lessons are text files in `KITS/TRAIN/` ([format](docs/lessons.md)); starter
-lessons in [`lessons/`](lessons). Training sets the lesson's tempo and turns the
-metronome on; leaving puts both back. Left + Down held again stops.
+lessons in [`lessons/`](lessons). The demo plays the groove at the goal tempo
+with the metronome off; the runs set the start tempo and turn the metronome on;
+leaving puts both back. Left + Down held again stops.
 
 ### Pad backlight
 
@@ -121,7 +124,7 @@ port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
 | `clock on\|off\|send`, `transport on\|off` | stock Ext. Clock (RECEIVE follows MIDI clock); FA/FC start/stop |
 | `boost on\|off`, `grid on\|off` | S+ and the play view |
 | `mirror on\|off\|toggle\|query` | pan mirror (0.8) |
-| `train list`, `train start 3 [wait]`, `train stop`, `train state` | training mode: lessons, start one guided, stop, progress and scores (0.9) |
+| `train list`, `train start 3 [guided\|wait\|grad\|free]`, `train stop`, `train state` | training mode: lessons, start a run, stop, progress, scores, passed (0.9, 0.9A) |
 | `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |
 | `get globals`, `set global hh_open 100`, `save globals` | the Options pages (17 settings), Save Global |
 | `metrics [reset]`, `stream on\|off`, `events on\|off`, `watch` | hit counts and timing per pad; live hits and state changes |
@@ -147,7 +150,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.4A and 0.5 run on the unit; 0.6, 0.8 and 0.9 are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.6, 0.8 and 0.9A are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and

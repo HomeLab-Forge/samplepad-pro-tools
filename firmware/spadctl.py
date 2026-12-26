@@ -5,7 +5,7 @@
     python3 spadctl.py lock on|off       metro on|off       tempo 96 / tempo +1
     python3 spadctl.py clock on|off|send boost on|off       grid on|off
     python3 spadctl.py mirror on|off|toggle|query            (0.8: left/right pan flip)
-    python3 spadctl.py train list|start N [wait]|stop|state  (0.9: lessons from KITS/TRAIN)
+    python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
     python3 spadctl.py get globals       set global hh_open 100
     python3 spadctl.py state             kits               metrics [reset]
@@ -34,7 +34,8 @@ STATUS = {0: 'ok', 1: 'unknown command', 2: 'wrong length', 3: 'out of range', 4
 EVENT = {1: 'kit', 2: 'lock', 3: 'boost', 4: 'grid', 5: 'metro', 6: 'tempo', 7: 'ext_clock', 8: 'pedal_mode', 9: 'mirror',
          10: 'train'}
 # 0.9 training: modes, and the lesson file errors (docs/lessons.md)
-TMODES = ['off', 'list', 'demo', 'mode', 'guided']
+TMODES = ['off', 'list', 'demo', 'mode', 'run']   # 0.9A: 2 the mode screen with the demo playing, 3 without
+TKINDS = ['guided', 'wait', 'grad', 'free']        # 0.9A: the kind of run (0.9: guided, wait for me)
 TERRORS = ['none', 'no lessons', 'read failed', 'syntax', 'unknown name', 'bad cell', 'bad value', 'rows differ',
            'too long', 'no rows']
 
@@ -155,7 +156,8 @@ def decode_state(d):
 
 def decode_train(d):
     """The 0.9 TSTATE reply."""
-    t = {'mode': TMODES[d[0]] if d[0] < len(TMODES) else d[0], 'lesson': d[1], 'lessons': d[2], 'wait': d[3],
+    t = {'mode': TMODES[d[0]] if d[0] < len(TMODES) else d[0], 'lesson': d[1], 'lessons': d[2],
+         'kind': TKINDS[d[3]] if d[3] < len(TKINDS) else d[3],
          'error': TERRORS[d[4]] if d[4] < len(TERRORS) else d[4], 'error_line': get14(d, 5), 'tempo': get14(d, 7),
          'bpm_start': get14(d, 9), 'bpm_goal': get14(d, 11), 'beats': d[13], 'steps_per_bar': d[14], 'bars': d[15],
          'step': None if d[16] == 127 else d[16], 'last_bar': '%d/%d' % (d[17], d[18])}
@@ -164,12 +166,16 @@ def decode_train(d):
     for i, k in enumerate(('on_time', 'early', 'late', 'wrong')):
         t['bar_' + k] = d[31 + i]
     t['name'] = name(d[35:51])
+    if len(d) > 55:                       # 0.9A: graduation passed, bars in a row, the hits the scorer took
+        t['passed'], t['pass_streak'], t['low_streak'], t['hits_scored'] = d[51], d[52], d[53], get14(d, 54)
     return t
 
 
 def train_event(v):
-    """An event 10 value: the training mode | the lesson index (0-based) << 3."""
-    return {'mode': TMODES[v & 7] if v & 7 < len(TMODES) else v & 7, 'lesson': (v >> 3) + 1}
+    """An event 10 value: the training mode | the lesson index (0-based) << 3 | the kind << 8 | passed << 10 (0.9A)."""
+    k = v >> 8 & 3
+    return {'mode': TMODES[v & 7] if v & 7 < len(TMODES) else v & 7, 'lesson': (v >> 3 & 31) + 1, 'kind': TKINDS[k],
+            'passed': v >> 10 & 1}
 
 
 def decode_pad(d):
@@ -328,7 +334,10 @@ def run(args, port, wait):
             for _, d in rs[1:]:
                 print('%2d %s %s' % (d[0], 'BAD ' if d[1] else '    ', name(d[2:])))
         elif w == 'start':
-            print('train lesson', ask('tstart', int(a[2]), *([1] if a[3:4] == ['wait'] else []))[0])
+            k = a[3].lower() if len(a) > 3 else 'guided'
+            if k not in TKINDS:
+                sys.exit('train start N [guided|wait|grad|free]')
+            print('train lesson', ask('tstart', int(a[2]), *([TKINDS.index(k)] if k != 'guided' else []))[0], k)
         elif w == 'stop':
             ask('tstop')
             print('train off')
@@ -336,7 +345,7 @@ def run(args, port, wait):
             for k, v in decode_train(ask('tstate')).items():
                 print('%-18s %s' % (k, v))
         else:
-            sys.exit('train list|start N [wait]|stop|state')
+            sys.exit('train list|start N [guided|wait|grad|free]|stop|state')
     elif verb == 'tempo':
         if len(a) == 1:
             print('tempo', get14(ask('tempo'), 0))

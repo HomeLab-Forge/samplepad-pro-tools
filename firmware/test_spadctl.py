@@ -49,13 +49,17 @@ check('state (0.8): the mirror after the names; a 0.6 reply has none', (C.decode
 check('parse: event mirror on (0.8)', (C.parse(frm('e', 9, 0, 1)), C.EVENT[9]), (('e', 9, 1), 'mirror'))
 # 0.9 training
 check('build: train start 3, wait for me (0.9)', C.build('tstart', 3, 1), bytes([0xF0, 0x7D, 0x43, 0x61, 3, 1, 0xF7]))
-check('parse: event train (0.9): mode guided, lesson 3', (C.parse(frm('e', 10, 0, 4 | 2 << 3)), C.EVENT[10], C.train_event(4 | 2 << 3)),
-      (('e', 10, 20), 'train', {'mode': 'guided', 'lesson': 3}))
+check('parse: event train (0.9): a guided run, lesson 3', (C.parse(frm('e', 10, 0, 4 | 2 << 3)), C.EVENT[10], C.train_event(4 | 2 << 3)),
+      (('e', 10, 20), 'train', {'mode': 'run', 'lesson': 3, 'kind': 'guided', 'passed': 0}))
+check('event train (0.9A): graduation of lesson 24, passed', C.train_event(4 | 23 << 3 | 2 << 8 | 1 << 10), {'mode': 'run', 'lesson': 24, 'kind': 'grad', 'passed': 1})
 ts = [4, 3, 12, 1, 0, 0, 0, 0, 60, 0, 60, 0, 110, 4, 16, 2, 5, 12, 14] + [0, 3, 0, 40, 0, 2, 0, 1, 0, 0, 0, 42] + [6, 1, 0, 0] + list(b'ROCK BEAT 1'.ljust(16, b'\0'))
 t = C.decode_train(ts)
-check('train state (0.9)', (t['mode'], t['lesson'], t['lessons'], t['wait'], t['error'], t['tempo'], t['bpm_goal'], t['steps_per_bar'],
+check('train state (0.9)', (t['mode'], t['lesson'], t['lessons'], t['kind'], t['error'], t['tempo'], t['bpm_goal'], t['steps_per_bar'],
       t['step'], t['last_bar'], t['total_on_time'], t['total_expected'], t['bar_on_time'], t['bar_early'], t['name']),
-      ('guided', 3, 12, 1, 'none', 60, 110, 16, 5, '12/14', 40, 42, 6, 1, 'ROCK BEAT 1'))
+      ('run', 3, 12, 'wait', 'none', 60, 110, 16, 5, '12/14', 40, 42, 6, 1, 'ROCK BEAT 1'))
+t = C.decode_train(ts[:3] + [2] + ts[4:] + [1, 3, 0, 1, 5])
+check('train state (0.9A): graduation, passed, bars in a row, hits scored; a 0.9 reply has none', (t['kind'], t['passed'], t['pass_streak'], t['low_streak'], t['hits_scored'], 'passed' in C.decode_train(ts)),
+      ('grad', 1, 3, 0, 133, False))
 te = C.decode_train([0, 1, 1, 0, 5, 0, 7] + [0] * 28 + [0] * 16)
 check('train state: a rejected lesson, its error and line; no step', (te['mode'], te['error'], te['error_line'], te['step']), ('off', 'bad cell', 7, 0))
 check('build: mirror on / query (0.8)', (C.build('mirror', 1), C.build('mirror', C.QUERY)), (bytes([0xF0, 0x7D, 0x43, 0x32, 1, 0xF7]), bytes([0xF0, 0x7D, 0x43, 0x32, 0x7F, 0xF7])))
@@ -87,6 +91,7 @@ try:
           ([g[0] for g in B.GLOB], [(n, f) for n, f, _ in C.PADF]))
     check('the command bytes and event names match the firmware (0.8)', (C.CMD['mirror'], C.CMD['boost'], C.CMD['grid'], [C.EVENT[i + 1] for i in range(len(B.EVFIELDS))]),
           (B.C_MIRROR, B.C_BOOST, B.C_GRID, B.EVFIELDS))
+    check('the training kinds match the firmware (0.9A)', C.TKINDS, B.KINDS)
     check('the training commands, status and error names match the firmware (0.9)',
           ([C.CMD[k] for k in ('tlist', 'tstart', 'tstop', 'tstate')], C.STATUS[B.ST_BAD].split()[:2], [e.lower() for e in B.ERRNAMES]),
           ([B.C_TLIST, B.C_TSTART, B.C_TSTOP, B.C_TSTATE], ['lesson', 'rejected'], C.TERRORS[1:]))

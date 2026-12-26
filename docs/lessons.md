@@ -38,8 +38,9 @@ and `:` are allowed.
 | `SIG` | beats in a bar, over 4: `4/4`, `3/4`. 1..9 beats | `4/4` |
 | `GRID` | steps in a bar, 1..32, a multiple of the beats: 16 in 4/4 is 16ths, 12 is 8th triplets, 24 is 16th triplets (sextuplets), 32 is 32nds | 16 |
 
-0.9 starts every lesson at the start tempo. The goal is for 0.9A (graduation),
-which raises the tempo towards it.
+The guided, wait-for-me and free runs start at the start tempo; the demo plays
+at the goal tempo, and graduation (0.9A) raises the tempo from the start towards
+the goal as the bars pass.
 
 ## Rows
 
@@ -87,13 +88,13 @@ On `HH` rows only, the hi-hat pedal state:
 
 `c`, `h` and `o` anywhere else are bad cells.
 
-For scoring (0.9A and 0.9B, not used by 0.9) a hit's velocity reads as ghost
-below 64, normal 64-111 and accent 112 or more.
+Scoring does not look at velocity yet (planned: ghost below 64, normal 64-111,
+accent 112 or more).
 
 ## Errors
 
 A bad file stays in the list, marked `!`. Picking it shows `ERROR`, the error and its
-line on the bottom line instead of playing the demo; `spadctl.py train list`
+line on the bottom line instead of opening the mode screen; `spadctl.py train list`
 marks it `BAD` and `spadctl.py train state` gives the error and line.
 
 | Code | Error | Cause |

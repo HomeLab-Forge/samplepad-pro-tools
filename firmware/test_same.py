@@ -1,6 +1,6 @@
 """Check that two builds look and answer the same: the screens and the 0.6 SysEx traffic.
 
-Usage: python3 test_same.py OLD/LDSP_UPD.DAT NEW/LDSP_UPD.DAT
+Usage: python3 test_same.py [--train-off] OLD/LDSP_UPD.DAT NEW/LDSP_UPD.DAT
 
 For a change that must not change behaviour (a refactor, code moved or shrunk).
 It runs the emulator suite (test_forge_patch.py) on NEW first, which must pass,
@@ -15,6 +15,12 @@ then, with each build in turn loaded into the same harness:
   after hits, the training commands; every reply, event and hit message
   compared, and the 0.5 to 0.9 state in the peripheral SRAM after it.
 
+With --train-off (0.9A) only what training off shows is compared, for a
+change to training alone: the pictures but the training ones and the start-up
+banner (reported apart), the session without its training commands and the
+version reply, and the
+peripheral SRAM up to the training state, the random play view states.
+
 The log channel (tags other than r, e, h) is left out: a cleanup may drop
 debug messages. The entry points are read from each build's hook sites, so the
 two builds need not have their code at the same addresses.
@@ -23,9 +29,11 @@ import contextlib, io, os, runpy, struct, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-if len(sys.argv) != 3:
+TRAIN = '--train-off' not in sys.argv
+args = [a for a in sys.argv[1:] if a != '--train-off']
+if len(args) != 2:
     sys.exit(__doc__)
-OLD, NEW = sys.argv[1], sys.argv[2]
+OLD, NEW = args
 sys.argv = [os.path.join(HERE, 'test_forge_patch.py'), NEW]
 log = io.StringIO()
 with contextlib.redirect_stdout(log):
@@ -59,8 +67,9 @@ def session():
     out = []
     def take(m):
         out.extend(tuple(x) for x in T.replies(m))
+    hello = [(B.C_HELLO,)] if TRAIN else []       # --train-off: the version reply (and the banner) are the build's own
     m = T.mxm()                                   # the 5-pin port first: replies into the stock out queue
-    for d in [(B.C_HELLO,), (B.C_STATE,), (0x14, B.QUERY), (0x7E,), (0x03, 1, 16)]:
+    for d in hello + [(B.C_STATE,), (0x14, B.QUERY), (0x7E,), (0x03, 1, 16)]:
         T.cmd(m, *d, src='din')
     q = bytes(m.mu.mem_read(B.DINOUT, 1024))
     m = T.mxm()
@@ -70,7 +79,7 @@ def session():
     def c(*data):
         out.extend(tuple(x) for x in T.cmd(m, *data))
     Q = B.QUERY
-    for d in [(B.C_HELLO,), (B.C_STATE,), (0x03, 1, 16), (0x03, 11, 4), (0x03, 0, 1), (0x03, 1, 0), (0x03, 99, 1),
+    for d in hello + [(B.C_STATE,), (0x03, 1, 16), (0x03, 11, 4), (0x03, 0, 1), (0x03, 1, 0), (0x03, 99, 1),
               (0x14, Q), (0x14, 1), (0x14, 0), (0x14, 5), (0x20, Q), (0x20, 1), (0x20, 0), (0x20, 2),
               (0x21,), (0x21, 0, 120), (0x21, 1, 0x30), (0x21, 0, 10), (0x22, 1), (0x22, 0), (0x22, 3),
               (0x24, Q), (0x24, 1), (0x24, 0), (0x30, Q), (0x30, 1), (0x30, 0), (0x31, Q), (0x31, 1), (0x31, 0),
@@ -113,11 +122,13 @@ def session():
     c(0x50); c(0x51); c(0x50)
     # odd framing
     for raw in ([0xF0, 0x7D, 0x43, 0xF7], [0xF0, 0x7D, 0x43, B.C_HELLO] + [1] * 70 + [0xF7], [0xF0, 0x7D, 0x43, 0x7E, 0xF7],
-                [0xF0, 0x7D, 0xF8, 0x43, B.C_HELLO, 0xF7]):
+                [0xF0, 0x7D, 0xF8, 0x43, B.C_HELLO if TRAIN else B.C_STATE, 0xF7]):
         T.usb(m, raw); take(m)
     # training: the list with no card, start, state, stop
-    c(B.C_TLIST); c(B.C_TSTART, 1); c(B.C_TSTATE); c(B.C_TSTOP); c(B.C_TSTATE); c(B.C_STATE)
-    sram = bytes(m.mu.mem_read(B.LB, B.TR + B.TRSIZE - B.LB))
+    if TRAIN:
+        c(B.C_TLIST); c(B.C_TSTART, 1); c(B.C_TSTATE); c(B.C_TSTOP); c(B.C_TSTATE)
+    c(B.C_STATE)
+    sram = bytes(m.mu.mem_read(B.LB, (B.TR + B.TRSIZE if TRAIN else B.TR) - B.LB))
     return out, q, sram
 
 def train_session():
@@ -179,10 +190,15 @@ res = {}
 with tempfile.TemporaryDirectory() as tmp:
     for name, path in (('old', OLD), ('new', NEW)):
         load(path)
-        res[name] = (pictures(path, os.path.join(tmp, name)), session(), train_session(), sweep())
+        res[name] = (pictures(path, os.path.join(tmp, name)), session(), train_session() if TRAIN else None, sweep())
     load(NEW)
 (po, so, to, wo), (pn, sn, tn, wn) = res['old'], res['new']
 check(f'{len(pn)} pictures and animations, the same names', sorted(pn), sorted(po))
+if not TRAIN:
+    skip = [n for n in pn if 'train' in n or n.startswith('start.') or n == 'tile-kit-pass.png']
+    print(f'(--train-off: {len(skip)} pictures not compared: {", ".join(sorted(skip))}; '
+          f'the start-up banner {"differs" if po.get("start.png") != pn.get("start.png") else "the same"})')
+    pn = {n: v for n, v in pn.items() if n not in skip}
 diff = [n for n in pn if po.get(n) != pn[n]]
 check(f'every picture byte for byte the same{": " + ", ".join(diff) if diff else ""}', diff, [])
 def kinds(ms): return ', '.join(f'{sum(1 for x in ms if x[0] == ord(k))} {n}' for k, n in (('r', 'replies'), ('e', 'events'), ('h', 'hits')))
@@ -190,7 +206,8 @@ check(f'{len(wn)} random play view states ({len(set(wn))} different screens), th
 check(f'SysEx session: {kinds(sn[0])} ({sum(1 for x in sn[0] if x[0] == ord("r") and x[2] == 0)} OK), the same bytes', sn[0], so[0])
 check('SysEx session: the 5-pin out queue the same', sn[1], so[1])
 check('SysEx session: the peripheral SRAM state (0.5 to 0.9) the same', sn[2], so[2])
-check(f'training session: {len(tn[0])} messages the same', tn[0], to[0])
-check('training session: the training state the same', tn[1], to[1])
+if TRAIN:
+    check(f'training session: {len(tn[0])} messages the same', tn[0], to[0])
+    check('training session: the training state the same', tn[1], to[1])
 print('ALL PASS' if ok else 'SOME FAILED')
 sys.exit(0 if ok else 1)

@@ -52,7 +52,10 @@ class M:
         s.tempo = []               # stock tempo +1 / -1 handler calls
         s.metro = []               # stock metronome start / stop / page calls
         s.eng = []                 # 0.8: messages to the sound engine (0x2918E(6, buf, len), stubbed)
-        s.files, s.play = {}, []   # 0.9: card files by first cluster; demo notes (input, velocity, PADP + 0x20C)
+        s.files, s.play = {}, []   # 0.9: card files by first cluster; demo notes on (input, velocity, input)
+        s.off = []                 # 0.9A: demo notes off (input)
+        mu.mem_write(B.MIDIFN, struct.pack('<I', B.NOTEQ | 1))   # 0.9A: the stock MIDI-in note callback, as start-up sets it
+        VOICE = {v: i for i, v in enumerate(app[B.VOICETAB - B.BASE:B.VOICETAB - B.BASE + B.NIN])}
         def ret(uc): uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
         def hook(uc, addr, sz, _):
             r = [uc.reg_read(x) for x in REGS[:4]]
@@ -95,15 +98,18 @@ class M:
                 s.metro.append({B.METROSTART: 'start', B.METROSTOP: 'stop', B.METROPAGE: 'page'}[addr]); ret(uc)
             elif addr == B.SCRREQ:
                 s.scrreq.append(tuple(r[:3])); ret(uc)
-            elif addr == B.PLAY:                                      # 0.9: the stock per-layer play (the demo)
-                s.play.append((r[0], r[1], uc.mem_read(rd(uc, B.PADP, '<I') + 0x20C, 1)[0])); ret(uc)
+            elif addr == B.NOTEQ:                                     # 0.9A: (status, voice, velocity) to the sound engine
+                inp = VOICE[r[1]]
+                if r[0] == 0x90: s.play.append((inp, r[2], inp))
+                else: s.off.append((r[0], inp))
+                ret(uc)
             elif addr == B.ENGSEND:
                 s.eng.append((r[0], bytes(uc.mem_read(r[1], r[2])))); ret(uc)
             elif addr == B.EPWRITE:
                 assert r[1] % 4 == 0
                 s.sent.append((r[0], bytes(uc.mem_read(r[1], r[2]))))
                 s.irq.append(('write',)); uc.reg_write(UC_ARM_REG_R0, r[2]); ret(uc)
-        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR, B.TEMPOUP, B.TEMPODN, B.METROSTART, B.METROSTOP, B.METROPAGE, B.ENGSEND, B.PLAY):
+        for a in (B.READ, B.OPENKITS, B.INSERT, B.PKTICK, B.IRQOFF, B.IRQON, B.EPWRITE, B.KEYNEXT, B.VEL, B.PUSH, B.SCRREQ, B.SCRMGR, B.TEMPOUP, B.TEMPODN, B.METROSTART, B.METROSTOP, B.METROPAGE, B.ENGSEND, B.NOTEQ):
             mu.hook_add(UC_HOOK_CODE, hook, begin=a, end=a)
         def wr(uc, acc, addr, size, val, _):
             if 0x1000FE00 <= addr < 0x10010000 and not (B.LS <= addr < 0x10010000):
@@ -832,7 +838,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -2633,28 +2639,32 @@ key(m, 1, UP, 5)
 check('0.9 list: a move clears the error', trb(m, B.T_ERR), 0)
 m.metro.clear(); m.tempo.clear()
 key(m, 1, RIGHT, 5)
-check('0.9 pick: the demo (mode 2), the lesson read, tempo 60 (its start), the metronome switched on',
-      (trmode(m), trb(m, B.T_LES), rd(m.mu, B.TEMPO), m.metro), (2, 1, 60, ['start']))
-m.mu.mem_write(B.METRO, b'\1')
+check('0.9A pick: the mode screen with its demo (mode 2), the lesson read, the tempo left alone, the metronome left off',
+      (trmode(m), trb(m, B.T_LES), rd(m.mu, B.TEMPO), m.metro), (2, 1, 96, []))
 key(m, 1, LEFT, 5)
-check('0.9 demo: Left goes back to the list, the metronome off again (it was off)', (trmode(m), m.metro), (1, ['start', 'stop']))
-m.mu.mem_write(B.METRO, b'\0')
-key(m, 1, RIGHT, 5); key(m, 1, RIGHT, 5)
-check('0.9 demo: Right confirms: the mode screen', trmode(m), 3)
-key(m, 1, DOWN, 5)
-check('0.9 mode: Down picks wait for me, Up guided again', (trb(m, B.T_MCUR), key(m, 1, UP, 5) and trb(m, B.T_MCUR)), (1, 0))
-key(m, 1, LEFT, 5)
-check('0.9 mode: Left back to the list', trmode(m), 1)
-key(m, 1, RIGHT, 5); key(m, 1, RIGHT, 5); key(m, 1, DOWN, 5); key(m, 1, RIGHT, 5)
-check('0.9 mode: Right starts the guided run (mode 4), wait for me as chosen', (trmode(m), trb(m, B.T_WAIT)), (4, 1))
+check('0.9A mode screen: Left goes back to the list, the metronome as it was (off)', (trmode(m), m.metro), (1, []))
+key(m, 1, RIGHT, 5)
+moves = []
+for k in (DOWN, DOWN, DOWN, DOWN, DOWN, UP, UP, UP, UP, UP, UP):
+    key(m, 1, k, 5); moves.append(trb(m, B.T_MCUR))
+check('0.9A mode screen: Down / Up choose GUIDED, WAIT FOR ME, GRADUATION, FREE, DEMO, stopping at the ends', moves, [1, 2, 3, 4, 4, 3, 2, 1, 0, 0, 0])
+m.mu.mem_write(TR + B.T_MODE, b'\3'); key(m, 1, DOWN, 5); key(m, 1, DOWN, 5); key(m, 1, DOWN, 5); key(m, 1, DOWN, 5); key(m, 1, RIGHT, 5)
+check('0.9A mode screen: Right on DEMO plays the demo again (mode 2)', (trmode(m), trb(m, B.T_MCUR)), (2, 4))
+for k in (UP, UP, UP): key(m, 1, k, 5)
+key(m, 1, RIGHT, 5)
+check('0.9A mode screen: Right starts the run (mode 4) of the kind chosen: wait for me', (trmode(m), trb(m, B.T_WAIT)), (4, 1))
 check('0.9 run: Left + Down (no grid toggle), other keys pass as in the grid', (key(m, 2, DOWN, LEFT), VS(m, 4), key(m, 1, RIGHT, 5)), (bytes([2, 0xFF]), 1, bytes([1, RIGHT])))
 m.metro.clear(); m.mu.mem_write(B.METRO, b'\1')
 check('0.9 exit: held, training stops', thold(m)[1], 0)
 check('0.9 exit: tempo back to 96, the metronome off as before, the guide off', (rd(m.mu, B.TEMPO), m.metro, list(m.mu.mem_read(TR + B.T_GUIDE, 8))), (96, ['stop'], [0] * 8))
-m = trm(metro=1); thold(m); key(m, 1, RIGHT, 5); m.metro.clear(); thold(m)
-check('0.9 exit: the metronome was on before: it stays on', m.metro, [])
+m = trm(metro=1); thold(m); m.metro.clear(); key(m, 1, RIGHT, 5)
+check('0.9A pick: the metronome was on: switched off for the demo', m.metro, ['stop'])
+m.mu.mem_write(B.METRO, b'\0'); key(m, 1, LEFT, 5)
+check('0.9A mode screen: Left: the metronome on again', (trmode(m), m.metro), (1, ['stop', 'start']))
+m.mu.mem_write(B.METRO, b'\1'); key(m, 1, RIGHT, 5); m.mu.mem_write(B.METRO, b'\0'); m.metro.clear(); thold(m)
+check('0.9 exit: the metronome was on before: it is switched on again', m.metro, ['start'])
 m.flush_all()
-check('0.9 log: t(3 demo, lesson 1), t(4 start, lesson | wait << 8)', [e[2:] for e in decode(m.sent) if e[1] == 't'][1:2], [(3, 1)])
+check('0.9 log: t(3 demo, lesson 1)', [e[2:] for e in decode(m.sent) if e[1] == 't'][1:2], [(3, 1)])
 m = trm({}); thold(m)
 check('0.9 list: no lessons: E1 (no lessons), Right does nothing', (trb(m, B.T_N), trb(m, B.T_ERR), key(m, 1, RIGHT, 5) and trmode(m)), (0, B.E_NOLES, 1))
 m = trm(); m.mu.mem_write(TR + B.T_TCM, b'\0\0\0\0'); thold(m)
@@ -2670,7 +2680,7 @@ def tstate(m):
     g14 = lambda i: d[i] << 7 | d[i + 1]
     return dict(mode=d[0], lesson=d[1], n=d[2], wait=d[3], err=d[4], line=g14(5), tempo=g14(7), lo=g14(9), hi=g14(11),
                 beats=d[13], grid=d[14], bars=d[15], step=d[16], rm=d[17], re=d[18], tot=[g14(19 + 2 * k) for k in range(6)],
-                bar=list(d[31:35]), name=bytes(d[35:51]).split(b'\0')[0])
+                bar=list(d[31:35]), name=bytes(d[35:51]).split(b'\0')[0], passed=d[51], streak=d[52], low=d[53], hits=g14(54))
 m, st = parse(GOOD)
 s9 = tstate(m)
 check('0.9 parse: a good lesson starts: OK, guided (4), tempo 60', (st, s9['mode'], s9['tempo']), ((B.C_TSTART, OKS, 1), 4, 60))
@@ -2715,43 +2725,56 @@ for fn in sorted(os.listdir(LDIR)):
 check(f'0.9 lessons/: all {len(got)} starter lessons parse, 8.3 names, start BPM as written', got, want)
 check('0.9 lessons/: every start tempo is 50..70 BPM', [g[4] for g in got if not 50 <= g[4] <= 70], [])
 
-# the demo: the lesson's notes played through the stock per-layer play at the steps of the metronome's beat clicks
+# the clicks drive the runs' clock (0.4A); 0.9A: the demo keeps its own
 def click(m, t, beat=None):
     at(m, t); m.mu.mem_write(B.VS2 + 56, struct.pack('<I', t))
     if beat is not None: m.mu.mem_write(B.MBEAT, bytes([beat]))
     loop(m, 1)
-m = trm(); m.mu.mem_write(B.MSTATE + 3, b'\1'); thold(m); key(m, 1, RIGHT, 5)
 bt = 120000 // 60
 T0 = 100000
-click(m, T0, beat=2)
-check('0.9 demo: the first click is the metronome\'s beat 3: two beats of count-in, nothing played', (trb(m, B.T_BEAT, '<h'), m.play), (-2, []))
-click(m, T0 + bt); click(m, T0 + 2 * bt)
-check('0.9 demo: the lesson\'s first beat: step 0, the kick pad accent (input 5) at 127, the hi-hat closed (14) at 96, each with the input made the one handled',
-      m.play, [(5, 127, 5), (14, 96, 14)])
+def leds(m): loop(m, 2); return list(m.mu.mem_read(B.LB + 16, 8))
+# 0.9A the demo: on the mode screen, at the goal tempo (110: a 16th is 120000 / 110 / 4 ticks), the metronome off, the
+# notes to the sound engine as a MIDI note in sends them (the MIDI-in callback, the input's voice), the pads lit
+m = trm(); thold(m); at(m, T0); m.metro.clear(); key(m, 1, RIGHT, 5); loop(m, 1)
+D16 = 120000 / 110 / 4
+check('0.9A demo: step 0 at once: the kick pad accent (input 5) at 127, the hi-hat closed (14) at 96, to their voices',
+      (trmode(m), m.play, m.metro), (2, [(5, 127, 5), (14, 96, 14)], []))
+check('0.9A demo: timer 1 held off around each note', m.irq[-2:], [(False, B.TIMER1), (True, B.TIMER1)])
+lv = leds(m)
+check('0.9A demo: the notes light their pads as MIDI notes do (pad 6; the hi-hat lights pad 8)', (lv[5] > 0, lv[7] > 0, lv[6]), (True, True, 0))
 del m.play[:]
-at(m, T0 + 2 * bt + bt // 4 - 1); loop(m, 1)
-n0 = len(m.play)
-at(m, T0 + 2 * bt + bt // 4); loop(m, 1)
-at(m, T0 + 2 * bt + bt // 2); loop(m, 1); at(m, T0 + 2 * bt + 3 * bt // 4); loop(m, 1)
-check('0.9 demo: a step a quarter of a beat (16ths in 4/4), not before: steps 1, 2, 3', (n0, m.play), (0, [(14, 96, 14)]))
-click(m, T0 + 3 * bt); del m.play[:]; click(m, T0 + 4 * bt)
-at(m, T0 + 6 * bt - bt // 2); loop(m, 1)
-click(m, T0 + 5 * bt); at(m, T0 + 5 * bt + bt // 2); loop(m, 1); at(m, T0 + 5 * bt + 3 * bt // 4); loop(m, 1)
-check('0.9 demo: the snare accent at 127 (beat 2), the open hi-hat (12) and the kick input ghost (11) at 40 (beat 4)',
-      ((6, 127, 6) in m.play, m.play[-2:]), (True, [(12, 96, 12), (11, 40, 11)]))
-del m.play[:]; click(m, T0 + 6 * bt)
-check('0.9 demo: then the lesson again from its first step', m.play, [(5, 127, 5), (14, 96, 14)])
-del m.play[:]; m.mu.mem_write(KIT + 8, b'\2'); click(m, T0 + 7 * bt); m.mu.mem_write(KIT + 8, b'\3')
-check('0.9 demo: nothing played while a kit loads (as a MIDI note in)', m.play, [])
-check('0.9 demo: timer 1 held off around each note', m.irq[-2:], [(False, B.TIMER1), (True, B.TIMER1)])
+at(m, T0 + int(D16)); loop(m, 1); n0 = (list(m.play), list(m.off))
+at(m, T0 + int(D16) + 1); loop(m, 1)
+check('0.9A demo: the next step 1/4 beat of the goal tempo later, not before; its start sends the last notes\' note off',
+      (n0, m.off), (([], []), [(0x80, 5), (0x80, 14)]))
+del m.play[:]
+at(m, T0 + int(4 * D16) + 1); loop(m, 1)
+check('0.9A demo: step 4: the snare accent (6) at 127 and the hi-hat', sorted(m.play), [(6, 127, 6), (14, 96, 14)])
+at(m, T0 + int(14 * D16) + 1); del m.play[:]; loop(m, 1)
+check('0.9A demo: step 14: the open hi-hat (12) and the kick input ghost (11) at 40', m.play, [(12, 96, 12), (11, 40, 11)])
+del m.play[:]; at(m, T0 + int(16 * D16) + 1); loop(m, 1)
+check('0.9A demo: then the lesson again from its first step', m.play, [(5, 127, 5), (14, 96, 14)])
+del m.play[:]; m.mu.mem_write(KIT + 8, b'\2'); at(m, T0 + int(32 * D16) + 1); loop(m, 1); m.mu.mem_write(KIT + 8, b'\3')
+check('0.9A demo: nothing played while a kit loads (as a MIDI note in)', m.play, [])
+at(m, T0 + int(62 * D16) + 1); loop(m, 1); md = trmode(m)
+del m.off[:]; at(m, T0 + int(64 * D16) + 1); loop(m, 1)
+check('0.9A demo: 4 bars (DEMO_BARS; at least twice through the lesson), then its last notes off and the mode screen stays (3)',
+      (md, trmode(m), sorted(m.off), trb(m, B.T_DOFF, '<I')), (2, 3, [(0x80, 11), (0x80, 12)], 0))
+m = trm({'L': b'BPM=60\nSIG=4/4 GRID=4\nSN: x--- | ---- | ---- | x---\n'}); thold(m); at(m, T0); key(m, 1, RIGHT, 5); loop(m, 1)
+at(m, T0 + 6 * bt + 10); loop(m, 1); m6 = trmode(m)
+at(m, T0 + 8 * bt + 10); loop(m, 1)
+check('0.9A demo: a 4-bar lesson plays twice (8 bars at 60 BPM, goal = start)', (m6, trmode(m)), (2, 2))
+at(m, T0 + 32 * bt); loop(m, 1)
+check('0.9A demo: ...then stops', trmode(m), 3)
+m = trm(); thold(m); key(m, 1, RIGHT, 5); loop(m, 1); del m.off[:]; key(m, 1, LEFT, 5)
+check('0.9A demo: Left stops it, the notes off', (trmode(m), sorted(m.off)), (1, [(0x80, 5), (0x80, 14)]))
 
 # the guided run: the guide glow, the hi-hat state, the Kick / Ext tiles, the hits against the steps
 def gm(wait=0, lesson=GOOD):
     m = trm({'G': lesson}); m.mu.mem_write(B.MSTATE + 3, b'\1'); thold(m)
-    key(m, 1, RIGHT, 5); key(m, 1, RIGHT, 5)
-    if wait: key(m, 1, DOWN, 5)
+    key(m, 1, RIGHT, 5)
+    for _ in range(wait): key(m, 1, DOWN, 5)
     key(m, 1, RIGHT, 5); m.mu.mem_write(B.METRO, b'\1'); return m
-def leds(m): loop(m, 2); return list(m.mu.mem_read(B.LB + 16, 8))
 check('0.9 guide: GUIDE_PCT 20 % of the 32 levels: 6', (B.GUIDE_PCT, B.GUIDE), (20, 6))
 m = gm()
 check('0.9 guide: the run (mode 4), no guide before the first click', (trmode(m), leds(m)), (4, [0] * 8))
@@ -2832,6 +2855,87 @@ check('0.9 wait: step 4 (snare and hi-hat), one hit at a time', (trb(m, B.T_WPOS
 for k, i in enumerate((6, 7, 7, 5, 7, 5, 7, 6, 7)): hitt(m, i, T0 + 100 + k)
 check('0.9 wait: the Kick tile blinks while step 14 (kick input, open hi-hat) waits', (trb(m, B.T_WPOS), trb(m, B.T_FM) in (0, 4), trb(m, B.T_HQ)), (14, True, 1))
 
+# 0.9A: hits during every kind of run reach the scorer (through velhook, as on the unit): a wrong pad counts wrong
+def kindrun(kind, lesson=GOOD):
+    m = gm(wait=kind, lesson=lesson); click(m, T0, beat=0)
+    for k in range(1, 5): click(m, T0 + k * bt)
+    return m
+got = []
+for kind in range(4):
+    m = kindrun(kind)
+    hitt(m, 5, B4 + 3)                  # kick pad, step 0 (in time; wait for me: step 0's)
+    hitt(m, 0, B4 + bt + 5)             # crash: nothing there
+    got.append((trb(m, B.T_WAIT), trb(m, B.T_NHIT, '<H'), list(m.mu.mem_read(TR + B.T_BM, 4))))
+check('0.9A hits: guided, wait for me, graduation, free: each hit taken (T_NHIT), the kick in time, the crash wrong',
+      got, [(k, 2, [1, 0, 0, 1]) for k in range(4)])
+m = kindrun(2)
+check('0.9A graduation: no guide glow, no Kick tile flash, no hi-hat word', (leds(m), trb(m, B.T_FM), trb(m, B.T_HQ)), ([0] * 8, 0, 0))
+at(m, B4 + 7 * bt + bt // 2); loop(m, 1)
+check('0.9A graduation: ...also when the kick input\'s note is due', (trb(m, B.T_FM), leds(m)), (0, [0] * 8))
+# graduation: 60-70 BPM, a snare on every beat (4 a bar); the clicks follow the tempo the run sets
+GL = b'NAME=GRAD\nBPM=60-70\nSIG=4/4 GRID=4\nSN: xxxx\n'
+def grun(m, bars, play, t):
+    """`bars` bars of clicks at the current tempo from t (the bar's first beat at t), the snare hit on each beat
+    when play(bar index, beat) -> (tempo after each bar, t)"""
+    tempos = []
+    for b in range(bars):
+        for k in range(4):
+            click(m, t)
+            if play(b, k): hitt(m, 6, t + 2)
+            t += 120000 // rd(m.mu, B.TEMPO)
+        tempos.append(rd(m.mu, B.TEMPO))
+    return tempos, t
+m = gm(wait=2, lesson=GL); m.flush_all(); del m.sent[:]
+click(m, T0, beat=0); t = T0 + bt
+for k in range(3): click(m, t); t += bt
+tp, t = grun(m, 12, lambda b, k: True, t)
+click(m, t)                              # the 12th bar ends at the next click
+check('0.9A graduation: every bar passed: 4 in a row step the tempo 5 up (65, 70); 4 more at the goal: passed',
+      (tp[:12:4], rd(m.mu, B.TEMPO), trb(m, B.T_PASS)), ([60, 65, 70], 70, 1))
+m.flush_all()
+check('0.9A graduation: logged t(8, 65), t(8, 70), t(7, lesson 1)', [e[2:] for e in decode(m.sent) if e[1] == 't' and e[2] in (7, 8)], [(8, 65), (8, 70), (7, 1)])
+m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+check('0.9A graduation: the kit cell: the bar\'s result, then PASS before the tempo', kline_is(m, '4/4 70'), True)
+at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); draw(m)
+check('0.9A graduation: ...PASS 70', kline_is(m, 'PASS 70'), True)
+t = tnow(m) + 10                         # the clicks go on (each one is the next beat)
+tp, t = grun(m, 6, lambda b, k: False, t)
+check('0.9A graduation: bars missed (under 60 %): 2 in a row step it 5 down, not below the start', tp, [70, 65, 65, 60, 60, 60])
+check('0.9A graduation: passed stays passed', trb(m, B.T_PASS), 1)
+m = gm(wait=2, lesson=GL); click(m, T0, beat=0); t = T0 + bt
+for k in range(3): click(m, t); t += bt
+tp, t = grun(m, 9, lambda b, k: not (b % 4 == 3 and k == 0) and not (b == 6 and k == 1), t)
+click(m, t)
+check('0.9A graduation: 3 of 4 on time (75 %) breaks the run of passing bars; a wrong-free 75 % bar is not low', tp, [60] * 9)
+m = gm(wait=2, lesson=GL); click(m, T0, beat=0); t = T0 + bt
+for k in range(3): click(m, t); t += bt
+for b in range(4):
+    for k in range(4):
+        click(m, t); hitt(m, 6, t + 2)
+        if k == 1: hitt(m, 0, t + 3)     # 4 on time, 1 wrong: wrong 25 % of 4 > 10 %
+        t += bt
+click(m, t)
+check('0.9A graduation: a wrong hit over 10 % of the notes fails the bar (no tempo step)', (rd(m.mu, B.TEMPO), trb(m, B.T_STRK)), (60, 0))
+# free play: no guide, no tempo steps; each hit's slot shows its verdict for TRVERD ticks
+m = kindrun(3)
+check('0.9A free: no guide glow', leds(m), [0] * 8)
+hitt(m, 5, B4 + 3)                       # kick pad: in time
+hitt(m, 7, B4 + bt // 2 - 120)           # hi-hat step 2, 60 ms early
+hitt(m, 6, B4 + bt + 101)                # snare step 4, late
+hitt(m, 0, B4 + bt + 5)                  # crash: wrong
+m.mu.mem_write(PADS + 0x20C, bytes([11])); m.vel_ret = 80; at(m, B4 + bt + 9); m.run(ENT['vel']); loop(m, 1)   # Kick input: wrong
+check('0.9A free: the verdicts by slot: pad 6 G (1), pad 8 E (2), pad 7 L (3), pad 1 X (4), Kick X', [trb(m, B.T_FV + i) for i in (5, 7, 6, 0, 10)], [1, 2, 3, 4, 4])
+m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+def vlab(m, x, y, t): return cols(m, x, y, pw(t)) == [~c & 0xFF for c in render(t)]
+kx, ky, kbx = STRIP['Kick']
+check('0.9A free: the label reads the verdict, inverted (pad 6 G, pad 8 E, pad 7 L, pad 1 X, the Kick strip X)',
+      [vlab(m, CELL[i][0] + 3, CELL[i][1] + 15, c) for i, c in ((5, 'G'), (7, 'E'), (6, 'L'), (0, 'X'))] + [vlab(m, kx + kbx - pw('V:') - 3, ky + 11, 'X')], [True] * 5)
+check('0.9A free: a pad not hit keeps V:', cols(m, CELL[1][0] + 3, CELL[1][1] + 15, pw('V:')) == render('V:'), True)
+at(m, B4 + bt + 9 + B.TRVERD); loop(m, B.EVERY); draw(m)
+check('0.9A free: TRVERD ticks after the last hit: V: again', cols(m, CELL[5][0] + 3, CELL[5][1] + 15, pw('V:')) == render('V:'), True)
+for k in range(5, 9): click(m, T0 + k * bt)
+check('0.9A free: the bar\'s result as in guided, the tempo unchanged', (trb(m, B.T_RM), trb(m, B.T_RE), rd(m.mu, B.TEMPO)), (1, 14, 60))
+
 # training off: nothing of it shows; the grid as 0.8A's
 m = trm(); m.mu.mem_write(TR, b'\xa5' * 64); loop(m, 3); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); a = fb(m)
 m2 = trm(); loop(m2, 3); m2.mu.mem_write(B.VS + 7, b'\1'); draw(m2)
@@ -2845,8 +2949,12 @@ m = trm(LESSONS); thold(m); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 check('0.9 list screen: title, count 1/4, the rows, the cursor row inverted, the bad lesson marked !',
       (cols(m, 3, 2, pw('TRAINING')) == render('TRAINING'), cols(m, 10, 14, pw('Rock Beat 1')) == [~c & 0xFF for c in render('Rock Beat 1')],
        cols(m, 10, 34, pw('A3')) == render('A3'), cols(m, 3, 34, pw('!')) == render('!')), (True, True, True, True))
-key(m, 1, RIGHT, 5); key(m, 1, RIGHT, 5); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
-check('0.9 mode screen: the name, the two modes, Guided inverted', (cols(m, 3, 2, pw('Rock Beat 1')) == render('Rock Beat 1'), cols(m, 10, 40, pw('GUIDED')) == [~c & 0xFF for c in render('GUIDED')], cols(m, 10, 54, 20) == render('GUIDED, WAIT FOR ME')[:20]), (True, True, True))
+key(m, 1, RIGHT, 5); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+ents = [t for k, t in B.TRSTR if k in ('t9z_g1', 't9z_g2', 't9z_g3', 't9z_g4', 't9z_g5')]
+check('0.9A mode screen: the name, the five entries 13 px apart, GUIDED inverted, the hint while the demo plays',
+      (cols(m, 3, 2, pw('Rock Beat 1')) == render('Rock Beat 1'), cols(m, 10, 30, pw('GUIDED')) == [~c & 0xFF for c in render('GUIDED')],
+       [cols(m, 10, 30 + 13 * k, pw(t)) == render(t) for k, t in enumerate(ents)][1:], cols(m, 3, 110, pw('DEMO PLAYING.')) == render('DEMO PLAYING.')),
+      (True, True, [True] * 4, True))
 TRIMG = {}
 m = trm(LESSONS); thold(m); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); TRIMG['list'] = m
 
@@ -2855,11 +2963,14 @@ m = mxm(); m.mu.mem_write(B.PADP, struct.pack('<I', PADS)); trcard(m, LESSONS)
 rs = r(m, B.C_TLIST)
 check('0.9 SysEx 60: count 4, no error; per lesson number, bad, 16-byte name', (rs[0], [x[2:5] for x in rs[1:]], bytes(rs[1][4:20]).split(b'\0')[0]),
       ((B.C_TLIST, OKS, 4, 0), [(1, 0, ord('R')), (2, 0, ord('S')), (3, 1, ord('A')), (4, 0, ord('F'))], b'Rock Beat 1'))
-check('0.9 SysEx 61: no lesson 9 / 0: not found; wait 2: range; length', (one(m, B.C_TSTART, 9)[1], one(m, B.C_TSTART, 0)[1], one(m, B.C_TSTART, 1, 2)[1], one(m, B.C_TSTART)[1]),
+check('0.9 SysEx 61: no lesson 9 / 0: not found; kind 4: range; length', (one(m, B.C_TSTART, 9)[1], one(m, B.C_TSTART, 0)[1], one(m, B.C_TSTART, 1, 4)[1], one(m, B.C_TSTART)[1]),
       (B.ST_NOTFOUND, B.ST_NOTFOUND, B.ST_RANGE, B.ST_LEN))
 check('0.9 SysEx 61: lesson 4 with wait for me', (one(m, B.C_TSTART, 4, 1), trmode(m), trb(m, B.T_WAIT), tstate(m)['name']), ((B.C_TSTART, OKS, 4), 4, 1, b'Fourth'))
 loop(m, 3); ev = [x for x in replies(m) if x[0] == ord('e')]
-check('0.9 event 10 (train): mode 4 | lesson index 3 << 3', [x[1:] for x in ev if x[1] == 10], [(10, 0, 4 | 3 << 3)])
+st9 = tstate(m)
+check('0.9 event 10 (train): mode 4 | lesson index 3 << 3 | kind (wait for me) << 8', [x[1:] for x in ev if x[1] == 10], [(10, (4 | 3 << 3 | 1 << 8) >> 7, (4 | 3 << 3 | 1 << 8) & 0x7F)])
+check('0.9A SysEx 63: passed, passing and low bars in a row, hits taken after the name', (st9['passed'], st9['streak'], st9['low'], st9['hits']), (0, 0, 0, 0))
+check('0.9A SysEx 61: lesson 1 graduation, lesson 2 free', ((one(m, B.C_TSTART, 1, 2)[1], trb(m, B.T_WAIT)), (one(m, B.C_TSTART, 2, 3)[1], trb(m, B.T_WAIT), tstate(m)['wait'])), ((OKS, 2), (OKS, 3, 3)))
 check('0.9 SysEx 62: stop -> 0, training off, tempo back', (one(m, B.C_TSTOP), trmode(m)), ((B.C_TSTOP, OKS, 0), 0))
 check('0.9 SysEx 62: when off: 0', one(m, B.C_TSTOP), (B.C_TSTOP, OKS, 0))
 check('0.9 the command bytes and event', (B.C_TLIST, B.C_TSTART, B.C_TSTOP, B.C_TSTATE, B.EVFIELDS[9]), (0x60, 0x61, 0x62, 0x63, 'train'))

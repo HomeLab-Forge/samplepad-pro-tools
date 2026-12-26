@@ -189,6 +189,33 @@ for lock in (0, 1):
     m = T.on(T.M()); T.sample(m); T.kline(m, lock=lock)
     png(m, f'key-lrlock-home-{"after" if lock else "before"}', (0, 0, 239, 15))
 
+# ---- 0.9 training: the starter lessons (lessons/) on an emulated card, the firmware's own parser and screens ----
+LESSONS = {}
+LDIR = os.path.join(HERE, '..', 'lessons')
+for fn in sorted(os.listdir(LDIR)):
+    LESSONS[fn.split('.')[0]] = open(os.path.join(LDIR, fn), 'rb').read()
+# for the guided pictures: the open hi-hat lesson with a kick pedal row added, so the Kick tile has notes to flash
+OHH = LESSONS['17OPENHH'] + b'KP : ------------X--- | ------------X---\n'
+# the kit laid out as the lesson roles expect: 1 crash, 2 ride, 3-5 toms, 6 kick, 7 snare, 8 hi-hat
+TRCODES = ['CRS', 'RID', 'TM1', 'TM2', 'FTM', 'KCK', 'SNR', 'HHC', 'CR2', 'CHN', 'TM3', 'KCK', 'HHO', 'HHO', 'HHC', 'HHC', 'HHO']
+def trdemo(lessons, metro=0, bpm=96):
+    """demo(), the lock state settled, the KITS/TRAIN folder on the card holding `lessons`"""
+    m = demo(metro=metro, bpm=bpm); m.mu.mem_write(B.PAGE, b'\0')
+    for i, c in enumerate(TRCODES): T.named(m, i, b'SM_' + c.encode() + b'_A')
+    m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
+    T.at(m, 20000); T.keys(m); T.loop(m, 1)
+    m.mu.mem_write(B.PADP, struct.pack('<I', T.PADS)); T.trcard(m, lessons)
+    m.mu.mem_write(B.MSTATE + 3, b'\1')
+    return m
+def press(m, *ks):
+    for k in ks: T.key(m, 1, k, 5)
+m = trdemo(LESSONS); T.thold(m); press(m, DOWN, DOWN, DOWN); T.draw(m); png(m, 'train-list')
+press(m, RIGHT, RIGHT, DOWN); T.draw(m); png(m, 'train-mode')
+m = trdemo({'17OPENHH': OHH}); T.thold(m); press(m, RIGHT, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
+T.click(m, 100000, beat=0)
+for n in (1, 2, 3): T.click(m, 100000 + 2000 * n)
+T.at(m, 100000 + 6010); T.loop(m, 2); T.draw(m); png(m, 'train-grid'); png(m, 'tile-kit-train', KITBOX)
+
 # ---- animations: emulated time stepped through the main-loop hook, a frame drawn every so often ---------------
 # GIFs need Pillow; without it the stills above are still written.
 try:
@@ -319,6 +346,73 @@ if Image:
             for _ in range(3 if p == 7 else 1): T.ledset(m, p)    # a hit lights its pad up to 3 times
         T.lbloop(m, t); fr.append((lframe(T.duty(m)), 40))
     anims.append(('anim-backlight', fr))
+
+    # 7. 0.9 training: Left + Down held 1 s through the key scanner opens the lesson list (the starter lessons);
+    #    Down moves, Right plays the demo (the picked name flashes; the notes go to the stock per-layer play, stubbed),
+    #    Left back, Right again, Right: the mode screen; Down: wait for me, Up: guided; Right starts: the grid with
+    #    the target mark. The metronome's clicks are set by hand (the stock metronome is not emulated)
+    def trframe(m):
+        """The screen and, under it, the eight pads lit at the level the patch asks the LED interrupt for"""
+        sc = frame(m).convert('RGB'); W, H = sc.size
+        im = Image.new('RGB', (W, H + 110), (24, 24, 28)); im.paste(sc, (0, 0)); d = ImageDraw.Draw(im)
+        lv = list(m.mu.mem_read(B.LB + 16, 8))
+        for p in range(8):
+            x = 8 + p * (W - 8) // 8
+            k = (min(lv[p], 32) / 32) ** (1 / 2.2)
+            col = tuple(int(a + (b - a) * k) for a, b in zip((34, 38, 48), (60, 140, 255)))
+            d.rounded_rectangle((x, H + 14, x + (W - 8) // 8 - 8, H + 96), radius=10, fill=(44, 44, 50), outline=col, width=8)
+            d.text((x + 12, H + 24), str(p + 1) + ' ' + B.ROLES9[p], fill=(200, 200, 205))
+        return im
+    def trrun(m, t0, dur, events=(), every=80, sub=20, out=None):
+        out = [] if out is None else out
+        m.mu.mem_write(B.HHSET, bytes([100, 20]))
+        ev = sorted(events, key=lambda e: e[0]); k = 0
+        for t in range(t0, t0 + dur, sub):
+            while k < len(ev) and ev[k][0] <= t:
+                ev[k][1](ev[k][0]); k += 1
+            T.at(m, t); T.loop(m, 1)
+            if (t - t0) % every == 0:
+                m.run(0x2724C, regs={0: REST, 1: 16})        # the stock pedal routine at rest, as in run()
+                T.draw(m); out.append((trframe(m), every // 2))
+        return out
+    m = trdemo(LESSONS); m.mu.mem_write(B.IRQTICK, bytes(4)); t0 = 30000
+    hold = lambda *ks: (lambda tt: T.keys(m, *ks))
+    tap = lambda *ks: (lambda tt: press(m, *ks))
+    ev = [(t0 + 400, hold(LEFT)), (t0 + 440, hold(LEFT, DOWN)), (t0 + 440 + B.LKLONG + 200, hold(LEFT)), (t0 + 440 + B.LKLONG + 240, hold())]
+    tl = t0 + 440 + B.LKLONG + 1000
+    ev += [(tl, tap(DOWN)), (tl + 500, tap(DOWN)), (tl + 1000, tap(DOWN)), (tl + 1600, tap(RIGHT)), (tl + 4400, tap(LEFT)),
+           (tl + 5200, tap(RIGHT)), (tl + 6800, tap(RIGHT)), (tl + 8000, tap(DOWN)), (tl + 9000, tap(UP)), (tl + 10000, tap(RIGHT))]
+    anims.append(('anim-train-menu', trrun(m, t0, tl + 11600 - t0, ev, every=100)))
+
+    # 8. a guided bar of the open hi-hat lesson (a kick pedal row added) at 60 BPM: the next notes glow at the guide
+    #    level (GUIDE_PCT) a step ahead, a hit lights its pad full and fades (the stock LED routine, as a hit calls it);
+    #    the hi-hat tile flashes the state each hi-hat note needs, pad 8 pulses for the open one, the Kick tile
+    #    flashes for the pedal; the kit cell shows the bar's result
+    m = trdemo({'17OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, RIGHT, RIGHT)
+    m.mu.mem_write(B.METRO, b'\1')
+    bt = 120000 // 60; s16 = bt // 4; t0 = 100000
+    clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
+           for n in range(14)]
+    b1 = t0 + 4 * bt                                   # a bar of count-in, then the lesson's first bar
+    def hp(m, i, led=None):
+        def f(tt):
+            T.hitat(m, i, tt, 96)
+            if led is not None: T.ledset(m, led)
+        return f
+    pat = {7: [0, 2, 4, 6, 8, 10, 12, 14], 6: [4, 12], 5: [0, 8, 10], 11: [12]}
+    hs = []
+    for i, steps in pat.items():
+        for n, st in enumerate(steps):
+            dt = (17, -23, 9, 31, -12, 4, -37, 21)[n % 8]
+            hs.append((b1 + st * s16 + dt, hp(m, i, i if i < 8 else None)))
+    anims.append(('anim-train-guided', trrun(m, t0 + 3 * bt, 7 * bt, clk + hs, every=100)))
+
+    # 9. wait for me: no clock, each step waits for its pads; a wrong pad (tom 1) is counted and nothing moves
+    m = trdemo({'14ROCK': LESSONS['14ROCK']}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m)
+    press(m, RIGHT, RIGHT, DOWN, RIGHT); m.mu.mem_write(B.METRO, b'\1'); t0 = 120000
+    seq = [5, 7, 7, 2, 6, 7, 7, 5, 7, 7, 6, 7]          # step 0 kick + hat, 2 hat, a wrong tom 1, 4 snare + hat ...
+    hs = [(t0 + 600 + 700 * n, hp(m, i, i)) for n, i in enumerate(seq)]
+    anims.append(('anim-train-wait', trrun(m, t0, 700 * len(seq) + 1400, hs, every=100)))
 
     for name, fr in anims:
         p = gif(name, fr)

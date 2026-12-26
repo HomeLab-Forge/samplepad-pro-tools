@@ -1,0 +1,11 @@
+# Solo part: a 32nd-note snare roll that grows from ghost to accent, then into the
+# toms and a crash. At slow tempos keep the 32nds even; speed comes later.
+NAME=32ND ROLL TOMS
+BPM=50-80
+SIG=4/4 GRID=32
+CR : X------------------------------- | --------------------------------
+SN : ggggggggggggggggxxxxxxxxXXXXXXXX | XxxxxxxxXxxxxxxx----------------
+T1 : -------------------------------- | ----------------XxxxXxxx--------
+T2 : -------------------------------- | ------------------------Xxxx----
+FT : -------------------------------- | ----------------------------XxXx
+KK : X-------X-------X-------X------- | X-------X-------X-------X-------

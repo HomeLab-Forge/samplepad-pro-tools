@@ -47,6 +47,17 @@ check('state: kit, lock, tempo, Ext. Clock, pedal, uptime, flags, names',
       (16, 1, 96, 'RECEIVE', 'VARIABLE', 140, 4321, 1, 'SMDRUMS', 'SMDRUMS'))
 check('state (0.8): the mirror after the names; a 0.6 reply has none', (C.decode_state(st + [1])['mirror'], 'mirror' in s), (1, False))
 check('parse: event mirror on (0.8)', (C.parse(frm('e', 9, 0, 1)), C.EVENT[9]), (('e', 9, 1), 'mirror'))
+# 0.9 training
+check('build: train start 3, wait for me (0.9)', C.build('tstart', 3, 1), bytes([0xF0, 0x7D, 0x43, 0x61, 3, 1, 0xF7]))
+check('parse: event train (0.9): mode guided, lesson 3', (C.parse(frm('e', 10, 0, 4 | 2 << 3)), C.EVENT[10], C.train_event(4 | 2 << 3)),
+      (('e', 10, 20), 'train', {'mode': 'guided', 'lesson': 3}))
+ts = [4, 3, 12, 1, 0, 0, 0, 0, 60, 0, 60, 0, 110, 4, 16, 2, 5, 12, 14] + [0, 3, 0, 40, 0, 2, 0, 1, 0, 0, 0, 42] + [6, 1, 0, 0] + list(b'ROCK BEAT 1'.ljust(16, b'\0'))
+t = C.decode_train(ts)
+check('train state (0.9)', (t['mode'], t['lesson'], t['lessons'], t['wait'], t['error'], t['tempo'], t['bpm_goal'], t['steps_per_bar'],
+      t['step'], t['last_bar'], t['total_on_time'], t['total_expected'], t['bar_on_time'], t['bar_early'], t['name']),
+      ('guided', 3, 12, 1, 'none', 60, 110, 16, 5, '12/14', 40, 42, 6, 1, 'ROCK BEAT 1'))
+te = C.decode_train([0, 1, 1, 0, 5, 0, 7] + [0] * 28 + [0] * 16)
+check('train state: a rejected lesson, its error and line; no step', (te['mode'], te['error'], te['error_line'], te['step']), ('off', 'bad cell', 7, 0))
 check('build: mirror on / query (0.8)', (C.build('mirror', 1), C.build('mirror', C.QUERY)), (bytes([0xF0, 0x7D, 0x43, 0x32, 1, 0xF7]), bytes([0xF0, 0x7D, 0x43, 0x32, 0x7F, 0xF7])))
 check('pad: decode', C.decode_pad([1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127, 1]),
       {'loc': 1, 'tune': 3, 'sens': 4, 'level': 5, 'pan': -2, 'reverb': 4, 'note': 49, 'mode': 1, 'mgroup': 2,
@@ -68,13 +79,17 @@ check('metrics: summary and an item', (m['loads'], m['last_load_ms'], m['command
       (2, 100, 7, 1, {'loc': 1, 'hits': 3, 'vel_sum': 240, 'vel_max': 100, 'in_time': 2, 'out_of_time': 1, 'abs_surplus_ms': 54}))
 check('the command bytes match the firmware', C.CMD, {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11, 'kitnext': 0x12, 'kitprev': 0x13,
       'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24, 'boost': 0x30, 'grid': 0x31, 'mirror': 0x32,
-      'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43, 'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53})
+      'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43, 'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
+      'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63})
 try:
     import forge_patch as B
     check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),
           ([g[0] for g in B.GLOB], [(n, f) for n, f, _ in C.PADF]))
     check('the command bytes and event names match the firmware (0.8)', (C.CMD['mirror'], C.CMD['boost'], C.CMD['grid'], [C.EVENT[i + 1] for i in range(len(B.EVFIELDS))]),
           (B.C_MIRROR, B.C_BOOST, B.C_GRID, B.EVFIELDS))
+    check('the training commands, status and error names match the firmware (0.9)',
+          ([C.CMD[k] for k in ('tlist', 'tstart', 'tstop', 'tstate')], C.STATUS[B.ST_BAD].split()[:2], [e.lower() for e in B.ERRNAMES]),
+          ([B.C_TLIST, B.C_TSTART, B.C_TSTOP, B.C_TSTATE], ['lesson', 'rejected'], C.TERRORS[1:]))
 except ImportError:
     print('SKIP firmware table check (keystone not installed)')
 

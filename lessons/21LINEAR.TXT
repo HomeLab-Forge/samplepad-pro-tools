@@ -1,0 +1,8 @@
+# Solo part: a linear groove, no two notes at once. Hi-hat, snare and kick
+# interlock in 16ths; ghost notes fill the gaps.
+NAME=LINEAR FUNK
+BPM=55-100
+SIG=4/4 GRID=16
+HH : x-x---x-x---x--- | x-x---x-x-----x-
+SN : ---gX----g-gX--g | ---gX----g--X-g-
+KK : X----X-----X-X-- | X----X-----X---X

@@ -1,0 +1,8 @@
+# Ghost notes: soft snare notes (g) between the backbeats. Keep the ghosts low and
+# the accents loud; the hi-hat stays steady in 8ths.
+NAME=GHOST NOTES
+BPM=55-100
+SIG=4/4 GRID=16
+HH : x-x-x-x-x-x-x-x- | x-x-x-x-x-x-x-x-
+SN : ---gX--g-g-gX--g | -g-gX--g-g--X-gg
+KK : X-------X-X----- | X-----X---X-----

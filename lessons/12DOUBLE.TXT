@@ -1,0 +1,6 @@
+# Double strokes: L L R R. The first of each pair is accented, the second normal;
+# aim for two even notes, not a loud one and a weak one.
+NAME=DOUBLE STROKES
+BPM=50-100
+SIG=4/4 GRID=16
+SN : X-x-X-x-X-x-X-x- | X-x-X-x-X-x-X-x- | XxXxXxXxXxXxXxXx | XxXxXxXxXxXxXxXx

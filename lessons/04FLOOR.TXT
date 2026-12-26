@@ -1,0 +1,7 @@
+# Beat 1 with the right hand on the floor tom: a heavier, rolling feel.
+NAME=FLOOR TOM BEAT
+BPM=60-110
+SIG=4/4 GRID=8
+FT : xxxxxxxx | xxxxxxxx
+SN : --X---X- | --X---X-
+KK : X---XX-- | X---XX--

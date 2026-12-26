@@ -126,9 +126,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0408
+VER = 0x0409
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -5337,9 +5337,9 @@ mirmark:
     pop {{r4, r5, pc}}
 
 sbmark:
-    @ 0.8: the S+ mark, top left at (r0, r1), 11x7: three 1 px bars 2, 3 and 4 high (bottoms on row 6, 1 px apart),
-    @ then an outlined up arrow 5 wide and 7 high (a head on a hollow shaft, its bottom on row 6)
-    push {{r4, r5, r6, lr}}
+    @ 0.8: the S+ mark, top left at (r0, r1), 8x7: three 1 px bars 2, 3 and 4 high (bottoms on row 6, 1 px apart),
+    @ then a filled up arrow (0.8A: narrower, was an outlined 5-wide one): a 1 px shaft 7 high with a 3-wide head on row 1
+    push {{r4, r5, lr}}
     mov r4, r0
     mov r5, r1
     add.w r0, r4, #0
@@ -5357,47 +5357,17 @@ sbmark:
     movs r2, #1
     movs r3, #4
     bl fill
-    add.w r0, r4, #8
+    add.w r0, r4, #6
     add.w r1, r5, #0
     movs r2, #1
-    movs r3, #1
+    movs r3, #7
     bl fill
-    add.w r0, r4, #7
+    add.w r0, r4, #5
     add.w r1, r5, #1
-    movs r2, #1
+    movs r2, #3
     movs r3, #1
     bl fill
-    add.w r0, r4, #9
-    add.w r1, r5, #1
-    movs r2, #1
-    movs r3, #1
-    bl fill
-    add.w r0, r4, #6
-    add.w r1, r5, #2
-    movs r2, #1
-    movs r3, #2
-    bl fill
-    add.w r0, r4, #10
-    add.w r1, r5, #2
-    movs r2, #1
-    movs r3, #2
-    bl fill
-    add.w r0, r4, #7
-    add.w r1, r5, #3
-    movs r2, #1
-    movs r3, #4
-    bl fill
-    add.w r0, r4, #9
-    add.w r1, r5, #3
-    movs r2, #1
-    movs r3, #4
-    bl fill
-    add.w r0, r4, #8
-    add.w r1, r5, #6
-    movs r2, #1
-    movs r3, #1
-    bl fill
-    pop {{r4, r5, r6, pc}}
+    pop {{r4, r5, pc}}
 
 kgnext:
     @ 0.4: the kit request state machine's and a page handler's calls of the stock kit steps: nothing while locked

@@ -39,7 +39,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.8 patch adds a play view, an adjustable hi-hat pedal, a sensitivity
+The 0.8A patch adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a kit lock with a start-up kit, a left/right pan mirror, the metronome
 count of each hit, pad backlights that follow hits, control over MIDI SysEx
 and a USB MIDI debug log.

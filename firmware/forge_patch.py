@@ -5337,8 +5337,8 @@ mirmark:
     pop {{r4, r5, pc}}
 
 sbmark:
-    @ 0.8: the S+ mark, top left at (r0, r1), 8x7: three 1 px bars 2, 3 and 4 high (bottoms on row 6, 1 px apart),
-    @ then a filled up arrow (0.8A: narrower, was an outlined 5-wide one): a 1 px shaft 7 high with a 3-wide head on row 1
+    @ 0.8: the S+ mark, top left at (r0, r1), 9x7: three 1 px bars 2, 3 and 4 high (bottoms on row 6), then an up arrow,
+    @ 1 px apart; 0.8A: the arrow filled and narrower (was an outlined 5-wide one): a 1 px shaft 7 high, a 3-wide head on row 1
     push {{r4, r5, lr}}
     mov r4, r0
     mov r5, r1
@@ -5357,12 +5357,12 @@ sbmark:
     movs r2, #1
     movs r3, #4
     bl fill
-    add.w r0, r4, #6
+    add.w r0, r4, #7
     add.w r1, r5, #0
     movs r2, #1
     movs r3, #7
     bl fill
-    add.w r0, r4, #5
+    add.w r0, r4, #6
     add.w r1, r5, #1
     movs r2, #3
     movs r3, #1

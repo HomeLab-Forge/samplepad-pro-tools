@@ -1820,7 +1820,7 @@ inverted cell, each only while its setting is on:
 | Corner | Mark | Setting |
 |---|---|---|
 | top left, `KX + 3..9`, `GY + 3..9` | two arrows, right over left (`mirmark`) | pan mirror |
-| bottom left, `KX + 3..10`, `GY + 19..25` | three bars 2, 3 and 4 px high and an up arrow (`sbmark`), in place of the text `S+`; 0.8A: a filled arrow, 8 px wide in all (was 11) | S+ |
+| bottom left, `KX + 3..11`, `GY + 19..25` | three bars 2, 3 and 4 px high and an up arrow (`sbmark`), in place of the text `S+`; 0.8A: a filled arrow, every part 1 px apart, 9 px wide in all (was 11) | S+ |
 | bottom right, `KX + 71..77`, `GY + 19..25` | the 0.4 padlock | kit lock |
 
 The top left is free in every state: the number and its arrows sit at `KX +
@@ -1858,8 +1858,8 @@ whether a voice already sounding changes pan.
 ### 0.8A
 
 VER `0x0409` (`V0.8A`). A fix of the 0.8 S+ mark, which read too wide: the outlined up arrow (5 px head on a
-hollow shaft) is now a filled one, a 1 px shaft 7 high with a 3 px head on its second row, right after the third bar.
-The mark is 8 px wide instead of 11 (`KX + 3..10`); the bars are unchanged. Nothing else changes.
+hollow shaft) is now a filled one, a 1 px shaft 7 high with a 3 px head on its second row; bars and arrow are
+evenly spaced, 1 px apart. The mark is 9 px wide instead of 11 (`KX + 3..11`). Nothing else changes.
 
 Tests: the mark's columns, its width, the column after it clear, and the corners with the mirror and the lock.
 

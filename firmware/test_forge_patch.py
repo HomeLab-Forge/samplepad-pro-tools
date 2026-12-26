@@ -1549,10 +1549,10 @@ m.mu.mem_write(B.SBON, b'\1')
 check('S+: the boost redraws', draw(m), 0x7FFF)
 onc = kitcell(m)
 diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + GY + 1) for i, (a, b) in enumerate(zip(off, onc)) if a != b}
-# 0.8: three rising bars and an up arrow instead of the text 'S+'; 0.8A: a filled arrow with a 3-wide head, 8 wide (was 11)
-SBGLYPH = [0x60, 0, 0x70, 0, 0x78, 0x02, 0x7F, 0x02]
+# 0.8: three rising bars and an up arrow instead of the text 'S+'; 0.8A: a filled arrow with a 3-wide head, every part 1 px apart, 9 wide (was 11)
+SBGLYPH = [0x60, 0, 0x70, 0, 0x78, 0, 0x02, 0x7F, 0x02]
 check('S+: only pixels in the bottom-left corner change (number, name and BPM stay)', (min(x for x, y in diff), max(x for x, y in diff) < KX + 3 + len(SBGLYPH), min(y for x, y in diff) >= GY + 19, max(y for x, y in diff) < GY + 26), (KX + 3, True, True, True))
-check('S+ (0.8): the bars and arrow mark, white on the inverted cell, 8 wide (0.8A), narrower than the old text', (cols(m, KX + 3, GY + 19, len(SBGLYPH)) == [~c & 0xFF for c in SBGLYPH], len(SBGLYPH) == 8 < pw('S+'), px(m, KX + 3 + 8, GY + 22)), (True, True, 1))
+check('S+ (0.8): the bars and arrow mark, white on the inverted cell, 9 wide (0.8A), narrower than the old text', (cols(m, KX + 3, GY + 19, len(SBGLYPH)) == [~c & 0xFF for c in SBGLYPH], len(SBGLYPH) == 9 < pw('S+'), px(m, KX + 3 + 9, GY + 22)), (True, True, 1))
 m2 = grid(); loading(m2, 3, 0, 5, 10); m2.mu.mem_write(B.SBON, b'\1'); draw(m2)
 check('S+: not drawn while the kit bar is on that line', px(m2, KX + 4, GY + 20), 0)
 

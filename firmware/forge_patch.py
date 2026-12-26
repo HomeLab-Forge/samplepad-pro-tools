@@ -309,7 +309,7 @@ BROLES = [('HH', 'Hi-Hat'), ('Bd', 'Kick'), ('Sn', 'Snare'), ('Tm', 'Tom'), ('To
 # RNAMES_BIN, the names once each (a name that ends another one is that one's end: Tom in Rack Tom), NUL-terminated
 def rnames():
     blob, at = b'', {}
-    for r in sorted({r for _, r in ROLES + BROLES}, key=len, reverse=True):
+    for r in sorted({r for _, r in ROLES + BROLES}, key=lambda r: (-len(r), r)):
         k = blob.find(r.encode() + b'\0')
         if k < 0:
             k = len(blob)

@@ -151,7 +151,9 @@ real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and
-`python3 firmware/test_spadctl.py`. Images:
+`python3 firmware/test_spadctl.py`. A change that must not change behaviour:
+`python3 firmware/test_same.py old/LDSP_UPD.DAT out/LDSP_UPD.DAT` compares the
+two builds' screens and SysEx answers. Images:
 `python3 firmware/render_docs.py out/LDSP_UPD.DAT`. Build history:
 [docs/history.md](docs/history.md). Versions: a feature bumps the number
 (0.4, 0.5), a fix adds a letter (0.4A).

@@ -196,20 +196,20 @@ def check(label, got, want):
 
 def tags(ev): return [e[1] for e in ev]
 
-# 1. first flush on garbage SRAM: initialises, sends B, then the pending boot dump
+# 1. first flush on garbage SRAM: initialises, sends B (0.2A to 0.9 then dumped the kit list, D and N)
 m = M()
 m.flush_all()
 ev = decode(m.sent)
-check('boot: B then D + 10 names', tags(ev), ['B', 'D'] + ['N'] * 10)
+check('boot: B alone', tags(ev), ['B'])
 check('boot: version and drop count', ev[0][2:], (B.VER, 0))
-check('dump: count and head', ev[1][2:], (10, SLOTS[0]))
-check('dump: names in list order', [e[3] for e in ev[2:]], KITS)
-check('dump: indices', [e[2] for e in ev[2:]], list(range(10)))
-check('seq numbers 1..n', [e[0] for e in ev], list(range(1, len(ev) + 1)))
 check('stock tick still runs every pass', sum(1 for c in m.calls if c == ('tick',)), 20)
 check('irq off, write, irq on around every send',
       all(m.irq[i:i + 3] == [(False, 0x18), ('write',), (True, 0x18)] for i in range(0, len(m.irq), 3)) and len(m.irq) == 3 * len(m.sent), True)
 check('no writes outside the log area', m.writes_outside, [])
+for _ in range(3): m.run(ENT['post'])
+m.flush_all()
+ev = decode(m.sent)
+check('seq numbers 1..n', [e[0] for e in ev], list(range(1, len(ev) + 1)))
 m2 = M(); m2.run(ENT['flush'])
 check('busy flag set after a send', (len(m2.sent), rd(m2.mu, B.BUSY, '<B')), (1, 1))
 
@@ -219,7 +219,7 @@ for _ in range(5):
     m.run(ENT['flush'])
 check('busy: nothing written', m.sent, [])
 m.flush_all()
-check('busy: everything arrives afterwards', tags(decode(m.sent)), ['B', 'D'] + ['N'] * 10)
+check('busy: everything arrives afterwards', tags(decode(m.sent)), ['B'])
 
 # 3. overflow: 40 events before any flush -> drops counted, ring intact, rest arrives
 m = M()
@@ -278,7 +278,6 @@ check('flush: read args', [c for c in m.calls if c[0] == 'read'], [('read', 0x12
 check('flush: kit order', m.chain(), WANT)
 check('flush: P, S, then E(rc 0, 0 busy passes), then the dump',
       [e[1:] for e in ev[:3]], [('P', 0x30, 10), ('S', 0x30, 10), ('E', 0, 0)])
-check('flush: dump shows the stock order (0.5: no sort)', [e[3] for e in ev if e[1] == 'N'], WANT)
 check('flush: record consumed, status list checked (0x34)', bytes(m.mu.mem_read(B.LS + 0x0C, 4)) + bytes(m.mu.mem_read(B.LS + 0x18, 1)), b'\0\0\0\0' + bytes([0x34]))
 
 # 5b. the unit's real sequence: post on an empty list, then the scan builds it
@@ -292,7 +291,7 @@ m.set_list(KITS, SLOTS)
 m.flush_all()
 ev = decode(m.sent)
 check('real order: the stock order after the build', m.chain(), WANT)
-check('real order: one read, one dump', (len([c for c in m.calls if c[0] == 'read']), tags(ev).count('D')), (1, 1))
+check('real order: one read, one E', (len([c for c in m.calls if c[0] == 'read']), tags(ev).count('E')), (1, 1))
 
 # 5c. no host reading the USB port (busy flag stuck at 1, as on the unit with no recorder): the read must not
 #     wait for the log (0.2B..0.3G sorted only when the log drained, so kit order failed without a recorder)
@@ -303,7 +302,7 @@ for _ in range(5):
     m.run(ENT['flush'])
 check('no host: read although nothing can be sent', (m.chain(), m.sent), (WANT, []))
 m.flush_all()
-check('no host: E and the dump arrive once the host reads', ([e[1:] for e in decode(m.sent) if e[1] == 'E'], [e[3] for e in decode(m.sent) if e[1] == 'N']), ([('E', 0, 0)], WANT))
+check('no host: E arrives once the host reads', [e[1:] for e in decode(m.sent) if e[1] == 'E'], [('E', 0, 0)])
 
 # 6. no capture: no read, no E, order unchanged
 m = M()
@@ -319,7 +318,6 @@ m.flush_all()
 ev = decode(m.sent)
 check('read error: order unchanged', m.chain(), KITS)
 check('read error: E rc 3', [e[1:] for e in ev if e[1] == 'E'], [('E', 3, 0)])
-check('read error: dump still sent', tags(ev).count('D'), 1)
 
 # 7b. card busy (rc 10) for a few passes: keep the record, retry, then read
 m = armed(read_rc=[10, 10, 10])
@@ -327,40 +325,26 @@ m.run(ENT['post'])
 m.flush_all(30)
 ev = decode(m.sent)
 check('busy: read once the card is free, order kept', m.chain(), WANT)
-check('busy: 4 reads, E(0, 3), one dump', (len([c for c in m.calls if c[0] == 'read']), [e[1:] for e in ev if e[1] == 'E'], tags(ev).count('D')), (4, [('E', 0, 3)], 1))
+check('busy: 4 reads, E(0, 3)', (len([c for c in m.calls if c[0] == 'read']), [e[1:] for e in ev if e[1] == 'E']), (4, [('E', 0, 3)]))
 
-# 7c. card busy for too long: give up after MAX_TRIES passes, dump the stock order
+# 7c. card busy for too long: give up after MAX_TRIES passes, the stock order
 m = armed(read_rc=[10, 10])
 m.mu.mem_write(B.LS + 0x1A, struct.pack('<H', B.MAX_TRIES - 1))
 m.run(ENT['post'])
 m.flush_all(10)
 ev = decode(m.sent)
 check('give up: order unchanged', m.chain(), KITS)
-check('give up: E(10, MAX_TRIES), one dump, record consumed', ([e[1:] for e in ev if e[1] == 'E'], tags(ev).count('D'), bytes(m.mu.mem_read(B.LS + 0x0C, 4))), ([('E', 10, B.MAX_TRIES)], 1, b'\0\0\0\0'))
+check('give up: E(10, MAX_TRIES), record consumed', ([e[1:] for e in ev if e[1] == 'E'], bytes(m.mu.mem_read(B.LS + 0x0C, 4))), ([('E', 10, B.MAX_TRIES)], b'\0\0\0\0'))
 
-# 7d. first refused try logs G with the two state bytes
+# 7d. refused first, then read (0.2D to 0.9 logged the card's two state bytes, G, at the first refusal; 0.2D
+#     wrapped the firmware's own kit reads too, kread, K)
 m = armed(read_rc=[10, 0])
-m.mu.mem_write(B.DRVSTATE, bytes([1])); m.mu.mem_write(B.FSSTATE, bytes([8]))
 m.run(ENT['post'])
 m.flush_all(10)
 ev = decode(m.sent)
-check('G once with drive 1, fs 8', [e[1:] for e in ev if e[1] == 'G'], [('G', 1, 8)])
-check('G: order kept after', m.chain(), WANT)
+check('refused once: E(0, 1), order kept after', ([e[1:] for e in ev if e[1] == 'E'], m.chain()), ([('E', 0, 1)], WANT))
 
-# 7e. kread: wraps the firmware's own read, forwards all five arguments and the result, logs K
-m = M(read_rc=7)
-m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-m.mu.mem_write(B.DRVSTATE, bytes([2])); m.mu.mem_write(B.FSSTATE, bytes([5]))
-sp = 0x1000F800
-m.mu.mem_write(sp, struct.pack('<I', 0x2280))
-regs = m.run(ENT['kread'], regs={0: 0xABCD, 1: 0x200, 2: 0xA00D1500, 3: 512, 4: 0x44, 5: 0x55, 6: 0x66, 7: 0x77}, sp=sp)
-check('kread: args forwarded', [c for c in m.calls if c[0] == 'read'], [('read', 0xABCD, 0x200, 512, 0x2280)])
-check('kread: result returned, r4-r7 kept', [regs[0]] + regs[4:8], [7, 0x44, 0x55, 0x66, 0x77])
-check('kread: sp balanced', m.mu.reg_read(UC_ARM_REG_SP), sp)
-m.flush_all()
-check('kread: K(rc 7, drive 2 fs 5)', [e[1:] for e in decode(m.sent) if e[1] == 'K'], [('K', 7, 0x205)])
-
-# 7f. evlog: at the key dispatcher, logs I and J from the event at r4, then tail-calls the stock routine with r4 kept
+# 7f. evlog: at the key dispatcher, tail-calls the stock routine with r4 kept (0.2G to 0.9 logged I and J first)
 m = M()
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 ev = 0x10009400
@@ -369,9 +353,9 @@ sp = 0x1000F800
 m.run(ENT['evlog'], regs={0: 0x1234, 4: ev}, sp=sp)
 check('evlog: handler gets the event, same sp, r4 restored', [c for c in m.calls if c[0] == 'handler'], [('handler', 0x1234 if False else m.calls[-1][1], sp, ev)])
 m.flush_all()
-check('evlog: I and J values', [e[1:] for e in decode(m.sent) if e[1] in 'IJ'], [('I', 0x210F, 0x4403), ('J', 0x6655, 0x8877)])
+check('evlog: logs nothing', decode(m.sent), [])
 
-# 8. inshook: list 2, count 1 -> R and a dump; other lists or counts -> nothing; r0 preserved
+# 8. inshook: list 2, count 1 -> R and the ORDER.TXT read flag; other lists or counts -> nothing; r0 preserved
 m = M()
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 m.insert_count = 1
@@ -381,7 +365,7 @@ check('inshook: returns the routine\'s r0', regs[0], 0x5A5A)
 m.set_list(KITS, SLOTS)
 m.flush_all()
 ev = decode(m.sent)
-check('inshook: R then a dump', tags(ev), ['R', 'D'] + ['N'] * 10)
+check('inshook: R', (tags(ev), m.mu.mem_read(B.LS + 10, 1)[0] & 2), (['R'], 0))
 check('inshook: R values', ev[0][2:], (1, SLOTS[0]))
 for lst, cnt in ((1, 1), (2, 5)):
     m = M()
@@ -395,7 +379,7 @@ for lst, cnt in ((1, 1), (2, 5)):
 m = M()
 m.mu.mem_write(B.LS, struct.pack('<IHH', B.LMAGIC, 500, 3))
 m.flush_all()
-check('corrupt state: reinit, B + dump', tags(decode(m.sent)), ['B', 'D'] + ['N'] * 10)
+check('corrupt state: reinit, B', tags(decode(m.sent)), ['B'])
 check('corrupt state: no writes outside', m.writes_outside, [])
 
 # 10. play view. Events: byte 0 = type (0 press, 1 click/repeat, 2 second key
@@ -513,10 +497,8 @@ m = on(M())
 check('Left released: Down passes, no toggle', (key(m, 2, DOWN, 5), VS(m, 4)), (bytes([2, DOWN]), 0))
 check('Right held: Down passes, no toggle', (key(m, 2, DOWN, RIGHT), VS(m, 4)), (bytes([2, DOWN]), 0))
 check('Left held, Down click (type 1) is not the combo', (key(m, 1, DOWN, LEFT), VS(m, 4)), (bytes([1, DOWN]), 0))
-m.flush_all()
-check('no toggle, no V in the log', [e for e in decode(m.sent) if e[1] == 'V'], [])
 m = on(M()); key(m, 2, DOWN, LEFT); m.flush_all()
-check('toggle logs V(view 1, type 2 | Down << 8)', [e[1:] for e in decode(m.sent) if e[1] == 'V'], [('V', 1, 0x102)])
+check('toggle: the view on, nothing logged (0.3 to 0.9 logged V)', (VS(m, 4), [e for e in decode(m.sent) if e[1] != 'B']), (1, []))
 
 # 10c. velocity capture
 m = on(M())
@@ -670,17 +652,6 @@ for sec in (1, 2):
 check('boot: still pending after two ticks', VS(m, 4), 2)
 m.mu.mem_write(B.SECS, struct.pack('<I', 3)); cycle(m)
 check('boot: on and drawn after the third', (VS(m, 4), px(m, 0, 0), m.pushes[-1]), (1, 1, 0x7FFF))
-# diagnostics: once per tick of SECS while the view is on, W(draws, view calls) and X(mask seen, fb[0] | latch << 8)
-m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1\0\0\1')
-m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
-m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-m.mu.mem_write(B.VS + 24, b'\0' * 4)
-cycle(m, 2)
-m.mu.mem_write(B.DIRTY, b'\x05\x00'); cycle(m)
-m.mu.mem_write(B.SECS, struct.pack('<I', 1)); loop(m, 1)
-m.flush_all()
-check('diag: W(1 draw, 3 view calls), X(mask 5 seen, fb[0] 0xFF)', [e[1:] for e in decode(m.sent) if e[1] in 'WX'], [('W', 1, 3), ('X', 5, 0xFF)])
-check('diag: counters reset', (VS(m, 24, '<H'), VS(m, 26, '<H')), (0, 0))
 
 # 0.3N fade: once FADEQ timer ticks (0x1000602C, back to 0 past 2000) have gone by, every stored velocity falls
 # by one per VSTEP ticks (0.5: 24, so 127 to 0 in FADE_MS; 0.3N: 16), the ticks left over carried to the next step;
@@ -710,7 +681,7 @@ check('fade: a fade step redraws the grid in full', (len(m.pushes) - p0, m.pushe
 p0 = len(m.pushes); cycle(m)
 check('fade: no step since -> no redraw', (len(m.pushes) - p0, m.pushes[-1]), (1, 0))
 # 0.3Q the pedal: the raw reading into VS + 33 every FADEQ ticks, the largest seen into VS2 + 62; a change of the
-# stock pedal state (PSTATE: 0 open, 1 mid, 2 closed) logs H(raw | state << 8, 0 | largest << 8)
+# the pedal sampled once a fade step (0.3Q to 0.9 also logged the stock state's changes, H)
 m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); tick(m, 0)
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 def pedal(m, raw, t, st=None):
@@ -722,7 +693,6 @@ check('pedal: every move is taken', [pedal(m, 21, 160), pedal(m, 12, 240)], [21,
 check('pedal (0.3X): single samples do not set the rest reference', (pedal(m, 40, 320), pedal(m, 30, 400), rd(m.mu, B.VS2 + 62, '<B')), (40, 30, 0))
 pedal(m, 0, 480, st=2); pedal(m, 5, 560, st=2); pedal(m, 36, 640, st=0)
 m.flush_all()
-check('pedal: H(raw | state << 8, rest << 8) on each change of the stock state only', [e[1:] for e in decode(m.sent) if e[1] == 'H'], [('H', 0 | 2 << 8, 0), ('H', 36, 0)])
 check('pedal: the stock state sits just before the raw reading', B.PSTATE, B.PEDAL - 1)
 check('pedal: channel record 17 + 0x1D', B.PEDAL, 0x10000600 + 48 * 17 + 0x1D)
 
@@ -765,21 +735,7 @@ check('no auto-return: on stays on', VS(m, 4), 1)
 
 # load logging: L(old | new << 8, kit number) when *kit + 8 changes, M(cursor | layer << 8, chunk total)
 # when the loader moves on while it is 2 (loading)
-PADS = 0x10009800
-m = on(M()); sample(m)
-m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-m.mu.mem_write(B.PADP, struct.pack('<I', PADS))
-m.mu.mem_write(PADS + 0x20C, bytes([5, 0]))
-m.mu.mem_write(KIT + 8, b'\3'); loop(m, 2)
-m.mu.mem_write(PADS + 0x20C, bytes([6, 0])); loop(m, 1)
-m.mu.mem_write(KIT + 8, b'\2'); m.mu.mem_write(PADS + 0x20C, bytes([0, 0])); m.mu.mem_write(B.LDTOTAL, struct.pack('<I', 40)); loop(m, 2)
-m.mu.mem_write(PADS + 0x20C, bytes([0, 1])); loop(m, 1)
-m.mu.mem_write(PADS + 0x20C, bytes([1, 0])); m.mu.mem_write(B.LDTOTAL, struct.pack('<I', 7)); loop(m, 1)
-m.mu.mem_write(KIT + 8, b'\3'); loop(m, 1)
-m.flush_all()
-check('load log: L on each flag change, M on each cursor move while loading, nothing for pad index changes otherwise',
-      [e[1:] for e in decode(m.sent) if e[1] in 'LM'],
-      [('L', 3 << 8, 16), ('L', 3 | 2 << 8, 16), ('M', 0, 40), ('M', 1 << 8, 40), ('M', 1, 7), ('L', 2 | 3 << 8, 16)])
+PADS = 0x10009800                  # (0.3E to 0.9 logged the kit load flag, L, and the input loading, M)
 
 # card samples loading (0x19612): *kit + 8 == 2 while the kit loads, the loader's cursor is the input at
 # *(0x100009A8) + 0x20C and the layer at + 0x20D, and while a file streams (0x10000370 == 4) 0x10000350 of
@@ -908,15 +864,13 @@ check('tempo: a tempo change redraws', draw(m), 0x7FFF)
 m.mu.mem_write(B.METRO, b'\0')
 check('tempo: switching the metronome off redraws without the line', (draw(m), tink(m)), (0x7FFF, []))
 # Up/Down with the view on: presses swallowed, clicks and repeats call the stock tempo handlers while the
-# metronome is on (swallowed, logged T), swallowed and nothing else while it is off
+# metronome is on (swallowed), swallowed and nothing else while it is off
 m = grid(); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 check('tempo keys: Up press swallowed, no step', (key(m, 0, UP, UP), m.tempo), (bytes([0, 0xFF]), []))
 check('tempo keys: Up click -> stock +1, swallowed', (key(m, 1, UP, 5), m.tempo, rd(m.mu, B.TEMPO)), (bytes([1, 0xFF]), ['+'], 121))
 key(m, 1, DOWN, 5); key(m, 1, DOWN, 5)
 check('tempo keys: two Down repeats -> 119', (m.tempo, rd(m.mu, B.TEMPO), VS(m, 7)), (['+', '-', '-'], 119, 1))
-m.flush_all()
-check('tempo keys: T(tempo) logged per step', [e[1:] for e in decode(m.sent) if e[1] == 'T'], [('T', 121, 0), ('T', 120, 0), ('T', 119, 0)])
 m = grid(); m.mu.mem_write(B.METRO, b'\0')
 check('tempo keys: metronome off -> Up click swallowed, nothing called', (key(m, 1, UP, 5), m.tempo), (bytes([1, 0xFF]), []))
 m = grid(); m.mu.mem_write(B.VS + 4, b'\0'); m.mu.mem_write(B.METRO, b'\1')
@@ -949,8 +903,6 @@ for view in (1, 0):
     m.mu.mem_write(B.METRO, b'\1')
     got = ur(m, (2, UP, RIGHT)); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
     check(f'up+right (view {view}): Up with Right held, metronome on -> stop', (got, m.metro), ([bytes([2, 0xFF])], ['start', 'stop']))
-    m.flush_all()
-    check(f'up+right (view {view}): U(1) then U(0) logged', [e[1:] for e in decode(m.sent) if e[1] == 'U'], [('U', 1, 0), ('U', 0, 0)])
 m = grid(); m.mu.mem_write(B.METRO, b'\0'); draw(m)
 got = ur(m, (2, RIGHT, UP), (4, RIGHT, UP)); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
 check('up+right held: type 4 opens the stock metronome page, no switch, grid cleared', (got, m.metro, fb(m) == bytes(3600), VS(m, 7)),
@@ -1215,9 +1167,6 @@ draw(m)
 check('hat pad: its cell shows the role of input 14 (HCF: Hi-Hat)', shows(m, 5, 'Hi-Hat'), drawn('Hi-Hat'))
 hathit(m, 5, 13, t=11000); draw(m)
 check('hat pad: 1000 ticks later on input 13 -> tempo 120 on pad 6, role of 13 (HHM, no table entry)', (tempo(m, 5), rd(m.mu, B.VS2 + 63, '<B'), shows(m, 5, 'HHM', right=77 - pw('120') - 4)), (120, 6 | 1 << 4, drawn('HHM')))
-hathit(m, 5, 13, t=12000)
-m.flush_all()
-check('hat pad: Z(pad + 1, input) on each change of the mapping only', [e[1:] for e in decode(m.sent) if e[1] == 'Z'], [('Z', 6, 14), ('Z', 6, 13)])
 m = grid(); hathit(m, 5, 14, ev=B.EVSLOT + 32 * 5 + 4)
 check('hat pad: an event pointer off the slot grid is left alone', (VS(m, 8 + 5), rd(m.mu, B.VS2 + 63, '<B')), (SAMPLE_VEL[5], 0))
 m = grid(); hathit(m, 9, 14)
@@ -1337,19 +1286,6 @@ check('flash: FLASH ticks later the fade step ends it, the cell and the lines re
 m = grid(); m.mu.mem_write(KIT + 8, b'\3'); metro_hit(m, 11, 30000, 1110); draw(m)
 check('flash: an out-of-time kick inverts its block (P8 above it not flashed: line black)', (px(m, 120 + 60, GY + 3 * CH + 9), px(m, 200, GY + 3 * CH)), (1, 1))
 check('offset: metronome on with no recent hit -> 0', right(m, 0, '0'), True)
-# Q: once a 0x10006030 step with the metronome on, the clicks since the last Q and the gap between the last two
-m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
-m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.VS2 + 60, bytes([2, 0, 0xE8, 0x03]))
-m.mu.mem_write(B.SECS, struct.pack('<I', 1)); loop(m, 1); m.flush_all()
-check('Q: clicks logged (0.3Q: no gap), count reset', ([e[1:] for e in decode(m.sent) if e[1] == 'Q'], rd(m.mu, B.VS2 + 60, '<B')), ([('Q', 2, 0)], 0))
-# 0.3Q: once a boot, when the default view comes on, Y(Position Settings OPEN | CLOSE << 8, raw thresholds open | closed << 8)
-m = M(); sample(m); m.mu.mem_write(B.HHSET, bytes([100, 20])); m.mu.mem_write(B.HHTHR, bytes([232, 100]))
-m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
-m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-for sec in (1, 2, 3, 4, 5): m.mu.mem_write(B.SECS, struct.pack('<I', sec)); loop(m, 1)
-m.flush_all()
-check('Y: logged once, with the defaults 100 / 20 and thresholds 232 / 100', [e[1:] for e in decode(m.sent) if e[1] == 'Y'], [('Y', 100 | 20 << 8, 232 | 100 << 8)])
 
 # 0.3U: the stock hi-hat state routine 0x2724C (raw, channel) runs for real; our b.w at HHCAL replaces its raw
 # thresholds for the pedal channel (17) once the largest raw seen is HHCMIN or more: open 80 %, closed 35 %
@@ -1439,7 +1375,7 @@ feed(m2, [210] * (5 + 25 * B.HHDRIFT - 1))
 check('rest (0.3Y): settled 10 below for 30 s without a top-3 % reading: not lowered yet', VS(m2, 0x30 + 62), 220)
 feed(m2, [210] * (25 * 4))
 check('rest (0.3Y): then down 1 per second (4 s -> 216)', VS(m2, 0x30 + 62), 216)
-# mode: VARIABLE while 0x2724C keeps running, SWITCH HHLIVE fade steps after it stopped; N logged from 2 s on
+# mode: VARIABLE while 0x2724C keeps running, SWITCH HHLIVE fade steps after it stopped (0.3W to 0.9 logged F)
 m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); m.mu.mem_write(B.TICK, struct.pack('<I', 0)); loop(m, 1)
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 for i in range(60):
@@ -1450,7 +1386,6 @@ for i in range(B.HHLIVE + 1): fstep(m); m.flush_all()
 mode2 = m.mu.mem_read(B.HHMODE, 1)[0] & 0x1F
 m.flush_all()
 check('mode: VARIABLE while 0x2724C runs, SWITCH once it stopped for HHLIVE steps', (mode1 > 0, mode2), (True, 0))
-check('mode: F(1, channel 16\'s offset) once 2 s in, then F(0) on the change, nothing between', [e[1:] for e in decode(m.sent) if e[1] == 'F'], [('F', 1, 0x1C + 48 * 16), ('F', 0, 0x1C + 48 * 16)])
 # SWITCH: 'OPN' and 'CLS' only, the state's inverted, a two-state bar, no ticks; thresholds left to the stock
 def swtile(st, raw):
     m = grid(); m.mu.mem_write(B.PSTATE, bytes([st])); m.mu.mem_write(B.VS + 33, bytes([raw])); m.mu.mem_write(B.VS2 + 62, bytes([142])); m.mu.mem_write(B.HHTHR, bytes([135, 100])); draw(m); return m
@@ -1462,15 +1397,6 @@ check('switch tile: the stock state inverted (open: OPN, closed: CLS)', ([px(mo,
 check('switch tile: two-state bar, empty open (whatever the raw), full closed, no ticks', (hbar(swtile(0, 0)), hbar(mc), ticks(mc)), (0, HW, []))
 m = on(M()); sample(m); m.mu.mem_write(B.HHTHR, bytes([232, 100])); m.mu.mem_write(B.VS2 + 62, bytes([142])); loop(m, 3)
 check('switch mode: the thresholds stay the stock\'s', thr(m), (232, 100))
-# Y again each time the largest raw gives new thresholds (0xFF00 | max, open | closed << 8)
-m = M(); sample(m); m.mu.mem_write(B.HHSET, bytes([40, 20])); m.mu.mem_write(B.HHTHR, bytes([135, 100]))
-m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
-m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-for raw in [36] * 7 + [50] * 7 + [120] * 7 + [255] + [120] * 7 + [142] * 7 + [100] * 7:
-    m.mu.mem_write(B.PEDAL, bytes([raw])); m.mu.mem_write(B.TICK, struct.pack('<I', (rd(m.mu, B.TICK) + 100) % 2000)); loop(m, 1)
-m.flush_all()
-check('Y (0.3Y): rest | low << 8, open | closed << 8 on each change from HHCMIN (120, 142; not the lone 255, not below or repeated)',
-      [e[1:] for e in decode(m.sent) if e[1] == 'Y' and e[2] != 40 | 20 << 8], [('Y', 120, 135 | 100 << 8), ('Y', 142, 135 | 100 << 8)])
 # 0.3U: built-in samples read as roles (first pattern found in the stock name)
 save = SAMPLE_NAMES[:]
 SAMPLE_NAMES[:] = [0, 12, 32, 39, 78, 83, 90, 113]
@@ -1520,8 +1446,6 @@ check('boost on: +3 levels (6 raw), at most level 8 (28); values outside 14..28 
 check('boost on: the scan reads the boosted value', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 3, 7)] + [scanread(m, 0x28462, 0x2846A, 7, 1, 1)], [20, 26, 28, 22])
 check('boost: Up with Down held (the other order) turns it off', combo(m, DOWN, UP), (bytes([2, 0xFF]), 0, 0, bytes([1, 0xFF]), 0))
 check('boost: off again, SARR back to the table', sarr(m), TABV)
-m.flush_all()
-check('boost: A logged on each switch (1 on, 0 off)', [e[1:] for e in decode(m.sent) if e[1] == 'A'], [('A', 1, 0), ('A', 0, 0)])
 check('boost: a long hold (type 4) of Up+Down is swallowed too', combo(m, UP, DOWN, typ=4)[:2], (bytes([4, 0xFF]), 1))
 # the unit's 0.3V log: 0x0102 (Down second) with HELD left at Left, 0x0002 (Up second) with HELD at Right; both keys
 # physically Up+Down must switch the boost, never the view (V) or the metronome (U)
@@ -2510,13 +2434,12 @@ check('0.6 stream: hits while a kit loads are not counted (as the view)', hits(m
 # (decode asserts every message is whole)
 m = mxm()
 usb(m, [0xF0, 0x7D, 0x43, B.C_KITS, 1, 16, 0xF7])
-m.mu.mem_write(0x10009400, bytes([1, 1, 0, 0, 0, 0, 0, 0]))
 for k in range(80):
-    if k % 3 == 0: m.run(ENT['evlog'], regs={4: 0x10009400})
+    if k % 3 == 0: m.run(ENT['post'])
     m.mu.mem_write(B.BUSY, b'\0'); m.run(ENT['flush'])
 ev = decode(m.sent)
-check('0.6 flush: replies and log messages interleave only between messages: 17 kit replies, the I/J events all there',
-      (len([x for x in MXMSGS if x[4] == ord('r')]), tags(ev).count('I'), tags(ev).count('J')), (17, 27, 27))
+check('0.6 flush: replies and log messages interleave only between messages: 17 kit replies, the P/S messages all there',
+      (len([x for x in MXMSGS if x[4] == ord('r')]), tags(ev).count('P'), tags(ev).count('S')), (17, 27, 27))
 check('0.6 flush: a transfer holds at most SENDN bytes', max(len(b) for _, b in m.sent), B.SENDN)
 check('0.6 no stray writes in the main SRAM tail', m.writes_outside, [])
 

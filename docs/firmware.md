@@ -32,7 +32,7 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.4 uses `0x38F00`..`0x3C03C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.9 uses `0x38F00`..`0x3E69C`, see **Code space** under 0.9) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.4: the start-up kit in its last word, `0x1000FE3C`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0x20000000`..`0x20000048` | Peripheral SRAM, unused by the firmware (no code, literal, pointer table or scatter-load region reaches it): 0.5's pad backlight state |
@@ -183,7 +183,15 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted (before 0.5), `0` nothing captured.
 
-A dump follows the first pass, every rebuild and every sort. Events queue in an
+0.9 sends `B`, `C`, `P`, `S`, `R`, `E`, `k`, `@`, `#`, `m` and `t` and the 0.6
+replies, events and hits. The code-space cleanup in 0.9 dropped the 0.2 to
+0.3 diagnostics: `D` and `N` (the kit list dump), `G`, `K`, `I`, `J`, `V`,
+`W`, `X`, `L`, `M`, `Q`, `H`, `Z`, `A`, `F`, `Y`, and `T` and `U` (tempo and
+Up+Right, which only `spadlog.py` listed). The table keeps them for logs from
+older builds; 0.6's events report the same switches (kit, lock, S+, view,
+metronome, tempo, pedal mode).
+
+Up to 0.9 before the cleanup, a dump followed the first pass, every rebuild and every sort. Events queue in an
 67-packet ring (84 before 0.3O, 68 before 0.4), so they are kept from before USB is up. When the ring is full,
 new events are dropped and counted. The first batch is lost if the host has
 not set up the USB connection yet.
@@ -497,7 +505,7 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   each glyph dropped, 1 px between glyphs, 3 px per space), with a 2-row up
   arrow below 280 and down arrow above 30. The tempo is not part of the kit.
   It is kept in the global settings record (`0x2F854` copies it to offset 2
-  of the block at `0x1000F9AC`, written to internal flash at `0xB000`) when
+  of the block at `0x1000F9AC`, written to the SPI flash chip at `0xB000`) when
   the stock writes those settings. A kit Save does not store it.
 - Up+Right was taken for the stock metronome key; it is not (see 0.3M):
   the stock has no such shortcut, and 0.3J..0.3L let it pass to pages that
@@ -536,7 +544,7 @@ about 30 routines, and most of them branch on "below 10 = built-in":
   `0x10002BB3`..`0x10002BB5` is the Save / Copy menu's working state (the
   `NN to NN` numbers `0x131C8` draws; `0x1EC68` takes the kit number from it
   for a save-as). The global settings record (`0x2F854`, 20 bytes and a sum
-  at `0x1000F9AC`, internal flash `0xB000`, read back by `0x2F930` at boot)
+  at `0x1000F9AC`, SPI flash `0xB000`, read back by `0x2F930` at boot)
   holds the metronome, tempo, trigger and hi-hat settings and a few kit
   fields (`+0x7ED3`, `+0x7ED6`..`+0x7ED9`), but no kit number; the unit starts
   on kit 1.
@@ -1691,7 +1699,7 @@ are busy off the home page and while a kit loads.
 | 17 | auto_shutdown | 0 OFF, 1 15 MIN, 2 60 MIN | `0x10002BF8`; `0x15EFA` re-arms the timer |
 
 Save globals calls the stock Save Global Settings (`0x2F854`, which writes the
-record in internal flash at `0xB000`), only from the home page. Saving a kit
+record to the external SPI flash chip at `0xB000`; see **Code space** under 0.9), only from the home page. Saving a kit
 writes the card through the stock Save/Copy menu's state machine, which 0.6
 does not drive: use the stock Save menu (Down + Right) for that.
 
@@ -1958,9 +1966,10 @@ list|start N [wait]|stop|state`. Log tag `t(event, value)`: 1 lessons shown
 
 RAM: `TR` = `0x20000C74`, 2560 bytes after 0.8's state, to `0x20001674`:
 state and counters (`+0..183`, magic `TRN9`), the folder (`+184`), the list
-(`+192`, 24 x 32), the cells (`+1024`, 12 x 128). The new code ends at
-`0x3F270` (25456 bytes from `0x38F00`), which leaves 3472 bytes below
-`0x40000`; 0.9A-C will need to be careful with space.
+(`+192`, 24 x 32), the cells (`+1024`, 12 x 128). The training code took the
+new code to `0x3F270` (25456 bytes from `0x38F00`, 3472 bytes left below
+`0x40000`); the cleanup in **Code space** below brings it to `0x3E69C` (22428
+bytes), which leaves 6500.
 
 Tests: the hold (a tick short and at 1 s, a short press, from power-on, one
 switch per press, the exit), the list, demo and mode keys, the metronome and
@@ -1986,6 +1995,73 @@ bar up with the metronome's, and the guide level (20 % may need 25).
 Known limits: a hit counted twice if the scanner reports it twice; a late hit
 in the last step counts in the next bar; a folder named `TRAIN` in another
 scanned folder could be taken instead of `KITS/TRAIN`.
+
+#### Code space
+
+Still 0.9 (VER `0x0490`): a cleanup before its release, to make room for 0.9A
+to 0.9C. What the unit does is unchanged; only debug log messages are gone.
+The new code shrinks from 25456 to 22428 bytes (`0x38F00`..`0x3E69C`), 3028
+bytes less; 6500 bytes are free below `0x40000` (3472 before).
+
+| Change | Bytes |
+|---|---|
+| 32-bit constants into `r0`..`r7` load from literal pools (2 bytes a load, the word shared) instead of `movw`/`movt` (8); constants below `0x10000` are one `movw` | about 1530 |
+| The 0.2 to 0.3 debug log messages (see **Debug log**), the kit list dump and `lognm`, the unused `kread` and its veneer, `states`, the view heartbeat counters and the H/Y/F/Q bookkeeping in `vloop` | about 900 |
+| The 0.6 code's branches: forced wide (`b.w`) in 0.6 to 0.9 because keystone might not widen a narrow one out of reach; keystone now sizes them and the build checks each one (below) | 504 |
+| The grid lines (12 fills) and the borders between inverted cells (19 tested fills, unrolled) become tables (`gridlines`, `borders`) walked by `fills` and `vborders`; the four bar outlines and the kit bar use one `frame` routine | 572 |
+| `emit` and `remit` share the USB-MIDI packet builder `mkpk` | 32 |
+
+Kept on purpose: the boot line `B`, the card scan's `C`, `P`, `S`, `R` and the
+ORDER.TXT result `E` (rare, and the 0.9C card writes may want them), `k`, `m`,
+`t`, `@` and `#`; the log ring and its framing, which the 0.6 replies share;
+the click counter at `VS2 + 60` (the tests read it). The view state bytes the
+dropped messages used (`VS + 20..27`, `+31`, `+38`, `HHMODE` bits 5 and 6) are
+no longer written; nothing else read them.
+
+**Checks in the build.** `check_refs` puts a label in front of every line that
+names a label (branches, `cbz`/`cbnz`, internal `bl`, `adr`, literal loads)
+and in front of every call to a firmware routine, assembles that source again
+(it must give the same bytes), and decodes the instruction at each label: each
+must reach the label it names. Keystone gets a `cbz` past its 126 bytes wrong
+without a word, and absolute calls 2 to over 1000 bytes off; those calls are
+now re-encoded at the addresses the labels give, not matched by order.
+`litpools` places a pool only after an unconditional branch, `bx` or
+`pop {..pc}`, in front of a label and never inside a `cbz` span; `poolplan`
+picks as few pools as keep every load within reach (all 343 loads are the
+2-byte form).
+
+**Tests.** The emulator suite passes with the checks of the dropped messages
+removed (the overflow and interleaving tests use `P` and `S` now).
+`firmware/test_same.py OLD NEW` runs the suite on NEW, then loads each build
+in turn into the same harness and compares: all 73 pictures and animations
+`render_docs.py` makes, byte for byte; 160 random play view states (flashed
+cells, bars, kit or none, loading, metronome, S+, lock, mirror, pedal), the
+framebuffer; a SysEx session over USB and 5-pin with every command, good and
+bad arguments, hits with the stream on, metrics, events, and the training
+commands with lessons on the card (the replies, events and hits, the 5-pin
+out queue, and the 0.5 to 0.9 state in the peripheral SRAM). Against the 0.9
+build before the cleanup: all identical. Against 0.8 and 0.8A it reports the
+differences.
+
+**Flash above `0x40000` (studied, not used).** The update's app record is
+named `ARM2_216k.bin` and is `0x36000` bytes: 216 KB, `0xA000`..`0x40000`, a
+fixed budget. Whether the chip has flash past it is not known from the app:
+it never asks (no IAP call at all, no part ID read, no sector table), and only
+needs 64 KB of main SRAM, which every LPC177x/8x with 256 or 512 KB flash has.
+Save Global (`0x2F854`) and the kit saves do not write internal flash: they
+write an external SPI NOR chip on SSP0 (`0x40088000`; commands `06` `05` `03`
+`20` `02` `AF` `52` `60`), so the app has no code that could rewrite its own
+flash, and no updater besides the bootloader's. The bootloader (not in the
+update file) programs from the header's offset, length and sum and an `.ini`
+per part (the 16 MB record's sets up the parallel NOR on EMC CS1; the app's
+`LDSP_ARM.ini` reads `[nothing]`). Whether it takes record 1's length as it is
+or a fixed 216 KB, and what it does past the end of a 256 KB part, cannot be
+seen. A longer image is therefore a risk without evidence either way: on a
+256 KB part sector 22 does not exist and the app would jump into nothing
+(recoverable while the updater still runs); a length or buffer overflow in
+the bootloader could stop the updater itself. Before trying, read the
+bootloader (over SWD). Until then more room is cheaper elsewhere: data in the
+SPI or parallel NOR, or tables in the peripheral SRAM.
 
 ### Velocity
 
@@ -2036,7 +2112,7 @@ A key that arrives while it is pending goes through to the page as usual
 `firmware/test_forge_patch.py` runs the new code in the unicorn emulator, with
 stubs for the firmware's own card read, scan, insert, USB tick, USB write,
 velocity routine, LCD push and screen command. It covers the log encoding,
-the busy flag, ring overflow, the dump, the rebuild hook, the ORDER.TXT
+the busy flag, ring overflow, the rebuild hook, the ORDER.TXT
 capture, the sort with good and bad files, and the play view: the power-on
 default, toggling and swallowing, the latch over a gesture, velocity capture,
 the drawn grid (lines, bars, right-aligned names), the strips, the pedal tile and its sampling, the fade, the layer a hit plays, redraw only on change, the
@@ -2046,4 +2122,5 @@ off. The sound engine's send routine `0x2918E` is stubbed and records the
 messages. With a second argument it
 renders the view with sample data to a PNG. `firmware/render_docs.py` imports
 the suite (it must pass) and renders the pictures in
-the README to `docs/img/`.
+the README to `docs/img/`. `firmware/test_same.py OLD NEW` checks that two
+builds draw and answer the same (see **Code space** under 0.9).

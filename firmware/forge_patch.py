@@ -110,11 +110,15 @@ stock order (by file name), ORDER.TXT is read once a boot for its @LOCK line onl
 0.8 (VER 0x0408): the pan mirror on a short Left+Right press, the kit lock on a long one (1 s); the stock's three
 pan loads (0x2922C, 0x28A8E, 0x2A346) go through pan0 / pan6 / pan5; SysEx 0x32, event 9, log tag 'm'. S+ in the
 kit cell is drawn as a mark (rising bars, an up arrow). State in the peripheral SRAM at 0x20000C64.
+0.9 (VER 0x0490): training mode (docs/firmware.md, 0.9). Before its release a cleanup freed code space without changing
+what the unit does: the 0.2 to 0.3 diagnostic log messages and the unused kread are gone, 32-bit constants load from
+literal pools (litpools), keystone sizes every branch, the grid lines and borders are tables, and check_refs checks
+that every branch, cbz, call, adr and literal load reaches the label it names.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
 """
-import hashlib, io, os, struct, sys, zipfile
+import hashlib, io, os, re, struct, sys, zipfile
 import keystone, capstone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sppack
@@ -323,7 +327,96 @@ METROPAGE = 0x1678A       # Options -> Metronome: the stock entry of the metrono
 ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART, METROSTOP, METROPAGE, SENSDRAW, HOMELR, KITNEXT, KITPREV, KITSEL, KITLINE, KITREQ, LEDSCAN, USBLED)
 
 def mov32(reg, v):
+    """A 32-bit constant into reg. Into r0..r7 it is a pc-relative load from a literal pool (litpools: 2 bytes, the
+    word shared by the loads before the same pool), else movw/movt (8 bytes). Neither changes the flags."""
+    if v < 0x10000:
+        return f'movw {reg}, #{v}\n'
+    if reg in LOWREGS:
+        return f'ldr {reg}, ={v:#x}\n'
     return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
+LOWREGS = {f'r{i}' for i in range(8)}
+REGNAMES = {f'r{i}' for i in range(16)} | {'sp', 'lr', 'pc', 'ip', 'sb', 'sl', 'fp'}
+REFLINE = re.compile(r'^\s+(b(?:eq|ne|lo|hs|hi|ls|lt|gt|ge|le|mi|pl|cs|cc|vs|vc)?(?:\.w|\.n)?|bl|cbn?z|adr(?:\.w)?|ldr(?:\.w)?)'
+                                   r'\s+(?:(r\d+|ip|lr|sb|sl|fp),\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*$')
+ITLINE = re.compile(r'^\s+(it[te]{0,3})\s')
+ABSLINE = re.compile(r'^\s+(bl)\s+()#(0x[0-9a-f]+)\s*$')
+
+LITLINE = re.compile(r'^(\s+)ldr\s+(r[0-7]),\s*=(0x[0-9a-f]+)\s*$')
+TERMLINE = re.compile(r'^\s+(?:b(?:\.w|\.n)?\s+[A-Za-z_]\w*|bx\s+\w+|pop(?:\.w)?\s+\{[^}]*\bpc\})\s*$')
+LABLINE = re.compile(r'^([A-Za-z_]\w*):')
+
+def litpools(asm, flush=None):
+    """mov32's `ldr rN, =value` -> `ldr rN, label` with the words in pools. A pool can go where no code runs into
+    it: after an unconditional branch, bx or pop {..pc}, in front of the next label, but never between a cbz/cbnz
+    and its label (keystone does not check their 126 bytes; check_refs does). flush: the indexes of those points
+    that get a pool (None: every point with loads before it, and a label at each point and load, zz_cpN / zz_ldN,
+    for poolplan). A narrow load reaches 1020 bytes ahead; keystone assembles one that does not wide (4 bytes),
+    and check_refs checks every load's word."""
+    lines = asm.split('\n')
+    where = {}
+    for k, ln in enumerate(lines):
+        m = LABLINE.match(ln)
+        if m:
+            where[m.group(1)] = k
+    blocked = set()
+    for k, ln in enumerate(lines):
+        m = re.match(r'^\s+cbn?z\s+r[0-7],\s*([A-Za-z_]\w*)\s*$', ln)
+        if m:
+            blocked.update(range(k + 1, where[m.group(1)] + 1))
+    out, pend, npool, last, it_left, ncp, nld = [], {}, 0, '', 0, 0, 0
+    for k, ln in enumerate(lines):
+        m = LITLINE.match(ln)
+        st = ln.strip()
+        if m:
+            v = int(m.group(3), 0)
+            lab = pend.setdefault(v, f'zz_lp{npool}_{len(pend)}')
+            if flush is None:
+                out.append(f'zz_ld{nld}_{v:#x}:')
+            nld += 1
+            ln = f'{m.group(1)}ldr {m.group(2)}, {lab}'
+        elif LABLINE.match(ln) and TERMLINE.match(last) and not it_left and k not in blocked:
+            if flush is None:
+                out.append(f'zz_cp{ncp}:')
+            if pend and (flush is None or ncp in flush):
+                out.append('    .align 2')
+                out += [f'{lab}:\n    .word {v:#x}' for v, lab in pend.items()]
+                pend, npool = {}, npool + 1
+            ncp += 1
+        if st and not st.startswith('@') and not LABLINE.match(ln):
+            if st.startswith('.'):
+                last = ''
+            else:
+                if it_left:
+                    it_left -= 1
+                last = ln
+                mi = ITLINE.match(ln)
+                if mi:
+                    it_left = len(mi.group(1)) - 1
+        out.append(ln)
+    assert not pend, 'constants after the last pool point'
+    return '\n'.join(out)
+
+POOLREACH = 950   # bytes from a group's first load to its pool, measured with a pool at every point (more than there will be)
+
+def poolplan(asm):
+    """Which pool points get a pool: as few as keep each load within POOLREACH of its pool, so the words are shared."""
+    _, addr = labels(litpools(asm))
+    cps = sorted((a, int(l[5:])) for l, a in addr.items() if l.startswith('zz_cp'))
+    lds = sorted((a, int(l.split('_')[2], 0)) for l, a in addr.items() if l.startswith('zz_ld'))
+    flush, j, grp = set(), 0, None       # grp: (first load's address, the values) of the loads waiting for a pool
+    for i, (pa, k) in enumerate(cps):
+        while j < len(lds) and lds[j][0] < pa:
+            grp = grp or (lds[j][0], set())
+            grp[1].add(lds[j][1])
+            j += 1
+        if not grp:
+            continue
+        nxt = cps[i + 1][0] if i + 1 < len(cps) else None
+        more = {v for a, v in lds[j:] if nxt is not None and a < nxt}
+        if nxt is None or nxt - grp[0] + 4 * len(grp[1] | more) + 8 > POOLREACH:
+            flush.add(k)
+            grp = None
+    return flush
 
 
 def udiv(rd, rn, rm):
@@ -334,6 +427,10 @@ def udiv(rd, rn, rm):
 def FA(x, y, w, h):
     """Fill a rectangle at an absolute position."""
     return f'movs r0, #{x}\n    movs r1, #{y}\n    movs r2, #{w}\n    movs r3, #{h}\n    bl fill\n    '
+
+def FRAME(x, y, w, h):
+    """A 1 px rectangle outline at an absolute position (frame: top, bottom, left, right)."""
+    return f'movs r0, #{x}\n    movs r1, #{y}\n    movs r2, #{w}\n    movs r3, #{h}\n    bl frame\n    '
 
 def FR(dx, dy, w, h):
     """Fill a rectangle relative to the cell origin (r5, r6)."""
@@ -388,7 +485,7 @@ DINOW, DINOR = 0x10005CB8, 0x10005CBC   # its write and read index (0x10005C44 +
 MSEND = 0x2D50A           # 0.6: the stock metronome command (cmd, a, b, c): 0 sound b, 1 time signature (a/b), 3 start, 8 stop
 SHUTSET = 0x15EFA         # 0.6: applies the auto-shutdown time from 0x10002BF8
 FSSET = 0x16996           # 0.6: (slot): installs the footswitch action of slot 0..2 (0x1000DB18 + 8 x slot)
-GSAVE = 0x2F854           # 0.6: the stock Save Global Settings: the 20-byte record at 0x1000F9AC to internal flash 0xB000
+GSAVE = 0x2F854           # 0.6: the stock Save Global Settings: the 20-byte record at 0x1000F9AC to the external SPI flash (SSP0) at 0xB000
 SCRQ = 0x10002354 + 0x208 # 0.6: the screen command queue's write index (0x10934 queues (page, a, b); 0x1435A draws
                           # command n with page n's routine whatever page is shown)
 TIMER1 = 2                # 0.6: the NVIC number of timer 1, whose interrupt runs the trigger scan and the hits
@@ -545,10 +642,10 @@ ST_BAD = 7                # 0.9: the lesson file was rejected (train state has t
 EVFIELDS = EVFIELDS + ['train']
 ABS = ABS + (PLAY,)
 
-def border_asm():
+def border_seg():
     """0.3P: a grid line between two inverted cells (the kit cell, a flashed pad or strip) is inverted too, so
     the two stay apart. Cells: 'k' the kit cell (inverted whenever a kit is there), else the group whose flag 2
-    says flashed."""
+    says flashed. -> (cell a, cell b, x, y, w, h) per line segment"""
     Y = [GY + r * CH for r in range(4)]
     col = [(1, 79), (81, 79), (161, 78)]
     cells = [[0, 'k', 1], [2, 3, 4], [5, 6, 7]]          # pad groups by row and column
@@ -561,16 +658,13 @@ def border_asm():
             seg.append((cells[r][c], cells[r + 1][c], col[c][0], Y[r + 1], col[c][1], 1))
     seg += [(8, 0, 1, GY, 79, 1), (8, 'k', 81, GY, 39, 1), (9, 'k', 121, GY, 39, 1), (9, 1, 161, GY, 78, 1),
             (6, 10, 121, Y[3], 39, 1), (7, 10, 161, Y[3], 78, 1), (8, 9, 120, 1, 1, GY - 1)]
-    out = []
-    for n, (a, b, x, y, w, h) in enumerate(seg):
-        tests = ''.join(f"""    ldrb r1, [r4, #{c}]
-    tst r1, #2
-    beq vb_{n}
-""" if c != 'k' else """    cmp r5, #0
-    beq vb_{n}
-""".replace('{n}', str(n)) for c in (a, b))
-        out.append(f"{tests}    {FA(x, y, w, h).replace('bl fill', 'bl xfill')}\nvb_{n}:\n")
-    return ''.join(out)
+    return seg
+# 0.9 clean: the segments as a table vborders walks (0.3P to 0.9 unrolled a test and a fill per segment); 0xFF = the kit
+BORDERS_BIN = b''.join(bytes(0xFF if c == 'k' else c for c in (a, b)) + bytes((x, y, w, h)) for a, b, x, y, w, h in border_seg())
+GRIDLINES = [(0, 0, 240, 1), (0, GY, 240, 1), (0, GY + CH, 240, 1), (0, GY + 2 * CH, 240, 1), (0, GY + 3 * CH, 240, 1),
+             (0, 119, 240, 1), (0, 0, 1, 120), (239, 0, 1, 120), (CW, GY, 1, 3 * CH), (2 * CW, GY, 1, 3 * CH),
+             (120, 0, 1, GY), (120, GY + 3 * CH, 1, 120 - GY - 3 * CH)]
+GRIDLINES_BIN = b'GRDL' + b''.join(bytes(r) for r in GRIDLINES)   # the play view's fixed lines (fills), x y w h each
 
 def side_asm():
     """The four strip blocks, two lines each. Ext: the role of the input hit last and the hit tempo (metronome
@@ -638,7 +732,7 @@ vg_tk{k}:
     movs r1, #{y0 + 11}
     mov r2, sp
     bl ptext
-    {FA(x0 + hb, y0 + 11, 117 - hb, 1)}{FA(x0 + hb, y0 + 17, 117 - hb, 1)}{FA(x0 + hb, y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
+    {FRAME(x0 + hb, y0 + 11, 117 - hb, 7)}
 """
             # 0.3S: while loading, the right field and the load bar where the pedal bar is (no ticks, no zones)
             lwidth, lfill = hw, bx
@@ -849,7 +943,7 @@ vg_sr{g}:
     movs r1, #{y0 + 11}
     mov r2, sp
     bl ptext
-    {FA(x0 + SX[0], y0 + 11, 117 - SX[0], 1)}{FA(x0 + SX[0], y0 + 17, 117 - SX[0], 1)}{FA(x0 + SX[0], y0 + 11, 1, 7)}{FA(x0 + 116, y0 + 11, 1, 7)}
+    {FRAME(x0 + SX[0], y0 + 11, 117 - SX[0], 7)}
     movs r2, r8
     beq vg_sd{g}
     movs r0, #{x0 + SX[0] + 2}
@@ -929,13 +1023,14 @@ FONT += bytes.fromhex(
 assert len(FONT) == 96 * 5
 LFW = max(pw('A.....'), pw('B.....'))   # 0.3T: the loading field's fixed width
 def lit(reg, v): return mov32(reg, v)
+def tabaddr(reg, v):
+    """A table's address, known only after the first pass: movw/movt, 8 bytes in both passes."""
+    return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
 
 def mx_asm(padtab, globtab):
-    """The 0.6 code, with the two tables' addresses (known after a first pass). Every branch is the wide form:
-    keystone does not widen a narrow branch whose label is out of its reach."""
-    import re
-    return re.sub(r'^(\s+)(b|beq|bne|blo|bhs|bhi|bls|blt|bgt|bge|ble)(\s+)([a-z_][a-z0-9_]*)$', r'\1\2.w\3\4',
-                  mx_asm0(padtab, globtab), flags=re.M)
+    """The 0.6 code, with the two tables' addresses (known after a first pass). 0.6 to 0.9 forced every branch here
+    to the wide form; check_refs now checks that each branch reaches its label, so keystone picks the size."""
+    return mx_asm0(padtab, globtab)
 
 def mx_asm0(padtab, globtab):
     vers = ''.join(f'    movs r0, #{ord(c)}\n    bl rbyte\n' for c in VERSION[:6])
@@ -997,25 +1092,7 @@ re_go:
 re_loop:
     cmp r5, #0
     beq re_done
-    movs r3, #3
-    cmp r5, #3
-    it lo
-    movlo r3, r5
-    movs r2, #4
-    cmp r5, #3
-    it ls
-    addls r2, r2, r3
-    ldrb r0, [r4]
-    orr r2, r2, r0, lsl #8
-    cmp r3, #2
-    blo re_pk
-    ldrb r0, [r4, #1]
-    orr r2, r2, r0, lsl #16
-    cmp r3, #3
-    blo re_pk
-    ldrb r0, [r4, #2]
-    orr r2, r2, r0, lsl #24
-re_pk:
+    bl mkpk
     add.w r0, r7, #{MXRING - MX}
     str.w r2, [r0, r6, lsl #2]
     adds r6, #1
@@ -1356,7 +1433,7 @@ padrd:
     adds r2, #0x12
     rsb r3, r4, r4, lsl #3
     add.w r6, r2, r3, lsl #1
-    {lit('r2', padtab + 4 - 12)}
+    {tabaddr('r2', padtab + 4 - 12)}
     movs r3, #12
     mla r2, r5, r3, r2
     ldrb r1, [r2, #8]
@@ -1407,7 +1484,7 @@ padstep:
     mov r4, r0
     mov r5, r1
     mov r6, r2
-    {lit('r7', padtab + 4 - 12)}
+    {tabaddr('r7', padtab + 4 - 12)}
     movs r0, #12
     mla r7, r5, r0, r7
     movs r0, #{TIMER1}
@@ -1474,7 +1551,7 @@ qf_out:
 
 settempo:
     @ 0.6: (BPM 30..280): through the stock tempo step (TEMPOUP from BPM - 1, or TEMPODN from 31), which clamps,
-    @ applies it ([*0x10000A4C + 0x10]) and queues the metronome page's field; T logged
+    @ applies it ([*0x10000A4C + 0x10]) and queues the metronome page's field (0.6 to 0.9 logged T; event 6 reports it)
     push {{r4, r5, r6, lr}}
     mov r4, r0
     {lit('r0', SCRQ)}
@@ -1497,17 +1574,12 @@ st_q:
     bl vsget
     movs r1, #1
     strb r1, [r0, #7]
-    {lit('r1', TEMPO)}
-    ldrh r1, [r1]
-    movs r2, #0
-    movs r0, #0x54
-    bl log
     pop {{r4, r5, r6, pc}}
 
 globaddr:
     @ 0.6: (id 1..NGLOB) -> r0 the byte's address (0 when there is none), r1 the table entry
     push {{r4, lr}}
-    {lit('r1', globtab + 4 - 8)}
+    {tabaddr('r1', globtab + 4 - 8)}
     add.w r1, r1, r0, lsl #3
     ldrb r2, [r1]
     ldr r0, [r1, #4]
@@ -2055,17 +2127,11 @@ mb_start:
     cmp r1, #1
     beq mb_out
     bl #{METROSTART:#x}
-    movs r1, #1
-    b mb_ulog
+    b mb_out
 mb_stop:
     cmp r1, #1
     bne mb_out
     bl #{METROSTOP:#x}
-    movs r1, #0
-mb_ulog:
-    movs r2, #3
-    movs r0, #0x55
-    bl log
     b mb_out
 mb_nrt:
     movs r0, #{PSZ}
@@ -2582,14 +2648,9 @@ xm_ok:
     cmp r8, #1
     bne xm_stop
     bl #{METROSTART:#x}
-    b xm_log
+    b x_ack1
 xm_stop:
     bl #{METROSTOP:#x}
-xm_log:
-    mov r1, r9
-    movs r2, #4
-    movs r0, #0x55
-    bl log
     b x_ack1
 
 x_tempo:
@@ -2650,10 +2711,6 @@ x_mpage:
     strb r1, [r0, #7]
     bl fbclear
     bl #{METROPAGE:#x}
-    movs r1, #2
-    movs r2, #4
-    movs r0, #0x55
-    bl log
     movs r9, #1
     b x_ack1
 
@@ -2702,10 +2759,6 @@ x_boost:
     strb r8, [r10]
     mov r9, r8
     bl sbsync
-    mov r1, r9
-    movs r2, #4
-    movs r0, #0x41
-    bl log
     bl vsget
     ldrb r0, [r0, #4]
     cmp r0, #1
@@ -2914,16 +2967,11 @@ x_grid:
     beq xg_off
     strb r0, [r10, #4]
     strb r0, [r10, #7]
-    b xg_log
+    b x_ack1
 xg_off:
     strb r0, [r10, #6]
     movs r0, #0
     strb r0, [r10, #4]
-xg_log:
-    mov r1, r9
-    movs r2, #4
-    movs r0, #0x56
-    bl log
     b x_ack1
 
 x_getpad:
@@ -3003,7 +3051,7 @@ x_setpad:
     beq x_busy
     cmp r10, #9
     bhs xp_vel
-    {lit('r2', padtab + 4 - 12)}
+    {tabaddr('r2', padtab + 4 - 12)}
     movs r3, #12
     mla r2, r10, r3, r2
     ldrb r3, [r2, #11]
@@ -5008,7 +5056,6 @@ ASM0 = f"""
     b.w post
     b.w inshook
     b.w flush
-    b.w kread
     b.w evlog
     b.w velhook
     b.w vdraw
@@ -5182,7 +5229,6 @@ fl_booted:
     ldrb r0, [r7, #10]
     bic r0, r0, #2
     strb r0, [r7, #10]
-    bl dump
 fl_log:
     {mov32('r0', BUSY)}
     ldrb r0, [r0]
@@ -5240,37 +5286,6 @@ fl_go:
     bl #{IRQON:#x}
 fl_out:
     pop {{r4, r5, r6, r7, r8, pc}}
-
-dump:
-    push {{r3, r4, r5, r6, lr}}
-    {mov32('r0', DIRCTX)}
-    ldr.w r4, [r0, #0x218]
-    cmp r4, #0
-    beq d_out
-    ldrh.w r1, [r4, #0x108]
-    ldrh.w r2, [r4, #0x10e]
-    movs r0, #0x44
-    bl log
-    ldrh.w r5, [r4, #0x108]
-    ldrh.w r0, [r4, #0x10e]
-    movs r6, #0
-d_loop:
-    cmp r6, #16
-    bhs d_out
-    cmp r6, r5
-    bhs d_out
-    cmp r0, #1024
-    bhs d_out
-    bl entry
-    mov r3, r0
-    mov r0, r6
-    add.w r1, r3, #0xd
-    bl lognm
-    ldrh.w r0, [r3, #0x2a]
-    adds r6, #1
-    b d_loop
-d_out:
-    pop {{r3, r4, r5, r6, pc}}
 
 l2count:
     push {{r0, r1, lr}}
@@ -5346,44 +5361,6 @@ log:
     add sp, #16
     pop {{r0, r1, r2, r3, r4, r5, r6, r7, pc}}
 
-lognm:
-    push {{r0, r1, r2, r3, r4, r5, r6, r7, lr}}
-    sub sp, #16
-    mov r4, r0
-    mov r5, r1
-    bl lsget
-    ldrb r3, [r0, #8]
-    adds r3, #1
-    and r3, r3, #0x7f
-    strb r3, [r0, #8]
-    movs r0, #0xf0
-    strb r0, [sp]
-    movs r0, #0x7d
-    strb r0, [sp, #1]
-    movs r0, #0x53
-    strb r0, [sp, #2]
-    strb r3, [sp, #3]
-    movs r0, #0x4e
-    strb r0, [sp, #4]
-    and r0, r4, #0x7f
-    strb r0, [sp, #5]
-    movs r6, #0
-    add r2, sp, #6
-nm_loop:
-    ldrb r0, [r5, r6]
-    and r0, r0, #0x7f
-    strb r0, [r2, r6]
-    adds r6, #1
-    cmp r6, #8
-    blo nm_loop
-    movs r0, #0xf7
-    strb r0, [sp, #14]
-    mov r0, sp
-    movs r1, #15
-    bl emit
-    add sp, #16
-    pop {{r0, r1, r2, r3, r4, r5, r6, r7, pc}}
-
 emit:
     push {{r4, r5, r6, r7, lr}}
     mov r4, r0
@@ -5413,25 +5390,7 @@ em_go:
 em_loop:
     cmp r5, #0
     beq em_done
-    movs r3, #3
-    cmp r5, #3
-    it lo
-    movlo r3, r5
-    movs r2, #4
-    cmp r5, #3
-    it ls
-    addls r2, r2, r3
-    ldrb r0, [r4]
-    orr r2, r2, r0, lsl #8
-    cmp r3, #2
-    blo em_pk
-    ldrb r0, [r4, #1]
-    orr r2, r2, r0, lsl #16
-    cmp r3, #3
-    blo em_pk
-    ldrb r0, [r4, #2]
-    orr r2, r2, r0, lsl #24
-em_pk:
+    bl mkpk
     {mov32('r0', RING)}
     str.w r2, [r0, r6, lsl #2]
     adds r6, #1
@@ -5445,6 +5404,31 @@ em_done:
     strh r6, [r7, #4]
 em_out:
     pop {{r4, r5, r6, r7, pc}}
+
+mkpk:
+    @ (r4 = the bytes, r5 = how many are left, 1 or more) -> r2 the next USB-MIDI packet (code index 4: three bytes of a
+    @ message that goes on, 5..7: its last one to three), r3 the bytes it takes; r0 changes. emit and remit (0.9 clean:
+    @ shared, 0.6 to 0.9 had a copy in each)
+    movs r3, #3
+    cmp r5, #3
+    it lo
+    movlo r3, r5
+    movs r2, #4
+    cmp r5, #3
+    it ls
+    addls r2, r2, r3
+    ldrb r0, [r4]
+    orr r2, r2, r0, lsl #8
+    cmp r3, #2
+    blo mk_out
+    ldrb r0, [r4, #1]
+    orr r2, r2, r0, lsl #16
+    cmp r3, #3
+    blo mk_out
+    ldrb r0, [r4, #2]
+    orr r2, r2, r0, lsl #24
+mk_out:
+    bx lr
 
 orderread:
     @ 0.5 (0.2B..0.4A sorted the card kits here by NAME=PRIORITY lines; those lines are ignored now): after a
@@ -5488,14 +5472,6 @@ s_have:
     bne s_tried
     adds r2, #1
     strh r2, [r0, #0x1a]
-    cmp r2, #1
-    bne s_nog
-    push {{r0, r2}}
-    bl states
-    movs r0, #0x47
-    bl log
-    pop {{r0, r2}}
-s_nog:
     movw r1, #{MAX_TRIES}
     cmp r2, r1
     blo s_pend
@@ -5542,54 +5518,14 @@ s_pend:
     movs r0, #1
     b s_ret
 
-kread:
-    push {{r4, r5, lr}}
-    sub sp, #4
-    ldr r4, [sp, #16]
-    str r4, [sp]
-    bl #{READ:#x}
-    mov r4, r0
-    bl states
-    mov r2, r1
-    lsl r2, r2, #8
-    orr r2, r2, r0
-    mov r1, r4
-    movs r0, #0x4b
-    bl log
-    mov r0, r4
-    add sp, #4
-    pop {{r4, r5, pc}}
-
 evlog:
+    @ at the key dispatcher (r4 = the event): the play view's keys, then the stock routine. 0.2G to 0.9 also logged
+    @ every event's bytes (I, J)
     push {{r4, lr}}
-    ldrb r1, [r4]
-    ldrb r2, [r4, #1]
-    orr r1, r1, r2, lsl #8
-    ldrb r2, [r4, #2]
-    ldrb r3, [r4, #3]
-    orr r2, r2, r3, lsl #8
-    movs r0, #0x49
-    bl log
-    ldrb r1, [r4, #4]
-    ldrb r2, [r4, #5]
-    orr r1, r1, r2, lsl #8
-    ldrb r2, [r4, #6]
-    ldrb r3, [r4, #7]
-    orr r2, r2, r3, lsl #8
-    movs r0, #0x4a
-    bl log
     bl vkey
     pop.w {{r4, lr}}
     {mov32('ip', KEYNEXT | 1)}
     bx ip
-
-states:
-    {mov32('r2', DRVSTATE)}
-    ldrb r1, [r2]
-    {mov32('r2', FSSTATE)}
-    ldrb r2, [r2]
-    mov r0, r2
-    bx lr
 
 entry:
     add.w r1, r0, r0, lsl #1
@@ -6000,14 +5936,7 @@ hatpad:
     adds r1, r4, #1
     orr r1, r1, r5, lsl #4
     {mov32('r3', VS2 + 63)}
-    ldrb r0, [r3]
-    cmp r0, r1
-    beq hp_out
     strb r1, [r3]
-    adds r1, r4, #1
-    add.w r2, r5, #12
-    movs r0, #0x5a
-    bl log
 hp_out:
     pop {{r4, r5, r6, pc}}
 
@@ -7723,10 +7652,6 @@ vk_urlong:
     movs r0, #1
     strb r0, [r5, #7]
     bl #{METROPAGE:#x}
-    movs r1, #2
-    movs r2, #0
-    movs r0, #0x55
-    bl log
     b vk_swallow
 vk_nur:
     cmp r2, #{K_DOWN}
@@ -7794,11 +7719,6 @@ vk_dn:
 vk_tlog:
     movs r0, #1
     strb r0, [r5, #7]
-    {mov32('r1', TEMPO)}
-    ldrh r1, [r1]
-    movs r2, #0
-    movs r0, #0x54
-    bl log
     b vk_swallow
 vk_lr:
     @ 0.3Z: Left / Right with the view on always switch kits: the home page acts on its cursor field (FIELD;
@@ -7838,12 +7758,6 @@ vk_latch:
     it ne
     movne r6, #1
     strb r6, [r5, #5]
-    ldrb r1, [r5, #4]
-    ldrb r2, [r4]
-    ldrb r0, [r4, #1]
-    orr r2, r2, r0, lsl #8
-    movs r0, #0x56
-    bl log
 vk_swallow:
     movs r6, #0xff
     strb r6, [r4, #1]
@@ -7869,8 +7783,8 @@ vloop:
     strb r0, [r4, #5]
 vl_nolatch:
     @ a short Up+Right armed in vkey: once both keys are up, switch the metronome the way its page's
-    @ SWITCH field does, and log U(1 start / 0 stop). The engine's answer sets 0x1000E378 and the BPM
-    @ line follows through the redraw signature
+    @ SWITCH field does. The engine's answer sets 0x1000E378 and the BPM line follows through the redraw
+    @ signature (0.3M to 0.9 also logged U; 0.6's event 5 reports the switch)
     ldrb r0, [r4, #32]
     cbz r0, vl_nour
     {mov32('r1', HELD)}
@@ -7888,17 +7802,11 @@ vl_nolatch:
     cmp r0, #1
     beq vl_stop
     bl #{METROSTART:#x}
-    movs r1, #1
-    b vl_urlog
+    b vl_nour
 vl_stop:
     bl #{METROSTOP:#x}
-    movs r1, #0
-vl_urlog:
-    movs r2, #0
-    movs r0, #0x55
-    bl log
 vl_nour:
-    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): switch the boost once, A(on, 0), and hold
+    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): switch the boost once (0.3V to 0.9 logged A), and hold
     @ SBARM at SBHOLD; it counts down only once both keys are up, so one press is one switch and the
     @ release clicks the scanner queues are still swallowed by vkey
     {mov32('r0', SBARM)}
@@ -7914,9 +7822,6 @@ vl_nour:
     ldrb r1, [r0, #1]
     eor r1, r1, #1
     strb r1, [r0, #1]
-    movs r2, #0
-    movs r0, #0x41
-    bl log
     @ 0.3Z: on the home screen with the view off, the SENS field again, so it shows the switch at once
     ldrb r0, [r4, #4]
     cbnz r0, vl_nosb
@@ -7978,89 +7883,21 @@ vl_fade:
     adds r3, #1
     cmp r3, #44
     blo vl_fade
-    @ the pedal: the raw reading into VS + 33, the largest seen into VS2 + 62; a change of the stock state
-    @ (PSTATE, kept at VS2 + 61) logs H(raw | state << 8, smallest 0 | largest << 8). 0.3Z: a mode change first
-    @ restarts the calibration (hhmchk)
+    @ the pedal: the raw reading into VS + 33, the largest seen into VS2 + 62 (hhrest). 0.3Z: a mode change first
+    @ restarts the calibration (hhmchk). 0.3W: HHMODE counts down a step per fade step. 0.3Q to 0.9 also logged
+    @ the stock state's changes (H), the thresholds (Y) and the mode (F)
     bl hhmchk
     bl hhptr
     ldrb r5, [r0, #1]
     strb r5, [r4, #33]
     mov r0, r5
     bl hhrest
-    bl hhptr
-    ldrb r1, [r0]
-    {mov32('r3', VS2)}
-vl_pmax:
-    @ 0.3Y: Y(rest | low << 8, open | closed << 8) each time the thresholds hhcal wrote change (HHCMIN or
-    @ more; VS + 38 keeps a check byte of the values last logged)
-    ldrb r2, [r3, #62]
-    cmp r2, #{HHCMIN}
-    blo vl_noy
-    push {{r1, r3}}
-    {mov32('r3', HHTHR)}
-    ldrb r0, [r3]
-    ldrb.w ip, [r3, #1]
-    orr r0, r0, ip, lsl #8
-    {mov32('r3', HHLOW)}
-    ldrb r3, [r3]
-    cmp.w r3, r2, lsr #1
-    it hs
-    movhs r3, #0
-    orr r1, r2, r3, lsl #8
-    add.w r3, r1, r0
-    add.w r3, r3, r3, lsr #8
-    add.w r3, r3, r0, lsr #5
-    uxtb r3, r3
-    ldrb.w ip, [r4, #38]
-    cmp ip, r3
-    beq vl_ysame
-    strb r3, [r4, #38]
-    mov r2, r0
-    movs r0, #0x59
-    bl log
-vl_ysame:
-    pop {{r1, r3}}
-vl_noy:
-    @ 0.3W: HHMODE counts down a step per fade step; from 2 s after a fresh state, F(1 VARIABLE / 0 SWITCH,
-    @ HHOFF) the first time and on each change (r1 and r3 kept for the H check below)
-    push {{r1, r3}}
     {mov32('r0', HHMODE)}
     ldrb r1, [r0]
     tst r1, #0x1F
     it ne
     subne r1, #1
     strb r1, [r0]
-    ldrb r2, [r4, #30]
-    cmp r2, #2
-    blo vl_non
-    ands r2, r1, #0x1F
-    it ne
-    movne r2, #1
-    tst r1, #0x20
-    beq vl_nlog
-    ubfx r3, r1, #6, #1
-    cmp r3, r2
-    beq vl_non
-vl_nlog:
-    bic r1, r1, #0x60
-    orr r1, r1, #0x20
-    orr r1, r1, r2, lsl #6
-    strb r1, [r0]
-    mov r1, r2
-    ldrh r2, [r0, #1]
-    movs r0, #0x46
-    bl log
-vl_non:
-    pop {{r1, r3}}
-    ldrb r2, [r3, #61]
-    cmp r1, r2
-    beq vl_nofade
-    strb r1, [r3, #61]
-    ldrb r2, [r3, #62]
-    lsls r2, r2, #8
-    orr r1, r5, r1, lsl #8
-    movs r0, #0x48
-    bl log
 vl_nofade:
     {mov32('r0', SECS)}
     ldr r5, [r0]
@@ -8069,19 +7906,6 @@ vl_nofade:
     cmp r1, r5
     beq vl_nosec
     strb r5, [r4, #28]
-    @ 0.3P: with the metronome on, Q(clicks since the last Q, ticks between the last two clicks) once a step
-    {mov32('r0', METRO)}
-    ldrb r0, [r0]
-    cmp r0, #1
-    bne vl_noq
-    {mov32('r3', VS2)}
-    ldrb r1, [r3, #60]
-    movs r2, #0
-    movs r0, #0
-    strb r0, [r3, #60]
-    movs r0, #0x51
-    bl log
-vl_noq:
     ldrb r1, [r4, #30]
     cmp r1, #255
     it lo
@@ -8089,91 +7913,32 @@ vl_noq:
     strb r1, [r4, #30]
     ldrb r0, [r4, #4]
     cmp r0, #2
-    bne vl_diag
+    bne vl_nosec
     cmp r1, #3
     blo vl_nosec
     movs r0, #1
     strb r0, [r4, #4]
     strb r0, [r4, #7]
-    @ 0.3Q: once a boot, Y(the Position Settings OPEN | CLOSE << 8, the raw thresholds open | closed << 8)
-    {mov32('r3', HHSET)}
-    ldrb r1, [r3]
-    ldrb r2, [r3, #1]
-    orr r1, r1, r2, lsl #8
-    {mov32('r3', HHTHR)}
-    ldrb r2, [r3]
-    ldrb r0, [r3, #1]
-    orr r2, r2, r0, lsl #8
-    movs r0, #0x59
-    bl log
-vl_diag:
-    ldrb r0, [r4, #4]
-    cmp r0, #1
-    bne vl_nosec
-    ldrh r1, [r4, #24]
-    ldrh r2, [r4, #26]
-    movs r0, #0x57
-    bl log
-    ldrh r1, [r4, #20]
-    {mov32('r2', FB)}
-    ldrb r2, [r2]
-    ldrb r0, [r4, #5]
-    orr r2, r2, r0, lsl #8
-    movs r0, #0x58
-    bl log
-    movs r0, #0
-    strh r0, [r4, #24]
-    strh r0, [r4, #26]
 vl_nosec:
+    @ a new kit (number or card flag): the hit state starts again. 0.3E to 0.9 also logged the load flag's changes
+    @ (L), the input being loaded (M), the clicks (Q), the Position Settings (Y) and a view heartbeat (W, X)
     {mov32('r0', KITP)}
     ldr r0, [r0]
     cmp r0, #0
     beq vl_noload
-    ldrb r5, [r0, #8]
-    ldrb r1, [r4, #31]
-    cmp r1, r5
-    beq vl_flag
-    strb r5, [r4, #31]
-    movw r3, #0xffff
-    strh r3, [r4, #22]
-    orr r1, r1, r5, lsl #8
-    add.w r0, r0, #0x7000
-    ldrb.w r2, [r0, #0xec4]
-    adds r2, #1
-    movs r0, #0x4c
-    bl log
-vl_flag:
-    {mov32('r0', KITP)}
-    ldr r0, [r0]
     add.w r0, r0, #0x7000
     ldrb.w r1, [r0, #0xec3]
     ldrb.w r2, [r0, #0xec4]
     orr r1, r1, r2, lsl #8
     ldrh r2, [r4, #36]
     cmp r1, r2
-    beq vl_samekit
+    beq vl_noload
     strh r1, [r4, #36]
     movs r1, #0
     str r1, [r4, #8]
     str r1, [r4, #12]
     movs r1, #1
     strb r1, [r4, #7]
-vl_samekit:
-    cmp r5, #2
-    bne vl_noload
-    {mov32('r0', PADP)}
-    ldr r0, [r0]
-    cmp r0, #0
-    beq vl_noload
-    ldrh.w r1, [r0, #0x20c]
-    ldrh r2, [r4, #22]
-    cmp r1, r2
-    beq vl_noload
-    strh r1, [r4, #22]
-    {mov32('r2', LDTOTAL)}
-    ldr r2, [r2]
-    movs r0, #0x4d
-    bl log
 vl_noload:
     ldrb r0, [r4, #29]
     adds r0, #1
@@ -8253,12 +8018,6 @@ vd_noexit:
     ldrb r1, [r1]
     cmp r1, #0
     bne vd_push
-    ldrh r1, [r11, #26]
-    adds r1, #1
-    strh r1, [r11, #26]
-    {mov32('r1', DIRTY)}
-    ldrh r1, [r1]
-    strh r1, [r11, #20]
     mov r0, r11
     bl vsig
     ldrb r1, [r11, #7]
@@ -8268,9 +8027,6 @@ vd_noexit:
     cmp r0, r1
     beq vd_push
 vd_draw:
-    ldrh r1, [r11, #24]
-    adds r1, #1
-    strh r1, [r11, #24]
     movs r1, #0
     strb r1, [r11, #7]
     bl fbclear
@@ -8416,11 +8172,91 @@ vs_loop:
     pop {{r4, r5, r6, pc}}
 
 vborders:
-    push {{r4, r5, lr}}
+    @ the segments of borders (border_seg): each is inverted when both its cells are (a flag-2 group, or the kit
+    @ cell, 0xFF, whenever a kit is there)
+    push {{r4, r5, r6, r7, lr}}
     {mov32('r4', VS2 + 44)}
     {mov32('r5', KITP)}
     ldr r5, [r5]
-{border_asm()}    pop {{r4, r5, pc}}
+    adr r6, borders
+    movs r7, #{len(BORDERS_BIN) // 6}
+vb_l:
+    ldrb r0, [r6]
+    bl vbcell
+    cbz r0, vb_n
+    ldrb r0, [r6, #1]
+    bl vbcell
+    cbz r0, vb_n
+    ldrb r0, [r6, #2]
+    ldrb r1, [r6, #3]
+    ldrb r2, [r6, #4]
+    ldrb r3, [r6, #5]
+    bl xfill
+vb_n:
+    adds r6, #6
+    subs r7, #1
+    bne vb_l
+    pop {{r4, r5, r6, r7, pc}}
+vbcell:
+    @ (cell) -> r0 non-zero when it is inverted (r4 = VS2 + 44, r5 = the kit)
+    cmp r0, #0xFF
+    ittt ne
+    ldrbne r0, [r4, r0]
+    andne r0, r0, #2
+    bxne lr
+    mov r0, r5
+    bx lr
+
+frame:
+    @ (x, y, w, h): a 1 px rectangle outline: top, bottom, left, right
+    push {{r4, r5, r6, r7, lr}}
+    mov r4, r0
+    mov r5, r1
+    mov r6, r2
+    mov r7, r3
+    movs r3, #1
+    bl fill
+    mov r0, r4
+    adds r1, r5, r7
+    subs r1, #1
+    mov r2, r6
+    movs r3, #1
+    bl fill
+    mov r0, r4
+    mov r1, r5
+    movs r2, #1
+    mov r3, r7
+    bl fill
+    adds r0, r4, r6
+    subs r0, #1
+    mov r1, r5
+    movs r2, #1
+    mov r3, r7
+    bl fill
+    pop {{r4, r5, r6, r7, pc}}
+
+fills:
+    @ (table, count): fill each rectangle of the table, x y w h a byte each
+    push {{r4, r5, lr}}
+    mov r4, r0
+    mov r5, r1
+fs_l:
+    ldrb r0, [r4]
+    ldrb r1, [r4, #1]
+    ldrb r2, [r4, #2]
+    ldrb r3, [r4, #3]
+    bl fill
+    adds r4, #4
+    subs r5, #1
+    bne fs_l
+    pop {{r4, r5, pc}}
+
+borders:
+    .byte {', '.join(str(b) for b in BORDERS_BIN)}
+    .ascii "GRDL"
+gridlines:
+    .byte {', '.join(str(b) for b in GRIDLINES_BIN[4:])}
+    .align 1
 
 fbclear:
     {mov32('r0', FB)}
@@ -8444,9 +8280,9 @@ vgrid:
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     sub sp, #16
     mov r11, r0
-    {FA(0, 0, 240, 1)}{FA(0, GY, 240, 1)}{FA(0, GY + CH, 240, 1)}{FA(0, GY + 2 * CH, 240, 1)}{FA(0, GY + 3 * CH, 240, 1)}{FA(0, 119, 240, 1)}
-    {FA(0, 0, 1, 120)}{FA(239, 0, 1, 120)}{FA(CW, GY, 1, 3 * CH)}{FA(2 * CW, GY, 1, 3 * CH)}
-    {FA(120, 0, 1, GY)}{FA(120, GY + 3 * CH, 1, 120 - GY - 3 * CH)}
+    adr r0, gridlines
+    movs r1, #{len(GRIDLINES)}
+    bl fills
 {side_asm()}
     movs r4, #0
 vg_pad:
@@ -8741,7 +8577,7 @@ vg_noup:
     b vg_out
 vg_kbar:
     @ 0.3S: loading: the kit-wide bar on the third line, where 'BPM: 96' goes
-    {FA(KX + 4, GY + 19, KBAR + 4, 1)}{FA(KX + 4, GY + 25, KBAR + 4, 1)}{FA(KX + 4, GY + 19, 1, 7)}{FA(KX + KBAR + 7, GY + 19, 1, 7)}
+    {FRAME(KX + 4, GY + 19, KBAR + 4, 7)}
     mov r2, r10
     cmp r2, #0
     beq vg_out
@@ -9789,51 +9625,127 @@ def bw(src, dst):
     b = bl(src, dst)
     return b[:2] + struct.pack('<H', struct.unpack('<H', b[2:])[0] & ~0x4000)
 
-def fix_abs_calls(code, base):
-    """Re-encode every call to a firmware routine. Keystone gets absolute targets
-    wrong by a few bytes, more the further the call is from them, so the calls
-    are matched in source order with the targets the source names."""
-    import re
+def fix_abs_calls(code, calls):
+    """Re-encode every call to a firmware routine. Keystone gets absolute targets wrong by a few bytes, more the
+    further the call is from them (by more than 1 KB past 0x3B000), so each call, found by check_refs at its
+    source line, is encoded again by hand with the target the source names."""
     want = [int(t, 0) for t in re.findall(r'^\s*bl #(0x[0-9a-f]+)\s*$', ASM, re.M)]
     assert set(want) <= set(ABS), [hex(t) for t in set(want) - set(ABS)]
+    assert sorted(t for _, t in calls) == sorted(want), 'every call found'
     code = bytearray(code)
-    md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
-    data = [(code.find(t), len(t)) for t in DATA]
-    def indata(a): return any(o <= a - base < o + n for o, n in data)
-    got = [i for i in md.disasm(bytes(code), base) if i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) < CODE and not indata(i.address)]
-    assert len(got) == len(want), (len(got), len(want))
-    for i, w in zip(got, want):
-        assert abs(int(i.op_str.lstrip('#'), 0) - w) <= 1024, (hex(i.address), i.op_str, hex(w))   # 0.9: keystone is off by more past 0x3B000
-        code[i.address - base:i.address - base + 4] = bl(i.address, w)
+    for a, w in calls:
+        code[a - CODE:a - CODE + 4] = bl(a, w)
     return bytes(code)
 
-ENTRY = {'capture': CODE, 'post': CODE + 4, 'inshook': CODE + 8, 'flush': CODE + 12, 'kread': CODE + 16, 'evlog': CODE + 20,
-         'vel': CODE + 24, 'vdraw': CODE + 28, 'vstage': CODE + 32, 'vloop': CODE + 36,
-         'banner': CODE + 40, 'mclick': CODE + 44, 'hhcal': CODE + 48, 'senstext': CODE + 52,
-         'kgnext': CODE + 56, 'kgprev': CODE + 60, 'kgsel': CODE + 64, 'lctext': CODE + 68, 'lbtext': CODE + 72,
-         'ledisr': CODE + 76, 'ledtap': CODE + 80, 'ledsoff': CODE + 84, 'ledusb': CODE + 88,
-         'usbrx': CODE + 92, 'dinrx': CODE + 96, 'pan0': CODE + 100, 'pan6': CODE + 104, 'pan5': CODE + 108}
-DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN)   # tables in the code: skipped by the call checks
+def disasm(code, skip):
+    """The new code's instructions, skipping the (address, length) data ranges: tables and literal pools."""
+    md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+    md.skipdata = True
+    ins, a = [], CODE
+    for o, n in sorted(skip) + [(CODE + len(code), 0)]:
+        if o > a:
+            ins += list(md.disasm(code[a - CODE:o - CODE], a))
+        a = max(a, o + n)
+    return ins
 
-def full_asm(padtab=CODE, globtab=CODE):
-    return ASM0.replace('{MXCODE}', mx_asm(padtab, globtab)).replace('{TRCODE}', tr_asm())
-ASM = full_asm()
+ENTRY = {n: CODE + 4 * k for k, n in enumerate(   # the veneers at the start of the code, in this order (0.9 clean: kread gone)
+    ['capture', 'post', 'inshook', 'flush', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal',
+     'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx',
+     'dinrx', 'pan0', 'pan6', 'pan5'])}
+DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN)   # tables in the code: skipped by the call checks
+
+def full_asm(padtab=CODE, globtab=CODE, flush=None):
+    a = ASM0.replace('{MXCODE}', mx_asm(padtab, globtab)).replace('{TRCODE}', tr_asm())
+    return litpools(a, poolplan(a) if flush is None else flush)
+ASM = None                # the source as last assembled (assemble)
+
+
+def labels(asm):
+    """Every label of the source and its address, from a table of .word entries appended after the code."""
+    import re
+    labs = re.findall(r'^([A-Za-z_][A-Za-z0-9_]*):', asm, re.M)
+    ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
+    enc, _ = ks.asm(asm + '\n    .align 2\nzz_labtab:\n' + ''.join(f'    .word {l}\n' for l in labs), CODE)
+    b = bytes(enc)[-4 * len(labs):] if labs else b''
+    return bytes(enc)[:-4 * len(labs) or None], {l: int.from_bytes(b[4 * i:4 * i + 4], 'little') for i, l in enumerate(labs)}
+
+def check_refs(asm, code):
+    """Every branch, cbz/cbnz, internal bl, adr and pc-relative ldr that names a label must reach that label.
+    Keystone gets some of these wrong without a word: a cbz past its 126 bytes, a narrow branch it did not widen.
+    A marker label goes in front of each such line (in front of its IT, inside an IT block); labels add no bytes,
+    so the marked source must assemble to the same code, and the instruction at each marker is decoded and its
+    target compared with the label's address. -> the labels' addresses"""
+    out, refs = [], []
+    it_idx, it_left, it_k = None, 0, 0
+    for ln in asm.split('\n'):
+        st = ln.strip()
+        isins = st and not st.startswith('@') and not st.startswith('.') and not re.match(r'^[A-Za-z_]\w*:', ln)
+        m = REFLINE.match(ln) or ABSLINE.match(ln)
+        inblk = isins and it_left > 0
+        if m and m.group(3) not in REGNAMES:
+            name = f'zz_ref{len(refs)}'
+            if inblk:
+                out.insert(it_idx, name + ':')
+                it_idx += 1
+                refs.append((name, it_k + 1, m.group(3), st))
+            else:
+                out.append(name + ':')
+                refs.append((name, 0, m.group(3), st))
+        if inblk:
+            it_left -= 1
+            it_k += 1
+        out.append(ln)
+        mi = ITLINE.match(ln)
+        if mi:
+            it_idx, it_left, it_k = len(out) - 1, len(mi.group(1)) - 1, 0
+    got, addr = labels('\n'.join(out))
+    assert got[:len(code)] == code and len(got) - len(code) < 4, 'marker labels changed the code'   # then the table's .align
+    md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+    bad = []
+    calls = []
+    for name, k, lab, st in refs:
+        a = addr[name]
+        ins = list(md.disasm(code[a - CODE:a - CODE + 24], a))
+        i = ins[k]
+        if lab.startswith('0x'):                      # a firmware routine: fix_abs_calls re-encodes it
+            assert i.mnemonic == 'bl' and abs(int(i.op_str.lstrip('#'), 0) - int(lab, 0)) <= 1024, (hex(a), i.mnemonic, i.op_str, st)
+            calls.append((i.address, int(lab, 0)))
+            continue
+        t = addr.get(lab)
+        ops = i.op_str
+        if i.mnemonic.startswith('ldr'):
+            q = ops.split('[pc, #')
+            got_t = ((i.address + 4) & ~3) + int(q[1].rstrip(']'), 0) if len(q) == 2 else None
+        elif i.mnemonic == 'adr' or (i.mnemonic in ('addw', 'subw') and ', pc, #' in ops):
+            imm = int(ops.split('#')[-1], 0)
+            got_t = ((i.address + 4) & ~3) + (-imm if i.mnemonic == 'subw' else imm)
+        elif i.mnemonic == 'nop' and st.startswith('cb'):
+            got_t = i.address + 2                     # a cbz to the next instruction assembles to a nop
+        else:
+            got_t = int(ops.split('#')[-1], 0) if '#' in ops else None
+        if t is None or got_t != t:
+            bad.append((hex(i.address), i.mnemonic, ops, st, t and hex(t)))
+    assert not bad, bad[:8]
+    return addr, calls
 
 def assemble():
-    global ASM
+    global ASM, LABELS
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
-    # 0.6: two passes, the second with the tables' addresses (mov32 is always 8 bytes, so nothing moves)
-    ASM = full_asm()
+    # 0.6: two passes, the second with the tables' addresses (tabaddr is always 8 bytes, so nothing moves)
+    plan = poolplan(ASM0.replace('{MXCODE}', mx_asm(CODE, CODE)).replace('{TRCODE}', tr_asm()))
+    ASM = full_asm(flush=plan)
     enc, _ = ks.asm(ASM, CODE)
     first = bytes(enc)
     pa, ga = (CODE + first.find(t) for t in (PADTAB_BIN, GLOBTAB_BIN))
-    ASM = full_asm(pa, ga)
+    ASM = full_asm(pa, ga, plan)
     enc, _ = ks.asm(ASM, CODE)
     assert len(enc) == len(first) and bytes(enc).find(PADTAB_BIN) == pa - CODE and bytes(enc).find(GLOBTAB_BIN) == ga - CODE
-    code = fix_abs_calls(bytes(enc), CODE)
-    md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
-    md.skipdata = True
-    ins = list(md.disasm(code, CODE))
+    LABELS, calls = check_refs(ASM, bytes(enc))
+    code = fix_abs_calls(bytes(enc), calls)
+    data = [(CODE + code.find(t), len(t)) for t in DATA]
+    assert all(o > CODE for o, _ in data)
+    pools = [(a, 4) for l, a in LABELS.items() if l.startswith('zz_lp')]
+    ins = disasm(code, data + pools)
     addrs = {i.address: i for i in ins}
     # veneers land on the right first instructions
     first = {}
@@ -9842,27 +9754,18 @@ def assemble():
         assert i.mnemonic == 'b.w', (name, i.mnemonic)
         first[name] = int(i.op_str.lstrip('#'), 0)
     assert addrs[first['capture']].op_str == 'r5, #3'
-    # adr reaches only so far: check that every adr lands on the data it names
-    data = [(code.find(t), len(t)) for t in DATA]
-    assert all(o > 0 for o, _ in data)
-    for i in ins:
-        if any(o <= i.address - CODE < o + n for o, n in data):
-            continue                       # table bytes that happen to decode as instructions
-        if i.mnemonic.startswith('adr'):
-            t = int(i.op_str.split('#')[-1], 0) + ((i.address + 4) & ~3)
-            assert any(o <= t - CODE < o + n for o, n in data) or code[t - CODE:t - CODE + 5] in (b'ORDER', b'TRAIN', FONT[:5], ROLES_BIN[:5], BROLES_BIN[:5], b'Base:', b'Patch', b'HomeL', b'Src:\0', b'Loadi', b'N/A\0\0'), ('adr', hex(i.address), hex(t))
     for n in ('pan0', 'pan6', 'pan5'):
         assert addrs[first[n]].mnemonic == 'ldrsb.w', n
-    for n in ('post', 'inshook', 'flush', 'kread', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal', 'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx', 'dinrx'):
-        assert addrs[first[n]].mnemonic.startswith('push'), n
-    # every bl goes to a known absolute routine or to an internal routine start
-    starts = {first[n] for n in first}
+    for n in ENTRY:
+        if n not in ('capture', 'pan0', 'pan6', 'pan5'):
+            assert addrs[first[n]].mnemonic.startswith('push'), n
+    # every bl goes to a known absolute routine or to an internal routine start (check_refs: to the label named)
     for i in ins:
-        if i.mnemonic == 'bl' and not any(o <= i.address - CODE < o + n for o, n in data):
+        if i.mnemonic == 'bl':
             t = int(i.op_str.lstrip('#'), 0)
             if t in ABS:
                 continue
-            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'movw', 'add.w', 'lsrs', 'ldrb', 'adr', 'adr.w', 'movs'), ('bad call', hex(i.address), hex(t))
+            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'movw', 'add.w', 'lsrs', 'ldrb', 'ldr', 'adr', 'adr.w', 'movs', 'cmp'), ('bad call', hex(i.address), hex(t))
     return code, first
 
 HOOKS = [  # site, original target (None = the scanner type test), our entry

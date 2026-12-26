@@ -8629,7 +8629,7 @@ vstage:
     strb r1, [r0, #7]
 vst_go:
     pop.w {{r4, lr}}
-    b.w vdraw
+    @ and on into vdraw (0.10B: a b.w to the next instruction was here)
 
 vdraw:
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}

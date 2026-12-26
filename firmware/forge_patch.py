@@ -123,7 +123,7 @@ all 15 carry one frame counter and make one picture even while the screen animat
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
 """
-import hashlib, io, os, re, struct, sys, zipfile
+import bisect, hashlib, io, os, re, struct, sys, zipfile
 import keystone, capstone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sppack
@@ -413,26 +413,39 @@ def litpools(asm, flush=None):
     assert not pend, 'constants after the last pool point'
     return '\n'.join(out)
 
-POOLREACH = 950   # bytes from a group's first load to its pool, measured with a pool at every point (more than there will be)
+POOLREACH = 980   # bytes from a group's first load to its pool, measured with a pool at every point (more than there will be)
 
 def poolplan(asm):
-    """Which pool points get a pool: as few as keep each load within POOLREACH of its pool, so the words are shared."""
+    """Which pool points get a pool: the fewest words (each pool holds its loads' values once) that keep each load
+    within POOLREACH of its pool. 0.10B: chosen by dynamic programming over the points (was greedy: 18 words more).
+    best[i]: the fewest bytes for the loads before point i with a pool at i; a pool costs its words and about one
+    byte of alignment."""
     _, addr = labels(litpools(asm))
     cps = sorted((a, int(l[5:])) for l, a in addr.items() if l.startswith('zz_cp'))
     lds = sorted((a, int(l.split('_')[2], 0)) for l, a in addr.items() if l.startswith('zz_ld'))
-    flush, j, grp = set(), 0, None       # grp: (first load's address, the values) of the loads waiting for a pool
-    for i, (pa, k) in enumerate(cps):
-        while j < len(lds) and lds[j][0] < pa:
-            grp = grp or (lds[j][0], set())
-            grp[1].add(lds[j][1])
-            j += 1
-        if not grp:
-            continue
-        nxt = cps[i + 1][0] if i + 1 < len(cps) else None
-        more = {v for a, v in lds[j:] if nxt is not None and a < nxt}
-        if nxt is None or nxt - grp[0] + 4 * len(grp[1] | more) + 8 > POOLREACH:
-            flush.add(k)
-            grp = None
+    la = [a for a, _ in lds]
+    upto = [bisect.bisect_left(la, pa) for pa, _ in cps]     # the loads before point i: lds[:upto[i]]
+    best, back = [None] * len(cps), [None] * len(cps)
+    for i, (pa, _) in enumerate(cps):
+        vals = set()
+        for j in range(i - 1, -2, -1):                       # the pool before is at point j (-1: none)
+            lo = upto[j] if j >= 0 else 0
+            vals.update(v for _, v in lds[lo:upto[j + 1] if j + 1 < i else upto[i]])
+            if lo < upto[i] and pa - lds[lo][0] + 4 * len(vals) + 8 > POOLREACH:
+                break
+            base = 0 if j < 0 else best[j]
+            if base is None:
+                continue
+            c = base + (4 * len(vals) + 1 if vals else 0)
+            if best[i] is None or c < best[i]:
+                best[i], back[i] = c, j
+    i = min((i for i in range(len(cps)) if upto[i] == len(lds) and best[i] is not None), key=lambda i: best[i])
+    flush = set()
+    while i >= 0:
+        j = back[i]
+        if upto[i] > (upto[j] if j >= 0 else 0):
+            flush.add(cps[i][1])
+        i = j
     return flush
 
 

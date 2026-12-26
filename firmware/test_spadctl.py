@@ -152,8 +152,8 @@ check('lesson files (0.10): every starter lesson parses, steps = grid x bars, ev
       [x['name'] for x in ls if len(x['steps']) != x['grid'] * x['bars'] or any(not 1 <= l <= 17 for st in x['steps'] for l, _ in st)], [])
 VERBS = set(T.VERBS)
 sc = {n: T.parse(open(T.find(n)).read()) for n in T.names()}
-check('scenarios (0.10A): the seven, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
-      (['free', 'graduation', 'guided', 'hotkeys', 'smoke', 'solo', 'training-menu'], []))
+check('scenarios (0.10A, 0.10C chords): the eight, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
+      (['chords', 'free', 'graduation', 'guided', 'hotkeys', 'smoke', 'solo', 'training-menu'], []))
 check('scenario text (0.10): comments, blank lines, the restore section', T.parse('# x\npress up\n\nwait 10  # ms\nrestore:\nset tempo 90\n'),
       ([(2, ['press', 'up']), (4, ['wait', '10'])], [(6, ['set', 'tempo', '90'])]))
 check('values (0.10): on/off as 1/0, numbers, words', [T.literal(x) for x in ('on', 'OFF', '-3', 'list', '0.10')], [1, 0, -3, 'list', '0.10'])

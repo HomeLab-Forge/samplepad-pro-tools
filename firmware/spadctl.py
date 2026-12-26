@@ -10,6 +10,8 @@
     python3 spadctl.py get globals       set global hh_open 100
     python3 spadctl.py state             kits               metrics [reset]
     python3 spadctl.py stream on|off     events on|off      watch
+    python3 spadctl.py keys left+down --ms 1200   hit sn 90   screen [--out FILE.png] [--text] [--half]  (0.10)
+    python3 spadctl.py test smoke [--shots DIR]   (0.10: a scenario from scenarios/, docs/testing.md)
 
 It sends with `amidi -p PORT -S HEX` and reads the reply in the same call (`-d -t SECONDS`). The port is the
 first `amidi -l` line naming "SamplePad Pro" unless -p is given. Only one program can hold the port: a DAW with
@@ -26,13 +28,14 @@ CMD = {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11,
        'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24,
        'boost': 0x30, 'grid': 0x31, 'mirror': 0x32, 'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43,
        'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
-       'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63}
+       'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63,
+       'keys': 0x70, 'hit': 0x71, 'screen': 0x72}   # 0.10: test hooks (docs/firmware.md, 0.10)
 CMDNAME = {v: k for k, v in CMD.items()}
 STATUS = {0: 'ok', 1: 'unknown command', 2: 'wrong length', 3: 'out of range', 4: 'busy (not on the home page, '
           'or a kit request or load in progress)', 5: 'not found', 6: 'not supported',
           7: 'lesson rejected (train state has the error and its line)', 0x7F: 'item'}
 EVENT = {1: 'kit', 2: 'lock', 3: 'boost', 4: 'grid', 5: 'metro', 6: 'tempo', 7: 'ext_clock', 8: 'pedal_mode', 9: 'mirror',
-         10: 'train'}
+         10: 'train', 11: 'keys'}
 # 0.9 training: modes, and the lesson file errors (docs/lessons.md)
 TMODES = ['off', 'list', 'demo', 'mode', 'run']   # 0.9A: 2 the mode screen with the demo playing, 3 without
 TKINDS = ['guided', 'wait', 'grad', 'free']        # 0.9A: the kind of run (0.9: guided, wait for me)
@@ -66,6 +69,17 @@ def u14(v): return [v >> 7 & 0x7F, v & 0x7F]
 def get14(b, i): return b[i] << 7 | b[i + 1]
 def get21(b, i): return b[i] << 14 | b[i + 1] << 7 | b[i + 2]
 def get28(b, i): return b[i] << 21 | b[i + 1] << 14 | b[i + 2] << 7 | b[i + 3]
+def unpack7(b, n):
+    """0.10: n bytes from groups of a top-bits byte (bit i = byte i's bit 7) and up to 7 low-7-bit bytes."""
+    out, i = [], 0
+    while len(out) < n:
+        hi, grp = b[i], b[i + 1:i + 8][:n - len(out)]
+        out += [x | (hi >> k & 1) << 7 for k, x in enumerate(grp)]
+        i += 1 + len(grp)
+    return bytes(out)
+def decode_band(d):
+    """0.10: the data of a screen reply (after the status) -> (band 0..14, frame counter, its 240 framebuffer bytes)."""
+    return d[0], get14(d, 1), unpack7(d[3:], 240)
 def name(b): return bytes(b).split(b'\0')[0].decode('ascii', 'replace').rstrip()
 
 
@@ -92,10 +106,12 @@ class Splitter:
     """Complete SysEx messages (lists of bytes) from `amidi -d` hex text fed in pieces."""
     def __init__(self): self.cur = None
 
-    def feed(self, text):
+    def feed(self, text): return self.feed_bytes(int(t, 16) for t in re.findall(r'\b[0-9A-Fa-f]{2}\b', text))
+
+    def feed_bytes(self, data):
+        """The same from raw bytes (a rawmidi device read)."""
         out = []
-        for tok in re.findall(r'\b[0-9A-Fa-f]{2}\b', text):
-            x = int(tok, 16)
+        for x in data:
             if x == 0xF0:
                 self.cur = [x]
             elif self.cur is not None:
@@ -240,11 +256,80 @@ def pad_value(field, text):
     return v + 64 if signed else v
 
 
+# the lesson roles (docs/lessons.md) as locations; HH is the closed hi-hat
+ROLES = {'cr': 1, 'rd': 2, 't1': 3, 't2': 4, 'ft': 5, 'kk': 6, 'sn': 7, 'e1a': 9, 'e1b': 10, 'e2': 11, 'kp': 12,
+         'hh': 15}
+
+
 def location(text):
     t = text.lower()
     if t in LOCS:
         return LOCS.index(t) + 1
+    if t in ROLES:
+        return ROLES[t]
     return int(text)
+
+
+# 0.10 keys: the bits of 70's mask
+KEYBITS = {'up': 1, 'down': 2, 'right': 4, 'left': 8}
+
+
+def keymask(text):
+    """'left+down', 'up', '12' or 'none' -> the mask for 70."""
+    t = text.lower()
+    if t.isdigit():
+        v = int(t)
+    elif t in ('none', '0', 'release'):
+        v = 0
+    else:
+        try:
+            v = sum(KEYBITS[k] for k in set(t.split('+')))
+        except KeyError:
+            raise ValueError('keys: up, down, right, left joined by +, or a number 0..15')
+    if not 0 <= v <= 15:
+        raise ValueError('keys: 0..15')
+    return v
+
+
+def keynames(v): return '+'.join(k for k, b in KEYBITS.items() if v & b) or 'none'
+
+
+# 0.10 screen: 240 x 120, 1 bit a pixel, 1 = dark; byte band * 240 + x, bit y & 7
+W, H = 240, 120
+
+
+def pixel(fb, x, y): return fb[(y >> 3) * W + x] >> (y & 7) & 1
+
+
+def screen_text(fb, half=False):
+    """The screen as '#' (dark) and '.' lines; halved: a 2 x 2 block is dark if any of its pixels is."""
+    s = 2 if half else 1
+    return '\n'.join(''.join('#' if any(pixel(fb, x + i, y + j) for i in range(s) for j in range(s)) else '.'
+                             for x in range(0, W, s)) for y in range(0, H, s))
+
+
+def screen_png(fb, scale=2):
+    """A PNG (8-bit grey) of the screen, with the standard library only."""
+    import struct, zlib
+    rows = b''
+    for y in range(H):
+        line = b'\0' + bytes(0 if pixel(fb, x, y) else 255 for x in range(W) for _ in range(scale))
+        rows += line * scale
+    def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', W * scale, H * scale, 8, 0, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+def screen_pbm(fb):
+    """A binary PBM (P4), 1 = black as in the framebuffer."""
+    rows = b''.join(bytes(sum(pixel(fb, x + k, y) << (7 - k) for k in range(8)) for x in range(0, W, 8)) for y in range(H))
+    return b'P4\n%d %d\n' % (W, H) + rows
+
+
+def save_screen(fb, path):
+    data = screen_pbm(fb) if path.lower().endswith('.pbm') else screen_png(fb)
+    with open(path, 'wb') as f:
+        f.write(data)
 
 
 def onoff(text):
@@ -278,21 +363,198 @@ def transact(port, msg, wait=1.0):
     return split(p.stdout)
 
 
+# --- transports (0.10) ---------------------------------------------------------------------------------------
+# A transport sends messages and keeps every message that comes back in `inbox`, in order:
+#   transact(msg, cmd, n, wait) -> the messages that came in after msg went out (all of them, events too), at most
+#                                  `wait` s, or less once n replies to cmd are in (n None: until 0.25 s after the last)
+#   send(msg)                   -> no wait (a hit in time)
+#   now(), sleep(s)             -> seconds; the emulator's transport (test_forge_patch.py) keeps its own clock
+#   timed                       -> True if replies arrive as they happen (needed to play in time)
+
+class SpadError(Exception):
+    pass
+
+
+class Amidi:
+    """One `amidi` call a command, as before 0.10: replies after `wait` s of quiet."""
+    timed = False
+
+    def __init__(self, port): self.port, self.inbox = port, []
+    def now(self): return time.monotonic()
+    def sleep(self, s): time.sleep(max(0, s))
+    def close(self): pass
+
+    def transact(self, msg, cmd=None, n=1, wait=1.0):
+        got = transact(self.port, msg, wait)
+        self.inbox += got
+        return got
+
+    def send(self, msg): subprocess.run(['amidi', '-p', self.port, '-S', tohex(msg)], capture_output=True)
+
+
+def rawpath(port):
+    """hw:C,D[,S] -> /dev/snd/midiCcDd (the subdevice is the first free one)."""
+    m = re.match(r'hw:(\d+),(\d+)', port)
+    if not m:
+        raise SpadError('raw: the port must look like hw:C,D (as amidi -l lists it)')
+    return '/dev/snd/midiC%sD%s' % m.groups()
+
+
+class RawMidi:
+    """The ALSA rawmidi device opened once, read by a thread: replies as they come, hits sent in time."""
+    timed = True
+
+    def __init__(self, port):
+        import os, threading
+        self.os = os
+        try:
+            self.fd = os.open(rawpath(port), os.O_RDWR)
+        except OSError as e:
+            raise SpadError('cannot open %s: %s (another program holding it?)' % (rawpath(port), e.strerror))
+        self.inbox, self.cv, self.split, self.alive = [], threading.Condition(), Splitter(), True
+        self.t = threading.Thread(target=self._read, daemon=True)
+        self.t.start()
+
+    def _read(self):
+        import select
+        while self.alive:
+            r, _, _ = select.select([self.fd], [], [], 0.1)
+            if not r:
+                continue
+            try:
+                data = self.os.read(self.fd, 4096)
+            except OSError:
+                break
+            ms = self.split.feed_bytes(data)
+            if ms:
+                with self.cv:
+                    self.inbox += ms
+                    self.cv.notify_all()
+
+    def now(self): return time.monotonic()
+    def sleep(self, s): time.sleep(max(0, s))
+    def send(self, msg): self.os.write(self.fd, bytes(msg))
+
+    def transact(self, msg, cmd=None, n=1, wait=1.0):
+        c = CMD[cmd] if isinstance(cmd, str) else cmd
+        with self.cv:
+            mark = len(self.inbox)
+        self.send(msg)
+        end = last = time.monotonic() + 0
+        end += wait
+        count = mark
+        with self.cv:
+            while True:
+                now = time.monotonic()
+                if len(self.inbox) != count:
+                    count, last = len(self.inbox), now
+                got = self.inbox[mark:]
+                k = len(replies(got, c)) if c is not None else 0
+                if (n and k >= n) or now >= end or (n is None and k and now - last >= 0.25):
+                    return got
+                self.cv.wait(0.05)
+
+    def close(self):
+        self.alive = False
+        self.t.join(0.5)
+        self.os.close(self.fd)
+
+
+class Unit:
+    """The commands as calls; errors raise SpadError."""
+    def __init__(self, tr, wait=1.0): self.tr, self.wait = tr, wait
+
+    def ask(self, cmd, *data, many=False, n=1, wait=None):
+        rs = replies(self.tr.transact(build(cmd, *data), cmd, None if many else n, wait or self.wait), cmd)
+        if not rs:
+            raise SpadError('no reply to %s (is the unit on 0.6 or later, and on a page that reads SysEx?)' % cmd)
+        if rs[0][0] not in (0, 0x7F):
+            raise SpadError('NAK to %s: %s' % (cmd, STATUS.get(rs[0][0], rs[0][0])))
+        return rs if many or n != 1 else rs[0][1]
+
+    def version(self):
+        d = self.ask('hello')
+        return {'protocol': d[0], 'ver': get14(d, 1), 'name': bytes(d[3:]).decode('ascii', 'replace')}
+
+    def state(self): return decode_state(self.ask('state'))
+    def train(self): return decode_train(self.ask('tstate'))
+    def metrics(self): return decode_metrics(self.ask('metrics', many=True))
+    def onoff(self, verb, v=QUERY): return self.ask(verb, v)[0]
+    def tempo(self, bpm=None): return get14(self.ask('tempo', *([] if bpm is None else u14(bpm))), 0)
+
+    def keys(self, mask=None, ms=0):
+        """0.10: inject keys (held ms, 0 until released), or query: -> (keys, ms left)."""
+        d = self.ask('keys', *([] if mask is None else [mask] + (u14(ms) if ms else [])))
+        return d[0], get14(d, 1)
+
+    def hit(self, loc, vel):
+        d = self.ask('hit', loc, vel)
+        if d[:2] != [loc, vel] or d[2] != loc or d[3] != 1:
+            raise SpadError('hit %d %d: the unit took input %d, velocity stage %s' % (loc, vel, d[2] - 1, 'ran' if d[3] else 'did not run'))
+        return d
+
+    def screen(self, tries=4):
+        """0.10: the 3600 framebuffer bytes. Bands with different frame counters were read while the LCD was pushed
+        (it may tear): then it is asked again, and taken when two reads in a row are the same picture."""
+        frames, last = set(), None
+        for _ in range(tries):
+            rs = self.ask('screen', n=15, wait=max(self.wait, 3.0) if self.tr.timed else self.wait)
+            bands = {}
+            for st, d in rs:
+                if st == 0 and len(d) >= 3:
+                    b, fr, data = decode_band(d)
+                    bands[b] = (fr, data)
+            if len(bands) == 15:
+                frames = {fr for fr, _ in bands.values()}
+                fb = b''.join(bands[b][1] for b in range(15))
+                if len(frames) == 1 or fb == last:
+                    return fb
+                last = fb
+        raise SpadError('screen: %s' % ('the picture changed between every two reads (frames %s)' % sorted(frames) if frames
+                                         else 'not all 15 bands came back'))
+
+
+def open_transport(via, port):
+    return RawMidi(port) if via == 'raw' else Amidi(port)
+
+
 # --- the commands ------------------------------------------------------------------------------------------
 
-def run(args, port, wait):
+def run(args, port, wait, tr=None):
     a = args.words
     verb = a[0]
+    tr = tr or open_transport(getattr(args, 'via', None) or ('raw' if verb == 'test' else 'amidi'), port)
+    u = Unit(tr, wait)
+    try:
+        return commands(args, a, verb, u, port, wait)
+    finally:
+        tr.close()
 
-    def ask(cmd, *data, many=False):
-        rs = replies(transact(port, build(cmd, *data), wait), cmd)
-        if not rs:
-            sys.exit('no reply (is the unit on 0.6 or later?)')
-        if rs[0][0] not in (0, 0x7F):
-            sys.exit('NAK: %s' % STATUS.get(rs[0][0], rs[0][0]))
-        return rs if many else rs[0][1]
 
-    if verb == 'version':
+def commands(args, a, verb, u, port, wait):
+    ask = u.ask
+    if verb == 'keys':
+        # 0.10: keys as if pressed: keys MASK|NAMES [--ms N]; no keys: a query; none: release
+        if len(a) == 1:
+            k, left = u.keys()
+        else:
+            k, left = u.keys(keymask(a[1]), args.ms)
+        print('keys', keynames(k), '(%d ms left)' % left if left else '')
+    elif verb == 'hit':
+        # 0.10: a hit as if played: hit LOC VEL (a number, a location name or a lesson role)
+        d = u.hit(location(a[1]), int(a[2]))
+        print('hit', LOCS[d[0] - 1], d[1])
+    elif verb == 'screen':
+        fb = u.screen()
+        if args.out:
+            save_screen(fb, args.out)
+            print('screen', args.out)
+        if args.text or not args.out:
+            print(screen_text(fb, half=args.half))
+    elif verb == 'test':
+        import spadtest
+        sys.exit(spadtest.main(u, a[1:], shots=args.shots))
+    elif verb == 'version':
         d = ask('hello')
         print('protocol %d, %s (VER %#06x)' % (d[0], bytes(d[3:]).decode('ascii', 'replace'), get14(d, 1)))
     elif verb == 'state':
@@ -394,7 +656,7 @@ def run(args, port, wait):
     elif verb == 'watch':
         watch(port)
     elif verb == 'send':
-        for m in transact(port, bytes(int(x, 16) for x in a[1:]), wait):
+        for m in u.tr.transact(bytes(int(x, 16) for x in a[1:]), None, None, wait):
             print(tohex(m))
     else:
         sys.exit('unknown command; see --help')
@@ -427,9 +689,22 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('-p', '--port', help='amidi port (default: the "SamplePad Pro" one)')
     ap.add_argument('-t', '--wait', type=float, default=1.0, help='seconds to wait for replies (default 1)')
+    ap.add_argument('--via', choices=('amidi', 'raw'), help='amidi (one call a command; the default) or raw (the '
+                    'ALSA device held open; the default for test, which needs it to play in time)')
+    ap.add_argument('--ms', type=int, default=0, help='keys: release after N ms (default: held until keys none)')
+    ap.add_argument('--out', help='screen: write a PNG (or a PBM if the name ends in .pbm)')
+    ap.add_argument('--text', action='store_true', help='screen: print it as # and . (the default without --out)')
+    ap.add_argument('--half', action='store_true', help='screen: the text at half size (120 x 60)')
+    ap.add_argument('--shots', help='test: the folder for screenshots (default: shots/SCENARIO)')
     ap.add_argument('words', nargs='+')
     args = ap.parse_args()
-    run(args, args.port or find_port(), args.wait)
+    if args.words[0] == 'test' and args.words[1:2] in ([], ['list']):
+        import spadtest
+        sys.exit(spadtest.main(None, []))
+    try:
+        run(args, args.port or find_port(), args.wait)
+    except (SpadError, ValueError) as e:
+        sys.exit(str(e))
 
 
 if __name__ == '__main__':

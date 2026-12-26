@@ -11,3 +11,5 @@ out/
 *.WAV
 *.wav
 samples/
+# spadctl.py test screenshots
+shots/

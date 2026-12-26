@@ -84,7 +84,102 @@ check('metrics: summary and an item', (m['loads'], m['last_load_ms'], m['command
 check('the command bytes match the firmware', C.CMD, {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11, 'kitnext': 0x12, 'kitprev': 0x13,
       'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24, 'boost': 0x30, 'grid': 0x31, 'mirror': 0x32,
       'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43, 'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
-      'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63})
+      'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63, 'keys': 0x70, 'hit': 0x71, 'screen': 0x72})
+raw = bytes(range(0, 256, 3))[:80] + bytes([0xFF, 0x80, 0x7F] * 54)[:160]
+packed, k = [], 0
+while k < len(raw):
+    g = raw[k:k + 7]; packed += [sum((x >> 7) << i for i, x in enumerate(g))] + [x & 0x7F for x in g]; k += 7
+check('screen band (0.10): 240 bytes in 275, unpacked again', (len(packed), C.unpack7(packed, 240)), (275, raw))
+check('screen band (0.10): band, frame u14, bytes', C.decode_band([3, 1, 2] + packed), (3, 130, raw))
+# 0.10 the host side of the test hooks
+check('keys (0.10): names, numbers, none; the names back', ([C.keymask(t) for t in ('left+down', 'up', 'Down+Up', '12', 'none')], C.keynames(10), C.keynames(0)),
+      ([10, 1, 3, 12, 0], 'down+left', 'none'))
+for bad in ('lft', '16'):
+    try:
+        C.keymask(bad); check('keys: %r refused' % bad, False, True)
+    except ValueError:
+        check('keys: %r refused' % bad, True, True)
+check('locations by lesson role (0.10): SN pad 7, HH the closed hi-hat, KP the kick input', (C.location('sn'), C.location('HH'), C.location('kp'), C.location('e1b')), (7, 15, 12, 10))
+fb = bytearray(3600); fb[1 * 240 + 3] = 1 << 1          # the pixel (3, 9)
+txt = C.screen_text(bytes(fb)).split('\n')
+check('screen text (0.10): 120 lines of 240, the pixel (3, 9) a #, halved 60 of 120', (len(txt), len(txt[0]), txt[9][3], txt[9].count('#'), [len(x) for x in C.screen_text(bytes(fb), True).split('\n')][:1], C.screen_text(bytes(fb), True).split('\n')[4][1]),
+      (120, 240, '#', 1, [120], '#'))
+png, pbm = C.screen_png(bytes(fb)), C.screen_pbm(bytes(fb))
+check('screen files (0.10): a PNG 480 x 240, a PBM 240 x 120 with that bit set', (png[:8], png[16:24], pbm[:11], len(pbm), pbm[11 + 9 * 30] >> 4 & 1),
+      (b'\x89PNG\r\n\x1a\n', bytes([0, 0, 1, 0xE0, 0, 0, 0, 0xF0]), b'P4\n240 120\n', 11 + 3600, 1))
+check('splitter (0.10): raw bytes as amidi text', C.Splitter().feed_bytes(bytes([0xF0, 0x7D, 0x53, 1, 0x72, 0x21, 0, 0xF8, 1, 0xF7])), [[0xF0, 0x7D, 0x53, 1, 0x72, 0x21, 0, 1, 0xF7]])
+
+class Fake:
+    """Canned replies, one list of messages a transact."""
+    timed = False
+    def __init__(self, *answers): self.answers, self.inbox, self.sent = list(answers), [], []
+    def transact(self, msg, cmd=None, n=1, wait=1.0):
+        self.sent.append(bytes(msg)); got = self.answers.pop(0); self.inbox += got; return got
+    def now(self): return 0.0
+    def sleep(self, s): pass
+def band(b, fr, data):
+    packed, k = [], 0
+    while k < 240:
+        g = data[k:k + 7]; packed += [sum((x >> 7) << i for i, x in enumerate(g))] + [x & 0x7F for x in g]; k += 7
+    return frm('r', 0x72, 0, b, fr >> 7, fr & 0x7F, *packed)
+pic = bytes((x * 7) & 0xFF for x in range(3600))
+dump = lambda frames: [band(b, frames[b], pic[b * 240:b * 240 + 240]) for b in range(15)]
+u = C.Unit(Fake(dump([5] * 15)))
+check('screen (0.10): 15 bands, one frame: the picture', u.screen(), pic)
+u = C.Unit(Fake(dump([5] * 7 + [6] * 8), dump([6] * 14 + [7])))
+check('screen (0.10): torn twice, but the same picture both times: taken', (u.screen(), len(u.tr.sent)), (pic, 2))
+u = C.Unit(Fake(*[dump([5] * 7 + [6] * 8)[:-1]] * 4))
+try:
+    u.screen(); check('screen (0.10): a band missing every time: an error', False, True)
+except C.SpadError as e:
+    check('screen (0.10): a band missing every time: an error', 'not all 15' in str(e), True)
+u = C.Unit(Fake([frm('r', 0x71, 0, 7, 90, 7, 1)], [frm('r', 0x71, 0, 7, 90, 6, 1)], [frm('r', 0x70, 0, 10, 9, 48)]))
+check('hit (0.10): the reply checked: the input the location names, the velocity stage ran', u.hit(7, 90), [7, 90, 7, 1])
+try:
+    u.hit(7, 90); check('hit (0.10): another input taken: an error', False, True)
+except C.SpadError:
+    check('hit (0.10): another input taken: an error', True, True)
+check('keys (0.10): left+right for 1200 ms -> the keys and the ms left', (u.keys(12, 1200), u.tr.sent[-1]), ((10, 1200), bytes([0xF0, 0x7D, 0x43, 0x70, 12, 9, 48, 0xF7])))
+
+# the scenario runner's files (the runs themselves are checked on the emulated unit, test_forge_patch.py)
+import spadtest as T
+L = T.lesson(open(os.path.join(T.LESSONS, '01BEAT.TXT')).read())
+check('lesson file (0.10): 01BEAT: 8 steps, step 0 kick accent and closed hat, step 2 snare accent, step 5 kick, step 7 open hat',
+      (L['name'], L['grid'], L['bars'], sorted(L['steps'][0]), sorted(L['steps'][2]), sorted(L['steps'][5]), L['steps'][7]),
+      ('BEAT 1', 8, 1, [(6, 127), (15, 96)], [(7, 127), (15, 96)], [(6, 127), (15, 96)], [(13, 96)]))
+ls = [T.lesson(open(os.path.join(T.LESSONS, f)).read()) for f in sorted(os.listdir(T.LESSONS))]
+check('lesson files (0.10): every starter lesson parses, steps = grid x bars, every note a location 1..17',
+      [x['name'] for x in ls if len(x['steps']) != x['grid'] * x['bars'] or any(not 1 <= l <= 17 for st in x['steps'] for l, _ in st)], [])
+VERBS = set(T.VERBS)
+sc = {n: T.parse(open(T.find(n)).read()) for n in T.names()}
+check('scenarios (0.10): the six, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
+      (['free', 'graduation', 'guided', 'hotkeys', 'smoke', 'training-menu'], []))
+check('scenario text (0.10): comments, blank lines, the restore section', T.parse('# x\npress up\n\nwait 10  # ms\nrestore:\nset tempo 90\n'),
+      ([(2, ['press', 'up']), (4, ['wait', '10'])], [(6, ['set', 'tempo', '90'])]))
+check('values (0.10): on/off as 1/0, numbers, words', [T.literal(x) for x in ('on', 'OFF', '-3', 'list', '0.10')], [1, 0, -3, 'list', '0.10'])
+out = []
+check('scenario (0.10): an unknown step fails before anything is sent', (T.Runner(C.Unit(Fake()), out=out.append).run(*T.parse('wait 1\npres up\n')), out),
+      (1, ["FAIL  unknown steps: line 2 'pres'"]))
+r = T.Runner(C.Unit(Fake()), out=lambda *a: None); r.marks['train'] = {'lesson': 3}
+check('values (0.10): @marked field minus N, a literal', (r.value('@train.lesson - 1'), r.value('@train.lesson+2'), r.value('guided')), (2, 5, 'guided'))
+class Clock(Fake):
+    """A unit on a 120 BPM grid from `origin` (host seconds), hits landing `late` s after they are sent; each hit
+    answered and streamed with its 16th and surplus, as 0.6's hit stream does."""
+    timed = True
+    def __init__(self, origin, late):
+        super().__init__(); self.t, self.origin, self.late, self.err = 10.0, origin, late, []
+    def now(self): return self.t
+    def sleep(self, s): self.t += max(0, s)
+    def send(self, msg):
+        loc, vel = msg[4], msg[5]
+        ms = (self.t + self.late - self.origin) * 1000
+        k = round(ms / 125); sur = round(ms - k * 125); self.err.append(ms - k * 125)
+        self.inbox += [frm('r', 0x71, 0, loc, vel, loc, 1), frm('h', loc, vel, 0, 1, k % 16, *divmod(sur + 512, 128))]
+tr = Clock(origin=12.0, late=0.035)
+r = T.Runner(C.Unit(tr), out=lambda *a: None)
+note = r.perform([(b, k / 8, 7, 96) for b in range(2) for k in range(8)], 2.0, 12.0, 2000 / 8, tempo=120)
+check('play timing (0.10): hits 35 ms late (latency) are pulled onto the grid from the second on, by the stream\'s surplus',
+      (note.split(',')[0], round(tr.err[0]), [round(e) for e in tr.err[1:]] == [0] * 15), ('hits 16', 35, True))
 try:
     import forge_patch as B
     check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),
@@ -95,6 +190,8 @@ try:
     check('the training commands, status and error names match the firmware (0.9)',
           ([C.CMD[k] for k in ('tlist', 'tstart', 'tstop', 'tstate')], C.STATUS[B.ST_BAD].split()[:2], [e.lower() for e in B.ERRNAMES]),
           ([B.C_TLIST, B.C_TSTART, B.C_TSTOP, B.C_TSTATE], ['lesson', 'rejected'], C.TERRORS[1:]))
+    check('the test hook commands and event match the firmware (0.10)', ([C.CMD[k] for k in ('keys', 'hit', 'screen')], C.EVENT[11]),
+          ([B.C_KEYS, B.C_HIT, B.C_SCREEN], B.EVFIELDS[10]))
 except ImportError:
     print('SKIP firmware table check (keystone not installed)')
 

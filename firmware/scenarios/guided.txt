@@ -1,0 +1,12 @@
+# A guided run of lesson 1, played on time for 2 bars from the lesson file in lessons/.
+# The card's KITS/TRAIN must hold the same lessons (play checks the name, grid and bars).
+expect train.mode == off
+train start 1 guided
+expect train.mode == run within 1000
+expect train.kind == guided
+mark train
+play current 2
+expect train.hits_scored > @train.hits_scored
+expect train.total_on_time >= @train.total_on_time + 20 within 4000
+expect train.total_wrong == @train.total_wrong
+screenshot guided

@@ -838,7 +838,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -2974,6 +2974,235 @@ check('0.9A SysEx 61: lesson 1 graduation, lesson 2 free', ((one(m, B.C_TSTART, 
 check('0.9 SysEx 62: stop -> 0, training off, tempo back', (one(m, B.C_TSTOP), trmode(m)), ((B.C_TSTOP, OKS, 0), 0))
 check('0.9 SysEx 62: when off: 0', one(m, B.C_TSTOP), (B.C_TSTOP, OKS, 0))
 check('0.9 the command bytes and event', (B.C_TLIST, B.C_TSTART, B.C_TSTOP, B.C_TSTATE, B.EVFIELDS[9]), (0x60, 0x61, 0x62, 0x63, 'train'))
+
+# ---- 0.10 test hooks: key inject, hit inject, screen dump ---------------------------------------------------------------
+X10 = B.X10
+def xb(m, off, f='<B'): return rd(m.mu, X10 + off, f)
+RAWK = 0x10009E80                  # the raw key byte the stock scanner reads (through KEYPTR)
+def keystub(uc):                   # 0x149A0, as far as it matters here: KEYS = the byte *KEYPTR points at
+    p = rd(uc, B.KEYPTR, '<I'); uc.mem_write(B.KEYS, bytes(uc.mem_read(p, 1)))
+def sx(m):
+    """SysEx on a test unit (as mxm), and the stock key scanner (stubbed) reading RAWK"""
+    stubs(m, (B.USBPARSE, B.DINPARSE, B.KITLINE, B.SENSDRAW, B.MSEND, B.GSAVE, B.KITSEL, 0x2918E, 0x2A198, 0x29428, 0x29488, B.KEYSCAN),
+          {B.USBPARSE: usbparse_eat, B.DINPARSE: dinparse_eat, B.KEYSCAN: keystub})
+    m.mu.mem_write(B.DINRING, struct.pack('<I', DINS)); m.mu.mem_write(DINS, bytes(0x20))
+    m.mu.mem_write(DINS + 0x1C, struct.pack('<I', 0x10009D00))
+    m.mu.mem_write(B.KEYPTR, struct.pack('<I', RAWK)); m.mu.mem_write(RAWK, b'\0')
+    loop(m, 1); m.flush_all(); del m.sent[:]
+    m.usbw = 0
+    return m
+def kpass(m): m.run(ENT['keyscan']); loop(m, 1)
+def kset(m, how, *ks):
+    v = sum(1 << k for k in ks)
+    if how == 'raw': m.mu.mem_write(RAWK, bytes([v]))
+    else: assert one(m, B.C_KEYS, v)[:3] == (B.C_KEYS, OKS, v)
+def kseen(m): return rd(m.mu, B.KEYS, '<B')
+def khold(m, how, held=B.LKLONG):
+    """thold through the key scanner: Left + Down pressed for `held` ticks, by the raw byte or injected"""
+    t0 = tnow(m); seen = []
+    kset(m, how, LEFT); kpass(m); seen.append(kseen(m)); kset(m, how, LEFT, DOWN); kpass(m); seen.append(kseen(m))
+    at(m, t0 + held - 1); kpass(m); before = trmode(m)
+    at(m, t0 + held); kpass(m); end = trmode(m); seen.append(kseen(m))
+    kset(m, how, LEFT); kpass(m); kset(m, how); at(m, t0 + held + 50); kpass(m); seen.append(kseen(m))
+    return before, end, trmode(m), seen
+# grounding: the hook site is the scanner's call, and the scanner reads one byte through KEYPTR
+md = B.capstone.Cs(B.capstone.CS_ARCH_ARM, B.capstone.CS_MODE_THUMB)
+def dis(a, n): return [(i.mnemonic, i.op_str) for i in md.disasm(app[a - B.BASE:a - B.BASE + 4 * n], a)][:n]
+check('0.10 keys: the scanner reads one byte through *0x100027D0 (0x149A4.. 0x149B6)', (dis(0x149A4, 2)[1], dis(0x149B6, 1)[0], struct.unpack('<I', app[0x14A88 - B.BASE:0x14A8C - B.BASE])[0]),
+      (('ldr.w', 'sb, [r0]'), ('ldrb', 'r1, [sb], #1'), B.KEYPTR))
+check('0.10 keys: 0x14F2E now calls keyscan', dis(B.KEYSITE, 1)[0], ('bl', f'#{ENT["keyscan"]:#x}'))
+m = sx(trm()); a = khold(m, 'raw')
+m2 = sx(trm()); b = khold(m2, 'inj')
+check('0.10 keys: Left + Down injected and held 1 s open the training list as the real keys do', (b, a[:3]), (a, (0, 1, 1)))
+check('0.10 keys: the injected keys reach the scanner (KEYS), and its pointer is back on the raw byte after each scan', (b[3], rd(m2.mu, B.KEYPTR, '<I'), rd(m2.mu, RAWK, '<B')), ([8, 10, 10, 0], RAWK, 0))
+check('0.10 keys: training as with the real keys (list read, view on)', (trb(m2, B.T_N), VS(m2, 4)), (trb(m, B.T_N), VS(m, 4)))
+m = sx(trm()); m.mu.mem_write(RAWK, bytes([1 << UP])); one(m, B.C_KEYS, 1 << RIGHT); m.run(ENT['keyscan'])
+check('0.10 keys: OR\'ed with the real keys (Up held, Right injected)', kseen(m), 1 << UP | 1 << RIGHT)
+one(m, B.C_KEYS, 0); m.run(ENT['keyscan'])
+check('0.10 keys: 70 00 releases them; the real key stays', (kseen(m), xb(m, B.X_INJ)), (1 << UP, 0))
+# timed: released by the scanner's own pass once due (any loop: the menus run it too)
+m = sx(trm()); t0 = tnow(m)
+check('0.10 keys: Left + Right for 500 ms -> the keys and 500 ms left', one(m, B.C_KEYS, 12, *divmod(500, 128)), (B.C_KEYS, OKS, 12, 3, 116))
+at(m, t0 + 400); check('0.10 keys: query: the keys and the ms left', one(m, B.C_KEYS), (B.C_KEYS, OKS, 12, 2, 44))
+at(m, t0 + 999); m.run(ENT['keyscan']); held = kseen(m)
+at(m, t0 + 1000); m.run(ENT['keyscan'])
+check('0.10 keys: held until 1000 ticks, released at 1000', (held, kseen(m), one(m, B.C_KEYS)), (12, 0, (B.C_KEYS, OKS, 0, 0, 0)))
+m = sx(trm()); one(m, B.C_KEYS, 1 << DOWN); ev1 = [x for x in replies(m) + (loop(m, 1) or []) + replies(m) if x[0] == ord('e')]
+one(m, B.C_KEYS, 0); loop(m, 1); ev2 = [x[1:] for x in replies(m) if x[0] == ord('e')]
+check('0.10 keys: event 11 carries the keys injected (2, then 0)', ([x[1:] for x in ev1], ev2), ([(11, 0, 2)], [(11, 0, 0)]))
+check('0.10 keys: bad: 16 out of range, two bytes wrong length', (one(m, B.C_KEYS, 16), one(m, B.C_KEYS, 1, 2)), ((B.C_KEYS, B.ST_RANGE), (B.C_KEYS, B.ST_LEN)))
+m = sx(trm()); m.mu.mem_write(X10, b'\xa5' * 16); m.mu.mem_write(RAWK, b'\0'); m.run(ENT['keyscan'])
+check('0.10 keys: power-on garbage in the state injects nothing', (kseen(m), xb(m, 0, '<I') == B.X10MAGIC), (0, True))
+m = startup(); check('0.10 start-up: the banner clears the magic, the keys and the frame counter', (xb(m, 0, '<I'), xb(m, 4, '<I')), (0, 0))
+
+# hit inject: the event to the page's input handler. The handler here follows 0x2B9DA's dispatch as the stock has it
+# (checked below): byte 0 0x0C the hi-hat (12 + the pedal state at +0x19), 0x0F the pedal (16 and SPLASH cleared when
+# SPLASH is set, else 15), any other the input byte 0 says; then the velocity hook with (event, raw at +0x12)
+check('0.10 hit: 0x2B9DA dispatches on byte 0: 0x0C, 0x0F, else 0x2C0A2: the input = byte 0', (dis(0x2B9E2, 6), dis(0x2C0A2, 4)[0]),
+      ([('ldrb', 'r0, [r5]'), ('cmp', 'r0, #0xc'), ('beq', '#0x2b9ee'), ('cmp', 'r0, #0xf'), ('bne', '#0x2bae8'), ('b', '#0x2bc0a')], ('ldrb', 'r0, [r5]')))
+check('0.10 hit: the hi-hat by +0x19: 0 -> 12, 1 -> 13, 2 -> 14; 0x0F: SPLASH clear -> 15, set -> 16 (and cleared)',
+      (dis(0x2B9EE, 1)[0], dis(0x2BA06, 1)[0], dis(0x2BA12, 1)[0], dis(0x2B9FA, 1)[0], dis(0x2BC12, 1)[0], dis(0x2BF02, 1)[0], dis(0x2BEFC, 3)[2]),
+      (('ldrb', 'r0, [r5, #0x19]'), ('movs', 'r0, #0xc'), ('movs', 'r0, #0xd'), ('movs', 'r0, #0xe'), ('movs', 'r0, #0xf'), ('movs', 'r0, #0x10'), ('strb', 'r0, [r1]')))
+HAND = 0x1000B000                  # clear of the USB and 5-pin test rings (0x10009A00 + 0x800, 0x10009D00 + 0x800)
+ks = B.keystone.Ks(B.keystone.KS_ARCH_ARM, B.keystone.KS_MODE_THUMB)
+hand, _ = ks.asm(f"""
+    push {{r4, r5, lr}}
+    mov r5, r0
+    ldrb r0, [r5]
+    cmp r0, #0x0c
+    beq hh
+    cmp r0, #0x0f
+    beq pd
+    b go
+hh: ldrb r0, [r5, #0x19]
+    adds r0, #12
+    b go
+pd: ldr r1, ={B.SPLASH}
+    ldrb r2, [r1]
+    movs r0, #15
+    cmp r2, #0
+    beq go
+    movs r2, #0
+    strb r2, [r1]
+    movs r0, #16
+go: ldr r1, ={B.PADP}
+    ldr r1, [r1]
+    strb.w r0, [r1, #0x20c]
+    ldrb r1, [r5, #0x12]
+    mov r0, r5
+    ldr r2, ={ENT['vel'] | 1}
+    blx r2
+    pop {{r4, r5, pc}}
+""", HAND)
+def hm(m):
+    m.mu.mem_write(HAND, bytes(hand)); m.mu.mem_write(B.INHAND, struct.pack('<I', HAND | 1))
+    m.mu.mem_write(B.PADP, struct.pack('<I', PADS)); m.mu.mem_write(PADS + 0x20C, b'\x05')
+    return m
+m = hm(sx(trm())); m.vel_ret = 33; m.calls.clear(); m.irq.clear()
+got = [one(m, B.C_HIT, loc, 10 + 6 * loc) for loc in range(1, 18)]
+check('0.10 hit: locations 1..17 each reach the input loc - 1 with the velocity asked (not the curve\'s), the velocity stage ran',
+      got, [(B.C_HIT, OKS, loc, 10 + 6 * loc, loc, 1) for loc in range(1, 18)])
+check('0.10 hit: the velocity stage got the event and its raw reading', [c[2] for c in m.calls if c[0] == 'vel'], [10 + 6 * loc for loc in range(1, 18)])
+check('0.10 hit: timer 1 held off around each', [x for x in m.irq if len(x) == 2 and x[1] == 2][:4], [(False, 2), (True, 2)] * 2)
+mt = r(m, B.C_METRICS)
+check('0.10 hit: the metrics count one hit per input, its velocity the one asked', [item(x)[:4] for x in mt[1:]], [(loc, 1, 10 + 6 * loc, 10 + 6 * loc) for loc in range(1, 18)])
+check('0.10 hit: no velocity left pending after it', xb(m, B.X_OVR), 0)
+m.mu.mem_write(B.SPLASH, b'\1'); a = one(m, B.C_HIT, 16, 50); s1 = rd(m.mu, B.SPLASH, '<B')
+m.mu.mem_write(B.SPLASH, b'\0'); b = one(m, B.C_HIT, 17, 50); s2 = rd(m.mu, B.SPLASH, '<B')
+check('0.10 hit: 16 the chick even with a splash armed, 17 the splash; the pedal\'s flag as it was after', (a[4], s1, b[4], s2), (16, 1, 17, 0))
+check('0.10 hit: bad: location 0 or 18, velocity 0 or 128 out of range; one byte wrong length',
+      (one(m, B.C_HIT, 0, 50)[1], one(m, B.C_HIT, 18, 50)[1], one(m, B.C_HIT, 1, 0)[1], one(m, B.C_HIT, 1)[1]), (B.ST_RANGE, B.ST_RANGE, B.ST_RANGE, B.ST_LEN))
+m.mu.mem_write(B.INHAND, bytes(4)); check('0.10 hit: no input handler: busy', one(m, B.C_HIT, 1, 50), (B.C_HIT, B.ST_BUSY))
+
+# a hit inject reaches the training scorer as a real hit does (0.9A: every kind of run)
+got = []
+for kind in range(4):
+    m = hm(sx(kindrun(kind)))
+    at(m, B4 + 3); one(m, B.C_HIT, 6, 90); loop(m, 1)         # kick pad, step 0: in time
+    at(m, B4 + bt + 5); one(m, B.C_HIT, 1, 90); loop(m, 1)    # crash: nothing there
+    got.append((trb(m, B.T_WAIT), trb(m, B.T_NHIT, '<H'), list(m.mu.mem_read(TR + B.T_BM, 4))))
+check('0.10 hit: in a training run of each kind the scorer takes the injected hits as real ones (kick in time, crash wrong)',
+      got, [(k, 2, [1, 0, 0, 1]) for k in range(4)])
+
+# screen dump: 15 bands of 240 bytes, packed 7 to 8; the frame counter counts the pushes
+import spadctl as C
+def dump(m, *band, passes=20):
+    out = [x for x in cmd(m, B.C_SCREEN, *band) if x[0] == ord('r')]
+    for _ in range(passes):
+        loop(m, 1); out += [x for x in replies(m) if x[0] == ord('r')]
+    return out
+m = mxm(); g = random.Random(10); pic = bytes(g.getrandbits(8) for _ in range(3600))
+f0 = xb(m, B.X_FRAME, '<H'); draw(m); draw(m, 'vstage')
+check('0.10 screen: the frame counter counts each push (the end-of-tick and the staged one)', xb(m, B.X_FRAME, '<H') - f0, 2)
+m.mu.mem_write(B.FB, pic); fr = xb(m, B.X_FRAME, '<H')
+rs = dump(m)
+check('0.10 screen: all 15 bands, in order, each a reply 72 OK with band, frame and 275 bytes', ([x[1:4] for x in rs], {len(x) for x in rs}),
+      ([(B.C_SCREEN, OKS, k) for k in range(15)], {4 + 2 + 275}))
+bands = [C.decode_band(list(x[3:])) for x in rs]
+check('0.10 screen: the bands put together are the framebuffer; the frame counter on each', (b''.join(b[2] for b in bands) == pic, {b[1] for b in bands}), (True, {fr}))
+rs = dump(m, 7)
+check('0.10 screen: one band asked: that band alone', ([x[1:4] for x in rs], C.decode_band(list(rs[0][3:]))[2] == pic[7 * 240:8 * 240]), ([(B.C_SCREEN, OKS, 7)], True))
+check('0.10 screen: bad: band 15 out of range, two bytes wrong length', (one(m, B.C_SCREEN, 15), one(m, B.C_SCREEN, 1, 2)), ((B.C_SCREEN, B.ST_RANGE), (B.C_SCREEN, B.ST_LEN)))
+rs = [x for x in cmd(m, B.C_SCREEN) if x[0] == ord('r')]
+n0 = len(rs); loop(m, 1); draw(m); rs += [x for x in replies(m) if x[0] == ord('r')]
+for _ in range(20): loop(m, 1); rs += [x for x in replies(m) if x[0] == ord('r')]
+fs = [C.decode_band(list(x[3:]))[1] for x in rs]
+check('0.10 screen: a push while the bands go out shows in the frame counter (tearing seen by the host)', (len(rs), fs[0], fs[-1]), (15, fr, (fr + 1) & 0x3FFF))
+m = mxm(); m.mu.mem_write(B.FB, pic); din(m, [0xF0, 0x7D, 0x43, B.C_SCREEN, 3, 0xF7])
+q = bytes(m.mu.mem_read(0x10005844, 1024)); w = rd(m.mu, B.DINOW, '<I')
+check('0.10 screen: asked over 5-pin: the band into the 5-pin out queue', (w, q[:4], q[4:7], C.decode_band(list(q[7:w - 1]))[2] == pic[720:960], q[w - 1]),
+      (286, bytes([0xF0, 0x7D, 0x53, q[3]]), bytes([0x72, B.C_SCREEN, OKS]), True, 0xF7))
+check('0.10 the command bytes and event', (B.C_KEYS, B.C_HIT, B.C_SCREEN, B.EVFIELDS[10]), (0x70, 0x71, 0x72, 'keys'))
+
+# spadctl's scenario runner (spadtest.py) on the emulated unit: a transport that feeds USB in, takes the replies
+# out, and keeps the clock: sleeping runs the main loop, and the metronome's beat clicks while it is on
+import spadtest, tempfile
+class Emu:
+    timed = True
+    def __init__(s, m, last_click=None, beat=0, every=40):
+        s.m, s.inbox, s.click, s.beat, s.every = m, [], last_click, beat, every   # a main-loop pass every `every` ticks
+    def now(s): return tnow(s.m) / 2000
+    def pull(s): replies(s.m); s.inbox += [list(x) for x in MXMSGS]
+    def send(s, msg):
+        if s.m.usbw > 0x180: s.m.usbw = 0           # the ring index back to its start between messages, so that a long
+        usb(s.m, list(msg)); s.pull()               # session's bytes stay off the 5-pin ring state at 0x10009C00
+    def transact(s, msg, cmd=None, n=1, wait=1.0):
+        mark = len(s.inbox); s.send(msg)
+        for _ in range(40):
+            if n and len(C.replies(s.inbox[mark:], cmd)) >= n: break
+            loop(s.m, 1); s.pull()
+        return s.inbox[mark:]
+    def sleep(s, sec):
+        end = tnow(s.m) + int(sec * 2000)
+        while True:
+            t = tnow(s.m)
+            on = rd(s.m.mu, B.METRO, '<B') or trmode(s.m) == 4     # (the stock metronome a run switches on is not emulated)
+            if on and s.click is None: s.click, s.beat = t + 20 - 120000 // rd(s.m.mu, B.TEMPO), -1   # switched on: a first click now
+            if not on: s.click = None
+            nxt = s.click + 120000 // rd(s.m.mu, B.TEMPO) if s.click is not None else None
+            if nxt is not None and nxt <= end and nxt <= t + s.every:
+                s.click, s.beat = nxt, s.beat + 1; click(s.m, nxt, s.beat % 4)
+            elif t + s.every < end and (nxt is None or t + s.every < nxt):
+                at(s.m, t + s.every); kpass(s.m)
+            else:
+                at(s.m, end); kpass(s.m); s.pull(); return
+            s.pull()
+    def close(s): pass
+def scen(name=None, text=None, upto=None, every=40, lessons=None):
+    """A scenario from scenarios/ (its steps before the line `upto`) or a text, on a fresh emulated unit with two
+    lessons on its card; lessons/ for play holds GOOD. -> (failures, the report lines, the screenshots folder)"""
+    steps, restore = spadtest.parse(text if text is not None else open(os.path.join(spadtest.SCENARIOS, name + '.txt')).read())
+    if upto:
+        steps = steps[:[' '.join(w) for _, w in steps].index(upto)]
+    em = Emu(hm(sx(trm(lessons or {'B1': GOOD, 'B2': GOOD}))), every=every)
+    out, d = [], tempfile.mkdtemp()
+    open(os.path.join(d, '01ROCK.TXT'), 'wb').write(GOOD)
+    fails = spadtest.Runner(C.Unit(em), shots=os.path.join(d, 'shots'), lessons=d, out=out.append).run(steps, restore, name or 'text')
+    scen.em = em
+    return fails, out, os.path.join(d, 'shots')
+def note(out, k): return next((l.rsplit('(', 1)[-1].rstrip(')') for l in out if l.startswith('PASS  %3d ' % k)), out)   # step k's note
+fails, out, d = scen('smoke')
+check('0.10 runner: smoke on the emulated unit: every step passes, the screenshot is a PNG, all put back',
+      (fails, out[-2:], open(os.path.join(d, 'home.png'), 'rb').read()[:4]),
+      (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
+fails, out, d = scen('guided')
+check('0.10 runner: guided: play takes the lesson file, syncs to the run\'s step and plays 2 bars, all 28 notes on time, none wrong',
+      (fails, note(out, 8), note(out, 10), os.path.isfile(os.path.join(d, 'guided.png'))), (0, 'hits 28', 'got 28', True))
+fails, out, d = scen('graduation')
+check('0.10 runner: graduation: 4 bars on time raise the tempo 60 -> 65', (fails, note(out, 8)), (0, 'got 65'))
+fails, out, d = scen('free')
+check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12)), (0, 'hits 4'))
+fails, out, d = scen('hotkeys', upto='press left+down', every=2)
+check('0.10 runner: hotkeys: S+, the mirror and the lock by injected keys, each on and off again (not the play view: it '
+      'goes through the stock key events, which the emulator does not run)', (fails, out[-1]), (0, 'hotkeys: PASS, 18 steps passed, 0 failed'))
+fails, out, d = scen('training-menu', upto='press down')
+check('0.10 runner: training menu: Left + Down held opens the list (Up / Down / Right are stock key events: not emulated)', (fails, out[-1]),
+      (0, 'training-menu: PASS, 5 steps passed, 0 failed'))
+fails, out, d = scen(text='set boost on\nset mirror on\nexpect boost == off\nset lock on\nrestore:\nset tempo 100\n')
+u = C.Unit(scen.em)
+check('0.10 runner: a failed step stops the run (the rest skipped), the restore steps run, then all is put back as it was',
+      ([l[:4] for l in out], u.onoff('boost'), u.onoff('mirror'), u.onoff('lock'), u.tempo()),
+      (['PASS', 'PASS', 'FAIL', 'SKIP', 'PASS', 'PASS', 'text'], 0, 0, 0, 96))
 
 def writepng(m, path):
     import zlib

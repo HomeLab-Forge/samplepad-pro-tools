@@ -258,7 +258,7 @@ class Runner:
         """The time a training run's next bar starts, from the moment its step changes (polled)."""
         s0 = prev = None
         step_s = 60 * t['beats'] / (t['tempo'] * t['steps_per_bar'])
-        end = self.tr.now() + 60 * t['beats'] / t['tempo'] + 2 * step_s + 1     # a count-in bar, then a step
+        end = self.tr.now() + 2 * 60 * t['beats'] / t['tempo'] + 2 * step_s + 1  # count-in: rest of the bar + a bar (0.12), then a step
         while self.tr.now() < end:
             a = self.tr.now(); s = self.u.train()['step']; b = self.tr.now()
             mid = (a + b) / 2

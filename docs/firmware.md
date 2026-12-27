@@ -2601,6 +2601,134 @@ and 4 of 32 (try 16 and 6), and the first-click flag coming at every bar
 (0.4A); the bar count, the accent and the pulse take the beat mod the bar's
 beats either way.
 
+### 0.12
+
+VER `0x04C0` (`V0.12`). A new play view layout, designed on the user's drafts.
+
+![Play view](img/metronome.png)
+
+**Rows.** Five rows of 24 px (`GY` = `CH` = 24, `CW` = 80). Row 1: Ext1, the
+kit tile, Ext2, 80 wide each; the kit tile spans rows 1 and 2 (`KY` 0, `KH`
+48, inside x 81..159, y 1..47). Row 2: pad 1 and pad 2 either side of it; rows
+3 and 4 pads 3..8 as before; row 5 the hi-hat pedal and Kick, 120 wide each.
+`GRIDLINES` has no line across the kit tile, and `border_seg` the new
+neighbours (Ext1 and pad 1, the kit tile and pads 1, 2, 4).
+
+**Tiles.** Every tile has its text at `L1` = 4 and its bar at `L2` = 14 from
+its top line. No `V:` anywhere: a pad's bar runs from x + 3 to x + 76 (`PBAR`
+70, was 61), the Ext tiles' the same; Kick keeps `Pedal` and its bar where the
+hi-hat's is. Free play's verdict (0.9A, `trvtxt`) is drawn over the bar's left
+end, its 9 x 9 box cleared first. The Ext tiles read like pads: `E1` / `E2`,
+the role of the input hit last (`N/A` with no sample; 0.3S drew the label),
+the tempo or offset right-aligned to x + 77.
+
+**The kit tile**, top to bottom: the number and its arrows (`glyph`, as
+before, y 3), the name (`text`, y 11), the stat line (y 20), the beat circles
+(y 29) and the icons (y 39); inverted as before.
+
+- Stat line: with the metronome on, `120 BPM` (was `BPM: 120`) centred with
+  the up / down arrows. While a lesson runs, the tempo at the left and
+  `bpmpre`'s right part right-aligned: `COUNT n` in the count-in (0.11 drew
+  the beat 10 x 14 in place of the number and the name), the bar's
+  `matched/expected`, `PASS` or `GOAL`. ` BPM` is left out when the two would
+  come closer than a space: past 99 notes a bar at most tempos, or `COUNT n`
+  at 280. While a kit loads, the kit-wide bar is here, as before.
+- Beat circles: one per beat of the stock time signature (`nbeats`, 1..9),
+  the beat of the last beat click (`MBEAT` mod the beats) filled; up to 5
+  beats 7 px circles 12 px apart, 6..9 beats 5 px ones 8 px apart, centred.
+  `MBEAT` is in the redraw signature. Only with the metronome on.
+- Icons, always all four in fixed slots (each centred in a quarter of the
+  tile): the pan mirror (0.8), S+ (0.8A), the lock (0.4), the training target
+  (0.9). Solid when on, dotted (only the pixels whose x + y is even) when off.
+  One table of byte columns and `bmp` replace `mirmark`, `sbmark`, `padlock`
+  and `trmark`.
+
+| | | | |
+|---|---|---|---|
+| ![3/4](img/tile-kit-sig-3-4.png) | ![7/8](img/tile-kit-sig-7-8.png) | ![9/16](img/tile-kit-sig-9-16.png) | ![Icons on](img/tile-kit-marks.png) |
+| ![Count-in](img/tile-kit-count.png) | ![Pass](img/tile-kit-pass.png) | ![Loading](img/tile-kit-loading.png) | ![Off](img/tile-kit.png) |
+
+**The drift** (0.11) is no longer on the screen: the run's and free play's
+records, the state reply and `spadctl.py state` are unchanged. `drtxt` is gone.
+
+**The time signature.** The pulse (`mpulse`), the louder 1 (`moutb`) and the
+bar count already took the beat mod `nbeats`. The count-in did not: its start
+mixed the metronome's beat with the lesson's beats (`MBEAT mod n - SIG`), so
+with another signature the lesson did not start on the metronome's 1, and in
+9/16 from beat 9 there was no count-in at all. It now counts the metronome's
+beats: from its 1 one bar, off it the rest of the bar and one bar more; `trcnt`
+numbers the beats 1 .. `nbeats`. With a lesson in the same signature as the
+metronome nothing changes.
+
+Code: 24084 bytes from `0x38F00` to `0x3ED14`, 96 fewer than 0.11; 4844 bytes
+left below `0x40000`.
+
+Tests: the grid lines (none across the kit tile), the bars from the tile's
+edge, every strip tile's bar and labels, `E1` / `E2` with the role or `N/A`,
+no `V:` on three screens; the stat line in a lesson at its worst cases (280
+`255/255`, 200 `128/128`, 280 `COUNT 4`: ` BPM` left out, inside the tile),
+`PASS`, `GOAL`; circles for 1..9 beats at their first, middle and last beat,
+the redraw on a new beat, none with the metronome off; the four icons on and
+off, each change only in its slot; the count-in, the pulse and the louder 1 in
+3/4, 7/8 and 9/16.
+
+`test_same.py` against 0.11, every difference:
+
+- every picture of the play view (grid, tiles, hotkeys, training grids, all
+  animations but the backlight) and the start-up picture (the version);
+- the 160 random play view states;
+- the SysEx session: the version reply (twice), the same bytes in the 5-pin out
+  queue and the peripheral SRAM's reply copy.
+
+The training list, the mode and settings screens, the home screen's kit line
+and SENS field, the backlight animation and the training session are the same.
+
+Not checked on the unit: everything above.
+
+### 0.12A
+
+VER `0x04C1` (`V0.12A`). A scorer fix found on the unit, and the Ext tiles' number.
+
+**A bar's first notes played early counted in the bar before.** `trtick` reads
+the hit ring once a pass, after the click handling. A hit a few ms before a
+bar's first click (its nearest step the next bar's first) was read before the
+click: matched to the right step, but counted in the bar that was ending
+(capped there at the notes expected), and the next bar missed it. Lesson 1
+played on time with its downbeats a little early read 11/13 a bar, under
+graduation's 90 %, so on the unit (where about half the downbeats land early)
+the tempo never stepped. Free play's bar results had the same error; the
+emulator tests hit 2 ticks after each click, so they never saw it. Since 0.9.
+
+Now such a hit stays in the ring (and out of `hits_scored`) until the click
+comes, and is matched then, in its own bar. Only for the bar's first step,
+only once the run is past its count-in, and only up to 2 beats after the last
+click, so a stopped metronome cannot hold the ring.
+
+The emulator test that shows it: lesson 1 in graduation with the metronome
+started at several of its beats (4/4, 3/4, 7/8, 9/16), every hit 1.5 ms late,
+1.5 ms early and 20 ms early, events in time order. 0.12 scored the last bar
+11/13 with early hits and kept the tempo; 0.12A scores 13/13 every bar and
+steps 60 to 65. The 0.12 count-in change was not the cause: in 4/4 it counts
+as 0.11 did.
+
+**Ext tiles: the velocity.** For a dual-zone pad on Ext 1, the tile reads the
+role of the zone hit last and its velocity as hit: `E1 Snare 96`, then `E1 Rim
+40` once 1B is hit. The velocity is kept unfaded at `TR + 1006` (Ext1) and
+`1007` (Ext2), written by the velocity hook; the bar still fades. The roles
+come from the kit as the pads' do (`prole`, per input and layer); `RIM` is a
+new role code (`Rim`). Kick keeps the hit tempo or offset.
+
+Host: `spadtest.py`'s `sync` waits up to 2 bars + 2 steps + 1 s for the step
+to move, since the count-in can be the rest of a bar and a bar more.
+
+Code: 24212 bytes to `0x3ED94`, 128 more than 0.12; 4716 bytes left.
+
+`test_same.py` against 0.12: the pictures with Ext hits (`hits.png`,
+`tile-ext1-hit.png`, `anim-hits.gif`) and the start-up picture; the random
+play view states (their Ext numbers); in the SysEx session the version reply,
+one byte longer (`0.12A`), so the 5-pin out queue and the reply buffers after
+it are shifted. Everything else is the same.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

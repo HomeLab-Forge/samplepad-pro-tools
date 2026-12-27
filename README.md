@@ -49,10 +49,15 @@ Details are in [docs/firmware.md](docs/firmware.md).
 
 | | |
 |---|---|
-| ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view |
+| ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view (0.12 layout) |
 | ![Loading](docs/img/loading.png)<br>Kit loading | ![Hits](docs/img/hits.png)<br>After hits |
-| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit | ![S+](docs/img/boost.png)<br>Sensitivity boost |
+| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost: its icon solid |
 | ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
+
+| | | | |
+|---|---|---|---|
+| ![3/4](docs/img/tile-kit-sig-3-4.png)<br>3/4 | ![4/4](docs/img/tile-kit-sig-4-4.png)<br>4/4 | ![7/8](docs/img/tile-kit-sig-7-8.png)<br>7/8 | ![9/16](docs/img/tile-kit-sig-9-16.png)<br>9/16 |
+| ![Icons](docs/img/tile-kit-marks.png)<br>Mirror, S+, lock on | ![Count-in](docs/img/tile-kit-count.png)<br>Lesson count-in | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed | ![Loading](docs/img/tile-kit-loading.png)<br>Kit loading |
 
 ### Animations
 
@@ -69,7 +74,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back |
 | ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash | ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads |
 | ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +5 BPM after 4 good bars, `PASS` at the goal |
-| ![Grid](docs/img/train-grid.png)<br>Target mark: training on; the count-in's beat, big (0.11) | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 120 BPM |
+| ![Grid](docs/img/train-grid.png)<br>Training on: target icon solid, `COUNT 4` in the count-in | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 120 BPM |
 
 Lessons are text files in `KITS/TRAIN/` ([format](docs/lessons.md)); starter
 lessons in [`lessons/`](lessons). The demo plays the groove at the goal tempo
@@ -79,15 +84,13 @@ leaving puts both back. Left + Down held again stops.
 ### Metronome help (0.11)
 
 ![Count-in, beat on the pads, drift](docs/img/anim-metronome-help.gif)<br>
-A lesson starts after one bar of count-in (`1 2 3 4`, big); the pads blink on
-every beat, brighter on 1; after each bar the kit cell shows the score and how
-far off the bar was.
+A lesson starts after one bar of count-in (`COUNT 1` .. `COUNT 4`); the pads blink on
+every beat, brighter on 1; after each bar the kit tile shows the score. The drift
+is in `spadctl.py state` (0.12 took it off the screen).
 
 | | |
 |---|---|
-| ![Late](docs/img/tile-kit-drift.png)<br>`▶18`: 18 ms late on average (dragging) | ![Early](docs/img/tile-kit-drift-early.png)<br>`◀25`: 25 ms early (rushing) |
-| ![Free play](docs/img/tile-kit-free-drift.png)<br>No lesson, metronome on: the drift in place of `BPM:` | ![Goal](docs/img/tile-kit-goal.png)<br>Goal tempo reached in EASY: `GOAL`; `PASS` needs NORMAL |
-| ![Settings](docs/img/train-settings.png)<br>Mode screen → `METRONOME HELP`: Up / Down a row, Right changes it | |
+| ![Goal](docs/img/tile-kit-goal.png)<br>Goal tempo reached in EASY: `GOAL`; `PASS` needs NORMAL | ![Settings](docs/img/train-settings.png)<br>Mode screen → `METRONOME HELP`: Up / Down a row, Right changes it |
 
 The settings: the timing window (EASY at power-on: about ±100 ms at 60 BPM,
 ±60 ms at 120; NORMAL is the 0.4A window; TIGHT half of it), the beat on the

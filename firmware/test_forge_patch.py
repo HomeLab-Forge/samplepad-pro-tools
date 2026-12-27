@@ -541,6 +541,7 @@ def grid(vels=SAMPLE_VEL, sens=SAMPLE_SENS):
 def cell(i): c = 0 if i == 0 else i + 1; return (B.GX + c % 3 * B.CW, B.GY + c // 3 * B.CH)
 CELL = [cell(i) for i in range(8)]
 PB, KB, KX, GY, CW, CH = B.PBAR, B.KBAR, B.KX, B.GY, B.CW, B.CH
+KY, KTH, L1, L2 = B.KY, B.KH, B.L1, B.L2   # 0.12: the kit tile's top line and height, a tile's two lines
 def pw(t):                         # proportional 5x7 width (ptext): blank columns dropped, 1 px between glyphs, 3 px per space
     x = 0
     for c in t.encode('latin-1'):
@@ -552,13 +553,13 @@ m = grid()
 m.mu.mem_write(B.FB, b'\xFF' * 3600)
 mask = draw(m)
 check('draw: one push with all bands dirty', mask, 0x7FFF)
-check('draw: grid and strip lines', [px(m, x, y) for x, y in ((0, 0), (239, 119), (80, 30), (160, 90), (40, GY), (200, GY + 2 * CH), (1, 1), (120, 5), (120, 110), (5, GY + 3 * CH))], [1, 1, 1, 1, 1, 1, 0, 1, 1, 1])
-def bar(m, cx, cy): return [px(m, cx + 14 + i, cy + 18) for i in range(PB)]
-check('draw: bar empty at vel 0 (pad 3), outline present', (bar(m, *CELL[2]), px(m, CELL[2][0] + 12, CELL[2][1] + 18), px(m, CELL[2][0] + 76, CELL[2][1] + 18)), ([0] * PB, 1, 1))
+check('draw: grid and strip lines (0.12: five rows of 24; no line across the kit tile, which is inverted)', [px(m, x, y) for x, y in ((0, 0), (239, 119), (80, 30), (160, 90), (40, GY), (200, GY), (200, GY + 2 * CH), (1, 1), (80, 5), (160, 5), (120, 110), (5, GY + 3 * CH), (120, GY), (120, GY + 1), (120, 2 * CH))], [1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1])
+def bar(m, cx, cy): return [px(m, cx + 5 + i, cy + L2 + 3) for i in range(PB)]   # 0.12: from the tile's left edge
+check('draw: bar empty at vel 0 (pad 3), outline present', (bar(m, *CELL[2]), px(m, CELL[2][0] + 3, CELL[2][1] + L2 + 3), px(m, CELL[2][0] + 76, CELL[2][1] + L2 + 3)), ([0] * PB, 1, 1))
 m = grid(vels=[127] * 8)
 draw(m)
 check('draw: bar full at vel 127 (pad 1)', bar(m, *CELL[0]), [1] * PB)
-check('draw: bar inner gap kept', (px(m, CELL[0][0] + 13, CELL[0][1] + 18), px(m, CELL[0][0] + 75, CELL[0][1] + 18)), (0, 0))
+check('draw: bar inner gap kept', (px(m, CELL[0][0] + 4, CELL[0][1] + L2 + 3), px(m, CELL[0][0] + 75, CELL[0][1] + L2 + 3)), (0, 0))
 m = grid(); draw(m); plain = fb(m)
 m = grid(sens=[8, 0, 1, 2, 3, 4, 5, 6]); draw(m)
 check('draw: sensitivity is not shown (0.3K)', fb(m) == plain, True)
@@ -596,7 +597,7 @@ def cut(t, room):                  # the firmware measures without trailing spac
 def cols(m, x, y, n): return [sum(px(m, x + k, y + r) << r for r in range(8)) for k in range(n)]
 def nmin(i): return 3 + pw(f'P{i + 1}') + 4
 ZR = 77 - pw('0') - 4                # 0.3P: '0' on the right when no tempo
-def shows(m, i, t, x0=None, right=ZR, left=3, y=5):   # 0.3O: the role left-aligned at x + 3, cut to fit up to the right x
+def shows(m, i, t, x0=None, right=ZR, left=3, y=L1):   # 0.3O: the role left-aligned at x + 3, cut to fit up to the right x
     cx, cy = CELL[i] if x0 is None else (x0, 0)
     t = cut(t, right - left + 1); w = pw(t) if t else 0
     got = cols(m, cx + left, cy + y, w)
@@ -609,8 +610,8 @@ check('role: pad 7 SNARE12345 cut from the end to fit', shows(m, 6, 'SNARE12345'
 check('role: pad 5 "TOM2    " trailing spaces cut', shows(m, 4, 'TOM2'), drawn('TOM2'))
 check('role: pad 8 empty name -> P8 in its place (0.3O)', shows(m, 7, 'P8'), drawn('P8'))
 check('role: pad 4 built-in 89 reads the stock name, no layer', shows(m, 3, 'Splash'), drawn('Splash'))
-check('role: every pad has ink at the left', [any(px(m, CELL[i][0] + 3 + x, CELL[i][1] + 5 + y) for x in range(5) for y in range(7)) for i in range(8)], [True] * 8)
-check('role: the rows between the two lines stay clear (row 12 is for descenders: Splash)', [(cx, x, y) for cx, cy in CELL for x in range(1, 79) for y in (13, 14) if px(m, cx + x, cy + y)], [])
+check('role: every pad has ink at the left', [any(px(m, CELL[i][0] + 3 + x, CELL[i][1] + L1 + y) for x in range(5) for y in range(7)) for i in range(8)], [True] * 8)
+check('role: the rows between the two lines stay clear (row 12 is for descenders: Splash)', [(cx, x, y) for cx, cy in CELL for x in range(1, 79) for y in (L1 + 8, L2 - 1) if px(m, cx + x, cy + y)], [])
 def named(m, i, nm, layer=0):                 # 0.3Z: with the layer's present byte (+0x1D), as a kit load sets it
     m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x70 + 0x44 * layer, nm + b'\0')
     m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x44 * layer + 0x1D, b'\1')
@@ -729,12 +730,12 @@ check('pedal: channel record 17 + 0x1D', B.PEDAL, 0x10000600 + 48 * 17 + 0x1D)
 
 # kit cell inverted: background black, the number and name in white, the grid lines untouched
 m = grid(); draw(m)
-check('kit cell: background set, corners and the gap above the number', (px(m, KX + 1, GY + 1), px(m, KX + CW - 1, GY + CH - 1), px(m, 120, GY + 2)), (1, 1, 1))
-check('kit cell: the number is drawn clear ("16" at x 114..124, y + 3..9)', any(not px(m, x, y) for x in range(114, 125) for y in range(GY + 3, GY + 10)), True)
-check('kit cell: the name is drawn clear (y + 11..17)', any(not px(m, x, y) for x in range(KX + 1, KX + CW) for y in range(GY + 11, GY + 18)), True)
-check('kit cell: metronome off -> nothing on the third line', all(px(m, x, y) for x in range(KX + 1, KX + CW) for y in range(GY + 19, GY + 26)), True)
-check('kit cell: lines around it stay single', (px(m, KX, GY + 13), px(m, KX + CW, GY + 13), px(m, 120, GY), px(m, 120, GY + CH)), (1, 1, 1, 1))
-check('kit cell: nothing outside it inverted', (px(m, KX - 1, GY + 13), px(m, KX + CW + 1, GY + 13), px(m, 120, GY + CH + 1)), (0, 0, 0))
+check('kit cell: background set, corners and the gap above the number', (px(m, KX + 1, KY + 1), px(m, KX + CW - 1, KY + KTH - 1), px(m, 120, KY + 2)), (1, 1, 1))
+check('kit cell: the number is drawn clear ("16" at x 114..124, y + 3..9)', any(not px(m, x, y) for x in range(114, 125) for y in range(KY + 3, KY + 10)), True)
+check('kit cell: the name is drawn clear (y + 11..17)', any(not px(m, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 11, KY + 18)), True)
+check('kit cell: metronome off -> nothing on the third line', all(px(m, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 20, KY + 27)), True)
+check('kit cell: lines around it stay single', (px(m, KX, KY + 13), px(m, KX + CW, KY + 13), px(m, 120, KY), px(m, 120, KY + KTH)), (1, 1, 1, 1))
+check('kit cell: nothing outside it inverted', (px(m, KX - 1, KY + 13), px(m, KX + CW + 1, KY + 13), px(m, 120, KY + KTH + 1)), (0, 0, 0))
 # a kit switch redraws the number and name
 before = fb(m)
 m.mu.mem_write(KIT + 0x7EC4, bytes([4])); m.mu.mem_write(KIT + 0x7EC6, b'TR808\0')
@@ -782,13 +783,13 @@ def loading(m, cur, layer, done, total, b_present=True, state=4):
     m.mu.mem_write(B.LDSTATE, bytes([state]))
     m.mu.mem_write(B.LDDONE, struct.pack('<I', done)); m.mu.mem_write(B.LDTOTAL, struct.pack('<I', total))
 def barw(m, cx, cy): return sum(bar(m, cx, cy))
-def txt(m, cx, cy): return min([x for x in range(2, 79) for y in range(7) if px(m, cx + x, cy + 5 + y)], default=None)
+def txt(m, cx, cy): return min([x for x in range(2, 79) for y in range(7) if px(m, cx + x, cy + L1 + y)], default=None)
 def top(m, cx, cy): return any(px(m, cx + x, cy + 15 + y) for x in range(3, 10) for y in range(7))   # 'V:'
 def tnow(m): r = lambda a: struct.unpack('<I', m.mu.mem_read(a, 4))[0]; return r(B.SECS) * 2000 + r(B.TICK) + r(B.IRQTICK)
 LFW = B.LFW
-def lf(m, cx, cy, t, right=77, y=5):   # 0.3T: the loading field, LFW wide ending at the right x, the text from its left edge
+def lf(m, cx, cy, t, right=77, y=L1):   # 0.3T: the loading field, LFW wide ending at the right x, the text from its left edge
     return cols(m, cx + right - LFW + 1, cy + y, LFW) == render(t) + [0] * (LFW - pw(t))
-def wdot(m, cx, cy, first, right=77, y=5):   # 0.3T waiting: one 2x2 dot at the field's left edge, middle or right edge
+def wdot(m, cx, cy, first, right=77, y=L1):   # 0.3T waiting: one 2x2 dot at the field's left edge, middle or right edge
     ph = (tnow(m) // B.WSTEP + first) % 3; x = cx + right - LFW + 1 + ph * ((LFW - 2) // 2)
     on = [(xx, yy) for xx in range(cx + right - LFW - 2, cx + right + 1) for yy in range(cy + y, cy + y + 7) if px(m, xx, yy)]
     return on == [(x, cy + y + 5), (x, cy + y + 6), (x + 1, cy + y + 5), (x + 1, cy + y + 6)]
@@ -863,7 +864,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -876,12 +877,12 @@ check('kit switch: card -> built-in kit with the same number counts too', bytes(
 def ink(m, y0, y1): return [x for x in range(KX + 1, KX + CW) if any(not px(m, x, y) for y in range(y0, y1))]
 # 0.3J: with the metronome on (0x1000E378 == 1) the kit cell shows "BPM: n" (tempo halfword 0x10002A20,
 # 30..280) under the name, centred with 2-row arrows 2 px after it; the up arrow goes at 280, the down at 30
-def tink(m): return ink(m, GY + 19, GY + 26)
+def tink(m): return ink(m, KY + 20, KY + 27)
 def metro(bpm, on=1):
     m = grid(); m.mu.mem_write(B.METRO, bytes([on])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm)); draw(m); return m
 def tline(bpm):
-    w = pw(f'BPM: {bpm}'); x0 = 81 + (79 - (w + 5)) // 2; return x0, x0 + w + 3
-def updown(m, bpm): cx = tline(bpm)[1]; return (int(not px(m, cx, GY + 20)), int(not px(m, cx, GY + 24)))
+    w = pw(f'{bpm} BPM'); x0 = 81 + (79 - (w + 5)) // 2; return x0, x0 + w + 3
+def updown(m, bpm): cx = tline(bpm)[1]; return (int(not px(m, cx, KY + 21)), int(not px(m, cx, KY + 25)))
 m = metro(96)
 check('tempo: "BPM: 96" centred, arrows after it', (min(tink(m)), max(tink(m))), (tline(96)[0], tline(96)[1] + 1))
 check('tempo: at 96 both arrows', updown(m, 96), (1, 1))
@@ -969,7 +970,7 @@ check('page: home again -> grid redrawn in full', (m.pushes[-1], px(m, 0, 0), fb
 # the card has later kits (0x10005D88 set, list count at *(0x10005DEC + 0x218) + 0x108; 10 kits here)
 def kitarrows(num0, card=1):
     m = grid(); m.mu.mem_write(KIT + 0x7EC4, bytes([num0])); m.mu.mem_write(B.CARDIN, bytes([card])); draw(m)
-    return (int(not px(m, KX + 24, GY + 6)), int(not px(m, KX + 55, GY + 6)))
+    return (int(not px(m, KX + 24, KY + 6)), int(not px(m, KX + 55, KY + 6)))
 check('kit arrows: kit 1 only right', kitarrows(0), (0, 1))
 check('kit arrows: kit 5 both', kitarrows(4), (1, 1))
 check('kit arrows: kit 10, no card kits: only left', kitarrows(9, card=0), (1, 0))
@@ -977,22 +978,22 @@ check('kit arrows: kit 10, card kits: both', kitarrows(9), (1, 1))
 check('kit arrows: kit 19 (9th of 10 card kits) both', kitarrows(18), (1, 1))
 check('kit arrows: kit 20 (last card kit) only left', kitarrows(19), (1, 0))
 m = grid(); draw(m)
-check('kit arrows: arrow shape (4 columns, tip 1 px, base 7 px)', [sum(1 - px(m, x, y) for y in range(GY + 1, GY + 10)) for x in range(KX + 24, KX + 28)], [1, 3, 5, 7])
+check('kit arrows: arrow shape (4 columns, tip 1 px, base 7 px)', [sum(1 - px(m, x, y) for y in range(KY + 1, KY + 10)) for x in range(KX + 24, KX + 28)], [1, 3, 5, 7])
 
 # 0.3S: while the kit loads the kit cell keeps its three lines: the number in place (no arrows), the name, and
 # one bar for the whole kit on the third line where 'BPM: 96' goes. Only layers that exist count (present byte +0x1D):
 # width = (layers done x total + chunks) x 60 / (layers present x total)
-def kitbar(m): return sum(1 - px(m, KX + 6 + i, GY + 22) for i in range(KB))
+def kitbar(m): return sum(1 - px(m, KX + 6 + i, KY + 23) for i in range(KB))
 def centred(m, y, t): w = pw(t); x0 = KX + 1 + (79 - w) // 2; xs = ink(m, y, y + 7); return (min(xs), max(xs)) == (x0, x0 + w - 1)
 m = grid(); loading(m, 3, 0, 5, 10); m.mu.mem_write(B.CARDIN, b'\1'); draw(m)
 check('kit bar: 8 pads x 2 layers present, pad 4 A half in -> (6 x 10 + 5) x KBAR / 160', kitbar(m), 65 * KB // 160)
-check('kit bar: outline drawn', (px(m, KX + 4, GY + 20), px(m, KX + KB + 7, GY + 24), px(m, 120, GY + 19), px(m, 120, GY + 25)), (0, 0, 0, 0))
-def kitnum(m): return [x for x in range(KX + 1, KX + CW) if any(not px(m, x, y) for y in range(GY + 3, GY + 10))]
-lnum = kitnum(m); lname = ink(m, GY + 11, GY + 18)
+check('kit bar: outline drawn', (px(m, KX + 4, KY + 21), px(m, KX + KB + 7, KY + 25), px(m, 120, KY + 20), px(m, 120, KY + 26)), (0, 0, 0, 0))
+def kitnum(m): return [x for x in range(KX + 1, KX + CW) if any(not px(m, x, y) for y in range(KY + 3, KY + 10))]
+lnum = kitnum(m); lname = ink(m, KY + 11, KY + 18)
 check('kit cell loading: the number where it is once loaded, no arrows', (min(lnum) >= KX + 34, max(lnum)), (True, KX + 44))
-check('kit cell loading: no "Loading..." line, the name on line 2', lname != [] and not centred(m, GY + 11, 'Loading...'), True)
+check('kit cell loading: no "Loading..." line, the name on line 2', lname != [] and not centred(m, KY + 11, 'Loading...'), True)
 m.mu.mem_write(KIT + 8, b'\3'); draw(m)
-check('kit cell loaded: number and name at the same places, arrows added', (kitnum(m)[0] < KX + 34, [x for x in kitnum(m) if KX + 30 <= x <= KX + 50] == lnum, ink(m, GY + 11, GY + 18) == lname), (True, True, True))
+check('kit cell loaded: number and name at the same places, arrows added', (kitnum(m)[0] < KX + 34, [x for x in kitnum(m) if KX + 30 <= x <= KX + 50] == lnum, ink(m, KY + 11, KY + 18) == lname), (True, True, True))
 m = grid(); loading(m, 3, 0, 5, 10, b_present=False); draw(m)
 check('kit bar: no layer B anywhere -> (3 x 10 + 5) x KBAR / 80', kitbar(m), 35 * KB // 80)
 m = grid(); loading(m, 8, 0, 0, 10); draw(m)
@@ -1000,35 +1001,44 @@ check('kit bar: pads done and no trigger inputs present -> full', kitbar(m), KB)
 m = grid(); loading(m, 11, 0, 0, 10); m.mu.mem_write(KIT + 0x1000 + 0x88 * 11 + 0x6C + 0x1D, b'\1'); draw(m)
 check('kit bar: one trigger layer present (BASS A) -> 16 x KBAR / 17', kitbar(m), 16 * KB // 17)
 m = grid(); loading(m, 17, 0, 0, 10); m.mu.mem_write(B.METRO, b'\1'); draw(m)
-check('kit bar: past the last input: full while the flag says loading, in place of BPM', (kitbar(m), px(m, KX + 4, GY + 20)), (KB, 0))
+check('kit bar: past the last input: full while the flag says loading, in place of BPM', (kitbar(m), px(m, KX + 4, KY + 21)), (KB, 0))
 m = grid(); loading(m, 1, 0, 0, 10); draw(m); before = fb(m)
 m.mu.mem_write(PADS + 0x20C, bytes([5, 0]))
 check('kit bar: progress redraws', (draw(m), kitbar(m)), (0x7FFF, 10 * KB // 16))
 m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.METRO, b'\1'); draw(m)
-check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, KX + 24, GY + 6)), len(tink(m)) > 0, ink(m, GY + 10, GY + 11) == [], ink(m, GY + 11, GY + 18) != []), (1, True, True, True))
+check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, KX + 24, KY + 6)), len(tink(m)) > 0, ink(m, KY + 10, KY + 11) == [], ink(m, KY + 11, KY + 18) != []), (1, True, True, True))
 
 # 0.3K strips: Ext1 | Ext2 on top, HHat | Kick at the bottom. Line 1: label (hi-hat: then OPN / MID / CLS) and the
 # sample name right-aligned; line 2: 'V:' and the bar of the group's last velocity, or its load progress
 SW = [pw(t) for t in B.STATES]
 SX = [116 - SW[2] - 5 - SW[1] - 5 - SW[0], 116 - SW[2] - 5 - SW[1], 116 - SW[2]]
-SB = 113 - SX[0]                     # 0.3P: every strip bar starts where the pedal bar does
-STRIP = {'Ext1': (0, 0, SX[0]), 'Ext2': (120, 0, SX[0]), 'Kick': (120, GY + 3 * CH, SX[0]), 'HHat': (0, GY + 3 * CH, SX[0])}
-def sbar(m, k): x0, y0, bx = STRIP[k]; return sum(px(m, x0 + bx + 2 + i, y0 + 14) for i in range(113 - bx))
+HB = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5; HW = 113 - HB
+# 0.12: Ext tiles are 80 wide, like a pad tile (bar from x0 + 3, PB wide); Kick and the hi-hat 120 wide at the bottom,
+# the bar after 'Pedal'. (left x, top y, bar outline's left x from x0, fill width, the right field's right x from x0)
+STRIP = {'Ext1': (0, 0, 3, PB, 77), 'Ext2': (2 * CW, 0, 3, PB, 77), 'Kick': (120, 4 * CH, HB, HW, 115), 'HHat': (0, 4 * CH, HB, HW, 115)}
+SB = PB
+def sbar(m, k): x0, y0, bx, w, _ = STRIP[k]; return sum(px(m, x0 + bx + 2 + i, y0 + L2 + 3) for i in range(w))
 m = grid(); m.mu.mem_write(B.VS + 40, bytes([127, 0, 64, 127])); draw(m)
-check('strips: bars Ext1 127 full, Ext2 0 empty, Kick 64', [sbar(m, k) for k in ('Ext1', 'Ext2', 'Kick')], [SB, 0, 64 * SB // 127])
-check('strips: bar outlines end at x0 + 116, 7 rows', [px(m, x0 + 116, y0 + 14) for x0, y0, _ in STRIP.values()], [1] * 4)
-check('strips: line 2 labels (Ext1, Ext2, Pedal, Pedal) at x0 + 3, y0 + 11', [cols(m, x0 + 3, y0 + 11, pw(t)) == render(t) for (x0, y0, _), t in zip(STRIP.values(), ('Ext1', 'Ext2', 'Pedal', 'Pedal'))], [True] * 4)
-check('strips: V: just before the bar', [cols(m, x0 + SX[0] - pw('V:') - 3, y0 + 11, pw('V:')) == render('V:') for x0, y0, _ in list(STRIP.values())[:3]], [True] * 3)
+check('strips: bars Ext1 127 full, Ext2 0 empty, Kick 64', [sbar(m, k) for k in ('Ext1', 'Ext2', 'Kick')], [PB, 0, 64 * HW // 127])
+check('strips: bar outlines from x0 + 3 (Ext) or after Pedal to x0 + 76 (Ext) / x0 + 116, 7 rows',
+      [(px(m, x0 + bx, y0 + L2 + 3), px(m, x0 + bx + w + 3, y0 + L2 + 3), px(m, x0 + bx + w + 3, y0 + L2), px(m, x0 + bx + w + 3, y0 + L2 + 6), px(m, x0 + bx + w + 3, y0 + L2 + 7))
+       for x0, y0, bx, w, _ in STRIP.values()], [(1, 1, 1, 1, 0)] * 4)
+check('strips: line 2 label Pedal at x0 + 3 (Kick, hi-hat); Ext: none (0.12)', [cols(m, x0 + 3, y0 + L2, pw(t)) == render(t) for (x0, y0, *_), t in zip(list(STRIP.values())[2:], ('Pedal', 'Pedal'))], [True] * 2)
+check('strips: no V: (0.12): nothing left of the bars on line 2 of Ext, nothing between Pedal and the bar on Kick',
+      [any(px(m, x, y0 + L2 - 1 + r) for x in range(x0 + 1, x0 + 3) for r in range(9)) for x0, y0, *_ in list(STRIP.values())[:2]] +
+      [any(px(m, x, STRIP['Kick'][1] + L2 + r) for x in range(120 + 3 + pw('Pedal') + 1, 120 + HB) for r in range(7))], [False] * 3)
 for i, nm in ((8, b'SM_EXT1_A'), (10, b'SM_EXT2_A'), (11, b'SM_KCK_A'), (12, b'SM_HHO_A'), (14, b'SM_HHC_A')):
     named(m, i, nm); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(B.VS + 44, bytes([14])); draw(m)
-def sshows(m, k, t): x0, y0, _ = STRIP[k]; return shows(m, 0, t, x0=x0, right=115 - pw('0') - 4, y=y0 + 3)
+def sshows(m, k, t, left=3): x0, y0, *_, rx = STRIP[k]; return shows(m, 0, t, x0=x0, right=rx - pw('0') - 4, left=left, y=y0 + L1)
+EL, EL2 = 3 + pw('E1') + 4, 3 + pw('E2') + 4   # 0.12: the role after 'E1 ' / 'E2 '
 HL = 3 + pw('Hi-Hat') + 4
 check('strips: line 1: the role for Ext1, Ext2, the label for Kick',
-      [sshows(m, 'Ext1', 'EXT1'), sshows(m, 'Ext2', 'EXT2'), sshows(m, 'Kick', 'Kick')],
+      [sshows(m, 'Ext1', 'EXT1', EL), sshows(m, 'Ext2', 'EXT2', EL2), sshows(m, 'Kick', 'Kick')],
       [drawn('EXT1'), drawn('EXT2'), drawn('Kick')])
+check('strips (0.12): Ext titles E1 / E2 at x0 + 3', [cols(m, STRIP[k][0] + 3, L1, pw(t)) == render(t) for k, t in (('Ext1', 'E1'), ('Ext2', 'E2'))], [True, True])
 draw(m)
-check('strips: no role (an empty card name) -> the input label (0.3S)', (m.mu.mem_write(KIT + 0x1000 + 0x88 * 10 + 0x70, b'\0'), draw(m), sshows(m, 'Ext2', 'Ext2'))[2], drawn('Ext2'))
+check('strips: no role (an empty card name) -> E2 N/A (0.12; 0.3S: the input label)', (m.mu.mem_write(KIT + 0x1000 + 0x88 * 10 + 0x70, b'\0'), draw(m), sshows(m, 'Ext2', 'N/A', EL2))[2], drawn('N/A'))
 # 0.3N pedal tile: 'Hi-Hat' and CLS MID OPN (the zone of VS + 33 inverted), 'Pedal' and a bar of VS + 33 (255 = closed)
 PX0, PY0 = 0, GY + 3 * CH
 SW = [pw(t) for t in B.STATES]
@@ -1054,8 +1064,8 @@ def ptile(raw, st, top=0, thr=(255, 255)):
     m = var(grid()); m.mu.mem_write(B.VS + 33, bytes([raw])); m.mu.mem_write(B.PSTATE, bytes([st])); m.mu.mem_write(B.VS2 + 62, bytes([top]))
     m.mu.mem_write(B.HHTHR, bytes(thr)); draw(m)
     LX = labels(thr[0], thr[1], max(top, 36))
-    bar = sum(px(m, PX0 + BX + i, PY0 + 14) for i in range(HW))
-    inv = [px(m, PX0 + LX[z] - 2, PY0 + 2) for z in range(3)]
+    bar = sum(px(m, PX0 + BX + i, PY0 + L2 + 3) for i in range(HW))
+    inv = [px(m, PX0 + LX[z] - 2, PY0 + L1 - 1) for z in range(3)]
     return bar, inv
 check('pedal tile: state 0 (open) at rest (raw 36 of 36) -> OPN inverted, empty bar', ptile(36, 0), (0, [1, 0, 0]))
 check('pedal tile: state 1, raw 18 of rest 36 -> MID, (35 - 18) / 35 of the bar (4 % dead zone)', ptile(18, 1), (tpos(18, 36), [0, 1, 0]))
@@ -1063,14 +1073,14 @@ check('pedal tile: state 2 (closed), raw 0 -> CLS, full bar', ptile(0, 2), (HW, 
 check('pedal tile: the rest reference (142) is the scale: 71 -> (137 - 71) / 137', ptile(71, 1, top=142)[0], tpos(71, 142))
 check('pedal tile: raw past the scale counts as rest', ptile(50, 0)[0], 0)
 check('pedal tile: the zone follows the stock state, not the raw (raw 0 with state 0 -> OPN)', ptile(0, 0)[1], [1, 0, 0])
-def ticks(m): return [x - PX0 for x in range(PX0 + HB + 1, PX0 + 116) if px(m, x, PY0 + 18)]
+def ticks(m): return [x - PX0 for x in range(PX0 + HB + 1, PX0 + 116) if px(m, x, PY0 + L2 + 7)]
 m = var(grid()); m.mu.mem_write(B.VS2 + 62, bytes([142])); m.mu.mem_write(B.HHTHR, bytes([135, 100])); draw(m)
 check('pedal tile: ticks under the bar at the raw thresholds 135 (open) and 100 (closed) of 142', ticks(m), [BX + tpos(135, 142), BX + tpos(100, 142)])
 x = PX0 + BX + tpos(100, 142)
-check('pedal tile: a tick inverts the bar inside, the outline kept (pressed: through the fill)', ([px(m, x, PY0 + y) for y in range(12, 17)], px(m, x, PY0 + 11), px(m, x, PY0 + 17)), ([1, 0, 0, 0, 1], 1, 1))
+check('pedal tile: a tick inverts the bar inside, the outline kept (pressed: through the fill)', ([px(m, x, PY0 + y) for y in range(L2 + 1, L2 + 6)], px(m, x, PY0 + L2), px(m, x, PY0 + L2 + 6)), ([1, 0, 0, 0, 1], 1, 1))
 m.mu.mem_write(B.VS + 33, bytes([142])); draw(m)
-check('pedal tile: ...and at rest (empty bar) a dark notch', [px(m, x, PY0 + y) for y in range(12, 17)], [1] * 5)
-def lab(m, to, tc, M): return [cols(m, PX0 + x, PY0 + 3, w) == render(t) or cols(m, PX0 + x, PY0 + 3, w) == [~c & 0xFF for c in render(t)] for x, w, t in zip(labels(to, tc, M), LW, B.HSTATES)]
+check('pedal tile: ...and at rest (empty bar) a dark notch', [px(m, x, PY0 + y) for y in range(L2 + 1, L2 + 6)], [1] * 5)
+def lab(m, to, tc, M): return [cols(m, PX0 + x, PY0 + L1, w) == render(t) or cols(m, PX0 + x, PY0 + L1, w) == [~c & 0xFF for c in render(t)] for x, w, t in zip(labels(to, tc, M), LW, B.HSTATES)]
 check('pedal tile: labels where the placement puts them (135 / 100 of 142: OPN at its limit, MID pushed right)', (lab(m, 135, 100, 142), labels(135, 100, 142)[0]), ([True] * 3, LO))
 m.mu.mem_write(B.HHTHR, bytes([100, 30])); draw(m)
 l = labels(100, 30, 142)
@@ -1079,8 +1089,8 @@ m.mu.mem_write(B.HHTHR, bytes([232, 100])); draw(m)
 check('pedal tile: a threshold past the scale (232 > 142) has no tick', ticks(m), [BX + tpos(100, 142)])
 check('pedal tile: labels stay apart, inside the tile, clear of Hi-Hat, for any thresholds', all(LO <= a and a + LW[0] + 5 <= b and b + LW[1] + 5 <= c and c + LW[2] <= HI for to in range(0, 256, 17) for tc in range(0, 256, 17) for M in (36, 142, 255) for a, b, c in [labels(to, tc, M)]), True)
 m = var(grid()); m.mu.mem_write(B.PSTATE, b'\0'); m.mu.mem_write(B.HHTHR, bytes([255, 255])); draw(m)
-check('pedal tile: the bar outline from HB to x0 + 116', (px(m, PX0 + HB, PY0 + 14), px(m, PX0 + 116, PY0 + 14)), (1, 1))
-check('pedal tile: no hat role or V: on line 2 (Pedal instead)', any(px(m, PX0 + 3 + x, PY0 + 11 + y) for x in range(5) for y in range(7)), True)
+check('pedal tile: the bar outline from HB to x0 + 116', (px(m, PX0 + HB, PY0 + L2 + 3), px(m, PX0 + 116, PY0 + L2 + 3)), (1, 1))
+check('pedal tile: no hat role or V: on line 2 (Pedal instead)', any(px(m, PX0 + 3 + x, PY0 + L2 + y) for x in range(5) for y in range(7)), True)
 check('pedal tile: a change of the raw reading or the stock state redraws (the thresholds too, 0.3R)', (draw(m), draw(m), (m.mu.mem_write(B.VS + 33, bytes([5])), draw(m))[1], (m.mu.mem_write(B.PSTATE, b'\1'), draw(m))[1]), (0, 0, 0x7FFF, 0x7FFF))
 m = grid(); loading(m, 9, 0, 5, 10)
 for i in range(8, 17): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')
@@ -1088,17 +1098,14 @@ m.mu.mem_write(B.VS + 40, bytes([127] * 4)); draw(m)
 # 0.3S: while a group is still to load its two lines stay: line 1 the role (or the label) and 'A...' / 'B...' (the
 # loader on one of its inputs) or '...' in the tempo field; line 2 the label, 'V:' and the bar in place, showing
 # the group's progress. The hi-hat tile: 'Hi-Hat' and the field, 'Pedal' and the progress where the pedal bar is.
-def lbar(m, k):
-    x0, y0, _ = STRIP[k]
-    return sum(px(m, x0 + BX + i, y0 + 14) for i in range(HW)) if k == 'HHat' else sbar(m, k)
-LW_ = {'Ext1': SB, 'Ext2': SB, 'Kick': SB, 'HHat': HW}
-def l1(m, k, t): x0, y0, _ = STRIP[k]; return lf(m, x0, y0, t, right=115, y=3)
+def lbar(m, k): return sbar(m, k)
+def l1(m, k, t): x0, y0, *_, rx = STRIP[k]; return lf(m, x0, y0, t, right=rx, y=L1)
 check('strips while loading: Ext1 (8 in, 9 A half) 75 %, the rest waiting at 0', [lbar(m, k) for k in ('Ext1', 'Ext2', 'Kick', 'HHat')], [75 * SB // 100, 0, 0, 0])
-check('strips while loading: Ext1 reads A.. (50 %), the rest the waiting dot', [l1(m, 'Ext1', 'A..')] + [wdot(m, STRIP[k][0], STRIP[k][1], f, right=115, y=3) for k, f in (('Ext2', 10), ('Kick', 11), ('HHat', 12))], [True] * 4)
-check('strips while loading: line 2 labels and V: in place (Ext1, Ext2, Pedal, Pedal)', [any(px(m, x0 + 3 + x, y0 + 11 + y) for x in range(5) for y in range(7)) for x0, y0, _ in STRIP.values()], [True] * 4)
-check('strips while loading: the bar outlines where the loaded bars are', [(px(m, x0 + bx, y0 + 14), px(m, x0 + 116, y0 + 14)) for x0, y0, bx in [STRIP[k] for k in ('Ext1', 'Ext2', 'Kick')]] + [(px(m, HB, STRIP['HHat'][1] + 14), px(m, 116, STRIP['HHat'][1] + 14))], [(1, 1)] * 4)
-check('strips while loading: the hi-hat tile has no OPN MID CLS and no ticks', (any(px(m, x, STRIP['HHat'][1] + 3 + y) for x in range(LO, 116 - LFW - 4) for y in range(7)), any(px(m, x, STRIP['HHat'][1] + 18) for x in range(HB + 1, 116))), (False, False))
-def l1left(m, k): x0, y0, _ = STRIP[k]; return cols(m, x0 + 3, y0 + 3, 33)
+check('strips while loading: Ext1 reads A.. (50 %), the rest the waiting dot', [l1(m, 'Ext1', 'A..')] + [wdot(m, STRIP[k][0], STRIP[k][1], f, right=STRIP[k][4], y=L1) for k, f in (('Ext2', 10), ('Kick', 11), ('HHat', 12))], [True] * 4)
+check('strips while loading: line 2: the bar outline at the left of Ext, Pedal on Kick and the hi-hat', [any(px(m, x0 + 3 + x, y0 + L2 + y) for x in range(5) for y in range(7)) for x0, y0, *_ in STRIP.values()], [True] * 4)
+check('strips while loading: the bar outlines where the loaded bars are', [(px(m, x0 + bx, y0 + L2 + 3), px(m, x0 + bx + w + 3, y0 + L2 + 3)) for x0, y0, bx, w, _ in STRIP.values()], [(1, 1)] * 4)
+check('strips while loading: the hi-hat tile has no OPN MID CLS and no ticks', (any(px(m, x, STRIP['HHat'][1] + L1 + y) for x in range(LO, 116 - LFW - 4) for y in range(7)), any(px(m, x, STRIP['HHat'][1] + L2 + 7) for x in range(HB + 1, 116))), (False, False))
+def l1left(m, k): x0, y0, *_ = STRIP[k]; return cols(m, x0 + 3, y0 + L1, 33)
 before = [l1left(m, k) for k in STRIP]
 m.mu.mem_write(KIT + 8, b'\3'); draw(m)
 check('strips while loading: line 1 left (role or label) the same as once loaded', ([any(c) for c in before], [l1left(m, k) for k in STRIP]), ([True] * 4, before))
@@ -1136,7 +1143,7 @@ def tempo(m, g):                     # what bpmof shows: a count and surplus as 
     if f & 4: return v
     b = 120000 // v if v else 0
     return b if 30 <= b <= 300 else 0
-def right(m, i, t, x0=None, y=5, r=77):
+def right(m, i, t, x0=None, y=L1, r=77):
     cx, cy = CELL[i] if x0 is None else (x0, 0); w = pw(t)
     return cols(m, cx + r - w + 1, cy + y, w) == render(t)
 m = grid(); hitat(m, 1, 10000)
@@ -1163,15 +1170,15 @@ check('tempo: HITWIN after the hit it reads 0 and the grid redraws', (tempo(m, 3
 m = grid(); named(m, 8, b'SM_CR2_A'); named(m, 9, b'SM_CHN_A')
 for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 9, 5000); hitat(m, 8, 6000); draw(m)
-check('tempo: Ext1 inputs 8 and 9 share one tempo; the role is the input hit last', (tempo(m, 8), shows(m, 0, 'Crash 2', x0=0, right=115 - pw('120') - 4, y=3), right(m, 0, '120', x0=0, y=3, r=115)), (120, drawn('Crash 2'), True))
+check('tempo: Ext1 inputs 8 and 9 share one tempo; the role is the input hit last; the tile shows its velocity (0.12A: 80; was the tempo)', (tempo(m, 8), shows(m, 0, 'Crash 2', x0=0, right=77 - pw('80') - 4, left=EL, y=L1), right(m, 0, '80', x0=0, y=L1, r=77)), (120, drawn('Crash 2'), True))
 hitat(m, 9, 7000); draw(m)
-check('tempo: ...and follows input 9', (shows(m, 0, 'China', x0=0, right=115 - pw('120') - 4, y=3), rd(m.mu, B.VS2 + 55, '<B')), (drawn('China'), 9))
+check('tempo: ...and follows input 9', (shows(m, 0, 'China', x0=0, right=77 - pw('80') - 4, left=EL, y=L1), rd(m.mu, B.VS2 + 55, '<B')), (drawn('China'), 9))
 hitat(m, 10, 7000); hitat(m, 10, 8000); hitat(m, 11, 7000); hitat(m, 11, 7500)
 check('tempo: Ext2 group 9, Kick group 10', (tempo(m, 9), tempo(m, 10)), (120, 240))
 before = bytes(m.mu.mem_read(B.VS2, 64)); hitat(m, 12, 9000); hitat(m, 16, 9500)
 check('tempo: hi-hat hits leave it alone', bytes(m.mu.mem_read(B.VS2, 64)), before)
 m = grid(); draw(m)
-check('tempo: no hits -> 0 on the right of every pad and of Ext1, Ext2, Kick', [right(m, i, '0') for i in range(8)] + [right(m, 0, '0', x0=x0, y=y0 + 3, r=115) for x0, y0, _ in list(STRIP.values())[:3]], [True] * 11)
+check('tempo: no hits -> 0 on the right of every pad and of Ext1, Ext2, Kick', [right(m, i, '0') for i in range(8)] + [right(m, 0, '0', x0=x0, y=y0 + L1, r=rx) for x0, y0, *_, rx in list(STRIP.values())[:3]], [True] * 11)
 m = grid()
 for t in (0, 1000, 2000, 3000): hitat(m, 0, 10000 + t)
 check('tempo: steady 1000-tick hits -> 120, mean of 3', (tempo(m, 0), rd(m.mu, B.VS2 + 44, '<B') >> 6), (120, 2))
@@ -1306,13 +1313,13 @@ check('count: the click 8000 ticks old -> the hit tempo instead (a first hit: 0)
 m = grid(); metro_hit(m, 7, 20000, 0, metro=0)
 check('count: metronome off -> the hit tempo as before', (metro_hit(m, 7, 20000, 1000, metro=0), tempo(m, 7)), ((1000, 9), 120))
 m = grid(); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); metro_hit(m, 3, 30000, 1110); metro_hit(m, 2, 30000, 960); metro_hit(m, 1, 30000, 1512); metro_hit(m, 0, 30000, 2000)
-def rinv(m, i, t): cx, cy = CELL[i]; w = pw(t); return cols(m, cx + 77 - w + 1, cy + 5, w) == [~c & 0xFF for c in render(t)]
+def rinv(m, i, t): cx, cy = CELL[i]; w = pw(t); return cols(m, cx + 77 - w + 1, cy + L1, w) == [~c & 0xFF for c in render(t)]
 check('count: drawn right-aligned: 2 +55 (in the inverted cell), 2 -20, 2& +6, 3 0', (draw(m), rinv(m, 3, '2 +55'), right(m, 2, '2 -20'), right(m, 1, '2& +6'), right(m, 0, '3 0')), (0x7FFF, True, True, True, True))
 m2 = grid(); metro_hit(m2, 5, 30000, 750 + 250 * 4 * 2 - 88, beat=1); metro_hit(m2, 0, 30000, 4 * 250 + 250 + 80); draw(m2)
 check('count: the widest field 4a -44 and 2e +40 fit, the role cut before them', (right(m2, 5, '4a -44'), right(m2, 0, '2e +40'), shows(m2, 0, 'CRASH1', right=77 - pw('2e +40') - 4)), (True, True, drawn(cut('CRASH1', 77 - pw('2e +40') - 4 - 3 + 1))))
 def cellink(m, i): cx, cy = CELL[i]; return px(m, cx + 40, cy + 12)
 check('flash: the out-of-time cell is inverted, the other not', (cellink(m, 3), cellink(m, 2)), (1, 0))
-check('flash: its bar stays readable, the fill white on black', (px(m, CELL[3][0] + 30, CELL[3][1] + 18), px(m, CELL[3][0] + 30, CELL[3][1] + 16), px(m, CELL[2][0] + 30, CELL[2][1] + 18)), (0, 1, 1))
+check('flash: its bar stays readable, the fill white on black', (px(m, CELL[3][0] + 30, CELL[3][1] + L2 + 3), px(m, CELL[3][0] + 30, CELL[3][1] + L2 + 1), px(m, CELL[2][0] + 30, CELL[2][1] + L2 + 3)), (0, 1, 1))
 check('border: kit cell over the flashed P4 -> their line white; P3 | P4 stays black', (px(m, 120, GY + CH), px(m, 80, GY + CH + 10), px(m, 120, GY)), (0, 1, 1))
 metro_hit(m, 4, 30000, 1110); draw(m)
 check('border: P4 | P5 both flashed -> the line between them white, P5 | P2 above black', (px(m, 160, GY + CH + 10), px(m, 200, GY + CH)), (0, 1))
@@ -1354,7 +1361,7 @@ def fstep(m, n=1):
         t = (rd(m.mu, B.TICK) + B.FADEQ) % 2000
         if t < B.FADEQ: m.mu.mem_write(B.SECS, struct.pack('<I', rd(m.mu, B.SECS) + 1))
         m.mu.mem_write(B.TICK, struct.pack('<I', t)); loop(m, 1)
-def hbar(m): return sum(px(m, BX + i, PY0 + 14) for i in range(HW))
+def hbar(m): return sum(px(m, BX + i, PY0 + L2 + 3) for i in range(HW))
 m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.HHSET, bytes([100, 20]))
 m.mu.mem_write(B.PEDAL, bytes([247])); m.mu.mem_write(B.PSTATE, b'\0')       # channel 17: stale at rest
 def feed(m, raws, ch=16):                     # one 0x2724C call and one fade step (one sample) per raw
@@ -1377,7 +1384,7 @@ def want(raw, R, low=0xFF):
     return w - sum(1 for x in t if x < w) + sum(1 for x in t if x >= w)
 check('rest: the bar proportional between rest - PJIT and full at 0 (ticks included)', [b for (_, _, b), r in zip(sweep, [150, 150, 60, 20, 0])], [want(r, rest) for r in [150, 150, 60, 20, 0]])
 check('rest: a steady full press (0) is the lowest reading', m.mu.mem_read(B.HHLOW, 1)[0], 0)
-check('pedal tile: the zone label follows channel 16\'s state (CLS at raw 0)', (lambda mm: (m.run(0x2724C, regs={0: 0, 1: 16}), fstep(m), draw(m), [px(m, x - 2, PY0 + 2) for x in labels(*hthr(rest), rest, 0)])[3])(m), [0, 0, 1])
+check('pedal tile: the zone label follows channel 16\'s state (CLS at raw 0)', (lambda mm: (m.run(0x2724C, regs={0: 0, 1: 16}), fstep(m), draw(m), [px(m, x - 2, PY0 + L1 - 1) for x in labels(*hthr(rest), rest, 0)])[3])(m), [0, 0, 1])
 # drift: a rest that settles 10 lower comes down 1 a second; a held half press does not move it
 m2 = var(grid(), 16); m2.mu.mem_write(KIT + 8, b'\3'); m2.mu.mem_write(B.VS2 + 62, bytes([220])); m2.mu.mem_write(B.HHTOP, bytes([B.HHDRIFT]))   # 0.3Y: the 30 s guard already run out
 feed(m2, [210] * (5 + 25 * 4 - 1))
@@ -1425,10 +1432,10 @@ check('mode: VARIABLE while 0x2724C runs, SWITCH once it stopped for HHLIVE step
 def swtile(st, raw):
     m = grid(); m.mu.mem_write(B.PSTATE, bytes([st])); m.mu.mem_write(B.VS + 33, bytes([raw])); m.mu.mem_write(B.VS2 + 62, bytes([142])); m.mu.mem_write(B.HHTHR, bytes([135, 100])); draw(m); return m
 SWX = [LO, HI - LW[2]]
-def swlab(m): return [cols(m, PX0 + x, PY0 + 3, w) in (render(t), [~c & 0xFF for c in render(t)]) for x, w, t in ((SWX[0], LW[0], 'OPN'), (SWX[1], LW[2], 'CLS'))]
+def swlab(m): return [cols(m, PX0 + x, PY0 + L1, w) in (render(t), [~c & 0xFF for c in render(t)]) for x, w, t in ((SWX[0], LW[0], 'OPN'), (SWX[1], LW[2], 'CLS'))]
 mo, mc = swtile(0, 140), swtile(2, 0)
-check('switch tile: OPN at the left, CLS at the right, no MID', (swlab(mo), any(cols(mo, PX0 + x, PY0 + 3, 1)[0] for x in range(SWX[0] + LW[0] + 3, SWX[1] - 3))), ([True, True], False))
-check('switch tile: the stock state inverted (open: OPN, closed: CLS)', ([px(mo, PX0 + SWX[0] - 2, PY0 + 2), px(mo, PX0 + SWX[1] - 2, PY0 + 2)], [px(mc, PX0 + SWX[0] - 2, PY0 + 2), px(mc, PX0 + SWX[1] - 2, PY0 + 2)]), ([1, 0], [0, 1]))
+check('switch tile: OPN at the left, CLS at the right, no MID', (swlab(mo), any(cols(mo, PX0 + x, PY0 + L1, 1)[0] for x in range(SWX[0] + LW[0] + 3, SWX[1] - 3))), ([True, True], False))
+check('switch tile: the stock state inverted (open: OPN, closed: CLS)', ([px(mo, PX0 + SWX[0] - 2, PY0 + L1 - 1), px(mo, PX0 + SWX[1] - 2, PY0 + L1 - 1)], [px(mc, PX0 + SWX[0] - 2, PY0 + L1 - 1), px(mc, PX0 + SWX[1] - 2, PY0 + L1 - 1)]), ([1, 0], [0, 1]))
 check('switch tile: two-state bar, empty open (whatever the raw), full closed, no ticks', (hbar(swtile(0, 0)), hbar(mc), ticks(mc)), (0, HW, []))
 m = on(M()); sample(m); m.mu.mem_write(B.HHTHR, bytes([232, 100])); m.mu.mem_write(B.VS2 + 62, bytes([142])); loop(m, 3)
 check('switch mode: the thresholds stay the stock\'s', thr(m), (232, 100))
@@ -1505,19 +1512,30 @@ m = M(); m.mu.mem_write(B.SBARM, b'\1\1'); settab(m); m.run(0x14206)
 check('boost: off at start-up, SARR filled from the table', (list(m.mu.mem_read(B.SBARM, 2)), sarr(m)), ([0, 0], TABV))
 m = M(); m.run(ENT['vdraw'])
 check('boost: a fresh view state starts with it off', list(m.mu.mem_read(B.SBARM, 2)), [0, 0])
-# 'S+' at the bottom left of the kit cell, drawn in the cell's text colour (white on the inverted cell)
-def kitcell(m): return [px(m, x, y) for y in range(GY + 1, GY + CH) for x in range(KX + 1, KX + CW)]
+# 0.12: the kit tile's four icons in fixed slots on its bottom line (mirror, S+, lock, target), white on the inverted tile
+# when on, dotted (only the pixels whose x + y is even) when off
+def kitcell(m): return [px(m, x, y) for y in range(KY + 1, KY + KTH) for x in range(KX + 1, KX + CW)]
+def icon_is(m, i, on):
+    want = []
+    for k, c in enumerate(B.ICONS[i]):
+        x = B.ICON_X[i] + k
+        want.append(~(c if on else c & (0x55 if (x + B.ICON_Y) % 2 == 0 else 0xAA)) & 0xFF)
+    return cols(m, B.ICON_X[i], B.ICON_Y, len(want)) == want
+def iconbox(i): return {(x, y) for x in range(B.ICON_X[i], B.ICON_X[i] + len(B.ICONS[i])) for y in range(B.ICON_Y, B.ICON_Y + 7)}
+check('icons (0.12): four slots inside the tile, apart, on the bottom line under the beat circles',
+      (B.ICON_X[0] > KX + 1, B.ICON_X[3] + 7 < KX + CW, all(B.ICON_X[i] + len(B.ICONS[i]) + 5 < B.ICON_X[i + 1] for i in range(3)), B.ICON_Y >= KY + 37, B.ICON_Y + 7 < KY + KTH),
+      (True, True, True, True, True))
 m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); draw(m); off = kitcell(m)
+check('icons (0.12): all four off: each dotted', [icon_is(m, i, False) for i in range(4)], [True] * 4)
 m.mu.mem_write(B.SBON, b'\1')
 check('S+: the boost redraws', draw(m), 0x7FFF)
 onc = kitcell(m)
-diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + GY + 1) for i, (a, b) in enumerate(zip(off, onc)) if a != b}
-# 0.8: three rising bars and an up arrow instead of the text 'S+'; 0.8A: a filled arrow with a 3-wide head, every part 1 px apart, 9 wide (was 11)
-SBGLYPH = [0x60, 0, 0x70, 0, 0x78, 0, 0x02, 0x7F, 0x02]
-check('S+: only pixels in the bottom-left corner change (number, name and BPM stay)', (min(x for x, y in diff), max(x for x, y in diff) < KX + 3 + len(SBGLYPH), min(y for x, y in diff) >= GY + 19, max(y for x, y in diff) < GY + 26), (KX + 3, True, True, True))
-check('S+ (0.8): the bars and arrow mark, white on the inverted cell, 9 wide (0.8A), narrower than the old text', (cols(m, KX + 3, GY + 19, len(SBGLYPH)) == [~c & 0xFF for c in SBGLYPH], len(SBGLYPH) == 9 < pw('S+'), px(m, KX + 3 + 9, GY + 22)), (True, True, 1))
+diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(off, onc)) if a != b}
+SBGLYPH = B.ICONS[1]
+check('S+ (0.12): only its slot changes, the icon solid (0.8A: bars and an arrow, 9 wide), the others still dotted',
+      (diff <= iconbox(1), len(diff) > 0, icon_is(m, 1, True), len(SBGLYPH), [icon_is(m, i, False) for i in (0, 2, 3)]), (True, True, True, 9, [True] * 3))
 m2 = grid(); loading(m2, 3, 0, 5, 10); m2.mu.mem_write(B.SBON, b'\1'); draw(m2)
-check('S+: not drawn while the kit bar is on that line', px(m2, KX + 4, GY + 20), 0)
+check('S+ (0.12): drawn while the kit loads too, the kit bar on the stat line untouched', (icon_is(m2, 1, True), px(m2, KX + 4, KY + 21)), (True, 0))
 
 m = grid(); layered(m, 0)
 hit(m, 0, 100)
@@ -1640,7 +1658,7 @@ check('N/A (0.3Z): a built-in sample (location 0, number 89) keeps its stock rol
 m = grid()
 for i in (8, 9, 10, 11): named(m, i, b'SM_CR2_A'); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1'); nolayers(m, i)
 draw(m)
-check('N/A (0.3Z): Ext1 (inputs 8, 9) and Ext2 (10) with no samples -> N/A; the Kick strip keeps its label', [sshows(m, 'Ext1', 'N/A'), sshows(m, 'Ext2', 'N/A'), sshows(m, 'Kick', 'Kick')], [drawn('N/A'), drawn('N/A'), drawn('Kick')])
+check('N/A (0.3Z): Ext1 (inputs 8, 9) and Ext2 (10) with no samples -> N/A; the Kick strip keeps its label', [sshows(m, 'Ext1', 'N/A', EL), sshows(m, 'Ext2', 'N/A', EL2), sshows(m, 'Kick', 'Kick')], [drawn('N/A'), drawn('N/A'), drawn('Kick')])
 
 # Left / Right on the grid switch kits whatever field the home page's cursor is on
 HTAB = 0x100029C4
@@ -1846,7 +1864,7 @@ check('kit lock (0.4): unlocked: each gate calls its stock routine', [gate(m, e)
 
 # the kit cell: arrows point in at the number (>12<) in the outward arrows' columns, both whatever the kit;
 # a 7x7 padlock at the bottom right, opposite S+; unlocked the cell is as before
-def acols(m, x0): return [sum(1 - px(m, x, y) for y in range(GY + 1, GY + 10)) for x in range(x0, x0 + 4)]
+def acols(m, x0): return [sum(1 - px(m, x, y) for y in range(KY + 1, KY + 10)) for x in range(x0, x0 + 4)]
 def kc(num0=4, lock=0, metro=0, bpm=96, flag=3):
     m = grid(); m.mu.mem_write(KIT + 0x7EC4, bytes([num0])); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(KIT + 8, bytes([flag]))
     m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm))
@@ -1856,22 +1874,22 @@ check('kit cell (0.4): unlocked: outward arrows <12>', (acols(u, KX + 24), acols
 check('kit cell (0.4): locked: inward arrows >12< in the same columns', (acols(l, KX + 24), acols(l, KX + 52)), ([7, 5, 3, 1], [1, 3, 5, 7]))
 check('kit cell (0.4): locked: the number line\'s ink in the same columns as unlocked (nothing shifts)', kitnum(l), kitnum(u))
 check('kit cell (0.4): locked, first and last kit: both arrows', [(acols(kc(n, 1), KX + 24), acols(kc(n, 1), KX + 52)) for n in (0, 19)], [([7, 5, 3, 1], [1, 3, 5, 7])] * 2)
-LOCKGLYPH = [0x78, 0x7E, 0x79, 0x49, 0x79, 0x7E, 0x78]
-check('kit cell (0.4): locked: a 7x7 padlock at the bottom right (x + 71..77, the S+ line), white on the cell', cols(l, KX + 71, GY + 19, 7), [~c & 0xFF for c in LOCKGLYPH])
-check('kit cell (0.4): unlocked: no padlock', cols(u, KX + 71, GY + 19, 7), [0xFF] * 7)
-diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + GY + 1) for i, (a, b) in enumerate(zip(kitcell(u), kitcell(l))) if a != b}
+LOCKGLYPH = B.ICONS[2]
+check('kit cell (0.12): locked: the padlock solid in its slot (0.4: a 7x7 padlock), unlocked: dotted', (icon_is(l, 2, True), icon_is(u, 2, False)), (True, True))
+diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(kitcell(u), kitcell(l))) if a != b}
 check('kit cell (0.4): locked vs unlocked: only the arrows\' and the padlock\'s pixels differ',
-      all((KX + 24 <= x <= KX + 27 or KX + 52 <= x <= KX + 55) and GY + 3 <= y <= GY + 9 or KX + 71 <= x <= KX + 77 and GY + 19 <= y <= GY + 25 for x, y in diff), True)
-check('kit cell (0.4): the rest of the grid is the same', [px(u, x, y) == px(l, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and GY < y < GY + CH)].count(False), 0)
+      all((KX + 24 <= x <= KX + 27 or KX + 52 <= x <= KX + 55) and KY + 3 <= y <= KY + 9 or (x, y) in iconbox(2) for x, y in diff), True)
+check('kit cell (0.4): the rest of the grid is the same', [px(u, x, y) == px(l, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and KY < y < KY + KTH)].count(False), 0)
 for bpm in (96, 120, B.TMAX):
     lm = kc(lock=1, metro=1, bpm=bpm); um = kc(metro=1, bpm=bpm)
-    check(f'kit cell (0.4): locked, metronome on at {bpm}: BPM line as unlocked, the padlock clear of it', (max(tink(um)) < KX + 70, cols(lm, KX + 71, GY + 19, 7), [x for x in tink(lm) if x < KX + 70] == tink(um)), (True, [~c & 0xFF for c in LOCKGLYPH], True))
+    check(f'kit cell (0.4): locked, metronome on at {bpm}: the stat line as unlocked, the padlock solid', (tink(lm) == tink(um), icon_is(lm, 2, True)), (True, True))
 sb = kc(lock=1); sb.mu.mem_write(B.SBON, b'\1'); draw(sb)
-check('kit cell (0.4): locked with S+: both corners', (cols(sb, KX + 3, GY + 19, len(SBGLYPH)) == [~c & 0xFF for c in SBGLYPH], cols(sb, KX + 71, GY + 19, 7)), (True, [~c & 0xFF for c in LOCKGLYPH]))
+check('kit cell (0.4): locked with S+: both solid', (icon_is(sb, 1, True), icon_is(sb, 2, True)), (True, True))
 def kload(lock):
     m = grid(); loading(m, 3, 0, 5, 10); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); draw(m); return m
 lm, um = kload(1), kload(0)
-check('kit cell (0.4): locked while a kit loads: inward arrows (unlocked: none), no padlock over the kit bar', (acols(lm, KX + 24), acols(lm, KX + 52), acols(um, KX + 24), acols(um, KX + 52), [px(lm, x, y) == px(um, x, y) for x in range(KX + 60, KX + CW) for y in range(GY + 11, GY + CH)].count(False)), ([7, 5, 3, 1], [1, 3, 5, 7], [0] * 4, [0] * 4, 0))
+check('kit cell (0.4): locked while a kit loads: inward arrows (unlocked: none), the padlock solid, the kit bar the same',
+      (acols(lm, KX + 24), acols(lm, KX + 52), acols(um, KX + 24), acols(um, KX + 52), icon_is(lm, 2, True), [px(lm, x, y) == px(um, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 11, KY + 37)].count(False)), ([7, 5, 3, 1], [1, 3, 5, 7], [0] * 4, [0] * 4, True, 0))
 
 # the stock home screen (view off): its kit line 0x10EBE, run for real. A card kit's inverted 'C' right-aligned at
 # 0xEF becomes 'LC'; a built-in kit gets an inverted 'L' in the same place
@@ -2574,22 +2592,20 @@ MIRGLYPH = [0x22, 0x72, 0x22, 0x22, 0x22, 0x27, 0x22]
 def kcm(mirror, **kw):
     m = kc(**kw); setmr(m, mirror); draw(m); return m
 u, o = kcm(0), kcm(1)
-check('mirror mark (0.8): on: the mark at the top left of the kit cell', cols(o, KX + 3, GY + 3, 7), [~c & 0xFF for c in MIRGLYPH])
-check('mirror mark (0.8): off: none', cols(u, KX + 3, GY + 3, 7), [0xFF] * 7)
-diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + GY + 1) for i, (a, b) in enumerate(zip(kitcell(u), kitcell(o))) if a != b}
-check('mirror mark (0.8): only the mark\'s pixels differ, and the rest of the grid is the same',
-      (all(KX + 3 <= x <= KX + 9 and GY + 3 <= y <= GY + 9 for x, y in diff), [px(u, x, y) == px(o, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and GY < y < GY + CH)].count(False)), (True, 0))
+check('mirror icon (0.12): on: solid in the first slot (0.8: the 7x7 mirror mark); off: dotted', (icon_is(o, 0, True), icon_is(u, 0, False), B.ICONS[0] == MIRGLYPH), (True, True, True))
+diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(kitcell(u), kitcell(o))) if a != b}
+check('mirror icon: only its pixels differ, and the rest of the grid is the same',
+      (diff <= iconbox(0), [px(u, x, y) == px(o, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and KY < y < KY + KTH)].count(False)), (True, 0))
 m = kc(); draw(m); setmr(m, 1)
-check('mirror mark (0.8): the redraw signature follows the mirror', (draw(m), draw(m)), (0x7FFF, 0))
+check('mirror icon: the redraw signature follows the mirror', (draw(m), draw(m)), (0x7FFF, 0))
 for nm, kw in (('first kit', dict(num0=0)), ('last kit', dict(num0=19)), ('locked', dict(lock=1)), ('metronome on 280', dict(metro=1, bpm=B.TMAX)), ('locked, metronome on 96', dict(lock=1, metro=1, bpm=96))):
     a, b = kcm(0, **kw), kcm(1, **kw)
-    d = [(x, y) for x in range(KX + 1, KX + CW) for y in range(GY + 1, GY + CH) if px(a, x, y) != px(b, x, y)]
-    check(f'mirror mark (0.8): {nm}: the mark drawn, clear of the arrows, number, name and the bottom line',
-          (cols(b, KX + 3, GY + 3, 7) == [~c & 0xFF for c in MIRGLYPH], all(KX + 3 <= x <= KX + 9 and GY + 3 <= y <= GY + 9 for x, y in d)), (True, True))
+    d = {(x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 1, KY + KTH) if px(a, x, y) != px(b, x, y)}
+    check(f'mirror icon: {nm}: solid, only its slot changes', (icon_is(b, 0, True), d <= iconbox(0)), (True, True))
 a = kcm(1, lock=1, metro=1, bpm=96); a.mu.mem_write(B.SBON, b'\1'); draw(a)
-check('mirror mark (0.8): with S+ and the lock: all three corner marks', (cols(a, KX + 3, GY + 3, 7) == [~c & 0xFF for c in MIRGLYPH], cols(a, KX + 3, GY + 19, len(SBGLYPH)) == [~c & 0xFF for c in SBGLYPH], cols(a, KX + 71, GY + 19, 7)), (True, True, [~c & 0xFF for c in LOCKGLYPH]))
+check('icons: mirror, S+ and the lock on, the target off', [icon_is(a, i, i < 3) for i in range(4)], [True] * 4)
 a, b = kload(0), kload(0); setmr(b, 1); draw(b)
-check('mirror mark (0.8): while a kit loads: drawn, the kit bar untouched', (cols(b, KX + 3, GY + 3, 7) == [~c & 0xFF for c in MIRGLYPH], [(x, y) for x in range(KX + 1, KX + CW) for y in range(GY + 10, GY + CH) if px(a, x, y) != px(b, x, y)]), (True, []))
+check('mirror icon: while a kit loads: solid, nothing else changes', (icon_is(b, 0, True), {(x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 1, KY + KTH) if px(a, x, y) != px(b, x, y)} <= iconbox(0)), (True, True))
 
 
 # ---- 0.9 training mode ------------------------------------------------------------------------------------------------
@@ -2831,22 +2847,22 @@ def hhblink(m):
     return [(x, y) for x in range(240) for y in range(120) if ((on_[(y >> 3) * 240 + x] ^ off_[(y >> 3) * 240 + x]) >> (y & 7)) & 1]
 dif = hhblink(m)
 check('0.9 hi-hat tile (pedal on SWITCH): the OPN box blinks inverted, nothing else',
-      (bool(dif), {(x, y) for x, y in dif} == {(x, y) for x in range(LO - 2, LO + LW[0] + 2) for y in range(PY0 + 2, PY0 + 11)}), (True, True))
+      (bool(dif), {(x, y) for x, y in dif} == {(x, y) for x in range(LO - 2, LO + LW[0] + 2) for y in range(PY0 + L1 - 1, PY0 + L1 + 8)}), (True, True))
 var(m); dif = hhblink(m)
-opn = [x for x in range(120) if cols(m, x, PY0 + 3, LW[0]) in (render('OPN'), [~c & 0xFF for c in render('OPN')])]
+opn = [x for x in range(120) if cols(m, x, PY0 + L1, LW[0]) in (render('OPN'), [~c & 0xFF for c in render('OPN')])]
 check('0.9 hi-hat tile (VARIABLE): the box around OPN (where the pedal tile puts it) blinks inverted, nothing else',
-      (bool(dif), {(x, y) for x, y in dif} == {(x, y) for x in range(opn[0] - 2, opn[0] + LW[0] + 2) for y in range(PY0 + 2, PY0 + 11)} if opn else None), (True, True))
+      (bool(dif), {(x, y) for x, y in dif} == {(x, y) for x in range(opn[0] - 2, opn[0] + LW[0] + 2) for y in range(PY0 + L1 - 1, PY0 + L1 + 8)} if opn else None), (True, True))
 # the Kick tile: inverted for TRFLT ticks when the kick input's note (step 14) is due
 t14 = T0 + 7 * bt + bt // 2
 at(m, t14 - 1); loop(m, 1); fm0 = trb(m, B.T_FM)
 at(m, t14); loop(m, 1); fm1 = trb(m, B.T_FM); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
-x0, y0, _ = STRIP['Kick']; kin = px(m, x0 + 60, y0 + 9)
+x0, y0, *_ = STRIP['Kick']; kin = px(m, x0 + 60, y0 + 9)
 at(m, t14 + B.TRFLT); loop(m, 1)
 check('0.9 kick tile: inverted when its hit is due, for TRFLT ticks', (fm0, fm1, kin, trb(m, B.T_FM)), (0, 4, 1, 0))
 # the target at the kit cell's top right while the run is on
-check('0.9 mark: the target (7x7 ring and cross) at KX + 71, GY + 3, white on the inverted cell', cols(m, KX + 71, GY + 3, 7), [~c & 0xFF for c in B.MARK9])
+check('0.9 target icon (0.12): solid in the fourth slot while the run is on (a 7x7 ring and cross)', (icon_is(m, 3, True), B.ICONS[3] == B.MARK9), (True, True))
 m2 = trm(); m2.mu.mem_write(B.VS + 7, b'\1'); draw(m2)
-check('0.9 mark: none with training off', cols(m2, KX + 71, GY + 3, 7), [0xFF] * 7)
+check('0.9 target icon: dotted with training off', icon_is(m2, 3, False), True)
 # hits against the steps: in time (the 0.4A limit, 50 ms at 60 BPM), early, late, wrong pad; the bar's result
 m = gm(); click(m, T0, beat=0)
 for k in range(1, 5): click(m, T0 + k * bt)
@@ -2885,19 +2901,29 @@ for k in range(5, 9): click(m, T0 + k * bt)
 check('0.9 bar: at the next bar its result (in time 3 of 14 expected) and the totals', (trb(m, B.T_RM), trb(m, B.T_RE), [trb(m, B.T_TOT + 2 * k, '<H') for k in range(6)], list(m.mu.mem_read(TR + B.T_BM, 4))),
       (3, 14, [1, 3, 1, 1, 1, 14], [0, 0, 0, 0]))
 m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
-def kline_is(m, t): x0 = min(tink(m)); return cols(m, x0, GY + 19, pw(t)) == [~c & 0xFF for c in render(t)]
+def stat(right, bpm):
+    """0.12: a lesson's stat line: '<bpm> BPM' from KX + 2 (' BPM' left out when it would come closer than a space to the
+    right part), the right part right-aligned to KX + 78 -> (left text, its x, right x)"""
+    l = f'{bpm} BPM'
+    if pw(l) + 3 + pw(right) > 77: l = f'{bpm}'
+    return l, KX + 2, KX + 79 - pw(right)
+def kline_is(m, right, bpm):
+    l, lx, rx = stat(right, bpm)
+    inv = lambda t: [~c & 0xFF for c in render(t)]
+    gap = all(px(m, x, y) for x in range(lx + pw(l), rx) for y in range(KY + 20, KY + 27))
+    return cols(m, lx, KY + 20, pw(l)) == inv(l) and (not right or cols(m, rx, KY + 20, pw(right)) == inv(right)) and gap
 check('0.9 bar: the kit cell shows "3/14 60" instead of "BPM: 60" (0.11: with the bar\'s drift, 5 hits on notes '
-      '+49 +1 -60 +50 0 ms: a mean of 8 ms late, "3/14 >8 60")', kline_is(m, '3/14 \x818 60'), True)
-def ksteady(m, t, dur, step=50):
+      '+49 +1 -60 +50 0 ms: a mean of 8 ms late, "3/14 >8 60")', kline_is(m, '3/14', 60), True)
+def ksteady(m, t, bpm, dur, step=50):
     """the kit line reads t at every redraw from now for dur ticks (redrawn every step ticks)"""
     t0, got = tnow(m), []
     for dt in range(0, dur, step):
-        at(m, t0 + dt); loop(m, 1); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); got.append(kline_is(m, t))
+        at(m, t0 + dt); loop(m, 1); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); got.append(kline_is(m, t, bpm))
     return all(got)
 check('0.10C bar: the result stays steady past TRRES (0.9 to 0.10B: back to BPM after 2 s, so it switched every bar)',
-      ksteady(m, '3/14 \x818 60', B.TRRES + 400), True)
+      ksteady(m, '3/14', 60, B.TRRES + 400), True)
 at(m, tnow(m) + 10 * B.TRRES); loop(m, B.EVERY); draw(m)
-check('0.10C bar: ...still there 20 s on with no bar ending (the clock stopped)', kline_is(m, '3/14 \x818 60'), True)
+check('0.10C bar: ...still there 20 s on with no bar ending (the clock stopped)', kline_is(m, '3/14', 60), True)
 m.flush_all()
 check('0.9 log: t(5, in time | expected << 8) at the bar', [e[2:] for e in decode(m.sent) if e[1] == 't'][-1], (5, 3 | 14 << 8))
 # wait for me: the step waits for its hits, wrong pads counted
@@ -2954,9 +2980,9 @@ check('0.9A graduation: every bar passed: 4 in a row step the tempo 5 up (65, 70
 m.flush_all()
 check('0.9A graduation: logged t(8, 65), t(8, 70), t(7, lesson 1)', [e[2:] for e in decode(m.sent) if e[1] == 't' and e[2] in (7, 8)], [(8, 65), (8, 70), (7, 1)])
 m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
-check('0.9A graduation: the kit cell: the bar\'s result, then PASS before the tempo', kline_is(m, '4/4 \x811 70'), True)
+check('0.9A graduation: the kit cell: the bar\'s result, then PASS before the tempo', kline_is(m, '4/4', 70), True)
 at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); draw(m)
-check('0.9A graduation: ...PASS 70', kline_is(m, 'PASS 70'), True)
+check('0.9A graduation: ...PASS 70', kline_is(m, 'PASS', 70), True)
 t = tnow(m) + 10                         # the clicks go on (each one is the next beat)
 tp, t = grun(m, 6, lambda b, k: False, t)
 check('0.9A graduation: bars missed (under 60 %): 2 in a row step it 5 down, not below the start', tp, [70, 65, 65, 60, 60, 60])
@@ -2975,7 +3001,7 @@ for b in range(4):
         t += bt
 click(m, t)
 check('0.9A graduation: a wrong hit over 10 % of the notes fails the bar (no tempo step)', (rd(m.mu, B.TEMPO), trb(m, B.T_STRK)), (60, 0))
-check('0.10C graduation, not passed: the last bar\'s result (4 on time of 4) steady past TRRES', ksteady(m, '4/4 \x811 60', B.TRRES + 400, 100), True)
+check('0.10C graduation, not passed: the last bar\'s result (4 on time of 4) steady past TRRES', ksteady(m, '4/4', 60, B.TRRES + 400, 100), True)
 # free play: no guide, no tempo steps; each hit's slot shows its verdict for TRVERD ticks
 m = kindrun(3)
 check('0.9A free: no guide glow', leds(m), [0] * 8)
@@ -2987,17 +3013,18 @@ m.mu.mem_write(PADS + 0x20C, bytes([11])); m.vel_ret = 80; at(m, B4 + bt + 9); m
 check('0.9A free: the verdicts by slot: pad 6 G (1), pad 8 E (2), pad 7 L (3), pad 1 X (4), Kick X', [trb(m, B.T_FV + i) for i in (5, 7, 6, 0, 10)], [1, 2, 3, 4, 4])
 m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 def vlab(m, x, y, t): return cols(m, x, y, pw(t)) == [~c & 0xFF for c in render(t)]
-kx, ky, kbx = STRIP['Kick']
+kx, ky, kbx, *_ = STRIP['Kick']
 check('0.9A free: the label reads the verdict, inverted (pad 6 G, pad 8 E, pad 7 L, pad 1 X, the Kick strip X)',
-      [vlab(m, CELL[i][0] + 3, CELL[i][1] + 15, c) for i, c in ((5, 'G'), (7, 'E'), (6, 'L'), (0, 'X'))] + [vlab(m, kx + kbx - pw('V:') - 3, ky + 11, 'X')], [True] * 5)
-check('0.9A free: a pad not hit keeps V:', cols(m, CELL[1][0] + 3, CELL[1][1] + 15, pw('V:')) == render('V:'), True)
+      [vlab(m, CELL[i][0] + 5, CELL[i][1] + L2, c) for i, c in ((5, 'G'), (7, 'E'), (6, 'L'), (0, 'X'))] + [vlab(m, kx + kbx + 2, ky + L2, 'X')], [True] * 5)
+def plainbar(m, cx, cy): return (px(m, cx + 3, cy + L2 + 3), px(m, cx + 4, cy + L2 - 1), px(m, cx + 6, cy + L2)) == (1, 0, 1)
+check('0.9A free: a pad not hit: no verdict, the bar plain (0.12: no V:)', plainbar(m, *CELL[1]), True)
 at(m, B4 + bt + 9 + B.TRVERD); loop(m, B.EVERY); draw(m)
-check('0.9A free: TRVERD ticks after the last hit: V: again', cols(m, CELL[5][0] + 3, CELL[5][1] + 15, pw('V:')) == render('V:'), True)
+check('0.9A free: TRVERD ticks after the last hit: the plain bar again', plainbar(m, *CELL[5]), True)
 for k in range(5, 9): click(m, T0 + k * bt)
 check('0.9A free: the bar\'s result as in guided, the tempo unchanged', (trb(m, B.T_RM), trb(m, B.T_RE), rd(m.mu, B.TEMPO)), (1, 14, 60))
-check('0.10C free: the result steady past TRRES, as in guided', ksteady(m, '1/14 \x803 60', B.TRRES + 400, 100), True)
+check('0.10C free: the result steady past TRRES, as in guided', ksteady(m, '1/14', 60, B.TRRES + 400, 100), True)
 for k in range(9, 13): click(m, T0 + k * bt)
-check('0.10C free: the next bar\'s result replaces it (no hits: 0/14)', ksteady(m, '0/14 60', 400, 100), True)
+check('0.10C free: the next bar\'s result replaces it (no hits: 0/14)', ksteady(m, '0/14', 60, 400, 100), True)
 
 # training off: nothing of it shows; the grid as 0.8A's
 m = trm(); m.mu.mem_write(TR, b'\xa5' * 64); loop(m, 3); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); a = fb(m)
@@ -3405,13 +3432,14 @@ m.mu.mem_write(B.VS + 7, b'\0'); mclk(m, t1 + 4 * bt96, 0)
 check('0.11 free drift: at the next bar\'s first beat, its hits (3) and their mean (-15 ms), the sum from 0, a redraw',
       (trb(m, B.T_FR + 5), trb(m, B.T_FR + 6, '<h'), trb(m, B.T_FR + 4), trb(m, B.T_FR, '<i'), VS(m, 7)), (3, -15, 0, 0, 1))
 draw(m)
-check(f'0.11 free drift: the kit cell\'s BPM line reads "<15 96" (a left arrow: rushing)', kline_is(m, f'{LA}15 96'), True)
+kfree = lambda m: (min(tink(m)), max(tink(m))) == (tline(96)[0], tline(96)[1] + 1)
+check('0.12 free drift: not in the kit tile (0.11: "<15 96"): the stat line stays "96 BPM" and its arrows', kfree(m), True)
 mclk(m, t1 + 5 * bt96, 1); hitat(m, 6, t1 + 5 * bt96 + 50); mclk(m, t1 + 8 * bt96, 0); draw(m)
-check('0.11 free drift: a bar 25 ms late reads ">25 96"', kline_is(m, f'{RA}25 96'), True)
+check('0.12 free drift: a bar 25 ms late: "96 BPM"', kfree(m), True)
 mclk(m, t1 + 12 * bt96, 0); draw(m)
-check('0.11 free drift: a bar without hits: back to "BPM: 96"', (trb(m, B.T_FR + 5), kline_is(m, 'BPM: 96')), (0, True))
+check('0.11 free drift: a bar without hits: "96 BPM"', (trb(m, B.T_FR + 5), kfree(m)), (0, True))
 mclk(m, t1 + 13 * bt96, 1); hitat(m, 6, t1 + 13 * bt96); mclk(m, t1 + 16 * bt96, 0); draw(m)
-check('0.11 free drift: on the beat: "=0 96"', kline_is(m, '=0 96'), True)
+check('0.12 free drift: on the beat: "96 BPM"', kfree(m), True)
 mclk(m, t1 + 16 * bt96 + B.MGAP, 0)
 check('0.11 bars: a gap of MGAP ticks (the metronome was off) starts the count again', trb(m, B.T_BAR), 0)
 # the beat pulse: every pad nothing else lights, PULSE_T ticks after the beat click, brighter on beat 1
@@ -3434,17 +3462,18 @@ check('0.11 pulse: the guide glow wins on its pads (kick 6 and hi-hat 8 at 6); t
       leds(m), [4, 4, 4, 4, 4, 6, 4, 6])
 # the count-in: a full bar, its beat big in the kit cell
 def big(m, d):
-    """the 2x glyph of digit d at KX + 35, GY + 3 as trcnt draws it (ink: px 0)"""
-    g = B.FONT[(0x30 + d - 0x20) * 5:(0x30 + d - 0x20) * 5 + 5]
-    return all(px(m, KX + 35 + 2 * c + i, GY + 3 + 2 * r + j) == (0 if g[c] >> r & 1 else 1) for c in range(5) for r in range(7) for i in (0, 1) for j in (0, 1))
+    """0.12: the count-in's beat d as 'COUNT d' right-aligned on the kit tile's stat line (0.11 drew the digit 2x in place
+    of the number and the name), the number and the name still there"""
+    t = f'COUNT {d}'
+    return cols(m, KX + 79 - pw(t), KY + 20, pw(t)) == [~c & 0xFF for c in render(t)] and kitnum(m) != []
 m = gm(); sets(m, pulse=0); click(m, T0, beat=0); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 c1 = (trb(m, B.T_BEAT, '<h'), big(m, 1))
 click(m, T0 + bt); draw(m); c2 = big(m, 2)
 click(m, T0 + 2 * bt); click(m, T0 + 3 * bt); draw(m); c4 = big(m, 4)
-check('0.11 count-in: started on the metronome\'s 1: one bar (T_BEAT -4), "1" then "2" .. "4" big in the kit cell, redrawn each beat',
+check('0.11 count-in: started on the metronome\'s 1: one bar (T_BEAT -4), "COUNT 1" then 2 .. 4 on the kit tile\'s stat line (0.12), redrawn each beat',
       (c1, c2, c4), ((-4, True), True, True))
 click(m, T0 + 4 * bt); draw(m)
-check('0.11 count-in: the lesson\'s first beat: the kit number again (no big digit), the step 0', (big(m, 1), trb(m, B.T_BEAT, '<h')), (False, 0))
+check('0.11 count-in: the lesson\'s first beat: no COUNT, the step 0', (big(m, 1), trb(m, B.T_BEAT, '<h')), (False, 0))
 m = gm(); sets(m, pulse=0); click(m, T0, beat=2); draw(m)
 c = (trb(m, B.T_BEAT, '<h'), big(m, 3))
 for k in range(1, 6): click(m, T0 + k * bt)
@@ -3460,12 +3489,12 @@ tp, t = grun(m, 12, lambda b, k: True, t)
 click(m, t); m.flush_all(); lg = [e[2:] for e in decode(m.sent) if e[1] == 't' and e[2] in (7, 8, 9)]
 at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 check('0.11 graduation in EASY: the tempo still steps (60, 65, 70); at the goal "GOAL 70" (T_PASS 2), logged t(9, 1), not PASS',
-      (tp[:12:4], trb(m, B.T_PASS), lg, kline_is(m, 'GOAL 70')), ([60, 65, 70], 2, [(8, 65), (8, 70), (9, 1)], True))
+      (tp[:12:4], trb(m, B.T_PASS), lg, kline_is(m, 'GOAL', 70)), ([60, 65, 70], 2, [(8, 65), (8, 70), (9, 1)], True))
 sets(m, win=1, pulse=0); del m.sent[:]
 tp, t = grun(m, 5, lambda b, k: True, t + 10); click(m, t); m.flush_all()   # the first bar is short a beat's hit
 at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 check('0.11 graduation: the window NORMAL, 4 more passing bars at the goal: passed (T_PASS 1, t(7, 1), "PASS 70"); passed stays',
-      (trb(m, B.T_PASS), [e[2:] for e in decode(m.sent) if e[1] == 't' and e[2] in (7, 9)], kline_is(m, 'PASS 70')), (1, [(7, 1)], True))
+      (trb(m, B.T_PASS), [e[2:] for e in decode(m.sent) if e[1] == 't' and e[2] in (7, 9)], kline_is(m, 'PASS', 70)), (1, [(7, 1)], True))
 # the settings screen: the mode screen's sixth entry
 m = trm(); sets(m); thold(m); key(m, 1, RIGHT, 5)
 for _ in range(5): key(m, 1, DOWN, 5)
@@ -3500,6 +3529,133 @@ m.mu.mem_write(TR + B.T_BAR, b'\5'); m.mu.mem_write(TR + B.T_FR + 5, bytes([3]) 
 st = one(m, B.C_STATE)
 check('0.11 SysEx state: after the mirror the window, pulse off, accent off, drop-out, the settings row, the bar; free drift 3 hits -15 ms, '
       'the run\'s 7 hits +22 ms (+ 8192, u14)', list(st[2 + 51:]), [2, 1, 1, 1, 0, 5, 3] + u14_(8192 - 15) + [7] + u14_(8192 + 22))
+
+# 0.12: the new play view: the kit tile two rows tall, a stat line, beat circles, the icons; no 'V:' anywhere
+def colints(m):
+    f = fb(m)
+    return [sum(((f[(y >> 3) * 240 + x] >> (y & 7)) & 1) << y for y in range(120)) for x in range(240)]
+def finds(m, t):
+    c, pat = colints(m), render(t)
+    hits = []
+    for inv in (0, 1):
+        want = [(~p if inv else p) & 0x7F for p in pat]
+        for x in range(240 - len(pat)):
+            for y in range(114):
+                if all((c[x + k] >> y) & 0x7F == want[k] for k in range(len(pat))):
+                    hits.append((x, y))
+    return hits
+mv = metro(96); mv.mu.mem_write(B.VS + 40, bytes([90, 60, 30, 0])); draw(mv)
+check('0.12 no V: on the grid, with the metronome, after hits', [finds(grid_, 'V:') for grid_ in ((lambda g_: (draw(g_), g_)[1])(grid()), mv)], [[], []])
+def lesson(bpm, rm=0, re=0, beat=0, beats=4, pas=0):
+    m = metro(bpm)
+    m.mu.mem_write(TR + B.T_MODE, b'\4'); m.mu.mem_write(TR + B.T_RM, bytes([rm, re])); m.mu.mem_write(TR + B.T_PASS, bytes([pas]))
+    m.mu.mem_write(TR + B.T_BEAT, struct.pack('<h', beat)); m.mu.mem_write(TR + B.T_BEATS, bytes([beats]))
+    m.mu.mem_write(B.VS + 7, b'\1'); draw(m); return m
+cases = [(120, 111, 123, 0, '111/123'), (280, 99, 99, 0, '99/99'), (200, 128, 128, 0, '128/128'), (280, 255, 255, 0, '255/255'), (30, 0, 1, 0, '0/1'),
+         (120, 0, 0, -3, 'COUNT 2'), (280, 0, 0, -1, 'COUNT 4'), (96, 0, 0, 0, '')]
+got = []
+for bpm, rm, re, beat, rt in cases:
+    m = lesson(bpm, rm, re, beat)
+    xs = tink(m)
+    got.append((kline_is(m, rt, bpm), min(xs) >= KX + 2, max(xs) <= KX + CW - 2))
+check('0.12 stat line in a lesson: "<bpm> BPM" left, the result or COUNT n right; inside the tile at the worst cases (280 255/255, ' 
+      '200 128/128: " BPM" left out when they would come closer than a space)', got, [(True, True, True)] * len(cases))
+check('0.12 stat line: which cases keep " BPM"', [stat(r, b)[0].endswith('BPM') for b, _, _, _, r in cases], [True, True, False, False, True, True, False, True])
+m = lesson(60, pas=1); check('0.12 stat line: PASS right-aligned', kline_is(m, 'PASS', 60), True)
+m = lesson(60, pas=2); check('0.12 stat line: GOAL right-aligned', kline_is(m, 'GOAL', 60), True)
+def circles(n, cur):
+    size, step, y = (7, 12, KY + 29) if n <= 5 else (5, 8, KY + 30)
+    x0 = KX + 1 + (CW - 1 - (step * (n - 1) + size)) // 2
+    k = 0 if size == 7 else 14
+    return [(x0 + i * step, y, B.CIRCLES[k + (size if i == cur else 0):k + (size if i == cur else 0) + size]) for i in range(n)]
+def beats_ok(m, n, cur):
+    ok_ = all(cols(m, x, y, len(c)) == [~v & (0xFF if y == KY + 29 else 0x7F) | (0 if y == KY + 29 else 0x80) for v in c] for x, y, c in circles(n, cur))
+    ink_ = [x for x in range(KX + 1, KX + CW) if any(not px(m, x, y) for y in range(KY + 28, KY + 37))]
+    return ok_ and min(ink_) == circles(n, cur)[0][0] and max(ink_) == circles(n, cur)[-1][0] + len(circles(n, cur)[-1][2]) - 1
+got = []
+for n in range(1, 10):
+    for cur in sorted({0, n // 2, n - 1}):
+        m = metro(120); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, bytes([n])); m.mu.mem_write(B.MBEAT, bytes([cur + n]))
+        m.mu.mem_write(B.VS + 7, b'\1'); draw(m); got.append((n, cur, beats_ok(m, n, cur)))
+check('0.12 beat circles: 1..9 beats (the stock time signature, MSTATE + 6), the beat of the last click (MBEAT mod beats) filled; '
+      'up to 5 beats 7 px 12 apart, 6..9 5 px 8 apart, centred, inside the tile', [g_[2] for g_ in got], [True] * len(got))
+m = metro(120); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\4'); m.mu.mem_write(B.MBEAT, b'\0'); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+m.mu.mem_write(B.MBEAT, b'\1')
+check('0.12 beat circles: the next beat click redraws (MBEAT in the redraw signature)', (draw(m), beats_ok(m, 4, 1)), (0x7FFF, True))
+m = metro(120, 0); m.mu.mem_write(B.MSTATE + 6, b'\4'); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+check('0.12 beat circles and stat line: none with the metronome off', [x for x in range(KX + 1, KX + CW) if any(not px(m, x, y) for y in range(KY + 19, KY + 37))], [])
+m = lesson(120, beat=-3); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\4'); m.mu.mem_write(B.MBEAT, b'\1'); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+check('0.12 count-in: COUNT 2 on the stat line and the metronome\'s beat circle 2 filled', (big(m, 2), beats_ok(m, 4, 1)), (True, True))
+# 0.11 follow-up: the count-in, the pulse and the louder 1 follow the stock time signature (MSTATE + 6), 3/4, 7/8 and 9/16
+for n, sig in ((3, '3/4'), (7, '7/8'), (9, '9/16')):
+    m = grid(); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, bytes([n])); sets(m)
+    check(f'0.12 {sig}: the louder 1 on beat 1 and on beat {n + 1} (the next bar\'s 1), not on beats 2..{n}',
+          [msend(m, 'moutb', 77, beat=b_)[2] for b_ in range(2 * n + 1)], [117 if b_ % n == 0 else 77 for b_ in range(2 * n + 1)])
+    m = metro(96); sets(m); m.mu.mem_write(B.MSTATE + 6, bytes([n]))
+    lv = []
+    for b_ in range(n + 1):
+        mclk(m, 60000 + b_ * bt96, b_ % n); lv.append(leds(m)[0])
+    check(f'0.12 {sig}: the pulse PULSE1 on beat 1 of each bar, PULSE0 on the other {n - 1}', lv, [12] + [4] * (n - 1) + [12])
+    m = gm(); sets(m, pulse=0); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, bytes([n]))
+    click(m, T0, beat=0); a_ = trb(m, B.T_BEAT, '<h')
+    m = gm(); sets(m, pulse=0); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, bytes([n]))
+    click(m, T0, beat=n - 1); b_ = trb(m, B.T_BEAT, '<h'); draw(m); c_ = big(m, n)
+    for k in range(1, n + 2): click(m, T0 + k * bt)
+    check(f'0.12 {sig}: the count-in in the metronome\'s beats: from its 1 one bar ({-n}); from its last beat that beat and a bar more '
+          f'({-n - 1}, COUNT {n}); the lesson starts on the metronome\'s 1 (0.11: the lesson\'s 4 beats)', (a_, b_, c_, trb(m, B.T_BEAT, '<h')), (-n, -n - 1, True, 0))
+
+# 0.12A: graduation with the metronome running free: the run starts off the metronome's 1 (any phase), in 4/4, 3/4,
+# 7/8 and 9/16; lesson 1 (4/4, 8ths, 13 notes a bar) played perfectly from its first step: 13/13 every bar, the tempo
+# 5 up after 4
+GRADL = {'HH': 7, 'SN': 6, 'KK': 5}
+def l01steps():
+    rows = {}
+    for ln in L01.decode().splitlines():
+        if ':' in ln and not ln.startswith('#'):
+            k, v = ln.split(':', 1); rows[k.strip()] = v.replace(' ', '').replace('|', '')
+    return [[GRADL[k] for k, v in rows.items() if k in GRADL and v[i] != '-'] for i in range(8)]
+L01S = l01steps()
+def gradfree(n, phase, bars=4, accent=True, dt=3):
+    """the run started at the metronome's beat `phase` of n; then `bars` bars of lesson 1, each hit dt ticks off its
+    step (negative: before it, so a bar's first hits come before its first click) -> (each bar's result, the tempo
+    after, hits taken)"""
+    m = gm(wait=2, lesson=L01); sets(m, pulse=0)
+    m.mu.mem_write(B.MSTATE + 3, b'\0' if accent else b'\1'); m.mu.mem_write(B.MSTATE + 6, bytes([n]))
+    bt0 = 120000 // rd(m.mu, B.TEMPO)
+    cnt = n if phase == 0 else 2 * n - phase
+    ev = [(T0 + k * bt0, 1, (phase + k) % n) for k in range(cnt + 4 * bars + 1)]         # clicks
+    t1 = T0 + cnt * bt0
+    ev += [(t1 + (b * 4 + q) * bt0 + h * bt0 // 2 + dt, 0, i) for b in range(bars) for q in range(4) for h in range(2) for i in L01S[2 * q + h]]
+    res = []
+    for t, kind, x in sorted(ev):
+        if kind: 
+            click(m, t, beat=x)
+            k = (t - t1) // bt0
+            if k > 0 and k % 4 == 0: res.append((trb(m, B.T_RM), trb(m, B.T_RE)))
+        else: hitt(m, x, t)
+    return res, rd(m.mu, B.TEMPO), trb(m, B.T_NHIT, '<H')
+got = {}
+for n in (4, 3, 7, 9):
+    for ph in sorted({0, 1, n // 2, n - 1}):
+        for dt in (3, -3, -40):
+            got[(n, ph, dt)] = gradfree(n, ph, dt=dt)
+for k, v in got.items(): print('  grad', k, v)
+check('0.12A graduation, metronome off its 1 (4/4, 3/4, 7/8, 9/16, several phases), hits 1.5 ms late, 1.5 and 20 ms early (a bar\'s first hits before its click): every bar 13/13, the tempo 60 -> 65 after 4',
+      {k: (v[0], v[1]) for k, v in got.items()}, {k: ([(13, 13)] * 4, 65) for k in got})
+
+# 0.12A: the Ext tiles: the role of the zone hit last and its velocity as hit (not faded): a dual-zone snare on Ext 1
+m = grid(); named(m, 8, b'SM_SNR_A'); named(m, 9, b'SM_RIM_A')
+for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
+m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 8, 5000, 96); draw(m)
+e1 = (shows(m, 0, 'Snare', x0=0, right=77 - pw('96') - 4, left=EL, y=L1), right(m, 0, '96', x0=0, y=L1, r=77))
+hitat(m, 9, 5600, 40); draw(m)
+e2 = (shows(m, 0, 'Rim', x0=0, right=77 - pw('40') - 4, left=EL, y=L1), right(m, 0, '40', x0=0, y=L1, r=77))
+at(m, 5600 + 2000); loop(m, 3); draw(m)
+e3 = (right(m, 0, '40', x0=0, y=L1, r=77), sbar(m, 'Ext1') < 40 * PB // 127)
+hitat(m, 10, 7700, 127); draw(m)
+check('0.12A Ext tiles: E1 Snare 96 (1A), then E1 Rim 40 (1B, role RIM); a second on, the bar faded, the number stays; E2 its own (127)',
+      (e1, e2, e3, right(m, 0, '127', x0=2 * CW, y=L1, r=77), right(m, 0, '40', x0=0, y=L1, r=77)),
+      ((drawn('Snare'), True), (drawn('Rim'), True), (True, True), True, True))
 
 def writepng(m, path):
     import zlib

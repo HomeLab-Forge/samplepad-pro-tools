@@ -50,8 +50,8 @@ def png(m, name, box=(0, 0, 239, 119)):
 
 # tiles: inclusive boxes with their outline
 def cellbox(i): x, y = CELL[i]; return (x, y, x + CW, y + CH)
-KITBOX = (KX, GY, KX + CW, GY + CH)
-TILE = {'ext1': (0, 0, 120, GY), 'ext2': (120, 0, 239, GY), 'hihat': (0, GY + 3 * CH, 120, 119), 'kick': (120, GY + 3 * CH, 239, 119)}
+KITBOX = (KX, B.KY, KX + CW, B.KY + B.KH)            # 0.12: two rows tall
+TILE = {'ext1': (0, 0, CW, CH), 'ext2': (2 * CW, 0, 239, CH), 'hihat': (0, 4 * CH, 120, 119), 'kick': (120, 4 * CH, 239, 119)}
 
 # ---- a demo kit ---------------------------------------------------------------------------------------------
 # card samples named <KIT>_<CODE>_<A|B>: the grid reads the role for CODE (ROLES in forge_patch.py)
@@ -213,11 +213,11 @@ m = trdemo(LESSONS); T.thold(m); press(m, DOWN, DOWN, DOWN); T.draw(m); png(m, '
 press(m, RIGHT, DOWN, DOWN); T.loop(m, 1); T.draw(m); png(m, 'train-mode')     # 0.9A: the demo plays meanwhile
 m = trdemo({'17OPENHH': OHH}); T.thold(m); press(m, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
 T.click(m, 100000, beat=0)
-for n in (1, 2, 3): T.click(m, 100000 + 2000 * n)
+for n in (1, 2, 3): T.click(m, 100000 + 2000 * n, beat=n)   # 0.12: the beat too, for the kit tile's circles
 T.at(m, 100000 + 6010); T.loop(m, 2); T.draw(m); png(m, 'train-grid'); png(m, 'tile-kit-train', KITBOX)
 # 0.9A free play: hits on time, early, late and on a pad with no note there, each pad's label shows the verdict
 m = trdemo({'14ROCK': LESSONS['14ROCK']}); T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, RIGHT); m.mu.mem_write(B.METRO, b'\1')
-for n in range(5): T.click(m, 100000 + 2000 * n, beat=0 if n == 0 else None)
+for n in range(5): T.click(m, 100000 + 2000 * n, beat=n % 4)
 b1 = 100000 + 8000
 for i, dt in ((5, 6), (7, -4), (6, 2000 + 140), (7, 1000 - 130), (2, 2000 + 10), (11, 3000 + 20)):
     T.at(m, b1 + dt); T.hit(m, i, 96); T.loop(m, 1)
@@ -233,12 +233,17 @@ T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, DOWN, DOWN, RIGHT); T.loop(m, 2); 
 m = trdemo({'01BEAT': LESSONS['01BEAT']}); T.sets(m, win=0, pulse=1); T.thold(m); press(m, RIGHT, RIGHT)
 m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 60))
 m.mu.mem_write(B.TR + B.T_BEAT, struct.pack('<h', 5)); m.mu.mem_write(B.TR + B.T_RM, bytes([13, 13]))
-m.mu.mem_write(B.TR + B.T_DR + 5, bytes([13]) + struct.pack('<h', 18)); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-drift', KITBOX)
-m.mu.mem_write(B.TR + B.T_DR + 5, bytes([13]) + struct.pack('<h', -25)); m.mu.mem_write(B.VS + 7, b'\1'); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-drift-early', KITBOX)
+T.loop(m, 2)      # 0.12: no drift in the kit tile; tile-kit-drift*.png and tile-kit-free-drift.png stay as 0.11 drew them
 m.mu.mem_write(B.TR + B.T_WAIT, bytes([B.K_GRAD])); m.mu.mem_write(B.TR + B.T_PASS, b'\2'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
 T.at(m, T.tnow(m) + B.TRRES + 10); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-goal', KITBOX)
-m = demo(metro=1, bpm=96); m.mu.mem_write(B.TR + B.T_FR + 5, bytes([4]) + struct.pack('<h', -18)); m.mu.mem_write(B.VS + 7, b'\1')
-T.draw(m); png(m, 'tile-kit-free-drift', KITBOX)
+# 0.12: the kit tile's beat circles, one per beat of the stock time signature, and the count-in
+for n, sig in ((3, '3-4'), (4, '4-4'), (7, '7-8'), (9, '9-16')):
+    m = demo(metro=1, bpm=120); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, bytes([n])); m.mu.mem_write(B.MBEAT, b'\1')
+    T.draw(m); png(m, f'tile-kit-sig-{sig}', KITBOX)
+    if n == 4: png(m, 'grid-metronome')
+m = trdemo({'01BEAT': LESSONS['01BEAT']}); T.sets(m, win=0, pulse=1); T.thold(m); press(m, RIGHT, RIGHT)
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\4')
+T.click(m, 100000, beat=1); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-count', KITBOX)
 
 # ---- animations: emulated time stepped through the main-loop hook, a frame drawn every so often ---------------
 # GIFs need Pillow; without it the stills above are still written.

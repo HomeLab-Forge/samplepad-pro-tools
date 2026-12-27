@@ -1,0 +1,7 @@
+# Lesson 12: the basic rock beat. Lesson 11 with the kick on 1 and 3.
+NAME=BASIC ROCK
+BPM=40-90
+SIG=4/4 GRID=8
+HH : xxxxxxxx
+SN : --x---x-
+KK : x---x---

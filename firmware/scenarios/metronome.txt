@@ -1,12 +1,12 @@
 # 0.11 metronome help: the count-in is not scored, the window EASY takes hits 80 ms late at the lesson's start
-# tempo (60 BPM for the starter lessons) and NORMAL does not, and the drift reads about 80 ms late.
+# tempo (40 BPM for the starter lessons; lesson 12, basic rock) and NORMAL does not, and the drift reads about 80 ms late.
 # The runner puts the window, pulse, accent and drop-out back as they were.
 set window easy
 set pulse on
 set dropout off
 expect state.window == EASY
 expect train.mode == off
-train start 1 guided
+train start 12 guided
 expect train.mode == run within 1000
 expect train.tempo <= 70
 mark train

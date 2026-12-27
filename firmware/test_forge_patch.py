@@ -2763,16 +2763,20 @@ check('0.9 parse: a read that fails: E2', (one(m, B.C_TSTART, 1)[1], tstate(m)['
 # the starter lessons in lessons/: each one read by the firmware's own parser, accepted, its name and size as written
 LDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lessons')
 got, want = [], []
-for fn in sorted(os.listdir(LDIR)):
+LFILES = sorted(fn for fn in os.listdir(LDIR) if fn.upper().endswith('.TXT'))
+AFILES = sorted('advanced/' + fn for fn in os.listdir(os.path.join(LDIR, 'advanced')) if fn.upper().endswith('.TXT'))
+for fn in LFILES + AFILES:
     txt = open(os.path.join(LDIR, fn), 'rb').read()
     hdr = dict(kv.split(b'=', 1) for ln in txt.splitlines() if not ln.startswith(b'#') for kv in ln.split() if b'=' in kv)
     nm = [ln.split(b'=', 1)[1] for ln in txt.splitlines() if ln.startswith(b'NAME=')][0]
     m, st = parse(txt); s9 = tstate(m)
     lo = int(hdr[b'BPM'].split(b'-')[0])
-    got.append((fn, st[1], s9['err'], s9['name'], s9['lo'], s9['grid'], len(fn.split('.')[0]) <= 8, len(txt) <= B.TRMAXF))
+    got.append((fn, st[1], s9['err'], s9['name'], s9['lo'], s9['grid'], len(os.path.basename(fn).split('.')[0]) <= 8, len(txt) <= B.TRMAXF))
     want.append((fn, OKS, 0, nm, lo, int(hdr[b'GRID']), True, True))
-check(f'0.9 lessons/: all {len(got)} starter lessons parse, 8.3 names, start BPM as written', got, want)
-check('0.9 lessons/: every start tempo is 50..70 BPM', [g[4] for g in got if not 50 <= g[4] <= 70], [])
+check(f'0.9 lessons/: all {len(got)} starter and advanced lessons parse, 8.3 names, start BPM as written', got, want)
+check('0.9 lessons/: 24 starter lessons (the most the unit lists), the advanced ones apart', (len(LFILES), len(AFILES) > 0), (24, True))
+# the starter ladder is for players starting out or with limited fine motor control: every run starts slow
+check('0.9 lessons/: every starter lesson starts at 40..60 BPM', [g[4] for g in got[:len(LFILES)] if not 40 <= g[4] <= 60], [])
 
 # the clicks drive the runs' clock (0.4A); 0.9A: the demo keeps its own
 def click(m, t, beat=None):
@@ -2881,7 +2885,8 @@ m.mu.mem_write(B.PADP, struct.pack('<I', PADS)); m.mu.mem_write(PADS + 0x20C, by
 check('0.9 hits: a HAT-mode pad\'s hi-hat location (input 12) is the HH row: in time at step 8', trb(m, B.T_BM), 3)
 # 0.10C: two pads at once (lesson 01BEAT, Groove 1: kick + hi-hat on 1, snare + hi-hat on 2): each hit is matched
 # on its own, in one main-loop pass or apart, either order, the hi-hat as pad 8 or a hi-hat location (12..14)
-L01 = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lessons', '01BEAT.TXT'), 'rb').read()
+# the old starter lesson 01BEAT, kept here since the ladder replaced it (lessons/ no longer has it)
+L01 = b'# Your first beat, in 8th notes: kick and closed hat on 1, snare on 2 and 4,\n# kick on 3 and its and, open hat on the and of 4, closed again on the next 1.\nNAME=BEAT 1\nBPM=60-120\nSIG=4/4 GRID=8\nHH : xxxxxxxo\nSN : --X---X-\nKK : X---XX--\n'
 def chords(kind, hh, apart, flip, spread):
     m = gm(wait=kind, lesson=L01); loop(m, 2); click(m, T0, beat=0)
     for k in range(1, 4): click(m, T0 + k * bt)
@@ -3310,16 +3315,19 @@ class Emu:
                 at(s.m, end); s.keys(s.m); s.pull(); return
             s.pull()
     def close(s): pass
-def scen(name=None, text=None, upto=None, every=40, lessons=None, **emu):
+def scen(name=None, text=None, upto=None, every=40, lessons=None, starter=False, **emu):
     """A scenario from scenarios/ (its steps before the line `upto`) or a text, on a fresh emulated unit with two
-    lessons on its card; lessons/ for play holds GOOD. -> (failures, the report lines, the screenshots folder)"""
+    lessons on its card; lessons/ for play holds GOOD. starter: the card holds the starter lessons of lessons/, as
+    the unit's KITS/TRAIN does, and play reads them. -> (failures, the report lines, the screenshots folder)"""
     steps, restore = spadtest.parse(text if text is not None else open(os.path.join(spadtest.SCENARIOS, name + '.txt')).read())
     if upto:
         steps = steps[:[' '.join(w) for _, w in steps].index(upto)]
+    if starter:
+        lessons = {fn.split('.')[0]: open(os.path.join(LDIR, fn), 'rb').read() for fn in LFILES}
     em = Emu(hm(sx(trm(lessons or {'B1': GOOD, 'B2': GOOD}))), every=every, **emu)
     out, d = [], tempfile.mkdtemp()
     open(os.path.join(d, '01ROCK.TXT'), 'wb').write(GOOD)
-    fails = spadtest.Runner(C.Unit(em), shots=os.path.join(d, 'shots'), lessons=d, out=out.append).run(steps, restore, name or 'text')
+    fails = spadtest.Runner(C.Unit(em), shots=os.path.join(d, 'shots'), lessons=LDIR if starter else d, out=out.append).run(steps, restore, name or 'text')
     scen.em = em
     return fails, out, os.path.join(d, 'shots')
 def note(out, k): return next((l.rsplit('(', 1)[-1].rstrip(')') for l in out if l.startswith('PASS  %3d ' % k)), out)   # step k's note
@@ -3328,19 +3336,19 @@ check('0.10 runner: smoke on the emulated unit: every step passes, the screensho
       (fails, out[-2:], open(os.path.join(d, 'home.png'), 'rb').read()[:4] if os.path.isfile(os.path.join(d, 'home.png')) else out),
       (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo, window, pulse, accent, dropout, notes', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
 J = dict(lat=0.004, jit=0.003)      # 0.10A: 4 ms of USB latency, +-3 ms of jitter, on every message to the unit
-fails, out, d = scen('guided', **J)
-check('0.10 runner: guided: play takes the lesson file, syncs to the run\'s step and plays 2 bars, all 28 notes on time, none wrong',
-      (fails, note(out, 8).split(',')[0], note(out, 10), os.path.isfile(os.path.join(d, 'guided.png'))), (0, 'hits 28', 'got 28', True))
-fails, out, d = scen('graduation', **J)
+fails, out, d = scen('guided', starter=True, **J)
+check('0.10 runner: guided: lesson 12 of lessons/ on the card, play takes its file, syncs to the run\'s step and plays 2 bars, '
+      'all 24 notes on time, none wrong', (fails, note(out, 8).split(',')[0], note(out, 10), os.path.isfile(os.path.join(d, 'guided.png'))), (0, 'hits 24', 'got 24', True))
+fails, out, d = scen('graduation', starter=True, **J)
 check('0.10A runner: graduation with USB latency and jitter: the stream times the hits (metronome on), play stops at the '
-      'bar after the tempo steps, 60 -> 62 (0.16)', (fails, 'timed by the unit' in note(out, 10), 'stopped at bar' in note(out, 10), note(out, 12)), (0, True, True, 'got 62'))
-fails, out, d = scen('chords', **J)
-check('0.10C runner: chords: 2 bars of the lesson, each step\'s notes back to back with USB latency and jitter: all 28 '
-      'scored on time, none wrong, early or late', (fails, note(out, 9).split(',')[0], note(out, 11)), (0, 'hits 28', 'got 28'))
-fails, out, d = scen('notes', **J)
-check('0.17 runner: notes: set notes 1/4, lesson 1 runs at 4 steps a bar over 2 bars or more; 1/16: 16 steps a bar; NOTES put back',
+      'bar after the tempo steps, lesson 12 at 40 -> 42 (0.16)', (fails, 'timed by the unit' in note(out, 10), 'stopped at bar' in note(out, 10), note(out, 12)), (0, True, True, 'got 42'))
+fails, out, d = scen('chords', starter=True, **J)
+check('0.10C runner: chords: 2 bars of lesson 12, each step\'s notes back to back with USB latency and jitter: all 24 '
+      'scored on time, none wrong, early or late', (fails, note(out, 9).split(',')[0], note(out, 11)), (0, 'hits 24', 'got 24'))
+fails, out, d = scen('notes', starter=True, **J)
+check('0.17 runner: notes: set notes 1/4, lesson 12 runs at 4 steps a bar over 2 bars or more; 1/16: 16 steps a bar; NOTES put back',
       (fails, out[-1].split(',')[0], any('notes' in o and 'put back' in o for o in out)), (0, 'notes: PASS', True))
-fails, out, d = scen('free', **J)
+fails, out, d = scen('free', starter=True, **J)
 check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12).split(',')[0]), (0, 'hits 4'))
 fails, out, d = scen('hotkeys', every=2, keys=kev)
 check('0.10A runner: hotkeys whole, the stock key events modelled (kev): S+ (0.14: then full level), the mirror, the lock, and the play view by '
@@ -3353,7 +3361,7 @@ check('0.10A runner: training menu whole (kev): the list, Down / Up, the mode sc
 fails, out, d = scen('solo', **J)
 check('0.10A runner: solo: 468 hits in 34 s at 132 BPM sent on schedule, every one answered and counted, every used location hit, '
       'no NAK or drop, the view darker after it (velocity bars)', (fails, note(out, 10).split(',')[0], note(out, 16)), (0, 'hits 468 in 34.1 s at 132 BPM', 'got 468'))
-fails, out, d = scen('metronome', **J)
+fails, out, d = scen('metronome', starter=True, **J)
 check('0.11 runner: metronome: the count-in hit taken, not scored; EASY scores 2 bars played 80 ms late on time, NORMAL late; the drift '
       'about +80 ms; free play\'s drift in the state', (fails, [l for l in out if not l.startswith('PASS')] or out[-1:]), (0, ['metronome: PASS, 33 steps passed, 0 failed']))
 m = hm(sx(trm())); del MXMSGS[:]
@@ -4067,6 +4075,27 @@ check('0.17 SysEx: global 22 (notes) set 2 (1/8) and read back; 4 is a range err
       (setg(m, 22, 2)[1], u14(one(m, B.C_GETGLOB)[3:])[21], setg(m, 22, 4)[1], trb(m, B.S_NOTES)), (OKS, 2, B.ST_RANGE, 2))
 m, st = parse(SNL); m.mu.mem_write(TR + B.S_NOTES, b'\3'); one(m, B.C_TSTART, 1); s9 = tstate(m)
 check('0.17 SysEx: train start applies NOTES (1/16): train state shows 16 steps a bar, 1 bar', (s9['grid'], s9['bars']), (16, 1))
+# the starter rudiments (lessons 1 to 9, snare alone, one step per stroke) under every NOTES value: every stroke
+# played on its step for the bars until the pattern meets the bar line again: every bar's notes on time, none
+# wrong, early or late
+def rudi(fn, notes):
+    txt = open(os.path.join(LDIR, fn), 'rb').read().replace(b'BPM=40-', b'BPM=60-')     # nrun clicks at 60 BPM
+    rows = [ln.split(b':', 1) for ln in txt.splitlines() if b':' in ln and not ln.startswith(b'#')]
+    row = ''.join(c for r in rows for c in r[1].decode() if c not in ' |')
+    cel = [c != '-' for c in row]
+    kind = (sorted({r[0].strip() for r in rows}), sorted(set(row)))
+    grid, spb, nbars, nsteps = geo(gmn(txt, notes))
+    hits = [(6, s * bt // spb + 4) for s in range(nbars * grid) if cel[s % nsteps]]
+    m = nrun(txt, notes, hits, bars=nbars)
+    return (kind, nsteps, nbars, [trb(m, B.T_TOT + 2 * k, '<H') for k in range(6)]), \
+           (([b'SN'], ['-', 'x'] if '-' in row else ['x']), len(cel), nbars, [nbars, len(hits), 0, 0, 0, len(hits)])
+RUDI = [fn for fn in LFILES if fn[:2] < '10']
+res = {(fn, k): rudi(fn, k) for fn in RUDI for k in range(4)}
+check(f'0.17 notes: the {len(RUDI)} starter rudiments at as written, 1/4, 1/8 and 1/16, every stroke on time: all bars done, '
+      'every note on time, none early, late or wrong; snare rows only, no accents or ghosts', [(key, r[0]) for key, r in res.items() if r[0] != r[1]], [])
+check('0.17 notes: of the rudiments only the 6- and 12-stroke ones (written in 12) run over the bar line: they meet it '
+      'after 3 bars at 1/4, 1/8 and 1/16', sorted({(fn, k, res[(fn, k)][0][2]) for fn in RUDI for k in (1, 2, 3) if res[(fn, k)][0][2] > 2}),
+      [(fn, k, 3) for fn in ('06PDIDDL.TXT', '07DBLPAR.TXT') for k in (1, 2, 3)])
 
 def writepng(m, path):
     import zlib

@@ -1,0 +1,13 @@
+# Lesson 22: switching note values. Three bars of the beat in 8ths, then a fill in
+# 16ths down the kit: snare, tom 1, tom 2, floor tom, one beat each. The crash on
+# bar 1 lands the fill when the lesson loops.
+NAME=16TH FILL
+BPM=40-70
+SIG=4/4 GRID=16
+CR : x--------------- | ---------------- | ---------------- | ----------------
+HH : --x-x-x-x-x-x-x- | x-x-x-x-x-x-x-x- | x-x-x-x-x-x-x-x- | ----------------
+SN : ----x-------x--- | ----x-------x--- | ----x-------x--- | xxxx------------
+T1 : ---------------- | ---------------- | ---------------- | ----xxxx--------
+T2 : ---------------- | ---------------- | ---------------- | --------xxxx----
+FT : ---------------- | ---------------- | ---------------- | ------------xxxx
+KK : x-------x-x----- | x-------x-x----- | x-------x-x----- | x---x---x---x---

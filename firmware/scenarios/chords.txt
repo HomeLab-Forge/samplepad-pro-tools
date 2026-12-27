@@ -1,9 +1,9 @@
-# Two pads at once (0.10C): lesson 1 (01BEAT, Groove 1: kick + hi-hat on 1, snare + hi-hat on 2 and 4) guided,
+# Two pads at once (0.10C): lesson 12 (12ROCK, basic rock: kick + hi-hat on 1 and 3, snare + hi-hat on 2 and 4) guided,
 # 2 bars played on time from the lesson file. play sends the notes of a step back to back, so each chord's two hits
 # reach the unit within a few ms: every one must be scored on time and none wrong, early or late.
 # The card's KITS/TRAIN must hold the same lessons (play checks the name, grid and bars).
 expect train.mode == off
-train start 1 guided
+train start 12 guided
 expect train.mode == run within 1000
 mark train
 play current 2

@@ -39,10 +39,10 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.9 patch adds a play view, an adjustable hi-hat pedal, a sensitivity
+The patch (0.11) adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a kit lock with a start-up kit, a left/right pan mirror, the metronome
 count of each hit, pad backlights that follow hits, a training mode with
-lessons from the card, control over MIDI SysEx and a USB MIDI debug log.
+lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
 ### Screens
@@ -69,12 +69,30 @@ Details are in [docs/firmware.md](docs/firmware.md).
 | ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back |
 | ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash | ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads |
 | ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +5 BPM after 4 good bars, `PASS` at the goal |
-| ![Grid](docs/img/train-grid.png)<br>Target mark: training on; the bar's score replaces `BPM` | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 120 BPM |
+| ![Grid](docs/img/train-grid.png)<br>Target mark: training on; the count-in's beat, big (0.11) | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 120 BPM |
 
 Lessons are text files in `KITS/TRAIN/` ([format](docs/lessons.md)); starter
 lessons in [`lessons/`](lessons). The demo plays the groove at the goal tempo
 with the metronome off; the runs set the start tempo and turn the metronome on;
 leaving puts both back. Left + Down held again stops.
+
+### Metronome help (0.11)
+
+![Count-in, beat on the pads, drift](docs/img/anim-metronome-help.gif)<br>
+A lesson starts after one bar of count-in (`1 2 3 4`, big); the pads blink on
+every beat, brighter on 1; after each bar the kit cell shows the score and how
+far off the bar was.
+
+| | |
+|---|---|
+| ![Late](docs/img/tile-kit-drift.png)<br>`▶18`: 18 ms late on average (dragging) | ![Early](docs/img/tile-kit-drift-early.png)<br>`◀25`: 25 ms early (rushing) |
+| ![Free play](docs/img/tile-kit-free-drift.png)<br>No lesson, metronome on: the drift in place of `BPM:` | ![Goal](docs/img/tile-kit-goal.png)<br>Goal tempo reached in EASY: `GOAL`; `PASS` needs NORMAL |
+| ![Settings](docs/img/train-settings.png)<br>Mode screen → `METRONOME HELP`: Up / Down a row, Right changes it | |
+
+The settings: the timing window (EASY at power-on: about ±100 ms at 60 BPM,
+±60 ms at 120; NORMAL is the 0.4A window; TIGHT half of it), the beat on the
+pads, a louder 1, and a click that drops out every other bar. They are reset
+at power-on, and also set over SysEx (`spadctl.py set window easy`).
 
 ### Pad backlight
 

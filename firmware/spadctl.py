@@ -8,6 +8,7 @@
     python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
     python3 spadctl.py get globals       set global hh_open 100
+    python3 spadctl.py set window easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help)
     python3 spadctl.py state             kits               metrics [reset]
     python3 spadctl.py stream on|off     events on|off      watch
     python3 spadctl.py keys left+down --ms 1200   keys left>down   hit sn 90   screen [--out FILE.png] [--text] [--half]  (0.10)
@@ -38,7 +39,7 @@ STATUS = {0: 'ok', 1: 'unknown command', 2: 'wrong length', 3: 'out of range', 4
 EVENT = {1: 'kit', 2: 'lock', 3: 'boost', 4: 'grid', 5: 'metro', 6: 'tempo', 7: 'ext_clock', 8: 'pedal_mode', 9: 'mirror',
          10: 'train', 11: 'keys'}
 # 0.9 training: modes, and the lesson file errors (docs/lessons.md)
-TMODES = ['off', 'list', 'demo', 'mode', 'run']   # 0.9A: 2 the mode screen with the demo playing, 3 without
+TMODES = ['off', 'list', 'demo', 'mode', 'run', 'settings']   # 0.9A: 2 the mode screen with the demo playing, 3 without; 0.11: 5
 TKINDS = ['guided', 'wait', 'grad', 'free']        # 0.9A: the kind of run (0.9: guided, wait for me)
 TERRORS = ['none', 'no lessons', 'read failed', 'syntax', 'unknown name', 'bad cell', 'bad value', 'rows differ',
            'too long', 'no rows']
@@ -53,13 +54,18 @@ FOOT = ['STOP ALL', 'NEXT KIT', 'PREV KIT', 'TEMPO', 'CLICK']
 YESNO = ['YES', 'NO']
 CLOCK = ['OFF', 'SEND', 'RECEIVE']
 SHUTDOWN = ['OFF', '15 MIN', '60 MIN']
+WINDOWS = ['EASY', 'NORMAL', 'TIGHT']   # 0.11: the timing window
+ONOFF0 = ['ON', 'OFF']
 # globals in id order: (name, names of the raw values or None, raw -> shown offset). Channels and the pad curve
 # are 0-based in the unit and shown 1-based as on its screen
 GLOBALS = [('metro_sound', SOUNDS, 0), ('tempo', None, 0), ('metro_level', None, 0), ('tsig_beats', None, 0),
            ('tsig_note', None, 0), ('footswitch1', FOOT, 0), ('footswitch2', FOOT, 0), ('simultaneous', FOOT, 0),
            ('hh_open', None, 0), ('hh_close', None, 0), ('rx_channel', None, 1), ('tx_channel', None, 1),
            ('rx_program', YESNO, 0), ('tx_program', YESNO, 0), ('ext_clock', CLOCK, 0), ('pad_curve', None, 1),
-           ('auto_shutdown', SHUTDOWN, 0)]
+           ('auto_shutdown', SHUTDOWN, 0),
+           # 0.11: the metronome help (pulse and accent are kept as 'off' flags: raw 0 is on)
+           ('window', WINDOWS, 0), ('pulse', ONOFF0, 0), ('accent', ONOFF0, 0), ('dropout', ['OFF', 'ON'], 0)]
+SETTINGS = ('window', 'pulse', 'accent', 'dropout')   # 0.11: `set NAME VALUE`
 LOCS = ['pad1', 'pad2', 'pad3', 'pad4', 'pad5', 'pad6', 'pad7', 'pad8', 'ext1a', 'ext1b', 'ext2', 'kick',
         'hh_open', 'hh_mid', 'hh_closed', 'hh_pedal', 'hh_splash']
 
@@ -167,6 +173,12 @@ def decode_state(d):
          'kit_name': name(d[26:38]), 'atlock_name': name(d[38:50])}
     if len(d) > 50:                       # 0.8: the pan mirror
         s['mirror'] = d[50]
+    if len(d) > 62:                       # 0.11: the metronome help, the bar count, the last bar's drift (free play, the run)
+        s['window'] = WINDOWS[d[51]] if d[51] < 3 else d[51]
+        s['pulse'], s['accent'], s['dropout'] = 1 - d[52], 1 - d[53], d[54]
+        s['settings_row'], s['bar'] = d[55], d[56]
+        s['drift_hits'], s['drift_ms'] = d[57], get14(d, 58) - 8192
+        s['run_drift_hits'], s['run_drift_ms'] = d[60], get14(d, 61) - 8192
     s['stream'], s['events'], s['transport'] = s['flags'] & 1, s['flags'] >> 1 & 1, s['flags'] >> 2 & 1
     return s
 
@@ -184,15 +196,17 @@ def decode_train(d):
         t['bar_' + k] = d[31 + i]
     t['name'] = name(d[35:51])
     if len(d) > 55:                       # 0.9A: graduation passed, bars in a row, the hits the scorer took
-        t['passed'], t['pass_streak'], t['low_streak'], t['hits_scored'] = d[51], d[52], d[53], get14(d, 54)
+        t['passed'], t['pass_streak'], t['low_streak'], t['hits_scored'] = int(d[51] == 1), d[52], d[53], get14(d, 54)
+        t['goal'] = int(d[51] in (1, 2))   # 0.11: the goal tempo reached with 4 passing bars; passed only with NORMAL or TIGHT
     return t
 
 
 def train_event(v):
-    """An event 10 value: the training mode | the lesson index (0-based) << 3 | the kind << 8 | passed << 10 (0.9A)."""
+    """An event 10 value: the training mode | the lesson index (0-based) << 3 | the kind << 8 | passed << 10 (0.9A)
+    | the goal reached in EASY << 11 (0.11)."""
     k = v >> 8 & 3
     return {'mode': TMODES[v & 7] if v & 7 < len(TMODES) else v & 7, 'lesson': (v >> 3 & 31) + 1, 'kind': TKINDS[k],
-            'passed': v >> 10 & 1}
+            'passed': v >> 10 & 1, 'goal': int(v >> 10 & 3 != 0)}
 
 
 def decode_pad(d):
@@ -494,6 +508,14 @@ class Unit:
     def onoff(self, verb, v=QUERY): return self.ask(verb, v)[0]
     def tempo(self, bpm=None): return get14(self.ask('tempo', *([] if bpm is None else u14(bpm))), 0)
 
+    def setting(self, n, text=None):
+        """0.11: a metronome help setting (SETTINGS) set from a name (easy, on, ...) or queried -> the name it has"""
+        i = [g[0] for g in GLOBALS].index(n)
+        if text is not None:
+            k, v = global_value(n, text)
+            return show_global(i, get14(self.ask('setglob', k, *u14(v)), 1))
+        return show_global(i, decode_globals(self.ask('getglob'))[n])
+
     def keys(self, mask=None, ms=0):
         """0.10: inject keys (held ms, 0 until released), or query: -> (keys, ms left)."""
         d = self.ask('keys', *([] if mask is None else [mask] + (u14(ms) if ms else [])))
@@ -658,6 +680,9 @@ def commands(args, a, verb, u, port, wait):
     elif verb == 'get' and a[1] == 'globals':
         for i, (k, v) in enumerate(decode_globals(ask('getglob')).items()):
             print('%-14s %s' % (k, show_global(i, v)))
+    elif verb == 'set' and a[1] in SETTINGS:
+        # 0.11: set window easy|normal|tight, set pulse|accent|dropout on|off
+        print(a[1], u.setting(a[1], a[2]))
     elif verb == 'set' and a[1] == 'global':
         i, v = global_value(a[2], a[3])
         d = ask('setglob', i, *u14(v))

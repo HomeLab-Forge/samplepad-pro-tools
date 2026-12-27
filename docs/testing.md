@@ -1,4 +1,4 @@
-# Testing on the unit (0.10, 0.10A)
+# Testing on the unit (0.10, 0.10A, 0.11)
 
 Firmware 0.10 lets a host press the keys, play hits and read the screen over
 SysEx (commands `70`, `71`, `72`: [firmware.md, 0.10](firmware.md#010)).
@@ -61,6 +61,7 @@ every step passed and everything was put back. Screenshots go to
 | `chords` | `train start 1 guided`, 2 bars of lesson 1 with each step's notes sent back to back (kick + hi-hat, snare + hi-hat): at least 24 hits scored and on time, none wrong, early or late |
 | `graduation` | `train start 1 grad`, up to 8 bars on time: the tempo 5 BPM up, at least 4 bars done |
 | `free` | `train start 1 free`, three hits and a screenshot of the verdicts, then a bar of snare quarters |
+| `metronome` | 0.11: the window EASY, `train start 1 guided`: a hit in the count-in taken but not scored; 2 bars played 80 ms late all on time in EASY with the run's drift 60 ms or more late; NORMAL: the same 2 bars late; then free play with the metronome on: a bar of snare quarters gives a drift in `state` |
 | `solo` | `patterns/solo.txt`, a 34 s solo at 132 BPM, with the play view on and the stream off: every hit answered and counted, each used location hit, the largest velocity 120, the mean 60 to 100, no NAK or drop, the view darker at the end than before (the velocity bars) |
 
 `guided` and `graduation` play the lesson the run is on from the file of the
@@ -78,11 +79,12 @@ One step a line; `#` starts a comment.
 | `hit LOC VEL` | one hit; the reply must name the input asked |
 | `wait MS` | waits |
 | `set tempo N`, `set NAME on\|off` | NAME one of `metro lock boost grid mirror stream events` |
+| `set window easy\|normal\|tight`, `set pulse\|accent\|dropout on\|off` | 0.11's metronome help (SysEx globals 18..21); the runner puts them back at the end |
 | `train start N [guided\|wait\|grad\|free]`, `train stop` | as `spadctl.py train` |
 | `metrics reset` | |
 | `mark [SRC ...]` | keeps the values of `state` and `train` (or the sources named) for `@SRC.FIELD` |
 | `expect SRC[.FIELD] OP VALUE [within MS]` | OP `== != < <= > >= in`; asked again every 50 ms until it holds or MS have passed |
-| `play LESSON\|current [BARS] [offset MS]` | the lesson's notes on time for BARS bars (default 1), from the run's next bar |
+| `play LESSON\|current [BARS] [offset MS]` | the lesson's notes on time for BARS bars (default 1), from the run's next bar; `offset` plays them that much late (or early, negative), and the latency correction keeps the offset (0.11; before, it took it back out) |
 | `beat LOC[,LOC] every DIV for N bars [vel V]` | DIV evenly spaced hits a bar; on a run's bars if one is going, else from now |
 | `pattern FILE [bpm N]` | a pattern file from `firmware/patterns/` on schedule from now, without waiting for each reply; then every hit must be answered and taken. Marks `@pattern.hits` |
 | `screenshot NAME` | `NAME.png` in the screenshots folder |
@@ -96,6 +98,13 @@ the switches `metro lock boost grid mirror stream events` (1 on, 0 off).
 VALUE is a number, `on` or `off`, a word (`list`, `guided`), another field
 (`train.bpm_start + 5`), or a marked one (`@train.lesson - 1`). `in` takes a
 comma-separated list (`train.mode in demo,mode`).
+
+0.11 adds to `state`: `window` (`EASY`, `NORMAL`, `TIGHT`), `pulse`,
+`accent`, `dropout` (1 on), `settings_row`, `bar` (the metronome's bars
+since it started), `drift_hits` and `drift_ms` (free play's last bar: its
+hits and their mean error, negative early), `run_drift_hits` and
+`run_drift_ms` (a lesson run's last bar); and to `train`: `goal` (the goal
+tempo reached; `passed` is 1 only when the window was NORMAL or TIGHT).
 
 **Playing in time.** `play` and `beat` find a training run's bars by asking
 `train state` until its step changes, then send each hit at its time. With

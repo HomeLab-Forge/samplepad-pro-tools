@@ -26,6 +26,7 @@ def E(i): return D + 0x158 + 44 * i
 def rd(mu, a, f='<H'): return struct.unpack(f, mu.mem_read(a, struct.calcsize(f)))[0]
 
 class M:
+    legacy = (1, 0, 1, 0)   # 0.11: the window, pulse, accent and drop-out a new unit starts with (None: a fresh state)
     def __init__(s, order=ORDER, read_rc=0, garbage=True, busy=0):
         mu = s.mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         mu.mem_map(0, 0x40000); mu.mem_write(B.BASE, app)
@@ -119,6 +120,10 @@ class M:
             if B.FB + 3600 <= addr < B.FB + 0x200000:
                 s.writes_outside.append(hex(addr))
         mu.hook_add(UC_HOOK_MEM_WRITE, wr)
+        if M.legacy is not None:   # 0.11: the tests before it run with 0.10C's metronome: the window NORMAL, no pulse
+            win, pulse, acc, drop = M.legacy
+            mu.mem_write(B.TR, struct.pack('<I', B.TRMAGIC)); mu.mem_write(B.TR + B.T_LES, b'\xff')
+            mu.mem_write(B.TR + B.S_WIN, bytes([win, 1 - pulse, 1 - acc, drop]))
 
     def set_list(s, kits, slots):
         mu = s.mu
@@ -538,7 +543,7 @@ CELL = [cell(i) for i in range(8)]
 PB, KB, KX, GY, CW, CH = B.PBAR, B.KBAR, B.KX, B.GY, B.CW, B.CH
 def pw(t):                         # proportional 5x7 width (ptext): blank columns dropped, 1 px between glyphs, 3 px per space
     x = 0
-    for c in t.encode():
+    for c in t.encode('latin-1'):
         if c == 0x20: x += 3; continue
         g = B.FONT[(c - 0x20) * 5:(c - 0x20) * 5 + 5]; cols = [i for i in range(5) if g[i]]
         x += cols[-1] - cols[0] + 2
@@ -580,7 +585,7 @@ check('draw: internal kit name drawn through the kit header', any(fb(m)[240 * 3 
 # when unknown, the whole name without '_') and the layer the last hit played alone; built-in: the stock name
 def render(t):                     # the columns ptext draws for t
     out = []
-    for c in t.encode():
+    for c in t.encode('latin-1'):
         if c == 0x20: out += [0] * 3; continue
         g = B.FONT[(c - 0x20) * 5:(c - 0x20) * 5 + 5]; k = [i for i in range(5) if g[i]]
         out += list(g[k[0]:k[-1] + 1]) + [0]
@@ -858,7 +863,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1215,6 +1220,10 @@ def mcall(m, flag13=0, pos=(0, 0, 0), tpc=24, skip=0, t=None, mseq=(0, 0, 0), no
     m.mu.hook_del(h)
     return stop[0]
 def clicks(m): return (rd(m.mu, B.VS2 + 56, '<I'), rd(m.mu, B.VS2 + 60, '<B'))
+def mclk(m, t, beat):
+    """0.11: a beat click at t through mcheck (the bar's first beat by the first-click flag), with MSTATE + 3 clear"""
+    if beat == 0: mcall(m, flag13=1, t=t)
+    else: mcall(m, pos=(0, 0, 24), t=t, mseq=(0, beat - 1, 0))
 m = grid()
 r = mcall(m, flag13=1, t=5000)
 check('click: first-click flag with MSTATE + 4 clear -> click noted at the time', clicks(m), (5000, 1))
@@ -2333,8 +2342,9 @@ m.mu.mem_write(B.FSW, b'\1' + bytes(7) + b'\2' + bytes(7) + b'\4'); m.mu.mem_wri
 m.mu.mem_write(B.RXCH, b'\x10\x09'); m.mu.mem_write(B.SHUT, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
 gl = one(m, B.C_GETGLOB)
 def u14(b): return [b[i] << 7 | b[i + 1] for i in range(0, len(b), 2)]
-check('0.6 globals: 17, sound CLAVES, 120, level 7, 4/4, footswitches NEXT/PREV/CLICK, hi-hat 100/20, ALL/10, PC yes/no, receive clock, curve 3, 15 min',
-      (gl[2], u14(gl[3:])), (17, [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1]))
+check('0.6 globals: 17, sound CLAVES, 120, level 7, 4/4, footswitches NEXT/PREV/CLICK, hi-hat 100/20, ALL/10, PC yes/no, receive clock, curve 3, 15 min; '
+      '0.11: 21, window NORMAL, pulse off, accent on, drop-out off (as the tests before 0.11 run)',
+      (gl[2], u14(gl[3:])), (21, [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1, 1, 1, 0, 0]))
 def setg(m, i, v): return one(m, B.C_SETGLOB, i, v >> 7, v & 0x7F)
 del m.stub[:]
 check('0.6 set metro sound 5: written, the engine told (0x2D50A(0, 0, 5))', (setg(m, 1, 5), m.mu.mem_read(0x10009E00, 1)[0], [s[1:4] for s in m.stub if s[0] == B.MSEND]), ((B.C_SETGLOB, OKS, 1, 0, 5), 5, [(0, 0, 5)]))
@@ -2351,7 +2361,7 @@ n0 = len([c for c in m.calls if c[0] == 'handler'])
 check('0.6 auto-shutdown 60 min: written, the stock setter 0x15EFA called (the test machine stubs it: the key hook site)',
       (setg(m, 17, 2)[1], m.mu.mem_read(B.SHUT, 1)[0], len([c for c in m.calls if c[0] == 'handler']) - n0), (OKS, 2, 1))
 check('0.6 tempo through the global (id 2): 200', (setg(m, 2, 200), rd(m.mu, B.TEMPO)), ((B.C_SETGLOB, OKS, 2, 1, 72), 200))
-check('0.6 id 0, 18: range', (setg(m, 0, 1)[1], setg(m, 18, 1)[1]), (B.ST_RANGE, B.ST_RANGE))
+check('0.6 id 0, 22 (0.11; was 18): range', (setg(m, 0, 1)[1], setg(m, 22, 1)[1]), (B.ST_RANGE, B.ST_RANGE))
 m.mu.mem_write(B.MSOUNDP, struct.pack('<I', 0))
 check('0.6 the sound pointer unset: not supported, read 0x3FFF', (setg(m, 1, 1)[1], u14(one(m, B.C_GETGLOB)[3:5])), (B.ST_UNSUP, [0x3FFF]))
 del m.stub[:]
@@ -2554,7 +2564,7 @@ check('mirror SysEx (0.8): on again: no change, no event', (one(m, B.C_MIRROR, 1
 check('mirror SysEx (0.8): 2 is out of range', one(m, B.C_MIRROR, 2)[1], B.ST_RANGE)
 check('mirror SysEx (0.8): query: on', one(m, B.C_MIRROR, 0x7F), (B.C_MIRROR, OKS, 1))
 st = one(m, B.C_STATE)
-check('mirror SysEx (0.8): the state reply ends with the mirror, after the two names', (len(st), st[-1]), (2 + 50 + 1, 1))
+check('mirror SysEx (0.8): the state reply has the mirror after the two names (0.11: then 12 bytes of the metronome help)', (len(st), st[2 + 50]), (2 + 50 + 1 + 12, 1))
 lrc(m, LEFT, RIGHT, hold=SHORT); loop(m, 2)
 check('mirror SysEx (0.8): event 9 off from the hotkey', [e for e in evs(m) if e[0] == 9], [(9, 0)])
 check('mirror SysEx (0.8): off', (one(m, B.C_MIRROR, 0x7F), one(m, B.C_STATE)[-1]), ((B.C_MIRROR, OKS, 0), 0))
@@ -2667,7 +2677,7 @@ key(m, 1, RIGHT, 5)
 moves = []
 for k in (DOWN, DOWN, DOWN, DOWN, DOWN, UP, UP, UP, UP, UP, UP):
     key(m, 1, k, 5); moves.append(trb(m, B.T_MCUR))
-check('0.9A mode screen: Down / Up choose GUIDED, WAIT FOR ME, GRADUATION, FREE, DEMO, stopping at the ends', moves, [1, 2, 3, 4, 4, 3, 2, 1, 0, 0, 0])
+check('0.9A mode screen: Down / Up choose GUIDED, WAIT FOR ME, GRADUATION, FREE, DEMO (0.11: METRONOME HELP), stopping at the ends', moves, [1, 2, 3, 4, 5, 4, 3, 2, 1, 0, 0])
 m.mu.mem_write(TR + B.T_MODE, b'\3'); key(m, 1, DOWN, 5); key(m, 1, DOWN, 5); key(m, 1, DOWN, 5); key(m, 1, DOWN, 5); key(m, 1, RIGHT, 5)
 check('0.9A mode screen: Right on DEMO plays the demo again (mode 2)', (trmode(m), trb(m, B.T_MCUR)), (2, 4))
 for k in (UP, UP, UP): key(m, 1, k, 5)
@@ -2876,7 +2886,8 @@ check('0.9 bar: at the next bar its result (in time 3 of 14 expected) and the to
       (3, 14, [1, 3, 1, 1, 1, 14], [0, 0, 0, 0]))
 m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 def kline_is(m, t): x0 = min(tink(m)); return cols(m, x0, GY + 19, pw(t)) == [~c & 0xFF for c in render(t)]
-check('0.9 bar: the kit cell shows "3/14 60" instead of "BPM: 60"', kline_is(m, '3/14 60'), True)
+check('0.9 bar: the kit cell shows "3/14 60" instead of "BPM: 60" (0.11: with the bar\'s drift, 5 hits on notes '
+      '+49 +1 -60 +50 0 ms: a mean of 8 ms late, "3/14 >8 60")', kline_is(m, '3/14 \x818 60'), True)
 def ksteady(m, t, dur, step=50):
     """the kit line reads t at every redraw from now for dur ticks (redrawn every step ticks)"""
     t0, got = tnow(m), []
@@ -2884,9 +2895,9 @@ def ksteady(m, t, dur, step=50):
         at(m, t0 + dt); loop(m, 1); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); got.append(kline_is(m, t))
     return all(got)
 check('0.10C bar: the result stays steady past TRRES (0.9 to 0.10B: back to BPM after 2 s, so it switched every bar)',
-      ksteady(m, '3/14 60', B.TRRES + 400), True)
+      ksteady(m, '3/14 \x818 60', B.TRRES + 400), True)
 at(m, tnow(m) + 10 * B.TRRES); loop(m, B.EVERY); draw(m)
-check('0.10C bar: ...still there 20 s on with no bar ending (the clock stopped)', kline_is(m, '3/14 60'), True)
+check('0.10C bar: ...still there 20 s on with no bar ending (the clock stopped)', kline_is(m, '3/14 \x818 60'), True)
 m.flush_all()
 check('0.9 log: t(5, in time | expected << 8) at the bar', [e[2:] for e in decode(m.sent) if e[1] == 't'][-1], (5, 3 | 14 << 8))
 # wait for me: the step waits for its hits, wrong pads counted
@@ -2943,7 +2954,7 @@ check('0.9A graduation: every bar passed: 4 in a row step the tempo 5 up (65, 70
 m.flush_all()
 check('0.9A graduation: logged t(8, 65), t(8, 70), t(7, lesson 1)', [e[2:] for e in decode(m.sent) if e[1] == 't' and e[2] in (7, 8)], [(8, 65), (8, 70), (7, 1)])
 m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
-check('0.9A graduation: the kit cell: the bar\'s result, then PASS before the tempo', kline_is(m, '4/4 70'), True)
+check('0.9A graduation: the kit cell: the bar\'s result, then PASS before the tempo', kline_is(m, '4/4 \x811 70'), True)
 at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); draw(m)
 check('0.9A graduation: ...PASS 70', kline_is(m, 'PASS 70'), True)
 t = tnow(m) + 10                         # the clicks go on (each one is the next beat)
@@ -2964,7 +2975,7 @@ for b in range(4):
         t += bt
 click(m, t)
 check('0.9A graduation: a wrong hit over 10 % of the notes fails the bar (no tempo step)', (rd(m.mu, B.TEMPO), trb(m, B.T_STRK)), (60, 0))
-check('0.10C graduation, not passed: the last bar\'s result (4 on time of 4) steady past TRRES', ksteady(m, '4/4 60', B.TRRES + 400, 100), True)
+check('0.10C graduation, not passed: the last bar\'s result (4 on time of 4) steady past TRRES', ksteady(m, '4/4 \x811 60', B.TRRES + 400, 100), True)
 # free play: no guide, no tempo steps; each hit's slot shows its verdict for TRVERD ticks
 m = kindrun(3)
 check('0.9A free: no guide glow', leds(m), [0] * 8)
@@ -2984,7 +2995,7 @@ at(m, B4 + bt + 9 + B.TRVERD); loop(m, B.EVERY); draw(m)
 check('0.9A free: TRVERD ticks after the last hit: V: again', cols(m, CELL[5][0] + 3, CELL[5][1] + 15, pw('V:')) == render('V:'), True)
 for k in range(5, 9): click(m, T0 + k * bt)
 check('0.9A free: the bar\'s result as in guided, the tempo unchanged', (trb(m, B.T_RM), trb(m, B.T_RE), rd(m.mu, B.TEMPO)), (1, 14, 60))
-check('0.10C free: the result steady past TRRES, as in guided', ksteady(m, '1/14 60', B.TRRES + 400, 100), True)
+check('0.10C free: the result steady past TRRES, as in guided', ksteady(m, '1/14 \x803 60', B.TRRES + 400, 100), True)
 for k in range(9, 13): click(m, T0 + k * bt)
 check('0.10C free: the next bar\'s result replaces it (no hits: 0/14)', ksteady(m, '0/14 60', 400, 100), True)
 
@@ -3250,7 +3261,7 @@ class Emu:
             if not on: s.click = None
             nxt = s.click + 120000 // rd(s.m.mu, B.TEMPO) if s.click is not None else None
             if nxt is not None and nxt <= end and nxt <= t + s.every:
-                s.click, s.beat = nxt, s.beat + 1; click(s.m, nxt, s.beat % 4)
+                s.click, s.beat = nxt, s.beat + 1; mclk(s.m, nxt, s.beat % 4); loop(s.m, 1)   # 0.11: through mcheck (the bar count)
             elif t + s.every < end and (nxt is None or t + s.every < nxt):
                 at(s.m, t + s.every); s.keys(s.m)
             else:
@@ -3273,7 +3284,7 @@ def note(out, k): return next((l.rsplit('(', 1)[-1].rstrip(')') for l in out if 
 fails, out, d = scen('smoke')
 check('0.10 runner: smoke on the emulated unit: every step passes, the screenshot is a PNG, all put back',
       (fails, out[-2:], open(os.path.join(d, 'home.png'), 'rb').read()[:4] if os.path.isfile(os.path.join(d, 'home.png')) else out),
-      (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
+      (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo, window, pulse, accent, dropout', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
 J = dict(lat=0.004, jit=0.003)      # 0.10A: 4 ms of USB latency, +-3 ms of jitter, on every message to the unit
 fails, out, d = scen('guided', **J)
 check('0.10 runner: guided: play takes the lesson file, syncs to the run\'s step and plays 2 bars, all 28 notes on time, none wrong',
@@ -3297,6 +3308,9 @@ check('0.10A runner: training menu whole (kev): the list, Down / Up, the mode sc
 fails, out, d = scen('solo', **J)
 check('0.10A runner: solo: 468 hits in 34 s at 132 BPM sent on schedule, every one answered and counted, every used location hit, '
       'no NAK or drop, the view darker after it (velocity bars)', (fails, note(out, 10).split(',')[0], note(out, 16)), (0, 'hits 468 in 34.1 s at 132 BPM', 'got 468'))
+fails, out, d = scen('metronome', **J)
+check('0.11 runner: metronome: the count-in hit taken, not scored; EASY scores 2 bars played 80 ms late on time, NORMAL late; the drift '
+      'about +80 ms; free play\'s drift in the state', (fails, [l for l in out if not l.startswith('PASS')] or out[-1:]), (0, ['metronome: PASS, 33 steps passed, 0 failed']))
 m = hm(sx(trm())); del MXMSGS[:]
 for k in range(48):
     usb(m, [0xF0, 0x7D, 0x43, B.C_HIT, 1 + k % 12, 90, 0xF7])
@@ -3310,6 +3324,182 @@ u = C.Unit(scen.em)
 check('0.10 runner: a failed step stops the run (the rest skipped), the restore steps run, then all is put back as it was',
       ([l[:4] for l in out], u.onoff('boost'), u.onoff('mirror'), u.onoff('lock'), u.tempo()),
       (['PASS', 'PASS', 'FAIL', 'SKIP', 'PASS', 'PASS', 'text'], 0, 0, 0, 96))
+
+# ---- 0.11: metronome help -----------------------------------------------------------------------------------------------
+LA, RA = '\x80', '\x81'           # the drift's arrows: rushing (early), dragging (late)
+def sets(m, win=0, pulse=1, acc=1, drop=0): m.mu.mem_write(TR + B.S_WIN, bytes([win, 1 - pulse, 1 - acc, drop]))
+def u14_(v): return [v >> 7 & 0x7F, v & 0x7F]
+M.legacy = None
+m = sx(M()); m.mu.mem_write(TR, b'\xa5' * 4); m.mu.mem_write(TR + B.S_WIN, bytes([2, 1, 1, 1, 3, 5])); one(m, B.C_TSTATE)
+gl = one(m, B.C_GETGLOB)
+check('0.11 power-on: garbage in the training state (no magic): the window EASY, pulse on, accent on, drop-out off (globals '
+      '18..21 raw 0 0 0 0), the settings row and bar count 0', (gl[2], u14(gl[3:])[17:], list(m.mu.mem_read(TR + B.S_WIN, 6))), (21, [0, 0, 0, 0], [0] * 6))
+M.legacy = (1, 0, 1, 0)
+# the window: EASY (420 - 2 BPM) / 3 ms, at least 40; NORMAL 0.4A's; TIGHT half of it
+check('0.11 window: the Python model: EASY 120 100 76 60 40 40 40, NORMAL 50 50 50 44 35 26 19, TIGHT 25 25 25 22 17 13 9',
+      [[B.tol_ms(b, w) for b in (30, 60, 96, 120, 150, 200, 280)] for w in (0, 1, 2)],
+      [[120, 100, 76, 60, 40, 40, 40], [50, 50, 50, 44, 35, 26, 19], [25, 25, 25, 22, 17, 13, 9]])
+def wlim(b, w):
+    """(the window's limit in time, one ms past it out) on both sides, as the grid's count shows it (0.4A)"""
+    sets(m, win=w, pulse=0)
+    beat = 120000 // b; got = []
+    for sign in (1, -1):
+        for ms in (B.tol_ms(b, w), B.tol_ms(b, w) + 1):
+            if ms >= 7500 // b: got.append(13); continue          # half a 16th or more: the hit reads against the next one
+            got.append(lim(b, beat, ms, sign))
+    return got
+m = grid()
+res = {(b, w): wlim(b, w) for b in (30, 60, 96, 120, 150) for w in (0, 1, 2)}
+want = {k: [13, 15, 13, 15] for k in res}
+check('0.11 window: the grid\'s count (0.4A) in time at the limit, out 1 ms past it, both sides, 30..150 BPM, EASY NORMAL TIGHT',
+      [k for k in res if res[k] != want[k]], [])
+sets(m, win=0, pulse=0); e = metro_hit(m, 3, 20000, 160, bpm=60)
+sets(m, win=1, pulse=0); n_ = metro_hit(m, 3, 20000, 160, bpm=60)
+sets(m, win=2, pulse=0); t_ = metro_hit(m, 3, 20000, 60, bpm=60)
+check('0.11 window: at 60 BPM a hit 80 ms late is in time in EASY, out in NORMAL; 30 ms late out in TIGHT',
+      (e, n_, t_), (('1', 80, 13), ('1', 80, 15), ('1', 30, 15)))
+# training scores with the window
+def wrun(w, dt):
+    m = gm(); sets(m, win=w, pulse=0); click(m, T0, beat=0)
+    for k in range(1, 5): click(m, T0 + k * bt)
+    hitt(m, 5, B4 + dt)                  # kick pad, step 0
+    return list(m.mu.mem_read(TR + B.T_BM, 3))
+check('0.11 window: guided at 60 BPM, the kick 80 ms late: EASY on time, NORMAL and TIGHT late; 30 ms early: TIGHT early',
+      [wrun(0, 160), wrun(1, 160), wrun(2, 160), wrun(1, -60), wrun(2, -60)], [[1, 0, 0], [0, 0, 1], [0, 0, 1], [1, 0, 0], [0, 1, 0]])
+# the accent and the drop-out at the click's sends: moutb (six beat sends) and mouts (between the beats)
+SYN = 0x9100
+def msend(m, ent, vel, beat=0, note=0x15):
+    m.mu.mem_write(SYN, b'\x70\x47'); m.mu.mem_write(0x10009E80, struct.pack('<I', SYN | 1)); m.mu.mem_write(B.MBEAT, bytes([beat]))
+    got = []
+    h = m.mu.hook_add(UC_HOOK_CODE, lambda uc, a_, s_, _: got.append(tuple(uc.reg_read(x) for x in REGS[:3])), begin=SYN, end=SYN)
+    m.run(ENT[ent], regs={0: 0x91, 1: note, 2: vel, 3: 0x10009E80})
+    m.mu.hook_del(h)
+    return got[0] if got else None
+m = grid(); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\4'); sets(m)
+check('0.11 accent: beat 1 ACCENT (40) louder, at most 127; beats 2..4 and the clicks between at most 87; level 0 stays 0; the note as it came',
+      [msend(m, 'moutb', 77), msend(m, 'moutb', 115), msend(m, 'moutb', 77, beat=1), msend(m, 'moutb', 127, beat=3),
+       msend(m, 'mouts', 127), msend(m, 'mouts', 51), msend(m, 'moutb', 0)],
+      [(0x91, 0x15, 117), (0x91, 0x15, 127), (0x91, 0x15, 77), (0x91, 0x15, 87), (0x91, 0x15, 87), (0x91, 0x15, 51), (0x91, 0x15, 0)])
+m.mu.mem_write(B.MBEAT, b'\4')
+check('0.11 accent: in a 4-beat bar MBEAT 4 is the next bar\'s first beat (taken mod the beats, as 0.4A)', msend(m, 'moutb', 77, beat=4), (0x91, 0x15, 117))
+sets(m, acc=0)
+check('0.11 accent off: every click as the stock sends it', [msend(m, 'moutb', 77), msend(m, 'moutb', 127, beat=2), msend(m, 'mouts', 127)],
+      [(0x91, 0x15, 77), (0x91, 0x15, 127), (0x91, 0x15, 127)])
+def dbar(m, bar, drop=1):
+    sets(m, acc=0, drop=drop); m.mu.mem_write(TR + B.T_BAR, bytes([bar]))
+    return [msend(m, 'moutb', 77) is not None, msend(m, 'mouts', 77) is not None]
+check('0.11 drop-out: bars 0, 1, 3, 255 click; 2 and 4 are silent (beat and between); off: every bar clicks',
+      [dbar(m, b) for b in (0, 1, 2, 3, 4, 255)] + [dbar(m, 2, drop=0)], [[True, True], [True, True], [False, False], [True, True], [False, False], [True, True], [True, True]])
+# the bar count and free play's drift, at the bar's first beat click (mcheck -> mbar)
+m = metro(96); sets(m, pulse=0); m.mu.mem_write(B.MSTATE + 6, b'\4'); m.mu.mem_write(TR + B.T_BAR, b'\7')
+bt96 = 120000 // 96
+mclk(m, 50000, 0); b0 = trb(m, B.T_BAR)
+for k in range(1, 4): mclk(m, 50000 + k * bt96, k)
+b1 = trb(m, B.T_BAR); mclk(m, 50000 + 4 * bt96, 0)
+check('0.11 bars: the first beat click after a gap of MGAP ticks is bar 0; the next bar\'s first beat 1; other beats leave it',
+      (b0, b1, trb(m, B.T_BAR)), (0, 0, 1))
+t1 = 50000 + 4 * bt96
+for k, dt in ((1, -40), (2, -30), (3, -20)):    # rushing: 20, 15 and 10 ms early on beats 2, 3, 4 (before their clicks)
+    hitat(m, 6, t1 + k * bt96 + dt); mclk(m, t1 + k * bt96, k)
+m.mu.mem_write(B.VS + 7, b'\0'); mclk(m, t1 + 4 * bt96, 0)
+check('0.11 free drift: at the next bar\'s first beat, its hits (3) and their mean (-15 ms), the sum from 0, a redraw',
+      (trb(m, B.T_FR + 5), trb(m, B.T_FR + 6, '<h'), trb(m, B.T_FR + 4), trb(m, B.T_FR, '<i'), VS(m, 7)), (3, -15, 0, 0, 1))
+draw(m)
+check(f'0.11 free drift: the kit cell\'s BPM line reads "<15 96" (a left arrow: rushing)', kline_is(m, f'{LA}15 96'), True)
+mclk(m, t1 + 5 * bt96, 1); hitat(m, 6, t1 + 5 * bt96 + 50); mclk(m, t1 + 8 * bt96, 0); draw(m)
+check('0.11 free drift: a bar 25 ms late reads ">25 96"', kline_is(m, f'{RA}25 96'), True)
+mclk(m, t1 + 12 * bt96, 0); draw(m)
+check('0.11 free drift: a bar without hits: back to "BPM: 96"', (trb(m, B.T_FR + 5), kline_is(m, 'BPM: 96')), (0, True))
+mclk(m, t1 + 13 * bt96, 1); hitat(m, 6, t1 + 13 * bt96); mclk(m, t1 + 16 * bt96, 0); draw(m)
+check('0.11 free drift: on the beat: "=0 96"', kline_is(m, '=0 96'), True)
+mclk(m, t1 + 16 * bt96 + B.MGAP, 0)
+check('0.11 bars: a gap of MGAP ticks (the metronome was off) starts the count again', trb(m, B.T_BAR), 0)
+# the beat pulse: every pad nothing else lights, PULSE_T ticks after the beat click, brighter on beat 1
+m = metro(96); sets(m); m.mu.mem_write(B.MSTATE + 6, b'\4')
+mclk(m, 60000, 0); p1 = leds(m); at(m, 60000 + B.PULSE_T - 1); p2 = leds(m); at(m, 60000 + B.PULSE_T); p3 = leds(m)
+mclk(m, 60000 + bt96, 1); p4 = leds(m)
+check('0.11 pulse: beat 1 PULSE1 (12 of 32) on all 8 pads for PULSE_T ticks (80 ms), then dark; beat 2 PULSE0 (4)',
+      (p1, p2, p3, p4), ([12] * 8, [12] * 8, [0] * 8, [4] * 8))
+mclk(m, 60000 + 2 * bt96, 2); ledset(m, app[B.LEDMAP - B.BASE + 2]); p5 = leds(m)
+check('0.11 pulse: a hit lights its pad full and fades as in 0.5, over the pulse', (p5[2] > 12, p5[:2] + p5[3:]), (True, [4] * 7))
+sets(m, pulse=0); mclk(m, 60000 + 3 * bt96, 3); p6 = leds(m)
+sets(m); m.mu.mem_write(B.METRO, b'\0'); p7 = leds(m); m.mu.mem_write(B.METRO, b'\1')
+sets(m, drop=1); m.mu.mem_write(TR + B.T_BAR, b'\2'); p8 = leds(m); m.mu.mem_write(TR + B.T_BAR, b'\3'); p9 = leds(m)
+check('0.11 pulse: none with the pulse off, with the metronome off, or in a silent bar of the drop-out (bar 3 pulses)',
+      (p6[3], p7[3], p8[3], p9[3]), (0, 0, 0, 4))
+m = gm(); sets(m); click(m, T0, beat=0)
+for k in range(1, 4): click(m, T0 + k * bt, beat=k)
+at(m, T0 + 3 * bt + 10)
+check('0.11 pulse: the guide glow wins on its pads (kick 6 and hi-hat 8 at 6); the others pulse (beat 4: PULSE0)',
+      leds(m), [4, 4, 4, 4, 4, 6, 4, 6])
+# the count-in: a full bar, its beat big in the kit cell
+def big(m, d):
+    """the 2x glyph of digit d at KX + 35, GY + 3 as trcnt draws it (ink: px 0)"""
+    g = B.FONT[(0x30 + d - 0x20) * 5:(0x30 + d - 0x20) * 5 + 5]
+    return all(px(m, KX + 35 + 2 * c + i, GY + 3 + 2 * r + j) == (0 if g[c] >> r & 1 else 1) for c in range(5) for r in range(7) for i in (0, 1) for j in (0, 1))
+m = gm(); sets(m, pulse=0); click(m, T0, beat=0); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+c1 = (trb(m, B.T_BEAT, '<h'), big(m, 1))
+click(m, T0 + bt); draw(m); c2 = big(m, 2)
+click(m, T0 + 2 * bt); click(m, T0 + 3 * bt); draw(m); c4 = big(m, 4)
+check('0.11 count-in: started on the metronome\'s 1: one bar (T_BEAT -4), "1" then "2" .. "4" big in the kit cell, redrawn each beat',
+      (c1, c2, c4), ((-4, True), True, True))
+click(m, T0 + 4 * bt); draw(m)
+check('0.11 count-in: the lesson\'s first beat: the kit number again (no big digit), the step 0', (big(m, 1), trb(m, B.T_BEAT, '<h')), (False, 0))
+m = gm(); sets(m, pulse=0); click(m, T0, beat=2); draw(m)
+c = (trb(m, B.T_BEAT, '<h'), big(m, 3))
+for k in range(1, 6): click(m, T0 + k * bt)
+check('0.11 count-in: started on the metronome\'s 3: the rest of its bar and a whole bar more (T_BEAT -6, "3" first), the lesson after 6 beats',
+      (c, trb(m, B.T_BEAT, '<h'), trb(m, B.T_NHIT, '<H')), ((-6, True), -1, 0))
+hitt(m, 5, T0 + 5 * bt + 4); click(m, T0 + 6 * bt)
+check('0.11 count-in: a hit in the count-in is not scored', (trb(m, B.T_NHIT, '<H'), list(m.mu.mem_read(TR + B.T_BM, 4))), (1, [0, 0, 0, 0]))
+# graduation in EASY: GOAL, not PASS
+m = gm(wait=2, lesson=GL); sets(m, win=0, pulse=0); m.flush_all(); del m.sent[:]
+click(m, T0, beat=0); t = T0 + bt
+for k in range(3): click(m, t); t += bt
+tp, t = grun(m, 12, lambda b, k: True, t)
+click(m, t); m.flush_all(); lg = [e[2:] for e in decode(m.sent) if e[1] == 't' and e[2] in (7, 8, 9)]
+at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+check('0.11 graduation in EASY: the tempo still steps (60, 65, 70); at the goal "GOAL 70" (T_PASS 2), logged t(9, 1), not PASS',
+      (tp[:12:4], trb(m, B.T_PASS), lg, kline_is(m, 'GOAL 70')), ([60, 65, 70], 2, [(8, 65), (8, 70), (9, 1)], True))
+sets(m, win=1, pulse=0); del m.sent[:]
+tp, t = grun(m, 5, lambda b, k: True, t + 10); click(m, t); m.flush_all()   # the first bar is short a beat's hit
+at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+check('0.11 graduation: the window NORMAL, 4 more passing bars at the goal: passed (T_PASS 1, t(7, 1), "PASS 70"); passed stays',
+      (trb(m, B.T_PASS), [e[2:] for e in decode(m.sent) if e[1] == 't' and e[2] in (7, 9)], kline_is(m, 'PASS 70')), (1, [(7, 1)], True))
+# the settings screen: the mode screen's sixth entry
+m = trm(); sets(m); thold(m); key(m, 1, RIGHT, 5)
+for _ in range(5): key(m, 1, DOWN, 5)
+key(m, 1, RIGHT, 5); md = trmode(m)
+seq = []
+for k in (RIGHT, RIGHT, RIGHT, DOWN, RIGHT, DOWN, RIGHT, DOWN, RIGHT, DOWN, UP, UP, UP, UP):
+    key(m, 1, k, 5); seq.append(tuple(m.mu.mem_read(TR + B.S_WIN, 5)))
+check('0.11 settings: METRONOME HELP opens them (mode 5); Right steps the window EASY NORMAL TIGHT EASY, then pulse, accent, '
+      'drop-out on/off; Up / Down the row, stopping at the ends',
+      (md, seq), (5, [(1, 0, 0, 0, 0), (2, 0, 0, 0, 0), (0, 0, 0, 0, 0), (0, 0, 0, 0, 1), (0, 1, 0, 0, 1), (0, 1, 0, 0, 2), (0, 1, 1, 0, 2),
+                    (0, 1, 1, 0, 3), (0, 1, 1, 1, 3), (0, 1, 1, 1, 3), (0, 1, 1, 1, 2), (0, 1, 1, 1, 1), (0, 1, 1, 1, 0), (0, 1, 1, 1, 0)]))
+sets(m); m.mu.mem_write(TR + B.S_CUR, b'\0'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); loop(m, 2); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+def says(m, x, y, t): return cols(m, x, y, pw(t)) in (render(t), [~c & 0xFF for c in render(t)])
+check('0.11 settings: the rows and values (WINDOW EASY inverted, BEAT ON THE PADS ON, LOUDER 1 ON, CLICK EVERY OTHER BAR OFF), '
+      '"WINDOW AT 96 BPM: +-76 MS", the keys',
+      [says(m, x, y, t) for x, y, t in ((10, 30, 'WINDOW'), (150, 30, 'EASY'), (10, 43, 'BEAT ON THE PADS'), (150, 43, 'ON'), (10, 56, 'LOUDER 1'),
+                                        (150, 56, 'ON'), (10, 69, 'CLICK EVERY OTHER BAR'), (150, 69, 'OFF'), (3, 110, 'UP/DOWN, RIGHT: CHANGE.  LEFT: BACK'),
+                                        (10, 84, 'WINDOW AT'), (3, 2, 'METRONOME HELP'))] + [px(m, 5, 32), px(m, 5, 45)],
+      [True] * 11 + [1, 0])
+x = 10 + pw('WINDOW AT') + 4; xb = x + pw('96') + 4; xm = xb + pw('BPM: +-') + 4
+check('0.11 settings: the window line\'s numbers: 96 BPM, 76 ms (EASY)', (says(m, x, 84, '96'), says(m, xm, 84, '76')), (True, True))
+key(m, 1, LEFT, 5)
+check('0.11 settings: Left goes back to the mode screen (3), the cursor on METRONOME HELP', (trmode(m), trb(m, B.T_MCUR)), (3, 5))
+key(m, 1, UP, 5); key(m, 1, RIGHT, 5)
+check('0.11 settings: DEMO is still the entry above it (Right plays the demo, mode 2)', trmode(m), 2)
+# SysEx: the settings as globals 18..21, the state reply's last 12 bytes
+m = sx(grid()); sets(m)
+check('0.11 SysEx: set window TIGHT, pulse off, accent off, drop-out on (globals 18..21); 3 for the window and 2 for the others: range',
+      ([setg(m, i, v)[1] for i, v in ((18, 2), (19, 1), (20, 1), (21, 1), (18, 3), (19, 2))], list(m.mu.mem_read(TR + B.S_WIN, 4))),
+      ([OKS] * 4 + [B.ST_RANGE] * 2, [2, 1, 1, 1]))
+m.mu.mem_write(TR + B.T_BAR, b'\5'); m.mu.mem_write(TR + B.T_FR + 5, bytes([3]) + struct.pack('<h', -15)); m.mu.mem_write(TR + B.T_DR + 5, bytes([7]) + struct.pack('<h', 22))
+st = one(m, B.C_STATE)
+check('0.11 SysEx state: after the mirror the window, pulse off, accent off, drop-out, the settings row, the bar; free drift 3 hits -15 ms, '
+      'the run\'s 7 hits +22 ms (+ 8192, u14)', list(st[2 + 51:]), [2, 1, 1, 1, 0, 5, 3] + u14_(8192 - 15) + [7] + u14_(8192 + 22))
 
 def writepng(m, path):
     import zlib

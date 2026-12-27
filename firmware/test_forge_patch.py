@@ -866,7 +866,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -968,19 +968,21 @@ check('page: view stays on', VS(m, 4), 1)
 m.mu.mem_write(B.PAGE, b'\0'); cycle(m)
 check('page: home again -> grid redrawn in full', (m.pushes[-1], px(m, 0, 0), fb(m) != b'\x33' * 3600), (0x7FFF, 1, True))
 
-# arrows beside the kit number: Left while the number is above 1; Right before kit 10, and past it while
+# arrows at the kit tile's sides (0.14; beside the number before), level with the number and the name: Left while the number is above 1; Right before kit 10, and past it while
 # the card has later kits (0x10005D88 set, list count at *(0x10005DEC + 0x218) + 0x108; 10 kits here)
 def kitarrows(num0, card=1):
     m = grid(); m.mu.mem_write(KIT + 0x7EC4, bytes([num0])); m.mu.mem_write(B.CARDIN, bytes([card])); draw(m)
-    return (int(not px(m, KX + 24, KY + 6)), int(not px(m, KX + 55, KY + 6)))
+    return (int(not px(m, B.KAL, B.KAY)), int(not px(m, B.KAR, B.KAY)))
 check('kit arrows: kit 1 only right', kitarrows(0), (0, 1))
 check('kit arrows: kit 5 both', kitarrows(4), (1, 1))
 check('kit arrows: kit 10, no card kits: only left', kitarrows(9, card=0), (1, 0))
 check('kit arrows: kit 10, card kits: both', kitarrows(9), (1, 1))
 check('kit arrows: kit 19 (9th of 10 card kits) both', kitarrows(18), (1, 1))
 check('kit arrows: kit 20 (last card kit) only left', kitarrows(19), (1, 0))
-m = grid(); draw(m)
-check('kit arrows: arrow shape (4 columns, tip 1 px, base 7 px)', [sum(1 - px(m, x, y) for y in range(KY + 1, KY + 10)) for x in range(KX + 24, KX + 28)], [1, 3, 5, 7])
+m = grid(); m.mu.mem_write(KIT + 0x7EC4, b'\4'); m.mu.mem_write(B.CARDIN, b'\1'); draw(m)
+check('kit arrows: arrow shape (4 columns, tip 1 px, base 7 px), 0.14: tips at the tile\'s sides, centred on y + 10 (the number and the name)',
+      ([sum(1 - px(m, x, y) for y in range(B.KAY - 4, B.KAY + 5)) for x in range(B.KAL, B.KAL + 4)], [sum(1 - px(m, x, y) for y in range(B.KAY - 4, B.KAY + 5)) for x in range(B.KAR - 3, B.KAR + 1)],
+       [y for y in range(KY + 1, KY + 20) if not px(m, B.KAL + 3, y)], (B.KAL, B.KAR) == (KX + 3, KX + CW - 4)), ([1, 3, 5, 7], [7, 5, 3, 1], list(range(B.KAY - 3, B.KAY + 4)), True))
 
 # 0.3S: while the kit loads the kit cell keeps its three lines: the number in place (no arrows), the name, and
 # one bar for the whole kit on the third line where 'BPM: 96' goes. Only layers that exist count (present byte +0x1D):
@@ -995,7 +997,7 @@ lnum = kitnum(m); lname = ink(m, KY + 11, KY + 18)
 check('kit cell loading: the number where it is once loaded, no arrows', (min(lnum) >= KX + 34, max(lnum)), (True, KX + 44))
 check('kit cell loading: no "Loading..." line, the name on line 2', lname != [] and not centred(m, KY + 11, 'Loading...'), True)
 m.mu.mem_write(KIT + 8, b'\3'); draw(m)
-check('kit cell loaded: number and name at the same places, arrows added', (kitnum(m)[0] < KX + 34, [x for x in kitnum(m) if KX + 30 <= x <= KX + 50] == lnum, ink(m, KY + 11, KY + 18) == lname), (True, True, True))
+check('kit cell loaded: number and name at the same places, arrows added (0.14: at the sides)', (px(m, B.KAL, B.KAY) == 0, [x for x in kitnum(m) if B.KAL + 3 < x < B.KAR - 3] == lnum, [x for x in ink(m, KY + 11, KY + 18) if B.KAL + 3 < x < B.KAR - 3] == lname), (True, True, True))
 m = grid(); loading(m, 3, 0, 5, 10, b_present=False); draw(m)
 check('kit bar: no layer B anywhere -> (3 x 10 + 5) x KBAR / 80', kitbar(m), 35 * KB // 80)
 m = grid(); loading(m, 8, 0, 0, 10); draw(m)
@@ -1008,7 +1010,7 @@ m = grid(); loading(m, 1, 0, 0, 10); draw(m); before = fb(m)
 m.mu.mem_write(PADS + 0x20C, bytes([5, 0]))
 check('kit bar: progress redraws', (draw(m), kitbar(m)), (0x7FFF, 10 * KB // 16))
 m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.METRO, b'\1'); draw(m)
-check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, KX + 24, KY + 6)), len(tink(m)) > 0, ink(m, KY + 10, KY + 11) == [], ink(m, KY + 11, KY + 18) != []), (1, True, True, True))
+check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, B.KAL, B.KAY)), len(tink(m)) > 0, [x for x in ink(m, KY + 10, KY + 11) if B.KAL + 3 < x < B.KAR - 3] == [], ink(m, KY + 11, KY + 18) != []), (1, True, True, True))
 
 # 0.3K strips: Ext1 | Ext2 on top, HHat | Kick at the bottom. Line 1: label (hi-hat: then OPN / MID / CLS) and the
 # sample name right-aligned; line 2: 'V:' and the bar of the group's last velocity, or its load progress
@@ -1488,16 +1490,19 @@ check('boost: Down with Up held: swallowed, on at once, once per press, release 
 check('boost on: +3 levels (6 raw), at most level 8 (28); values outside 14..28 untouched; the table unchanged',
       (sarr(m), [m.mu.mem_read(B.SENSTAB + 8 * ch + 1, 1)[0] for ch in range(17)]), ([boosted(v) for v in TABV], TABV))
 check('boost on: the scan reads the boosted value', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 3, 7)] + [scanread(m, 0x28462, 0x2846A, 7, 1, 1)], [20, 26, 28, 22])
-check('boost: Up with Down held (the other order) turns it off', combo(m, DOWN, UP), (bytes([2, 0xFF]), 0, 0, bytes([1, 0xFF]), 0))
+def sblvl(m): return sbon(m) + (sbon(m) and m.mu.mem_read(B.TR + B.FV_ON, 1)[0])   # 0.14: 0 off, 1 boost, 2 full level
+check('boost: Up with Down held (the other order): 0.14: full level, the boost stays on', combo(m, DOWN, UP) + (sblvl(m),), (bytes([2, 0xFF]), 1, 1, bytes([1, 0xFF]), 0, 2))
+check('boost: a third press: off (0.14: off -> boost -> full level -> off)', (combo(m, UP, DOWN)[1:3], sblvl(m)), ((0, 0), 0))
 check('boost: off again, SARR back to the table', sarr(m), TABV)
 check('boost: a long hold (type 4) of Up+Down is swallowed too', combo(m, UP, DOWN, typ=4)[:2], (bytes([4, 0xFF]), 1))
 # the unit's 0.3V log: 0x0102 (Down second) with HELD left at Left, 0x0002 (Up second) with HELD at Right; both keys
 # physically Up+Down must switch the boost, never the view (V) or the metronome (U)
 nv, nu = VS(m, 4), VS(m, 32)
-check('boost: log sequence 0x0102 with a stale HELD (Left): the boost, not the view', combo(m, UP, DOWN, held=LEFT)[:3] + (VS(m, 4),), (bytes([2, 0xFF]), 0, 0, nv))
+check('boost: log sequence 0x0102 with a stale HELD (Left): the boost (0.14: on to full level), not the view', combo(m, UP, DOWN, held=LEFT)[:3] + (VS(m, 4), sblvl(m)), (bytes([2, 0xFF]), 1, 1, nv, 2))
+combo(m, UP, DOWN)   # full level -> off
 check('boost: log sequence 0x0002 with a stale HELD (Right): the boost, not the metronome', combo(m, DOWN, UP, held=RIGHT)[:3] + (VS(m, 32),), (bytes([2, 0xFF]), 1, 1, nu))
-check('boost: no event at all (Up/Down not held keys on the page): still switched by the key bits', combo(m, UP, DOWN, event=False)[1:3], (0, 0))
-combo(m, UP, DOWN, event=False); keys(m)   # back on for the kit-switch checks
+check('boost: no event at all (Up/Down not held keys on the page): still switched by the key bits (0.14: on to full level)', (combo(m, UP, DOWN, event=False)[1:3], sblvl(m)), ((1, 1), 2))
+combo(m, UP, DOWN, event=False); combo(m, UP, DOWN, event=False); keys(m)   # off, then back on for the kit-switch checks
 check('boost: Down+Right (the stock Save, type 4) passes untouched; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
 m.mu.mem_write(B.HELD, bytes([5])); m.mu.mem_write(B.VS + 32, b'\0'); loop(m, 1)
 # a kit switch: the stock writes the new kit's values into the table; the boost stays on and follows them
@@ -1519,7 +1524,7 @@ check('boost: a fresh view state starts with it off', list(m.mu.mem_read(B.SBARM
 def kitcell(m): return [px(m, x, y) for y in range(KY + 1, KY + KTH) for x in range(KX + 1, KX + CW)]
 def icon_is(m, i, on):
     want = []
-    for k, c in enumerate(B.ICONS[i]):
+    for k, c in enumerate(B.SBOFFICON if i == 1 and not on else B.ICONS[i]):   # 0.14: S+ off is a flat wave
         x = B.ICON_X[i] + k
         want.append(~(c if on else c & (0x55 if (x + B.ICON_Y) % 2 == 0 else 0xAA)) & 0xFF)
     return cols(m, B.ICON_X[i], B.ICON_Y, len(want)) == want
@@ -1864,23 +1869,23 @@ check('kit lock (0.4): locked: the gates call nothing', [gate(m, e) for e in ('k
 lrc(m, LEFT, RIGHT)
 check('kit lock (0.4): unlocked: each gate calls its stock routine', [gate(m, e) for e in ('kgnext', 'kgprev', 'kgsel')], [[B.KITNEXT], [B.KITPREV], [B.KITSEL]])
 
-# the kit cell: arrows point in at the number (>12<) in the outward arrows' columns, both whatever the kit;
-# a 7x7 padlock at the bottom right, opposite S+; unlocked the cell is as before
-def acols(m, x0): return [sum(1 - px(m, x, y) for y in range(KY + 1, KY + 10)) for x in range(x0, x0 + 4)]
+# the kit cell: locked, no arrows (0.14; 0.4 to 0.13 pointed them in, >12<); the padlock icon solid
+def acols(m, x0): return [sum(1 - px(m, x, y) for y in range(B.KAY - 4, B.KAY + 5)) for x in range(x0, x0 + 4)]
+AL, AR = B.KAL, B.KAR - 3
 def kc(num0=4, lock=0, metro=0, bpm=96, flag=3):
     m = grid(); m.mu.mem_write(KIT + 0x7EC4, bytes([num0])); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(KIT + 8, bytes([flag]))
     m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm))
     m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); draw(m); return m
 u, l = kc(), kc(lock=1)
-check('kit cell (0.4): unlocked: outward arrows <12>', (acols(u, KX + 24), acols(u, KX + 52)), ([1, 3, 5, 7], [7, 5, 3, 1]))
-check('kit cell (0.4): locked: inward arrows >12< in the same columns', (acols(l, KX + 24), acols(l, KX + 52)), ([7, 5, 3, 1], [1, 3, 5, 7]))
-check('kit cell (0.4): locked: the number line\'s ink in the same columns as unlocked (nothing shifts)', kitnum(l), kitnum(u))
-check('kit cell (0.4): locked, first and last kit: both arrows', [(acols(kc(n, 1), KX + 24), acols(kc(n, 1), KX + 52)) for n in (0, 19)], [([7, 5, 3, 1], [1, 3, 5, 7])] * 2)
+check('kit cell (0.4): unlocked: outward arrows at the sides', (acols(u, AL), acols(u, AR)), ([1, 3, 5, 7], [7, 5, 3, 1]))
+check('kit cell (0.14): locked: no arrows', (acols(l, AL), acols(l, AR)), ([0] * 4, [0] * 4))
+check('kit cell (0.4): locked: the number line\'s ink in the same columns as unlocked (nothing shifts; 0.14: no arrows)', kitnum(l), [x for x in kitnum(u) if B.KAL + 3 < x < B.KAR - 3])
+check('kit cell (0.14): locked, first and last kit: no arrows', [(acols(kc(n, 1), AL), acols(kc(n, 1), AR)) for n in (0, 19)], [([0] * 4, [0] * 4)] * 2)
 LOCKGLYPH = B.ICONS[2]
 check('kit cell (0.12): locked: the padlock solid in its slot (0.4: a 7x7 padlock), unlocked: dotted', (icon_is(l, 2, True), icon_is(u, 2, False)), (True, True))
 diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(kitcell(u), kitcell(l))) if a != b}
 check('kit cell (0.4): locked vs unlocked: only the arrows\' and the padlock\'s pixels differ',
-      all((KX + 24 <= x <= KX + 27 or KX + 52 <= x <= KX + 55) and KY + 3 <= y <= KY + 9 or (x, y) in iconbox(2) for x, y in diff), True)
+      all((AL <= x <= AL + 3 or AR <= x <= AR + 3) and B.KAY - 3 <= y <= B.KAY + 3 or (x, y) in iconbox(2) for x, y in diff), True)
 check('kit cell (0.4): the rest of the grid is the same', [px(u, x, y) == px(l, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and KY < y < KY + KTH)].count(False), 0)
 for bpm in (96, 120, B.TMAX):
     lm = kc(lock=1, metro=1, bpm=bpm); um = kc(metro=1, bpm=bpm)
@@ -1890,8 +1895,8 @@ check('kit cell (0.4): locked with S+: both solid', (icon_is(sb, 1, True), icon_
 def kload(lock):
     m = grid(); loading(m, 3, 0, 5, 10); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); draw(m); return m
 lm, um = kload(1), kload(0)
-check('kit cell (0.4): locked while a kit loads: inward arrows (unlocked: none), the padlock solid, the kit bar the same',
-      (acols(lm, KX + 24), acols(lm, KX + 52), acols(um, KX + 24), acols(um, KX + 52), icon_is(lm, 2, True), [px(lm, x, y) == px(um, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 11, KY + 37)].count(False)), ([7, 5, 3, 1], [1, 3, 5, 7], [0] * 4, [0] * 4, True, 0))
+check('kit cell (0.4): locked while a kit loads: no arrows (0.14; unlocked: none either), the padlock solid, the kit bar the same',
+      (acols(lm, AL), acols(lm, AR), acols(um, AL), acols(um, AR), icon_is(lm, 2, True), [px(lm, x, y) == px(um, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 11, KY + 37)].count(False)), ([0] * 4, [0] * 4, [0] * 4, [0] * 4, True, 0))
 
 # the stock home screen (view off): its kit line 0x10EBE, run for real. A card kit's inverted 'C' right-aligned at
 # 0xEF becomes 'LC'; a built-in kit gets an inverted 'L' in the same place
@@ -3337,8 +3342,8 @@ check('0.10C runner: chords: 2 bars of the lesson, each step\'s notes back to ba
 fails, out, d = scen('free', **J)
 check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12).split(',')[0]), (0, 'hits 4'))
 fails, out, d = scen('hotkeys', every=2, keys=kev)
-check('0.10A runner: hotkeys whole, the stock key events modelled (kev): S+, the mirror, the lock, and the play view by '
-      'left>down, each on and off again', (fails, out[-1]), (0, 'hotkeys: PASS, 23 steps passed, 0 failed'))
+check('0.10A runner: hotkeys whole, the stock key events modelled (kev): S+ (0.14: then full level), the mirror, the lock, and the play view by '
+      'left>down, each on and off again', (fails, out[-1]), (0, 'hotkeys: PASS, 25 steps passed, 0 failed'))
 fails, out, d = scen(text='set grid off\npress left+down\nexpect grid == on within 500\n', every=2, keys=kev)
 check('0.10A runner: Left + Down set in one scan reach the stock Down first: no play view (as on the unit)', fails, 1)
 fails, out, d = scen('training-menu', every=2, keys=kev)
@@ -3753,6 +3758,54 @@ fails, out, d = scen('metro-menu', every=2, keys=kevm)
 M.realmp = False; M.legacy = (1, 0, 1, 0)
 check('0.13 runner: metro-menu whole (the stock key events modelled): Up+Right held opens the menu, Down to each of our '
       'items, Right / Left step them and the globals follow, clamped; all put back', (fails, out[-1]), (0, 'metro-menu: PASS, %d steps passed, 0 failed' % (len(spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'metro-menu.txt')).read())[0]))))
+# ---- 0.14: full level, the third state of Up+Down (off -> boost -> full level -> off) --------------------------------
+def setfull(m, on=True): m.mu.mem_write(B.SBON, bytes([1 if on else 0])); m.mu.mem_write(B.TR + B.FV_ON, bytes([1 if on else 0]))
+m = mxm(); m.mu.mem_write(B.METRO, b'\0'); one(m, B.C_STREAM, 1); setfull(m)
+rets = []
+for inp, v in ((2, 40), (0, 1), (8, 20), (9, 33), (10, 64), (11, 90), (12, 5), (15, 70), (16, 12)):
+    mxhitv(m, inp, v, 10000); rets.append(m.mu.reg_read(UC_ARM_REG_R0))
+check('0.14 full level: every input (pads, Ext 1A/1B/2, kick, hi-hat, chick, splash) returns 127 to the stock (the sound, USB and 5-pin MIDI out)',
+      rets, [127] * 9)
+loop(m, 3); loop(m, 3); loop(m, 3); loop(m, 3); loop(m, 3)
+hs = hits(m)
+check('0.14 full level: the hit stream keeps the velocity as hit', [x[:2] for x in hs], [(3, 40), (1, 1), (9, 20), (10, 33), (11, 64), (12, 90), (13, 5), (16, 70), (17, 12)])
+mt = r(m, B.C_METRICS)
+def mitem(x): b = x[3:]; return (x[2], b[0] << 14 | b[1] << 7 | b[2], b[3] << 21 | b[4] << 14 | b[5] << 7 | b[6], b[7])
+check('0.14 full level: metrics keep the velocity as hit (pad 3: sum 40, largest 40; kick 90)', (mitem(mt[3])[1:4], mitem(mt[12])[1:4]), ((1, 40, 40), (1, 90, 90)))
+check('0.14 full level: the bars full (pad 3, pad 1; Ext1, Ext2, kick, hi-hat groups); the Ext tile numbers 127',
+      (list(m.mu.mem_read(B.VS + 8, 3)), list(m.mu.mem_read(B.VS + 40, 4)), list(m.mu.mem_read(B.TR + B.EXTV, 2))), ([127, 0, 127], [127, 127, 127, 127], [127, 127]))
+m.vel_ret = 0; m.mu.mem_write(0xA00D10D0 + 0x20C, b'\3'); m.run(ENT['vel'], regs={0: B.EVSLOT + 96, 1: 50})
+check('0.14 full level: a velocity of 0 stays 0', m.mu.reg_read(UC_ARM_REG_R0), 0)
+m.mu.mem_write(B.TR + B.FV_ON, b'\0'); mxhitv(m, 2, 40)
+check('0.14 the boost alone: the velocity as hit', m.mu.reg_read(UC_ARM_REG_R0), 40)
+m.mu.mem_write(B.SBON, b'\0'); m.mu.mem_write(B.TR + B.FV_ON, b'\1'); mxhitv(m, 2, 40)
+check('0.14 FV_ON without the boost (a fresh view state cleared SBON) is not full level', m.mu.reg_read(UC_ARM_REG_R0), 40)
+# SysEx: boost 0 / 1 / 2
+m = mxm()
+sx14 = [one(m, B.C_BOOST, v)[2] for v in (2, 0x7F)] + [m.mu.mem_read(B.SBON, 1)[0], m.mu.mem_read(B.TR + B.FV_ON, 1)[0]]
+sx14 += [one(m, B.C_BOOST, 1)[2], m.mu.mem_read(B.TR + B.FV_ON, 1)[0], one(m, B.C_BOOST, 0)[2], m.mu.mem_read(B.SBON, 1)[0], one(m, B.C_BOOST, 3)[1]]
+check('0.14 SysEx boost: 2 is full level (the boost on, FV_ON set; queried 2), 1 the boost alone, 0 off, 3 out of range', sx14, [2, 2, 1, 1, 1, 0, 0, 0, B.ST_RANGE])
+setfull(m); st = one(m, B.C_STATE)
+check('0.14 SysEx state: boost reads 2 at full level', st[2 + 3], 2)
+# the S+ slot: dotted S+ off, solid S+ with the boost, the full-level meter solid at full level
+def fullicon_is(m):
+    want = [~c & 0xFF for c in B.FULLICON]
+    return cols(m, B.FULL_X, B.ICON_Y, len(want)) == want
+res = []
+for lv in (0, 1, 2):
+    m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.SBON, bytes([lv > 0])); m.mu.mem_write(B.TR + B.FV_ON, bytes([lv == 2])); draw(m)
+    res.append((icon_is(m, 1, False), icon_is(m, 1, True), fullicon_is(m), all(icon_is(m, i, False) for i in (0, 2, 3))))
+    if lv == 2: png14 = m
+check('0.14 icons: S+ slot: off a flat wave dotted, the boost a small wave, full level a full-height wave, solid (the other three icons unchanged, off)',
+      res, [(True, False, False, True), (False, True, False, True), (False, False, True, True)])
+check('0.14 icons: the three S+ waves 9x7 in S+\'s slot, apart from its neighbours; four icons as in 0.12', (len(B.SBOFFICON), len(B.ICONS[1]), len(B.FULLICON), B.FULL_X == B.ICON_X[1], B.ICON_X[0] + len(B.ICONS[0]) < B.FULL_X, B.FULL_X + 9 < B.ICON_X[2], len(B.ICONS)), (9, 9, 9, True, True, True, 4))
+m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.SBON, b'\1'); draw(m); a = fb(m)
+m.mu.mem_write(B.TR + B.FV_ON, b'\1'); draw(m)
+check('0.14 icons: going to full level redraws the grid (the redraw signature)', a != fb(m), True)
+# power-on: off
+m = M(); m.mu.mem_write(B.TR, b'\xa5' * 4); m.mu.mem_write(B.TR + B.FV_ON, b'\1'); m.mu.mem_write(B.SBON, b'\1'); sx(m); one(m, B.C_TSTATE)
+check('0.14 power-on: garbage in the training state: full level off', m.mu.mem_read(B.TR + B.FV_ON, 1)[0], 0)
+
 def writepng(m, path):
     import zlib
     S = 4

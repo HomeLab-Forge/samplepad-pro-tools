@@ -151,6 +151,8 @@ def median(v):
 def literal(t):
     t = t.strip()
     low = t.lower()
+    if low == 'full':                     # 0.14: boost full
+        return 2
     if low in ('on', 'yes', 'true'):
         return 1
     if low in ('off', 'no', 'false', 'none'):

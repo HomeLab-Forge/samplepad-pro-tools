@@ -3,7 +3,7 @@
     python3 spadctl.py version
     python3 spadctl.py kit 15            kit SALAMNDR       next / prev
     python3 spadctl.py lock on|off       metro on|off       tempo 96 / tempo +1
-    python3 spadctl.py clock on|off|send boost on|off       grid on|off
+    python3 spadctl.py clock on|off|send boost on|off|full  grid on|off   (0.14: full = every hit at 127)
     python3 spadctl.py mirror on|off|toggle|query            (0.8: left/right pan flip)
     python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
@@ -363,9 +363,11 @@ def onoff(text):
         return 1
     if t in ('off', '0', 'no'):
         return 0
+    if t in ('full', '2'):                # 0.14: boost only: full level
+        return 2
     if t in ('?', 'query'):
         return QUERY
-    raise ValueError('on, off or ?')
+    raise ValueError('on, off, ? (boost: full)')
 
 
 # --- amidi ---------------------------------------------------------------------------------------------------
@@ -625,7 +627,7 @@ def commands(args, a, verb, u, port, wait):
         print('kit', ask('kitnext' if verb == 'next' else 'kitprev')[0])
     elif verb in ('lock', 'metro', 'boost', 'grid', 'stream', 'events', 'transport'):
         v = onoff(a[1]) if len(a) > 1 else QUERY
-        print(verb, ['off', 'on'][ask(verb, v)[0]])
+        print(verb, ['off', 'on', 'full'][ask(verb, v)[0]])   # 0.14: boost full
     elif verb == 'mirror':
         # 0.8: every location's pan played negated (L4 <-> R4), the kit's own values kept
         w = a[1].lower() if len(a) > 1 else 'query'

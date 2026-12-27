@@ -51,7 +51,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 |---|---|
 | ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view (0.12 layout) |
 | ![Loading](docs/img/loading.png)<br>Kit loading | ![Hits](docs/img/hits.png)<br>After hits |
-| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost: its icon solid |
+| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost: a small wave (off: a flat dotted line) |
 | ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
 
 | | | | |
@@ -123,10 +123,11 @@ power-on). They are reset at power-on, and also set over SysEx (`spadctl.py set 
 | Left / Right: switch kit | ![](docs/img/key-lr-before.png) | ![](docs/img/key-lr-after.png) |
 | Up + Right: metronome on/off (hold: metronome page) | ![](docs/img/key-ur-before.png) | ![](docs/img/key-ur-after.png) |
 | Up / Down: tempo ±1 (hold: repeat) | ![](docs/img/key-up-before.png) | ![](docs/img/key-up-after.png) |
-| Up + Down: sensitivity +3 | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
+| Up + Down: sensitivity +3 (small wave) | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
+| Up + Down again: full level, every hit plays and goes out at 127 (tall wave); a third press: off | ![](docs/img/key-ud-after.png) | ![](docs/img/key-ud-full.png) |
 | Up + Down, pad screen | ![](docs/img/key-ud-sens-off.png) | ![](docs/img/key-ud-sens-on.png) |
 | Left + Right short: pan mirror (left/right flipped, every kit) | ![](docs/img/key-lrmirror-before.png) | ![](docs/img/key-lrmirror-after.png) |
-| Left + Right held 1 s: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
+| Left + Right held 1 s: kit lock (kit changes blocked, the arrows hidden) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
 | Left + Down held 1 s: training (lessons from `KITS/TRAIN`) | ![](docs/img/tile-kit.png) | ![](docs/img/tile-kit-train.png) |
 | Left + Right held 1 s, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
 
@@ -147,7 +148,7 @@ port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
 | `lock on\|off` | kit lock (also blocks Program Change) |
 | `metro on\|off`, `tempo 96`, `tempo +1`, `mpage` | metronome, tempo 30-280, its page |
 | `clock on\|off\|send`, `transport on\|off` | stock Ext. Clock (RECEIVE follows MIDI clock); FA/FC start/stop |
-| `boost on\|off`, `grid on\|off` | S+ and the play view |
+| `boost on\|off\|full`, `grid on\|off` | S+ (0.14: full = full level) and the play view |
 | `mirror on\|off\|toggle\|query` | pan mirror (0.8) |
 | `train list`, `train start 3 [guided\|wait\|grad\|free]`, `train stop`, `train state` | training mode: lessons, start a run, stop, progress, scores, passed (0.9, 0.9A) |
 | `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |

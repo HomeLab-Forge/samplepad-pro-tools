@@ -144,9 +144,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x04D0
+VER = 0x04E0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -746,7 +746,8 @@ T_FR = 992                #   the last bar closed, +6 that bar's mean error in m
 S_WIN, S_NOPULSE, S_NOACC, S_DROP, S_CUR, T_BAR = 1000, 1001, 1002, 1003, 1004, 1005
 #   the window (0 EASY, 1 NORMAL, 2 TIGHT), the pulse off, the accent off, the drop-out on, the settings screen's row,
 #   the metronome's bars since it started (0 its first; 0xFF from a run's start until the next bar)
-TRCLR11 = 1008            # trget's fresh state also clears T_DR .. here
+TRCLR11 = 1016            # trget's fresh state also clears T_DR .. here (0.14: up to the full velocity's bytes)
+FV_ON = 1008              # 0.14: full level on (with SBON: fvon); cleared with a fresh state, so off at power-on
 EXTV = 1006               # 0.12A: TR + 1006, 1007: the last velocity of Ext1, Ext2 as hit (not faded), for their tiles
 assert TRCLR11 <= T_CELLS and T_DR >= T_FV + 11
 WINS = ['EASY', 'NORMAL', 'TIGHT']
@@ -1143,11 +1144,18 @@ CIRCLES = [0x1C, 0x22, 0x41, 0x41, 0x41, 0x22, 0x1C, 0x1C, 0x3E, 0x7F, 0x7F, 0x7
            0x0E, 0x11, 0x11, 0x11, 0x0E, 0x0E, 0x1F, 0x1F, 0x1F, 0x0E]
 # 0.12: the kit tile's four icons, 7 rows each, in their fixed slots: the mirror (0.8), S+ (0.8A: three bars and an up
 # arrow), the padlock (0.4), the target (0.9); each centred in a quarter of the tile's inside
-ICONS = [[0x22, 0x72, 0x22, 0x22, 0x22, 0x27, 0x22], [0x60, 0, 0x70, 0, 0x78, 0, 0x02, 0x7F, 0x02],
+ICONS = [[0x22, 0x72, 0x22, 0x22, 0x22, 0x27, 0x22], [0x08, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10, 0x08, 0x08],
          [0x78, 0x7E, 0x79, 0x49, 0x79, 0x7E, 0x78], [0x1C, 0x22, 0x49, 0x5D, 0x49, 0x22, 0x1C]]
-ICONS_BIN = bytes(b for ic in ICONS for b in ic)
+# 0.14: the S+ slot shows a wave, 9x7 on the centre row: flat (off, dotted), a small wave (the boost, ICONS[1]), a
+# full-height wave (full level)
+SBOFFICON = [0x08] * 9
+FULLICON = [0x08, 0x08, 0x06, 0x01, 0x06, 0x38, 0x40, 0x38, 0x08]
+ICONS_BIN = bytes(b for ic in ICONS + [FULLICON, SBOFFICON] for b in ic)
+ICONS_BIN += b'\0' * ((len(CIRCLES) + len(ICONS_BIN)) & 1)   # 0.14: an even table, or the call check desyncs
 ICON_X = [KX + 1 + (CW - 1) * (2 * i + 1) // 8 - len(ic) // 2 for i, ic in enumerate(ICONS)]
+FULL_X = ICON_X[1]        # 0.14: the three S+ slot pictures are all 9 wide
 ICON_Y = KY + 39
+KAL, KAR, KAY = KX + 3, KX + CW - 4, KY + 10   # 0.14: the kit arrows' tips: the tile's left and right sides, mid number + name
 def kicon(i):
     """0.12: icon i at its slot, r0 non-zero when it is on (else dotted)"""
     return f"""    movs r3, #{len(ICONS[i])}
@@ -1907,8 +1915,12 @@ ev_2:
 ev_3:
     cmp r4, #3
     bne ev_4
+    @ 0.14: 0 off, 1 the boost, 2 full level
+    bl fvon
+    mov r1, r0
     {lit('r0', SBON)}
     ldrb r0, [r0]
+    add r0, r1
     b ev_out
 ev_4:
     cmp r4, #4
@@ -3026,19 +3038,31 @@ x_events:
     b xf_flag
 
 x_boost:
+    @ 0.14: 0 off, 1 the boost, 2 full level (the boost on as well)
     {lit('r10', SBON)}
     ldrb r9, [r10]
     cmp r9, #0
     it ne
     movne r9, #1
+    bl fvon
+    add r9, r0
     cmp r8, #{QUERY}
     beq xe_ack9
-    cmp r8, #1
+    cmp r8, #2
     bhi xe_range10
     cmp r8, r9
     beq xe_ack9
-    strb r8, [r10]
     mov r9, r8
+    cmp r8, #0
+    it ne
+    movne r8, #1
+    strb r8, [r10]
+    bl trget
+    cmp r9, #2
+    ite eq
+    moveq r1, #1
+    movne r1, #0
+    strb.w r1, [r0, #{FV_ON}]
     bl sbsync
     bl vsget
     ldrb r0, [r0, #4]
@@ -6816,6 +6840,15 @@ velhook:
     strb r3, [r1]
     and r4, r2, #0x7f
 vh_inj:
+    @ 0.14: full velocity: the sound, MIDI out, the bars and the layer get 127 (r6); the hit tempo, metrics, the
+    @ stream and training keep the velocity as hit (r4)
+    mov r6, r4
+    bl fvon
+    cbz r0, vh_nf
+    cmp r4, #0
+    it ne
+    movne r6, #127
+vh_nf:
     bl vsget
     {mov32('r1', KITP)}
     ldr r1, [r1]
@@ -6830,7 +6863,7 @@ vh_kit:
     cmp r1, #{NIN}
     bhs vh_out
     push {{r0, r1}}
-    mov r2, r4
+    mov r2, r6
     bl lyset
     ldr r0, [sp, #4]
     bl hitbpm
@@ -6844,7 +6877,7 @@ vh_kit:
     cmp r1, #8
     bhs vh_grp
     adds r0, #8
-    strb r4, [r0, r1]
+    strb r6, [r0, r1]
     b vh_out
 vh_grp:
     @ inputs 8, 9 Ext 1; 10 Ext 2; 11 Kick; 12..16 Hi-Hat -> VS + 40 + 0..3
@@ -6859,18 +6892,18 @@ vh_grp:
     it ne
     subne r1, #1
     adds r0, #40
-    strb r4, [r0, r1]
+    strb r6, [r0, r1]
     @ 0.12A: Ext1, Ext2: the velocity as hit, for the tile's number (VS + 40.. fades with the bar)
     cmp r1, #2
     bhs vh_nx
     {mov32('r2', TR + EXTV)}
-    strb r4, [r2, r1]
+    strb r6, [r2, r1]
 vh_nx:
     mov r0, r5
-    mov r1, r4
+    mov r1, r6
     bl hatpad
 vh_out:
-    mov r0, r4
+    mov r0, r6
     pop {{r4, r5, r6, pc}}
 
 hatpad:
@@ -8089,6 +8122,46 @@ kloading:
 kl_out:
     bx lr
 
+sbcycle:
+    @ 0.14: Up+Down: off -> the boost (0.3V) -> full level (the boost stays on: soft hits register) -> off.
+    @ Full level is SBON and TR + FV_ON both set (fvon). Changes r0..r2
+    push {{r3, lr}}
+    bl trget
+    {mov32('r1', SBON)}
+    ldrb r2, [r1]
+    cbz r2, sc_boost
+    ldrb.w r3, [r0, #{FV_ON}]
+    cbnz r3, sc_off
+    movs r3, #1
+    strb.w r3, [r0, #{FV_ON}]
+    pop {{r3, pc}}
+sc_off:
+    movs r3, #0
+    strb r3, [r1]
+    strb.w r3, [r0, #{FV_ON}]
+    pop {{r3, pc}}
+sc_boost:
+    movs r3, #1
+    strb r3, [r1]
+    movs r3, #0
+    strb.w r3, [r0, #{FV_ON}]
+    pop {{r3, pc}}
+
+fvon:
+    @ 0.14: -> r0 1 when full level is on (the boost on and TR + FV_ON set), else 0. Changes r0, r1
+    push {{r2, lr}}
+    {mov32('r1', SBON)}
+    ldrb r2, [r1]
+    cbz r2, fo_0
+    bl trget
+    ldrb.w r2, [r0, #{FV_ON}]
+    cmp r2, #0
+    it ne
+    movne r2, #1
+fo_0:
+    mov r0, r2
+    pop {{r2, pc}}
+
 lkpoll:
     @ 0.8: once a vloop pass. Left+Right physically down (KEYS bits 2 and 3), after they were seen not both down since
     @ start-up (so a power-on hold, the stock factory reset, never switches): a press begins (flags bit 3, now() in
@@ -8663,7 +8736,8 @@ vl_nolatch:
 vl_stop:
     bl #{METROSTOP:#x}
 vl_nour:
-    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): switch the boost once (0.3V to 0.9 logged A), and hold
+    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): switch the boost once (0.3V to 0.9 logged A; 0.14: the
+    @ next of off, boost, full level: sbcycle), and hold
     @ SBARM at SBHOLD; it counts down only once both keys are up, so one press is one switch and the
     @ release clicks the scanner queues are still swallowed by vkey
     {mov32('r0', SBARM)}
@@ -8676,9 +8750,7 @@ vl_nour:
     movs r2, #{SBHOLD}
     strb r2, [r0]
     cbnz r1, vl_nosb
-    ldrb r1, [r0, #1]
-    eor r1, r1, #1
-    strb r1, [r0, #1]
+    bl sbcycle
     @ 0.3Z: on the home screen with the view off, the SENS field again, so it shows the switch at once
     ldrb r0, [r4, #4]
     cbnz r0, vl_nosb
@@ -8943,6 +9015,8 @@ vsig:
     {mov32('r1', SBON)}
     ldrb r1, [r1]
     add.w r4, r1, r4, ror #27
+    bl fvon
+    add.w r4, r0, r4, ror #27
     bl lkget
     ldrb r1, [r0]
     and r1, r1, #1
@@ -9298,31 +9372,20 @@ vg_lend:
     movs r1, #{KY + 3}
     movs r3, #1
     bl glyph
-    @ 0.4: locked: both arrows point in at the number, >12<, in the same columns as the outward ones
+    @ 0.14: locked: no arrows (the lock icon shows it; 0.4 to 0.13 pointed them in, >12<)
     bl lklocked
-    cbz r0, vg_arr
-    movs r0, #{KX + 27}
-    movs r1, #{KY + 6}
-    movs r2, #4
-    movs r3, #1
-    bl arrow
-    movs r0, #{KX + 52}
-    movs r1, #{KY + 6}
-    movs r2, #4
-    movs r3, #0
-    bl arrow
-    b vg_nor
-vg_arr:
+    cmp r0, #0
+    bne vg_nor
     cmp r10, #0
     bge vg_nor
-    @ arrows where Left / Right can switch: Left while the number is above 1, Right while
-    @ a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
+    @ arrows where Left / Right can switch, at the tile's sides (0.14) level with the number and the name: Left while
+    @ the number is above 1, Right while a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
     add.w r0, r7, #0x7000
     ldrb.w r8, [r0, #0xec4]
     cmp r8, #0
     beq vg_nol
-    movs r0, #{KX + 24}
-    movs r1, #{KY + 6}
+    movs r0, #{KAL}
+    movs r1, #{KAY}
     movs r2, #4
     movs r3, #0
     bl arrow
@@ -9344,8 +9407,8 @@ vg_nol:
     cmp r8, r0
     bhs vg_nor
 vg_r:
-    movs r0, #{KX + 55}
-    movs r1, #{KY + 6}
+    movs r0, #{KAR}
+    movs r1, #{KAY}
     movs r2, #4
     movs r3, #1
     bl arrow
@@ -9482,12 +9545,32 @@ vg_kbar:
     movs r3, #3
     bl fill
 vg_out:
-    @ 0.12: the four icons in fixed slots along the bottom, solid when on, dotted (every other pixel) when off:
-    @ the pan mirror (0.8), S+ (0.8A), the lock (0.4), the training target (0.9)
+    @ 0.12: the icons in fixed slots along the bottom, solid when on, dotted (every other pixel) when off:
+    @ the pan mirror (0.8), S+ (0.8A; 0.14: full level, four full bars, solid), the lock (0.4), the training target (0.9)
     bl pmon
-{kicon(0)}    {mov32('r0', SBON)}
+{kicon(0)}    bl fvon
+    cbz r0, vg_nfull
+    movs r3, #{len(FULLICON)}
+    movs r0, #{FULL_X}
+    movs r1, #{ICON_Y}
+    adr.w r2, icons
+    adds r2, #{sum(len(c) for c in ICONS)}
+    bl bmp
+    b vg_lock
+vg_nfull:
+    {mov32('r0', SBON)}
     ldrb r0, [r0]
-{kicon(1)}    bl lklocked
+    cbnz r0, vg_boost
+    movw r3, #{len(SBOFFICON) | 0x100}
+    movs r0, #{FULL_X}
+    movs r1, #{ICON_Y}
+    adr.w r2, icons
+    adds r2, #{sum(len(c) for c in ICONS) + len(FULLICON)}
+    bl bmp
+    b vg_lock
+vg_boost:
+{kicon(1)}vg_lock:
+    bl lklocked
 {kicon(2)}    bl trget
     ldrb r0, [r0, #{T_MODE}]
     subs r0, #4

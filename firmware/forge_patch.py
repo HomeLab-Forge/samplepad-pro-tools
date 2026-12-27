@@ -144,9 +144,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x04F0
+VER = 0x04F1
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -671,7 +671,6 @@ TRWORDS_BIN = b''.join(w.encode().ljust(4, b'\0') for w in ROLES9 + KEYS9)
 CELLCH = '-.gxXcCoOhH'
 CELLCODE = [0, 0, 13, 14, 15, 30, 31, 22, 23, 26, 27]
 VEL9 = [0, 40, 96, 127]   # the demo's velocity for ghost, normal, accent
-MARK9 = [0x1C, 0x22, 0x49, 0x5D, 0x49, 0x22, 0x1C]   # 0.9: a target, 7x7: a ring and a 3 px cross at its centre
 E_NOLES, E_READ, E_SYNTAX, E_NAME, E_CELL, E_VALUE, E_ROWS, E_LONG, E_EMPTY = range(1, 10)
 ERRNAMES = ['NO LESSONS', 'READ FAILED', 'SYNTAX', 'UNKNOWN NAME', 'BAD CELL', 'BAD VALUE', 'ROWS DIFFER',
             'TOO LONG', 'NO ROWS']
@@ -790,6 +789,28 @@ GRIDLINES = [(0, 0, 240, 1), (0, CH, CW + 1, 1), (2 * CW, CH, CW, 1), (0, 2 * CH
              (2 * CW, 0, 1, 4 * CH), (120, 4 * CH, 1, 120 - 4 * CH)]
 GRIDLINES_BIN = b'GRDL' + b''.join(bytes(r) for r in GRIDLINES)   # the play view's fixed lines (fills), x y w h each
 
+def vg_hsel_asm():
+    """0.15A: the pedal tile's word for a state inverted, shared by the stock state and trhh's (0.3R, 0.9)."""
+    LW = [pw(t) for t in HSTATES]
+    y0 = SIDES[3][4]
+    return f"""vg_hsel:
+    @ 0.15A, inside vgrid's VARIABLE pedal tile: (r1 the state: 0 open, 1 half, 2 closed) its word (OPN at r10, MID at
+    @ r6, CLS at r5) inverted, 2 px around it, rows y0 + L1 - 1..+8: xfill as the tail
+    movs r2, #{LW[1] + 4}
+    subs r0, r6, #2
+    cmp r1, #0
+    itt eq
+    subeq.w r0, r10, #2
+    moveq r2, #{LW[0] + 4}
+    cmp r1, #2
+    itt eq
+    subeq.w r0, r5, #2
+    moveq r2, #{LW[2] + 4}
+    movs r1, #{y0 + L1 - 1}
+    movs r3, #9
+    b xfill
+"""
+
 def side_asm():
     """The four strip blocks, two lines each. Ext (0.12, as a pad tile): 'E1' / 'E2' and the role of the input hit
     last, the hit tempo (metronome on: the offset) right-aligned, then a bar of the last velocity across the tile,
@@ -825,16 +846,17 @@ def side_asm():
     mov r2, sp
     bl ptext
 """
-            ticks = ''.join(f"""    @ a tick where the stock switches: raw threshold {nm} (HHTHR + {k}), when inside the bar (0.3X: not in the
-    @ dead zone at rest, not at or past full)
-    {mov32('r0', HHTHR + k)}
-    ldrb r0, [r0]
+            ticks = f"""    @ a tick where the stock switches: raw thresholds open (HHTHR + 0) and closed (+ 1, r4 = 0, 1; 0.15A: a loop),
+    @ when inside the bar (0.3X: not in the dead zone at rest, not at or past full)
+    movs r4, #0
+vg_tk:
+    {mov32('r0', HHTHR)}
+    ldrb r0, [r0, r4]
     movs r1, #{hw}
     bl pfill
-    cmp r0, #0
-    beq vg_tk{k}
+    cbz r0, vg_tkn
     cmp r0, #{hw}
-    bhs vg_tk{k}
+    bhs vg_tkn
     add.w r0, r0, #{bx}
     push {{r0}}
     movs r1, #{y0 + L2 + 1}
@@ -846,8 +868,11 @@ def side_asm():
     movs r2, #1
     movs r3, #1
     bl fill
-vg_tk{k}:
-""" for k, nm in ((0, 'open'), (1, 'closed')))
+vg_tkn:
+    adds r4, #1
+    cmp r4, #2
+    blo vg_tk
+"""
             pedal = f"""    {mov32('r0', int.from_bytes(b'Peda', 'little'))}
     str r0, [sp]
     movs r0, #0x6c
@@ -860,7 +885,7 @@ vg_tk{k}:
 """
             # 0.3S: while loading, the right field and the load bar where the pedal bar is (no ticks, no zones)
             lwidth, lfill = hw, bx
-            loading = f"""{pedal}"""
+            loading = ''                       # 0.15A: the pedal label and frame are drawn before the branch
             wat = lambda k, x: f"""    {mov32('r0', int.from_bytes(HSTATES[k].encode(), 'little'))}
     str r0, [sp]
     movs r0, #{x}
@@ -900,7 +925,7 @@ vg_tk{k}:
     movs r3, #9
     bl xfill
 vg_ts{g}:
-{pedal}    cmp r7, #0
+    cmp r7, #0
     beq vg_sd{g}
     movs r0, #{bx}
     movs r1, #{y0 + L2 + 2}
@@ -954,39 +979,15 @@ vg_hv{g}:
     movgt r10, r0
 {word(0, 'r10')}{word(1, 'r6')}{word(2, 'r5')}    bl hhptr
     ldrb r1, [r0]
-    subs r0, r6, #2
-    movs r2, #{LW[1] + 4}
-    cmp r1, #0
-    itt eq
-    subeq.w r0, r10, #2
-    moveq r2, #{LW[0] + 4}
-    cmp r1, #2
-    itt eq
-    subeq.w r0, r5, #2
-    moveq r2, #{LW[2] + 4}
-    movs r1, #{y0 + L1 - 1}
-    movs r3, #9
-    bl xfill
+    bl vg_hsel
     @ 0.9: the hi-hat state a training note needs, its word blinking inverted (trhh)
     bl trhh
     cmp r0, #3
     bhs vg_th{g}
     mov r1, r0
-    subs r0, r6, #2
-    movs r2, #{LW[1] + 4}
-    cmp r1, #0
-    itt eq
-    subeq.w r0, r10, #2
-    moveq r2, #{LW[0] + 4}
-    cmp r1, #2
-    itt eq
-    subeq.w r0, r5, #2
-    moveq r2, #{LW[2] + 4}
-    movs r1, #{y0 + L1 - 1}
-    movs r3, #9
-    bl xfill
+    bl vg_hsel
 vg_th{g}:
-{pedal}{ticks}    ldrb.w r0, [r11, #33]
+{ticks}    ldrb.w r0, [r11, #33]
     movs r1, #{hw}
     bl pfill
     movs r2, r0
@@ -1090,8 +1091,7 @@ vg_bd{g}:
         flash = '' if hat else f"""    @ 0.9: out of time, or a training hit due (trflash)
     movs r0, #{grp - 8}
     bl trflash
-    cmp r0, #0
-    beq vg_nf{g}
+    cbz r0, vg_nf{g}
     {FA(x0 + 1, y0 + 1, {0: 79, 160: 78}.get(x0, 118), CH - 1).replace('bl fill', 'bl xfill')}
 vg_nf{g}:
 """
@@ -1105,6 +1105,107 @@ vg_nf{g}:
     bl ptext
     adds r7, r0, #4
 """
+        if not hat and first != 11:
+            # 0.15A: Ext1 and Ext2 are one loop (they differ only in constants that follow from g); emitted for g 0
+            assert (first, n, x0, y0, grp) == (8 + 2 * g, 2 - g, 160 * g, 0, 8 + g)
+            if g == 0:
+                out.append(f"""    @ Ext1, Ext2 (0.15A: one loop): r4 = g (0 Ext1, 1 Ext2), r5 = x0 (0, 160), r6 = the first input (8, 10),
+    @ its inputs 2 - g
+    movs r4, #0
+vg_ext:
+    movs r5, #160
+    muls r5, r4, r5
+    lsls r6, r4, #1
+    adds r6, #8
+    @ 0.3S: the same two lines loading or loaded: r8 = the bar (the group's load progress while any of it is
+    @ still to load, else the velocity), r9 = 1 while loading
+    mov r0, r6
+    rsb r1, r4, #2
+    add.w r2, r11, r4
+    ldrb r2, [r2, #40]
+    movs r3, #{lwidth}
+    bl sidelvl
+    mov r8, r0
+    mov r9, r1
+    @ line 1: 'E1' / 'E2' and the role of the input hit last ('N/A' when it has no sample), right-aligned the last
+    @ velocity (0.12A; 0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'): the bar, the velocity or
+    @ while loading the group's progress, then free play's verdict
+    movw r0, #{int.from_bytes(b'E1', 'little')}
+    add.w r0, r0, r4, lsl #8
+    str r0, [sp]
+    adds r0, r5, #3
+    movs r1, #{L1}
+    mov r2, sp
+    bl ptext
+    add.w r10, r0, #4
+    cmp.w r9, #0
+    bne vg_el
+    {mov32('r0', TR + EXTV)}
+    ldrb r0, [r0, r4]
+    add.w r1, r5, #77
+    movs r2, #{L1}
+    bl pvel
+    b vg_er
+vg_el:
+    mov r0, r6
+    rsb r1, r4, #2
+    add.w r2, r5, #77
+    movs r3, #{L1}
+    bl ldfld
+vg_er:
+    mov r1, r0
+    @ Ext1: the zone hit last (VS2 + 55: 9 the rim, else 8); Ext2: 10
+    movs r0, #10
+    cbnz r4, vg_e2
+    {mov32('r0', VS2 + 55)}
+    ldrb r0, [r0]
+    cmp r0, #9
+    it ne
+    movne r0, #8
+vg_e2:
+    movs r2, #{L1}
+    orr r3, r10, #0x400
+    bl prole
+    cbnz r0, vg_ern
+    {mov32('r0', int.from_bytes(b'N/A', 'little'))}
+    str r0, [sp]
+    mov r0, r10
+    movs r1, #{L1}
+    mov r2, sp
+    bl ptext
+vg_ern:
+    adds r0, r5, #3
+    movs r1, #{L2}
+    movs r2, #{PBAR + 4}
+    movs r3, #7
+    bl frame
+    movs r2, r8
+    beq vg_ebd
+    adds r0, r5, #5
+    movs r1, #{L2 + 2}
+    movs r3, #3
+    bl fill
+vg_ebd:
+    @ 0.9A: free play's verdict (trvtxt), over the bar's left end
+    adds r0, r4, #8
+    adds r1, r5, #5
+    movs r2, #{L2}
+    bl trvtxt
+    @ 0.9: out of time, or a training hit due (trflash): the tile inverted, 79 wide (Ext2: 78, the right border)
+    mov r0, r4
+    bl trflash
+    cbz r0, vg_enf
+    adds r0, r5, #1
+    movs r1, #1
+    rsb r2, r4, #79
+    movs r3, #{CH - 1}
+    bl xfill
+vg_enf:
+    adds r4, #1
+    cmp r4, #2
+    blo vg_ext
+""")
+            continue
         if hat:
             body = f"""    cmp.w r9, #0
     beq vg_sv{g}
@@ -1127,7 +1228,8 @@ vg_sv{g}:
             body = loaded
         out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
 {label if hat else ''}    @ 0.3S: the same two lines loading or loaded: r8 = the bar (the group's load progress while any of it is
-    @ still to load, else the velocity), r9 = 1 while loading
+    @ still to load, else the velocity), r9 = 1 while loading. Hi-Hat (0.15A): 'Pedal' and the bar's frame first, the
+    @ same in all three of its forms (loading, SWITCH, VARIABLE) and apart from everything else drawn on line 1
     movs r0, #{first}
     movs r1, #{n}
     {'movs r2, #0' if hat else f'ldrb.w r2, [r11, #{40 + g}]'}
@@ -1135,7 +1237,7 @@ vg_sv{g}:
     bl sidelvl
     mov r8, r0
     mov r9, r1
-{body}vg_sd{g}:
+{pedal if hat else ''}{body}vg_sd{g}:
 {'' if hat else flash}""")
     return ''.join(out)
 
@@ -1159,9 +1261,11 @@ def i11off(name):
     lit = lambda r, c: 0 <= r < 11 and 0 <= c < 11 and rows[r][c] == '#'
     return [''.join('#' if lit(r, c) and (not any(lit(r + a, c + b) for a, b in ((0, 1), (0, -1), (1, 0), (-1, 0))) or (r + c) % 2 == 0)
                     else '.' for c in range(11)) for r in range(11)]
-I11ORDER = ['mirror', 'w0', 'w1', 'w2', 'lock', 'target']     # table index = 2 x this + on
+# 0.15A: only the bitmaps the tile shows, in this order: each slot's off then on, the sensitivity slot w0 off (S+ off),
+# w1 on (S+), w2 on (full level), so its index is 2 + the level (0.15 held all twelve, three never drawn)
+I11USED = [('mirror', 0), ('mirror', 1), ('w0', 0), ('w1', 1), ('w2', 1), ('lock', 0), ('lock', 1), ('target', 0), ('target', 1)]
 def i11cols(rows): return bytes(sum(1 << r for r in range(8) if rows[r][c] == '#') for c in range(11)) + bytes(sum(1 << (r - 8) for r in range(8, 11) if rows[r][c] == '#') for c in range(11))
-ICONS_BIN = b''.join(i11cols(i11off(n)) + i11cols(I11[n]) for n in I11ORDER)
+ICONS_BIN = b''.join(i11cols(I11[n] if on else i11off(n)) for n, on in I11USED)
 ICON11_X = [KX + 7, KX + 25, KX + 44, KX + 62]
 ICON11_Y = KY + 34
 KAL, KAR, KAY = KX + 1, KX + CW - 2, KY + 6   # the kit arrows' tips (0.14 at the sides; 0.15 at the edges, mid the one line)
@@ -1460,8 +1564,7 @@ rack:
     bl rbyte
     mov r0, r5
     bl rbyte
-    cmp r5, #{ST_OK}
-    beq ra_out
+    cbz r5, ra_out
     cmp r5, #{ST_ITEM}
     beq ra_out
     bl mxget
@@ -1483,12 +1586,10 @@ kitcount:
     movs r0, #10
     {lit('r1', CARDIN)}
     ldrb r1, [r1]
-    cmp r1, #0
-    beq kc_out
+    cbz r1, kc_out
     {lit('r1', DIRCTX)}
     ldr.w r1, [r1, #0x218]
-    cmp r1, #0
-    beq kc_out
+    cbz r1, kc_out
     ldrh.w r1, [r1, #0x108]
     cmp r1, #89
     it hi
@@ -3947,8 +4048,7 @@ t9k_ui:
     cmp r5, #1
     bne t9k_m2
     ldrb r0, [r4, #{T_CUR}]
-    cmp r2, #{K_UP}
-    bne t9k_l1
+    cbnz r2, t9k_l1
     cmp r0, #0
     beq t9k_sw
     subs r0, #1
@@ -4001,8 +4101,7 @@ t9k_st:
     bl trstart
     b t9k_sw
 t9k_m3u:
-    cmp r2, #{K_UP}
-    bne t9k_m3d
+    cbnz r2, t9k_m3d
     cmp r0, #0
     beq t9k_sw
     subs r0, #1
@@ -4026,8 +4125,7 @@ t9k_set:
     ldrb r0, [r3, #{S_CUR - S_WIN}]
     cmp r2, #{K_LEFT}
     beq t9k_sbk
-    cmp r2, #{K_UP}
-    bne t9k_s1
+    cbnz r2, t9k_s1
     cmp r0, #0
     beq t9k_sw
     subs r0, #1
@@ -4324,15 +4422,12 @@ trnote:
     mov r5, r1
     {mov32('r0', LDSTATE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne t9n_out
+    cbnz r0, t9n_out
     bl kloading
-    cmp r0, #0
-    bne t9n_out
+    cbnz r0, t9n_out
     {mov32('r0', LDBUSY)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne t9n_out
+    cbnz r0, t9n_out
     bl trget
     ldr.w r1, [r0, #{T_DOFF}]
     movs r2, #1
@@ -4613,9 +4708,9 @@ t9t_clk:
     ldrb r2, [r2]
     {udiv('r1', 'r2', 'r0')}
     mls r2, r1, r0, r2
-    sub.w r6, r2, r0
+    subs r6, r2, r0
     cbz r2, t9t_setb
-    sub.w r6, r6, r0
+    subs r6, r6, r0
     b t9t_setb
 t9t_inc:
     adds r0, r6, #1
@@ -4793,8 +4888,7 @@ t9t_cnt:
     b t9t_hits
 t9t_step:
     add.w r0, r6, #0x8000
-    cmp r0, #0
-    beq t9t_guide
+    cbz r0, t9t_guide
     ldrsh.w r0, [r4, #{T_LASTP}]
     cmp r0, r10
     beq t9t_guide
@@ -4813,8 +4907,7 @@ t9t_fl:
     bhs t9t_disp
     bl trmsk
     bl trfmap
-    cmp r0, #0
-    beq t9t_guide
+    cbz r0, t9t_guide
     strb r0, [r4, #{T_FM}]
     bl now
     str r0, [r4, #{T_FT}]
@@ -5802,16 +5895,14 @@ t9l_ne:
     b t9l_skip
 t9l_bpm:
     bl trnum
-    cmp r1, #0
-    beq t9l_val
+    cbz r1, t9l_val
     strh.w r0, [r4, #{T_BPMLO}]
     ldrb r0, [r7]
     cmp r0, #0x2D
     bne t9l_more
     adds r7, #1
     bl trnum
-    cmp r1, #0
-    beq t9l_val
+    cbz r1, t9l_val
     strh.w r0, [r4, #{T_BPMHI}]
     b t9l_more
 t9l_sig:
@@ -5827,8 +5918,7 @@ t9l_sig:
     b t9l_more
 t9l_grid:
     bl trnum
-    cmp r1, #0
-    beq t9l_val
+    cbz r1, t9l_val
     strb.w r0, [r4, #{T_GRID}]
 t9l_more:
     bl trsp
@@ -7969,8 +8059,7 @@ mcheck:
     ldrb r0, [r6, #0x13]
     cbz r0, mc_pos
     ldrb r0, [r5, #4]
-    cmp r0, #0
-    bne mc_out
+    cbnz r0, mc_out
     movs r3, #0
     b mc_hit
 mc_pos:
@@ -7982,8 +8071,7 @@ mc_pos:
     cbz r1, mc_out
     {udiv('r2', 'r0', 'r1')}
     mls r0, r2, r1, r0
-    cmp r0, #0
-    bne mc_out
+    cbnz r0, mc_out
     ldrb r0, [r5, #3]
     cbz r0, mc_acc
     {mov32('r3', MBEAT)}
@@ -8027,8 +8115,7 @@ lyset:
     movs r4, #0
     {mov32('r0', KITP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq ly_set
+    cbz r0, ly_set
     ldr r1, [r0]
     cbz r1, ly_set
     adds r1, #0x12
@@ -8038,8 +8125,7 @@ lyset:
     cmp r1, #1
     bne ly_set
     ldr r0, [r0, #4]
-    cmp r0, #0
-    beq ly_set
+    cbz r0, ly_set
     add.w r1, r0, #0x26
     add.w r1, r1, r6, lsl #2
     movs r2, #0x88
@@ -8333,14 +8419,12 @@ pmsend:
     cbz r0, ps_out
     {mov32('r6', KITP)}
     ldr r6, [r6]
-    cmp r6, #0
-    beq ps_out
+    cbz r6, ps_out
     ldrb r0, [r6, #8]
     cmp r0, #2
     beq ps_out
     ldr r6, [r6]
-    cmp r6, #0
-    beq ps_out
+    cbz r6, ps_out
     adds r6, #0x12
     movs r0, #0
     strb r0, [r4, #5]
@@ -8468,8 +8552,7 @@ vkey:
 vk_main:
     @ 0.9: the training screens take every key; while a lesson runs, Left + Down
     bl trkey
-    cmp r0, #0
-    bne vk_swa
+    cbnz r0, vk_swa
     @ 0.3X: Up+Down is read from the scanner's raw key bits (KEYS, bit k = key k down), not from
     @ HELD: on home Up/Down need not be "held" keys, so the stock queues no combination event for
     @ them (0.3V armed on one and never fired on the unit). The boost is switched in vloop on the
@@ -8478,8 +8561,7 @@ vk_main:
     bhi vk_nud
     {mov32('r0', SBARM)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne vk_swa
+    cbnz r0, vk_swa
     {mov32('r0', KEYS)}
     ldrb r0, [r0]
     and r0, r0, #3
@@ -8499,8 +8581,7 @@ vk_nud:
     tst r6, #4
     bne vk_nlr
     ldrb r0, [r0, #1]
-    cmp r0, #0
-    bne vk_swa
+    cbnz r0, vk_swa
     tst r6, #2
     beq vk_nlr
     {mov32('r0', KEYS)}
@@ -8525,8 +8606,7 @@ vk_lkblk:
     bne vk_lktab
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    beq vk_swb
+    cbz r0, vk_swb
 vk_lktab:
     {mov32('r0', HTAB)}
     cmp r2, #{K_RIGHT}
@@ -8552,16 +8632,14 @@ vk_ur:
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
     cbnz r0, vk_nur
-    cmp r2, #{K_UP}
-    bne vk_ur1
+    cbnz r2, vk_ur1
     cmp r3, #{K_RIGHT}
     beq vk_urok
     b vk_nur
 vk_ur1:
     cmp r2, #{K_RIGHT}
     bne vk_nur
-    cmp r3, #{K_UP}
-    bne vk_nur
+    cbnz r3, vk_nur
 vk_urok:
     cmp r1, #4
     beq vk_urlong
@@ -8655,12 +8733,10 @@ vk_lr:
     bne vk_out
     {mov32('r0', FIELD)}
     ldrb r6, [r0]
-    cmp r6, #0
-    beq vk_out
+    cbz r6, vk_out
     {mov32('r6', KITP)}
     ldr r6, [r6]
-    cmp r6, #0
-    beq vk_out
+    cbz r6, vk_out
     ldrb r6, [r6, #8]
     cmp r6, #2
     beq vk_out
@@ -9201,6 +9277,7 @@ dirtyall:
     strh r1, [r0]
     bx lr
 
+{vg_hsel_asm()}
 vgrid:
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     sub sp, #16
@@ -9341,15 +9418,6 @@ vg_int:
     cbz r0, vg_nm
     ldr r6, [r0, #4]
 vg_nm:
-    movs r5, #0
-    cbz r6, vg_lend
-vg_len:
-    ldrb r0, [r6, r5]
-    cbz r0, vg_lend
-    adds r5, #1
-    cmp r5, #8
-    blo vg_len
-vg_lend:
     @ 0.15: the number and the name on one line, '15 SALAMNDR' (one 3 px space), centred, rows KY + 3..9
     add.w r0, r7, #0x7000
     ldrb.w r0, [r0, #0xec4]
@@ -9358,14 +9426,16 @@ vg_lend:
     bl trdec
     movs r1, #0x20
     strb r1, [r0], #1
+    @ 0.15A: up to 8 letters of the name (r6, none when 0) copied until its NUL, in one loop (0.15 measured it first)
     movs r2, #0
+    cbz r6, vg_ncd
 vg_nc:
-    cmp r2, r5
-    bhs vg_ncd
     ldrb r3, [r6, r2]
+    cbz r3, vg_ncd
     strb r3, [r0, r2]
     adds r2, #1
-    b vg_nc
+    cmp r2, #8
+    blo vg_nc
 vg_ncd:
     movs r3, #0
     strb r3, [r0, r2]
@@ -9376,8 +9446,7 @@ vg_ncd:
     bl pcentre
     @ 0.14: locked: no arrows (the lock icon shows it; 0.4 to 0.13 pointed them in, >12<)
     bl lklocked
-    cmp r0, #0
-    bne vg_nor
+    cbnz r0, vg_nor
     cmp r10, #0
     bge vg_nor
     @ arrows where Left / Right can switch, at the tile's sides (0.14) level with the number and the name: Left while
@@ -9387,10 +9456,10 @@ vg_ncd:
     cmp r8, #0
     beq vg_nol
     movs r0, #{KAL}
-    movs r1, #{KAY}
-    movs r2, #4
-    movs r3, #0
-    bl arrow
+    movs r1, #{KAY - 3}
+    adr.w r2, font + {(0x80 - 0x20) * 5}
+    movs r3, #4
+    bl bmp
 vg_nol:
     cmp r8, #9
     blo vg_r
@@ -9398,22 +9467,20 @@ vg_nol:
     bhs vg_nor
     {mov32('r0', CARDIN)}
     ldrb r0, [r0]
-    cmp r0, #0
-    beq vg_nor
+    cbz r0, vg_nor
     {mov32('r0', DIRCTX)}
     ldr.w r0, [r0, #0x218]
-    cmp r0, #0
-    beq vg_nor
+    cbz r0, vg_nor
     ldrh.w r0, [r0, #0x108]
     adds r0, #9
     cmp r8, r0
     bhs vg_nor
 vg_r:
-    movs r0, #{KAR}
-    movs r1, #{KAY}
-    movs r2, #4
-    movs r3, #1
-    bl arrow
+    movs r0, #{KAR - 3}
+    movs r1, #{KAY - 3}
+    adr.w r2, font + {(0x81 - 0x20) * 5}
+    movs r3, #4
+    bl bmp
 vg_nor:
 vg_bpm:
     cmp r10, #0
@@ -9510,33 +9577,23 @@ vg_kbar:
 vg_out:
     @ 0.15: four 11x11 icons along the bottom (rows KY + 34..44), each drawn from its own on or off bitmap (I11):
     @ the pan mirror (0.8), the sensitivity (off, boost, full level: 0.14), the lock (0.4), the training target (0.9)
+    @ 0.15A: the table holds only the nine bitmaps shown (I11USED); pmon and lklocked give 0 or 1 as they are
     bl pmon
-    cmp r0, #0
-    it ne
-    movne r0, #1
     mov r1, r0
     movs r0, #{ICON11_X[0]}
     bl icon11
     bl fvon
-    mov r5, r0
-    {mov32('r0', SBON)}
-    ldrb r0, [r0]
-    cmp r0, #0
+    {mov32('r1', SBON)}
+    ldrb r1, [r1]
+    cmp r1, #0
     it ne
-    movne r0, #1
-    add r5, r0
-    lsls r1, r5, #1
-    adds r1, #2
-    cmp r5, #0
-    it ne
-    addne r1, #1
+    movne r1, #1
+    add r1, r0
+    adds r1, #{I11USED.index(('w0', 0))}
     movs r0, #{ICON11_X[1]}
     bl icon11
     bl lklocked
-    cmp r0, #0
-    it ne
-    movne r0, #1
-    add.w r1, r0, #8
+    adds r1, r0, #{I11USED.index(('lock', 0))}
     movs r0, #{ICON11_X[2]}
     bl icon11
     bl trget
@@ -9544,7 +9601,7 @@ vg_out:
     subs r0, #4
     clz r0, r0
     lsrs r0, r0, #5
-    add.w r1, r0, #10
+    adds r1, r0, #{I11USED.index(('target', 0))}
     movs r0, #{ICON11_X[3]}
     bl icon11
     movs r0, #{KX + 1}
@@ -9563,7 +9620,7 @@ icons11:
     .align 1
 
 icon11:
-    @ 0.15: (x, bitmap 0..11) an 11x11 icon at rows KY + 34..44: its rows 0..7, then 8..10 (I11 tables)
+    @ 0.15: (x, bitmap 0..8, I11USED) an 11x11 icon at rows KY + 34..44: its rows 0..7, then 8..10 (I11 tables)
     push {{r4, r5, r6, lr}}
     mov r4, r0
     adr.w r5, icons11
@@ -9581,8 +9638,9 @@ icon11:
     pop {{r4, r5, r6, pc}}
 
 bmp:
-    @ 0.12: (x, y, columns, width | 0x100 dotted) a bitmap of byte columns (bit 0 the top row) through col; dotted keeps
-    @ only the pixels whose x + y is even
+    @ 0.12: (x, y, columns, width 1..) a bitmap of byte columns (bit 0 the top row) through col. 0.15A: no dotted
+    @ flag (0x100; its last callers, the 7x7 and 9x7 icons, went in 0.15). The kit arrows (0.15A) are the font's
+    @ 0x80 / 0x81 glyphs drawn here, the same pixels as 0.15's arrow routine
     push {{r4, r5, r6, r7, lr}}
     mov r4, r0
     mov r5, r1
@@ -9590,20 +9648,11 @@ bmp:
     mov r7, r3
 bm_l:
     ldrb r2, [r6], #1
-    tst r7, #0x100
-    beq bm_d
-    adds r0, r4, r5
-    tst r0, #1
-    ite eq
-    andeq r2, r2, #0x55
-    andne r2, r2, #0xAA
-bm_d:
     mov r0, r4
     mov r1, r5
     bl col
     adds r4, #1
     subs r7, #1
-    tst r7, #0xFF
     bne bm_l
     pop {{r4, r5, r6, r7, pc}}
 
@@ -9672,11 +9721,9 @@ lweight:
     movs r4, #0
     {mov32('r1', KITP)}
     ldr r1, [r1]
-    cmp r1, #0
-    beq lw_out
+    cbz r1, lw_out
     ldr r1, [r1, #4]
-    cmp r1, #0
-    beq lw_out
+    cbz r1, lw_out
     movs r2, #0x88
     mla r1, r0, r2, r1
     adds r1, #0x6c
@@ -9757,24 +9804,32 @@ lf_wait:
 
 ldots:
     @ () -> 0..5: a dot per 20 % of the file the loader streams (0x10000350 of 0x10000354 chunks while
-    @ 0x10000370 is 4; 0 otherwise)
+    @ 0x10000370 is 4; 0 otherwise). 0.15A: from ldchunk; r0..r2 change
+    push {{lr}}
+    bl ldchunk
+    add.w r0, r1, r1, lsl #2
+    {udiv('r0', 'r0', 'r2')}
+    pop {{pc}}
+
+ldchunk:
+    @ 0.15A (was written out in kitprog and lstate): -> r1 the chunks of the streaming file read (LDDONE, 0 unless
+    @ LDSTATE is 4, at most the total), r2 its chunks (LDTOTAL; 1, and r1 0, when that is 0). r0 changes
+    {mov32('r0', LDTOTAL)}
+    ldr r2, [r0]
+    {mov32('r0', LDDONE)}
+    ldr r1, [r0]
     {mov32('r0', LDSTATE)}
     ldrb r0, [r0]
     cmp r0, #4
-    bne ld_zero
-    {mov32('r0', LDTOTAL)}
-    ldr r1, [r0]
-    cbz r1, ld_zero
-    {mov32('r0', LDDONE)}
-    ldr r0, [r0]
-    cmp r0, r1
+    it ne
+    movne r1, #0
+    cmp r2, #0
+    itt eq
+    moveq r2, #1
+    moveq r1, #0
+    cmp r1, r2
     it hi
-    movhi r0, r1
-    add.w r0, r0, r0, lsl #2
-    {udiv('r0', 'r0', 'r1')}
-    bx lr
-ld_zero:
-    movs r0, #0
+    movhi r1, r2
     bx lr
 
 wphase:
@@ -9980,8 +10035,7 @@ kitprog:
     bne kp_none
     {mov32('r0', PADP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq kp_none
+    cbz r0, kp_none
     ldrb.w r4, [r0, #0x20c]
     ldrb.w r6, [r0, #0x20d]
     cmp r4, #{NIN}
@@ -10019,22 +10073,7 @@ kp_next:
     blo kp_in
     cbz r7, kp_full
     @ the current layer's part: chunks done / total while the file streams
-    {mov32('r0', LDTOTAL)}
-    ldr r2, [r0]
-    {mov32('r0', LDDONE)}
-    ldr r1, [r0]
-    {mov32('r0', LDSTATE)}
-    ldrb r0, [r0]
-    cmp r0, #4
-    it ne
-    movne r1, #0
-    cmp r2, #0
-    itt eq
-    moveq r2, #1
-    moveq r1, #0
-    cmp r1, r2
-    it hi
-    movhi r1, r2
+    bl ldchunk
     mla r0, r8, r2, r1          @ (done x total + chunks) x KBAR / (present x total)
     movs r3, #{KBAR}
     muls r0, r0, r3
@@ -10230,44 +10269,6 @@ pcentre:
 
     .align 2
 
-arrow:
-    @ triangle of r2 rows from its tip at (r0, r1); r3: 0 points left, 1 right, 2 up, 3 down
-    push {{r4, r5, r6, r7, r8, lr}}
-    mov r4, r0
-    mov r5, r1
-    mov r6, r2
-    mov r7, r3
-    mov.w r8, #0
-ar_loop:
-    cmp r8, r6
-    bhs ar_out
-    cmp r7, #2
-    bhs ar_v
-    cmp r7, #0
-    ite eq
-    addeq.w r0, r4, r8
-    subne.w r0, r4, r8
-    sub.w r1, r5, r8
-    movs r2, #1
-    lsl.w r3, r8, #1
-    adds r3, #1
-    b ar_f
-ar_v:
-    sub.w r0, r4, r8
-    cmp r7, #2
-    ite eq
-    addeq.w r1, r5, r8
-    subne.w r1, r5, r8
-    lsl.w r2, r8, #1
-    adds r2, #1
-    movs r3, #1
-ar_f:
-    bl fill
-    add.w r8, r8, #1
-    b ar_loop
-ar_out:
-    pop {{r4, r5, r6, r7, r8, pc}}
-
 lstate:
     @ pad r0 -> r0 = -1 when the pad is not waiting for its card sample; else
     @ r0 = loading bar width (0..PBAR), r1 = 1 loading now / 0 waiting, r2 = percent (0..99)
@@ -10275,15 +10276,13 @@ lstate:
     mov r4, r0
     {mov32('r0', KITP)}
     ldr r5, [r0]
-    cmp r5, #0
-    beq ls_none
+    cbz r5, ls_none
     ldrb r0, [r5, #8]
     cmp r0, #2
     bne ls_none
     {mov32('r0', PADP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq ls_none
+    cbz r0, ls_none
     ldrb.w r1, [r0, #0x20c]
     cmp r4, r1
     blo ls_none
@@ -10301,22 +10300,7 @@ lstate:
 ls_nl:
     cmp r6, r7
     bhs ls_full
-    {mov32('r0', LDTOTAL)}
-    ldr r2, [r0]
-    {mov32('r0', LDDONE)}
-    ldr r1, [r0]
-    {mov32('r0', LDSTATE)}
-    ldrb r0, [r0]
-    cmp r0, #4
-    it ne
-    movne r1, #0
-    cmp r2, #0
-    itt eq
-    moveq r2, #1
-    moveq r1, #0
-    cmp r1, r2
-    it hi
-    movhi r1, r2
+    bl ldchunk
     mla r1, r6, r2, r1
     muls r2, r2, r7
     movs r0, #100
@@ -10354,8 +10338,7 @@ sname:
     ldr r1, [r1]
     cbz r1, sn_none
     ldr r0, [r1]
-    cmp r0, #0
-    beq sn_none
+    cbz r0, sn_none
     adds r0, #0x12
     rsb r2, r4, r4, lsl #3
     add.w r0, r0, r2, lsl #1
@@ -10370,8 +10353,7 @@ sname:
     pop {{r4, pc}}
 sn_card:
     ldr r0, [r1, #4]
-    cmp r0, #0
-    beq sn_none
+    cbz r0, sn_none
     movs r2, #0x88
     mla r0, r4, r2, r0
     adds r0, #0x70
@@ -10460,32 +10442,29 @@ c_loop:
 c_out:
     pop {{r4, r5, pc}}
 
-text:
-    @ (x, y, string, length), capitals only
-    push {{r4, r5, r6, r7, r8, lr}}
-    mov.w r8, #1
-    b t_go
 textl:
-    @ the same with lowercase kept
-    push {{r4, r5, r6, r7, r8, lr}}
-    mov.w r8, #0x11
-t_go:
+    @ (x, y, string, length 1..) in the 5x7 font at 6 px a character, lowercase kept: the start-up screen's Src line,
+    @ its one caller. 0.15A: glyph folded in (each glyph's five columns through bmp), no capitals-only entry (text,
+    @ no caller since 0.10B) and no clamp of characters past 0x7F (the line has none)
+    push {{r4, r5, r6, r7, lr}}
     mov r4, r0
     mov r5, r1
     mov r6, r2
     mov r7, r3
 t_loop:
-    cbz r7, t_out
     ldrb r2, [r6], #1
+    subs r2, #0x20
+    add.w r2, r2, r2, lsl #2
+    adr r3, font
+    add r2, r3
     mov r0, r4
     mov r1, r5
-    mov r3, r8
-    bl glyph
+    movs r3, #5
+    bl bmp
     adds r4, #6
     subs r7, #1
-    b t_loop
-t_out:
-    pop {{r4, r5, r6, r7, r8, pc}}
+    bne t_loop
+    pop {{r4, r5, r6, r7, pc}}
 
 nbeats:
     @ 0.11: -> r0 the beats in the metronome's bar as 0.4A reads them: MSTATE + 6 when it accents (MSTATE + 3 clear)
@@ -10743,39 +10722,6 @@ tc_no:
     movs r0, #0
     pop {{pc}}
 
-glyph:
-    @ (x, y, character, flags): one 5x7 glyph at x, y; flags bit 4 keeps lowercase (else it is drawn as a capital).
-    @ 0.10B: one size only (the double-width path had no caller)
-    push {{r4, r5, r6, r7, lr}}
-    mov r4, r0
-    mov r5, r1
-    tst r3, #0x10
-    bne g_case
-    sub.w r6, r2, #0x61
-    cmp r6, #25
-    it ls
-    subls r2, #0x20
-g_case:
-    subs r2, #0x20
-    cmp r2, #0x60
-    it hs
-    movhs r2, #0
-    add.w r2, r2, r2, lsl #2
-    adr r6, font
-    add r6, r2
-    movs r7, #0
-g_col:
-    cmp r7, #5
-    bhs g_out
-    ldrb r2, [r6, r7]
-    adds r0, r4, r7
-    mov r1, r5
-    bl col
-    adds r7, #1
-    b g_col
-g_out:
-    pop {{r4, r5, r6, r7, pc}}
-
     .align 2
 font:
 {FONT_ASM}
@@ -10848,9 +10794,11 @@ FONTSET = 0x10B82         # the font of FONTST + 0 into the text state
 CLRBANDS = 0x108DC        # (first band, end band) cleared
 ABS = ABS + (MMQ, MMSET, MMFULL0, MMCUR0, FONTSET, CLRBANDS, *MMFIELDS)   # 0.13: the stock routines the menu items call
 MMLABELS = ['DROPOUT:', 'PULSE:', 'ACCENT:', 'WINDOW:']
+MMLW = 9                  # 0.15A: bytes a label (the longest and its NUL; 0.13 had 16)
+assert max(len(t) for t in MMLABELS) < MMLW
 MMVALS = ['OFF', 'ON', 'EASY', 'NORMAL', 'TIGHT']
 MMITEMS = [(S_DROP - 1000, 0, 1), (S_NOPULSE - 1000, 1, 1), (S_NOACC - 1000, 1, 1), (S_WIN - 1000, 0, 2)]   # (TR + 1000 + n, kept as an off flag, max)
-MMDATA_BIN = (bytes(b for n, inv, mx in MMITEMS for b in (n | inv << 4, mx)) + b''.join(t.encode().ljust(16, b'\0') for t in MMLABELS)
+MMDATA_BIN = (bytes(b for n, inv, mx in MMITEMS for b in (n | inv << 4, mx)) + b''.join(t.encode().ljust(MMLW, b'\0') for t in MMLABELS)
               + b''.join(t.encode().ljust(6).ljust(8, b'\0') for t in MMVALS))
 def mm_asm():
     return f"""
@@ -10980,7 +10928,8 @@ mr_l:
     strb r0, [r5, #4]
     strb r0, [r5, #5]
     adr.w r3, mmlab
-    add.w r3, r3, r4, lsl #4
+    add.w r3, r3, r4, lsl #3
+    add r3, r4
     lsls r2, r4, #4
     adds r2, #40
     movs r1, #0xef
@@ -11096,7 +11045,7 @@ mc_stock:
 mmitems:
     .byte {', '.join(str(n | inv << 4) + ', ' + str(mx) for n, inv, mx in MMITEMS)}
 mmlab:
-    .byte {', '.join(str(b) for b in b''.join(t.encode().ljust(16, b'\0') for t in MMLABELS))}
+    .byte {', '.join(str(b) for b in b''.join(t.encode().ljust(MMLW, b'\0') for t in MMLABELS))}
 mmvals:
     .byte {', '.join(str(b) for b in b''.join(t.encode().ljust(6).ljust(8, b'\0') for t in MMVALS))}
     .align 1

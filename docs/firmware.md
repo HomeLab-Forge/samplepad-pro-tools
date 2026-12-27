@@ -2879,6 +2879,52 @@ Code: 25116 bytes to `0x3F11C`, 64 more than 0.14; 3812 bytes left.
 the random play view states; in the SysEx session only the version reply
 (`0.15`).
 
+### 0.15A
+
+The same firmware as 0.15 in less code. Nothing a user, a SysEx host or the
+log sees changes: the screens, keys, commands and replies, events, the hit
+stream, the state, metrics and training replies are as in 0.15. Only the
+version (`0x04F1`, `V0.15A` on the start-up screen and in the hello reply)
+differs.
+
+Code: 24436 bytes to `0x3EE74`, 680 fewer than 0.15; 4492 bytes left below
+`0x40000` (was 3812). Where the bytes came from (each step measured on the
+build before it, so pools and alignment make them approximate):
+
+| Change | Bytes |
+|---|---|
+| `arrow` gone: the kit arrows are the font's `0x80` / `0x81` glyphs (the same 4-column triangles) drawn with `bmp`. Its up / down code had no caller since 0.15 dropped the BPM arrows | 176 (with the next two) |
+| `bmp` without the dotted flag (`0x100`, no caller since the 7x7 and 9x7 icons went) | |
+| `glyph` folded into `textl` (its one caller, the start-up Src line), each glyph's five columns through `bmp`; the capitals-only `text` entry (no caller) and `glyph`'s clamp of characters past `0x7F` (the line has none) gone | |
+| The icon table holds the nine bitmaps the tile shows (`I11USED`), not twelve: w0 on, w1 off and w2 off were never drawn. The sensitivity slot's index is 2 + the level; no 0/1 normalising after `pmon` and `lklocked`, which give 0 or 1 | 88 |
+| Ext1 and Ext2 tiles in one loop (they differ only in constants that follow from the tile's number) | 128 |
+| The pedal tile's `Pedal` label and bar frame drawn once before its three forms (loading, SWITCH, VARIABLE), which drew it each; nothing else they draw touches those rows | 60 |
+| `ldchunk`: the streaming file's chunks read / total, written out twice (`kitprog`, `lstate`) and once more in `ldots` | 56 |
+| The pedal tile's two threshold ticks in a loop | 40 |
+| `vg_hsel`: the VARIABLE pedal tile's word inverted for a state, shared by the stock state and `trhh` | 24 |
+| The metronome menu's labels 9 bytes apart (16 in 0.13) | 28 |
+| The kit name copied in one loop (0.15 measured its length first) | 12 |
+| `cbz`/`cbnz` for about 35 more `cmp rN, #0` + `beq`/`bne` (the 0.10B flag check: no path reads the flags), 2 narrow forms | 76 |
+
+Considered and left: working out the off bitmaps at run time (the offpix
+rule) would now save only the lock's and the target's (44 bytes), about what
+the code to derive them costs; a cleaned-up lowercase font is not possible,
+as `ptext` draws a kit name's lowercase letters from it.
+
+How identity was shown: the compacted source built at 0.15's VER `0x04F0`
+passes `test_same.py` against the 0.15 build with no difference at all (90
+pictures, 160 random play view states, the SysEx session's 215 messages, the
+5-pin queue and the peripheral SRAM, the training session and list). At
+`0x04F1`, `test_same.py` against 0.15 differs only in `start.png` (the
+version line) and in the session's two hello replies (`0.15A`, a byte
+longer), which shifts what follows them in the 5-pin out queue and the reply
+ring in the peripheral SRAM. Coverage over `test_same.py` (unicorn block
+hooks): every new or changed routine runs; what is not reached is as before
+(error branches, strings the disassembly reads as code). The build is
+reproducible: two builds give the same bytes.
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

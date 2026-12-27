@@ -1,6 +1,6 @@
 # Reads only: the version, the state and one screenshot. Safe on any page that reads SysEx.
 expect version.protocol >= 1
-expect version.name == 0.15
+expect version.name == 0.15A
 expect state.loading == 0 within 15000
 expect train.mode in off,list,demo,mode,run
 expect keys == 0

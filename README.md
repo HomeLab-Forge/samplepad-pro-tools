@@ -45,6 +45,9 @@ count of each hit, pad backlights that follow hits, a training mode with
 lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
+A practice coach on a computer listens to the hit stream and speaks short,
+encouraging tips into your headphones through the Aux In: [docs/coach.md](docs/coach.md).
+
 ### Screens
 
 | | |

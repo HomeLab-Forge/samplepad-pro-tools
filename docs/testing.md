@@ -63,6 +63,7 @@ every step passed and everything was put back. Screenshots go to
 | `free` | `train start 1 free`, three hits and a screenshot of the verdicts, then a bar of snare quarters |
 | `metronome` | 0.11: the window EASY, `train start 1 guided`: a hit in the count-in taken but not scored; 2 bars played 80 ms late all on time in EASY with the run's drift 60 ms or more late; NORMAL: the same 2 bars late; then free play with the metronome on: a bar of snare quarters gives a drift in `state` |
 | `metro-menu` | 0.13: Up + Right held opens the metronome menu; Down past TIME-SIG to DROPOUT, PULSE, ACCENT, WINDOW; Right / Left step each and `state` follows, clamped at the ends (0.16: WINDOW Left past EASY to GENTLE); Down after WINDOW back to SWITCH. Ends on the metronome page |
+| `notes` | 0.17: `set notes 1/4`, `train start 1 guided`: `train state` shows 4 steps a bar and 2 bars or more; `1/16`: 16 steps a bar. NOTES put back |
 | `solo` | `patterns/solo.txt`, a 34 s solo at 132 BPM, with the play view on and the stream off: every hit answered and counted, each used location hit, the largest velocity 120, the mean 60 to 100, no NAK or drop, the view darker at the end than before (the velocity bars) |
 
 `guided` and `graduation` play the lesson the run is on from the file of the
@@ -81,6 +82,7 @@ One step a line; `#` starts a comment.
 | `wait MS` | waits |
 | `set tempo N`, `set NAME on\|off` | NAME one of `metro lock boost grid mirror stream events` |
 | `set window gentle\|easy\|normal\|tight`, `set pulse\|accent\|dropout on\|off` | 0.11's metronome help (SysEx globals 18..21; 0.16: `gentle`, raw 3); the runner puts them back at the end |
+| `set notes as_written\|1/4\|1/8\|1/16` | 0.17: the training NOTES setting (global 22), put back at the end too |
 | `train start N [guided\|wait\|grad\|free]`, `train stop` | as `spadctl.py train` |
 | `metrics reset` | |
 | `mark [SRC ...]` | keeps the values of `state` and `train` (or the sources named) for `@SRC.FIELD` |

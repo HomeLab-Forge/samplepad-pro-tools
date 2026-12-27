@@ -92,6 +92,46 @@ On `HH` rows only, the hi-hat pedal state:
 Scoring does not look at velocity yet (planned: ghost below 64, normal 64-111,
 accent 112 or more).
 
+## NOTES: one pattern as quarters, 8ths or 16ths (0.17)
+
+The mode screen's last entry, `NOTES`, plays the lesson with each written step
+lasting one note of the chosen value at the current tempo. Right on it steps
+`AS WRITTEN` (the default, and the value at every power-on), `1/4`, `1/8`,
+`1/16`, and plays the demo again in the new value.
+
+No line in the file is needed: any lesson can be played this way. The rows
+stay as written; only the length of a step changes. A pattern of N steps then
+takes N steps of the chosen value, and it repeats until it ends on a bar line,
+so the bars hold the same beats (`SIG`) as before. Write a rudiment once, one
+step per stroke:
+
+```
+# Single strokes R L R L, written once: snare for the right hand, tom 1 for the left.
+NAME=SINGLES
+BPM=50-90
+SIG=4/4 GRID=4
+SN : x-x-
+T1 : -x-x
+```
+
+| NOTES | Steps a beat | A bar of 4/4 holds | The run |
+|---|---|---|---|
+| `AS WRITTEN` | 1 (GRID 4 in 4/4) | the 4 strokes once | 1 bar |
+| `1/4` | 1 | the 4 strokes once | 1 bar |
+| `1/8` | 2 | the 4 strokes twice | 1 bar |
+| `1/16` | 4 | the 4 strokes 4 times | 1 bar |
+
+A longer lesson grows into more bars when the value is longer than its grid:
+`14ROCK.TXT` (two bars of 16ths, GRID=16) at `1/4` takes 8 bars of quarters.
+When the pattern does not fit a bar evenly it runs on over the bar line until
+both end together: 12 steps (8th triplets in 4/4) at `1/16` make 3 bars. The
+demo, the guide on the pads, the scoring, each bar's score and graduation all
+follow the chosen value; the beat circles keep showing the metronome's beats.
+While a run is on, the kit tile reads `60 1/8` in place of `60 BPM`.
+
+The setting is also SysEx global 22 (`spadctl.py set notes 1/8`, `set notes
+as_written`). It takes effect when a run or the demo starts.
+
 ## Scoring and graduation
 
 Each hit is matched to the nearest step of the lesson's grid. It is on time

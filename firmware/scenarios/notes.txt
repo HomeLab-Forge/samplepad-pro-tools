@@ -1,0 +1,19 @@
+# 0.17: NOTES. Lesson 1 with each step played as a quarter note: 4 steps a bar, the lesson spread over more bars;
+# then 16ths. The runner puts NOTES back as it was.
+expect train.mode == off
+set notes 1/4
+train start 1 guided
+expect train.mode == run within 1000
+expect train.steps_per_bar == 4
+expect train.bars >= 2
+screenshot notes-quarters
+train stop
+expect train.mode == off within 1000
+set notes 1/16
+train start 1 guided
+expect train.mode == run within 1000
+expect train.steps_per_bar == 16
+train stop
+expect train.mode == off within 1000
+restore:
+train stop

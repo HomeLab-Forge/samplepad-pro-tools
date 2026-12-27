@@ -2838,6 +2838,47 @@ wave now, the arrows moved) and `start.png`; the random play view states for the
 reason; in the SysEx session only the version (`0.14`, the same length as
 `0.13`, so nothing is shifted).
 
+### 0.15
+
+VER `0x04F0` (`V0.15`). The kit tile (80x48 at x 80, y 0) gets the user's
+layout; nothing outside it changes.
+
+| Rows (y +) | What |
+|---|---|
+| 3..9 | the number and the name on one line, `15 SALAMNDR` (one 3 px space), centred, in the proportional 5x7 font; the arrows at the edges |
+| 14..20 | with the metronome on: `120 BPM` centred, no up / down arrows; in a lesson `120 BPM` from x + 3 and the result, `COUNT n`, `PASS` or `GOAL` right-aligned to x + 77; while a kit loads, the kit bar |
+| 24..29 | a circle per beat of the stock time signature, current beat filled |
+| 34..44 | four 11x11 icons at x + 7, 25, 44, 62 |
+
+- **One line.** The number (no leading zero) and up to 8 letters of the name
+  are written into a buffer and centred with `pcentre`. The widest line the
+  tile can get, `99 ` and eight of the widest glyph, is checked against the
+  room between the arrows, so no name is ever cut or overlaps them.
+- **Arrows.** The same 4-column triangles, tips at x + 1 and x + 78, centred on
+  y + 6; only toward a kit that exists, none while locked (as 0.14).
+- **BPM line.** The up / down arrows are gone. A lesson's left part moved from
+  x + 2 to x + 3 and the right edge from x + 78 to x + 77, so ` BPM` is now
+  left out one case sooner: `120 COUNT 2` in a count-in at 120 BPM (it was
+  `120 BPM COUNT 2`).
+- **Circles.** Always 6 px circles 8 px apart, centred as in the mock
+  (`x + 40 - (8 (n - 1) + 5) / 2`), for 1 to 9 beats.
+- **Icons.** `icon11` draws an 11x11 bitmap as two byte-column strips (rows
+  0..7, 8..10). Each icon has an on and an off bitmap in the table (`I11`,
+  `i11off`): off keeps every other pixel along straight runs and every pixel
+  with no straight neighbour; the mirror has its own off picture. The
+  sensitivity slot shows `w0` (off), `w1` (boost) or `w2` (full level). The
+  7x7 and 9x7 icons and the `dotted` drawing they used are no longer drawn.
+
+| Idle | Metronome | Lesson |
+|---|---|---|
+| ![](img/tile-kit.png) | ![](img/tile-kit-metronome.png) | ![](img/tile-kit-train.png) |
+
+Code: 25116 bytes to `0x3F11C`, 64 more than 0.14; 3812 bytes left.
+
+`test_same.py` against 0.14: every picture with the kit tile, `start.png` and
+the random play view states; in the SysEx session only the version reply
+(`0.15`).
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

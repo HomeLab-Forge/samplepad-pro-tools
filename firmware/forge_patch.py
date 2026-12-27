@@ -144,9 +144,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x04E0
+VER = 0x04F0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -1140,35 +1140,31 @@ vg_sv{g}:
     return ''.join(out)
 
 # 0.12: the kit tile's beat circles, byte columns (bit 0 the top row): 7 px outlined, 7 px filled, 5 px outlined, 5 px filled
-CIRCLES = [0x1C, 0x22, 0x41, 0x41, 0x41, 0x22, 0x1C, 0x1C, 0x3E, 0x7F, 0x7F, 0x7F, 0x3E, 0x1C,
-           0x0E, 0x11, 0x11, 0x11, 0x0E, 0x0E, 0x1F, 0x1F, 0x1F, 0x0E]
-# 0.12: the kit tile's four icons, 7 rows each, in their fixed slots: the mirror (0.8), S+ (0.8A: three bars and an up
-# arrow), the padlock (0.4), the target (0.9); each centred in a quarter of the tile's inside
-ICONS = [[0x22, 0x72, 0x22, 0x22, 0x22, 0x27, 0x22], [0x08, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10, 0x08, 0x08],
-         [0x78, 0x7E, 0x79, 0x49, 0x79, 0x7E, 0x78], [0x1C, 0x22, 0x49, 0x5D, 0x49, 0x22, 0x1C]]
-# 0.14: the S+ slot shows a wave, 9x7 on the centre row: flat (off, dotted), a small wave (the boost, ICONS[1]), a
-# full-height wave (full level)
-SBOFFICON = [0x08] * 9
-FULLICON = [0x08, 0x08, 0x06, 0x01, 0x06, 0x38, 0x40, 0x38, 0x08]
-ICONS_BIN = bytes(b for ic in ICONS + [FULLICON, SBOFFICON] for b in ic)
-ICONS_BIN += b'\0' * ((len(CIRCLES) + len(ICONS_BIN)) & 1)   # 0.14: an even table, or the call check desyncs
-ICON_X = [KX + 1 + (CW - 1) * (2 * i + 1) // 8 - len(ic) // 2 for i, ic in enumerate(ICONS)]
-FULL_X = ICON_X[1]        # 0.14: the three S+ slot pictures are all 9 wide
-ICON_Y = KY + 39
-KAL, KAR, KAY = KX + 3, KX + CW - 4, KY + 10   # 0.14: the kit arrows' tips: the tile's left and right sides, mid number + name
-def kicon(i):
-    """0.12: icon i at its slot, r0 non-zero when it is on (else dotted)"""
-    return f"""    movs r3, #{len(ICONS[i])}
-    cmp r0, #0
-    it eq
-    orreq r3, r3, #0x100
-    movs r0, #{ICON_X[i]}
-    movs r1, #{ICON_Y}
-    adr.w r2, icons
-    {f'adds r2, #{sum(len(c) for c in ICONS[:i])}' if i else ''}
-    bl bmp
-"""
-
+# 0.15: the kit tile's beat circles, byte columns (bit 0 the top row): 6 px outlined, 6 px filled
+CIRCLES = [0x0C, 0x12, 0x21, 0x21, 0x12, 0x0C, 0x0C, 0x1E, 0x3F, 0x3F, 0x1E, 0x0C]
+# 0.15: the kit tile's 11x11 icons (the user's design): the pan mirror, the sensitivity off / boost / full level,
+# the lock, the training target. Off: every other pixel along straight runs, pixels with no straight neighbour kept
+# (I11OFF overrides it for the mirror)
+I11 = {
+ 'mirror': ["...........", "........#..", ".........#.", "###########", "...........", "...........", "...........", "###########", ".#.........", "..#........", "..........."],
+ 'w0':     ["...........", "...........", "...........", "...........", "...........", "###########", "...........", "...........", "...........", "...........", "..........."],
+ 'w1':     ["...........", "...........", "...........", "...#.......", "..#.#......", "##...#..###", "......#.#..", ".......#...", "...........", "...........", "..........."],
+ 'w2':     ["...#.......", "..#.#......", "..#.#......", ".#...#.....", ".#...#.....", "#.....#...#", "......#..#.", "......#..#.", ".......#.#.", ".......#.#.", "........#.."],
+ 'lock':   ["...#####...", "..##...##..", "..#.....#..", "..#.....#..", "###########", "#####.#####", "####...####", "#####.#####", "#####.#####", "###########", "###########"],
+ 'target': ["...#####...", "..#.....#..", ".#...#...#.", "#....#....#", "#...###...#", "#.#######.#", "#...###...#", "#....#....#", ".#...#...#.", "..#.....#..", "...#####..."]}
+I11OFF = {'mirror': ["...........", "........#..", ".........#.", "#.#.#.#.#.#", "...........", "...........", "...........", "#.#.#.#.#.#", ".#.........", "..#........", "..........."]}
+def i11off(name):
+    rows = I11[name]
+    if name in I11OFF: return I11OFF[name]
+    lit = lambda r, c: 0 <= r < 11 and 0 <= c < 11 and rows[r][c] == '#'
+    return [''.join('#' if lit(r, c) and (not any(lit(r + a, c + b) for a, b in ((0, 1), (0, -1), (1, 0), (-1, 0))) or (r + c) % 2 == 0)
+                    else '.' for c in range(11)) for r in range(11)]
+I11ORDER = ['mirror', 'w0', 'w1', 'w2', 'lock', 'target']     # table index = 2 x this + on
+def i11cols(rows): return bytes(sum(1 << r for r in range(8) if rows[r][c] == '#') for c in range(11)) + bytes(sum(1 << (r - 8) for r in range(8, 11) if rows[r][c] == '#') for c in range(11))
+ICONS_BIN = b''.join(i11cols(i11off(n)) + i11cols(I11[n]) for n in I11ORDER)
+ICON11_X = [KX + 7, KX + 25, KX + 44, KX + 62]
+ICON11_Y = KY + 34
+KAL, KAR, KAY = KX + 1, KX + CW - 2, KY + 6   # the kit arrows' tips (0.14 at the sides; 0.15 at the edges, mid the one line)
 # 5x7 font for 0x20..0x5F, five columns per character, bit 0 = top row
 FONT = bytes.fromhex(
     '0000000000' '00005f0000' '0007000700' '147f147f14' '242a7f2a12' '2313086462' '3649562050' '0008070300'
@@ -9354,24 +9350,30 @@ vg_len:
     cmp r5, #8
     blo vg_len
 vg_lend:
+    @ 0.15: the number and the name on one line, '15 SALAMNDR' (one 3 px space), centred, rows KY + 3..9
     add.w r0, r7, #0x7000
     ldrb.w r0, [r0, #0xec4]
     adds r0, #1
-    movs r1, #10
-    {udiv('r2', 'r0', 'r1')}
-    mls r9, r2, r1, r0
-    {udiv('r3', 'r2', 'r1')}
-    mls r8, r3, r1, r2
-    add.w r2, r8, #0x30
-    movs r0, #{KX + 34}
+    mov r1, sp
+    bl trdec
+    movs r1, #0x20
+    strb r1, [r0], #1
+    movs r2, #0
+vg_nc:
+    cmp r2, r5
+    bhs vg_ncd
+    ldrb r3, [r6, r2]
+    strb r3, [r0, r2]
+    adds r2, #1
+    b vg_nc
+vg_ncd:
+    movs r3, #0
+    strb r3, [r0, r2]
+    mov r0, sp
     movs r1, #{KY + 3}
-    movs r3, #1
-    bl glyph
-    add.w r2, r9, #0x30
-    movs r0, #{KX + 40}
-    movs r1, #{KY + 3}
-    movs r3, #1
-    bl glyph
+    movs r2, #0
+    movw r3, #{(KX + 1) | (CW - 1) << 8}
+    bl pcentre
     @ 0.14: locked: no arrows (the lock icon shows it; 0.4 to 0.13 pointed them in, >12<)
     bl lklocked
     cmp r0, #0
@@ -9413,16 +9415,6 @@ vg_r:
     movs r3, #1
     bl arrow
 vg_nor:
-    cbz r5, vg_bpm
-    movs r0, #6
-    muls r0, r5, r0
-    rsb r0, r0, #{CW + 1}
-    asrs r0, r0, #1
-    adds r0, #{KX}
-    movs r1, #{KY + 11}
-    mov r2, r6
-    mov r3, r5
-    bl text
 vg_bpm:
     cmp r10, #0
     bge vg_kbar
@@ -9444,30 +9436,12 @@ vg_bpm:
     ldrb r0, [r0, #{T_MODE}]
     cmp r0, #4
     beq vg_les
-    @ centred with room for the up / down arrows (2 px gap, 3 px): up below TMAX, down above TMIN
+    @ 0.15: centred, no up / down arrows, rows KY + 14..20
     mov r0, sp
-    movs r1, #{KY + 20}
-    movs r2, #5
+    movs r1, #{KY + 14}
+    movs r2, #0
     movw r3, #{(KX + 1) | (CW - 1) << 8}
     bl pcentre
-    add.w r8, r0, #3
-    {mov32('r0', TEMPO)}
-    ldrh r7, [r0]
-    cmp r7, #{TMAX}
-    bhs vg_noup
-    mov r0, r8
-    movs r1, #{KY + 21}
-    movs r2, #2
-    movs r3, #2
-    bl arrow
-vg_noup:
-    cmp r7, #{TMIN}
-    bls vg_beats
-    mov r0, r8
-    movs r1, #{KY + 25}
-    movs r2, #2
-    movs r3, #3
-    bl arrow
     b vg_beats
 vg_les:
     @ a lesson runs: the tempo at the left, the bar's result (bpmpre: 'matched/expected', PASS, GOAL, COUNT n) right-aligned;
@@ -9478,105 +9452,102 @@ vg_les:
     movs r1, #200
     add r2, sp, #8
     bl ptext
-    rsb r8, r0, #{KX + CW - 1}
+    rsb r8, r0, #{KX + CW - 2}
     movs r0, #0
     movs r1, #200
     mov r2, sp
     bl ptext
-    adds r0, #{KX + 2 + 3}
+    adds r0, #{KX + 3 + 3}
     movs r1, #0
     cmp r0, r8
     it hi
     strbhi r1, [r6]
-    movs r0, #{KX + 2}
-    movs r1, #{KY + 20}
+    movs r0, #{KX + 3}
+    movs r1, #{KY + 14}
     mov r2, sp
     bl ptext
     mov r0, r8
-    movs r1, #{KY + 20}
+    movs r1, #{KY + 14}
     add r2, sp, #8
     bl ptext
 vg_beats:
     @ 0.12: a circle per beat of the metronome's bar (nbeats: the stock time signature, 1..9), the beat of the last
-    @ beat click filled: up to 5 beats 7 px circles 12 px apart, 6..9 beats 5 px ones 8 px apart, centred
+    @ beat click filled; 0.15: always 6 px circles 8 px apart, centred as 5 px ones (1..9: 5..69 px), rows KY + 24..29
     bl nbeats
     mov r6, r0
     {mov32('r2', MBEAT)}
     ldrb r2, [r2]
     {udiv('r1', 'r2', 'r6')}
     mls r7, r1, r6, r2
-    adr.w r9, circles
-    movs r5, #12
-    mov.w r8, #7
-    mov.w r10, #{KY + 29}
-    cmp r6, #6
-    itttt hs
-    movhs r5, #8
-    movhs r8, #5
-    addhs r9, r9, #14
-    movhs r10, #{KY + 30}
     subs r0, r6, #1
-    mul r0, r0, r5
-    add r0, r8
-    rsb r0, r0, #{CW - 1}
+    lsls r0, r0, #3
+    adds r0, #5
     lsrs r0, r0, #1
-    add.w r4, r0, #{KX + 1}
+    rsb r4, r0, #{KX + 40}
 vg_bl:
     mov r0, r4
-    mov r1, r10
-    mov r2, r9
+    movs r1, #{KY + 24}
+    adr.w r2, circles
     cmp r7, #0
     it eq
-    addeq r2, r8
-    mov r3, r8
+    addeq r2, #6
+    movs r3, #6
     bl bmp
-    add r4, r5
+    adds r4, #8
     subs r7, #1
     subs r6, #1
     bne vg_bl
     b vg_out
 vg_kbar:
     @ 0.3S: loading: the kit-wide bar on the stat line
-    {FRAME(KX + 4, KY + 20, KBAR + 4, 7)}
+    {FRAME(KX + 4, KY + 14, KBAR + 4, 7)}
     mov r2, r10
     cbz r2, vg_out
     movs r0, #{KX + 6}
-    movs r1, #{KY + 22}
+    movs r1, #{KY + 16}
     movs r3, #3
     bl fill
 vg_out:
-    @ 0.12: the icons in fixed slots along the bottom, solid when on, dotted (every other pixel) when off:
-    @ the pan mirror (0.8), S+ (0.8A; 0.14: full level, four full bars, solid), the lock (0.4), the training target (0.9)
+    @ 0.15: four 11x11 icons along the bottom (rows KY + 34..44), each drawn from its own on or off bitmap (I11):
+    @ the pan mirror (0.8), the sensitivity (off, boost, full level: 0.14), the lock (0.4), the training target (0.9)
     bl pmon
-{kicon(0)}    bl fvon
-    cbz r0, vg_nfull
-    movs r3, #{len(FULLICON)}
-    movs r0, #{FULL_X}
-    movs r1, #{ICON_Y}
-    adr.w r2, icons
-    adds r2, #{sum(len(c) for c in ICONS)}
-    bl bmp
-    b vg_lock
-vg_nfull:
+    cmp r0, #0
+    it ne
+    movne r0, #1
+    mov r1, r0
+    movs r0, #{ICON11_X[0]}
+    bl icon11
+    bl fvon
+    mov r5, r0
     {mov32('r0', SBON)}
     ldrb r0, [r0]
-    cbnz r0, vg_boost
-    movw r3, #{len(SBOFFICON) | 0x100}
-    movs r0, #{FULL_X}
-    movs r1, #{ICON_Y}
-    adr.w r2, icons
-    adds r2, #{sum(len(c) for c in ICONS) + len(FULLICON)}
-    bl bmp
-    b vg_lock
-vg_boost:
-{kicon(1)}vg_lock:
+    cmp r0, #0
+    it ne
+    movne r0, #1
+    add r5, r0
+    lsls r1, r5, #1
+    adds r1, #2
+    cmp r5, #0
+    it ne
+    addne r1, #1
+    movs r0, #{ICON11_X[1]}
+    bl icon11
     bl lklocked
-{kicon(2)}    bl trget
+    cmp r0, #0
+    it ne
+    movne r0, #1
+    add.w r1, r0, #8
+    movs r0, #{ICON11_X[2]}
+    bl icon11
+    bl trget
     ldrb r0, [r0, #{T_MODE}]
     subs r0, #4
     clz r0, r0
     lsrs r0, r0, #5
-{kicon(3)}    movs r0, #{KX + 1}
+    add.w r1, r0, #10
+    movs r0, #{ICON11_X[3]}
+    bl icon11
+    movs r0, #{KX + 1}
     movs r1, #{KY + 1}
     movs r2, #{CW - 1}
     movs r3, #{KH - 1}
@@ -9587,9 +9558,27 @@ vg_boost:
     .align 2
 circles:
     .byte {', '.join(str(b) for b in CIRCLES)}
-icons:
+icons11:
     .byte {', '.join(str(b) for b in ICONS_BIN)}
     .align 1
+
+icon11:
+    @ 0.15: (x, bitmap 0..11) an 11x11 icon at rows KY + 34..44: its rows 0..7, then 8..10 (I11 tables)
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    adr.w r5, icons11
+    movs r2, #22
+    mla r5, r1, r2, r5
+    movs r1, #{ICON11_Y}
+    mov r2, r5
+    movs r3, #11
+    bl bmp
+    mov r0, r4
+    movs r1, #{ICON11_Y + 8}
+    add.w r2, r5, #11
+    movs r3, #11
+    bl bmp
+    pop {{r4, r5, r6, pc}}
 
 bmp:
     @ 0.12: (x, y, columns, width | 0x100 dotted) a bitmap of byte columns (bit 0 the top row) through col; dotted keeps

@@ -76,6 +76,9 @@ lessons in [`lessons/`](lessons). The demo plays the groove at the goal tempo
 with the metronome off; the runs set the start tempo and turn the metronome on;
 leaving puts both back. Left + Down held again stops.
 
+A practice coach on a computer listens to the hit stream and speaks tips into
+your headphones through the Aux In: [docs/coach.md](docs/coach.md).
+
 ### Pad backlight
 
 | Pad mode | Light |

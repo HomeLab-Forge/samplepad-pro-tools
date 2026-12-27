@@ -2785,6 +2785,48 @@ buffers after it are shifted. A build of the same code named `0.12A` differs
 from 0.12A only in the two menu pictures. (The SysEx session and the pictures
 set their settings explicitly, so the new power-on values do not show there.)
 
+### 0.14
+
+VER `0x04E0` (`V0.14`). Up + Down gets a third state: full level.
+
+**The cycle.** Each Up + Down press (switched on the press, as since 0.3X)
+steps off → sensitivity boost → full level → off. Full level is the boost
+(`SBON`) with `TR + 1008` (`FV_ON`) set as well (`fvon` tests both, so a fresh
+view state that clears `SBON` also ends full level). The boost stays applied
+under full level, so soft hits still register; what they play at no longer
+depends on it. `TR + 1008` is cleared with a fresh training state
+(`TRCLR11` is now 1016), so full level is off at power-on, like the boost.
+
+**What full level changes.** `velhook` returns 127 for every hit with a
+velocity above 0, on every input (pads 1..8, Ext 1A/1B/2, kick, hi-hat open,
+mid, closed, pedal chick and splash). The stock uses that one value for all
+three sends that follow each velocity call (at `0x2C168`: `0x1C8F4` and
+`0x2DA2C` with `0x90 | channel`, then the sound), so the sample, USB MIDI and
+5-pin MIDI all get 127. The bars, the Ext tiles' numbers and the layer shown
+follow the 127. The hit tempo and the metronome count, the metrics
+(`vel_sum`, `vel_max`) and the hit stream keep the velocity as hit. Training
+scoring takes no velocity (`trhit` records only the input and the time).
+
+**The S+ slot.** The second icon is now a wave, 9x7 on the centre row: flat
+and dotted (off), small (the boost), full height (full level), solid when on.
+The other three icons and the slots are as in 0.12.
+
+| Off | Boost | Full level |
+|---|---|---|
+| ![](img/key-ud-before.png) | ![](img/key-ud-after.png) | ![](img/key-ud-full.png) |
+
+**SysEx.** `30` (boost) takes and reports 0 off, 1 the boost, 2 full level;
+3 or more is out of range. The state reply's boost byte and event 3 report the
+same 0..2. `spadctl.py boost on|off|full`; scenario steps `set boost full` and
+`expect boost == full`. The runner already puts `boost` back as it was.
+
+Code: 25076 bytes to `0x3F0F4`, 200 more than 0.13; 3852 bytes left.
+
+`test_same.py` against 0.13: every picture with the kit tile's icons (the S+
+slot is a wave now) and `start.png`; the random play view states for the same
+reason; in the SysEx session only the version (`0.14`, the same length as
+`0.13`, so nothing is shifted).
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

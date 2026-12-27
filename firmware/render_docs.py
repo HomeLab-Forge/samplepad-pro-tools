@@ -167,6 +167,9 @@ for bpm in (B.TMIN, B.TMAX):
 m = demo(metro=1, bpm=96); T.draw(m); png(m, 'key-ud-before', KITBOX)
 T.keys(m, UP, DOWN); T.loop(m, 1); T.keys(m); assert T.sbon(m) == 1
 T.draw(m); png(m, 'key-ud-after', KITBOX)
+# 0.14: a second Up+Down: full level (every hit at 127), the full meter in S+'s slot; a third: off
+T.loop(m, B.SBHOLD + 1); T.keys(m, UP, DOWN); T.loop(m, 1); T.keys(m)   # no assert: test_same renders older builds too
+T.draw(m); png(m, 'key-ud-full', KITBOX)
 # ...and the stock home screen's SENS field (the stock routine, run for real), view off
 for on in (0, 1):
     m = T.on(T.M()); T.sample(m)

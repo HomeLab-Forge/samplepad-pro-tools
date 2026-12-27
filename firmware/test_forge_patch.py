@@ -866,7 +866,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1488,16 +1488,19 @@ check('boost: Down with Up held: swallowed, on at once, once per press, release 
 check('boost on: +3 levels (6 raw), at most level 8 (28); values outside 14..28 untouched; the table unchanged',
       (sarr(m), [m.mu.mem_read(B.SENSTAB + 8 * ch + 1, 1)[0] for ch in range(17)]), ([boosted(v) for v in TABV], TABV))
 check('boost on: the scan reads the boosted value', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 3, 7)] + [scanread(m, 0x28462, 0x2846A, 7, 1, 1)], [20, 26, 28, 22])
-check('boost: Up with Down held (the other order) turns it off', combo(m, DOWN, UP), (bytes([2, 0xFF]), 0, 0, bytes([1, 0xFF]), 0))
+def sblvl(m): return sbon(m) + (sbon(m) and m.mu.mem_read(B.TR + B.FV_ON, 1)[0])   # 0.14: 0 off, 1 boost, 2 full level
+check('boost: Up with Down held (the other order): 0.14: full level, the boost stays on', combo(m, DOWN, UP) + (sblvl(m),), (bytes([2, 0xFF]), 1, 1, bytes([1, 0xFF]), 0, 2))
+check('boost: a third press: off (0.14: off -> boost -> full level -> off)', (combo(m, UP, DOWN)[1:3], sblvl(m)), ((0, 0), 0))
 check('boost: off again, SARR back to the table', sarr(m), TABV)
 check('boost: a long hold (type 4) of Up+Down is swallowed too', combo(m, UP, DOWN, typ=4)[:2], (bytes([4, 0xFF]), 1))
 # the unit's 0.3V log: 0x0102 (Down second) with HELD left at Left, 0x0002 (Up second) with HELD at Right; both keys
 # physically Up+Down must switch the boost, never the view (V) or the metronome (U)
 nv, nu = VS(m, 4), VS(m, 32)
-check('boost: log sequence 0x0102 with a stale HELD (Left): the boost, not the view', combo(m, UP, DOWN, held=LEFT)[:3] + (VS(m, 4),), (bytes([2, 0xFF]), 0, 0, nv))
+check('boost: log sequence 0x0102 with a stale HELD (Left): the boost (0.14: on to full level), not the view', combo(m, UP, DOWN, held=LEFT)[:3] + (VS(m, 4), sblvl(m)), (bytes([2, 0xFF]), 1, 1, nv, 2))
+combo(m, UP, DOWN)   # full level -> off
 check('boost: log sequence 0x0002 with a stale HELD (Right): the boost, not the metronome', combo(m, DOWN, UP, held=RIGHT)[:3] + (VS(m, 32),), (bytes([2, 0xFF]), 1, 1, nu))
-check('boost: no event at all (Up/Down not held keys on the page): still switched by the key bits', combo(m, UP, DOWN, event=False)[1:3], (0, 0))
-combo(m, UP, DOWN, event=False); keys(m)   # back on for the kit-switch checks
+check('boost: no event at all (Up/Down not held keys on the page): still switched by the key bits (0.14: on to full level)', (combo(m, UP, DOWN, event=False)[1:3], sblvl(m)), ((1, 1), 2))
+combo(m, UP, DOWN, event=False); combo(m, UP, DOWN, event=False); keys(m)   # off, then back on for the kit-switch checks
 check('boost: Down+Right (the stock Save, type 4) passes untouched; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
 m.mu.mem_write(B.HELD, bytes([5])); m.mu.mem_write(B.VS + 32, b'\0'); loop(m, 1)
 # a kit switch: the stock writes the new kit's values into the table; the boost stays on and follows them
@@ -1519,7 +1522,7 @@ check('boost: a fresh view state starts with it off', list(m.mu.mem_read(B.SBARM
 def kitcell(m): return [px(m, x, y) for y in range(KY + 1, KY + KTH) for x in range(KX + 1, KX + CW)]
 def icon_is(m, i, on):
     want = []
-    for k, c in enumerate(B.ICONS[i]):
+    for k, c in enumerate(B.SBOFFICON if i == 1 and not on else B.ICONS[i]):   # 0.14: S+ off is a flat wave
         x = B.ICON_X[i] + k
         want.append(~(c if on else c & (0x55 if (x + B.ICON_Y) % 2 == 0 else 0xAA)) & 0xFF)
     return cols(m, B.ICON_X[i], B.ICON_Y, len(want)) == want
@@ -3337,8 +3340,8 @@ check('0.10C runner: chords: 2 bars of the lesson, each step\'s notes back to ba
 fails, out, d = scen('free', **J)
 check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12).split(',')[0]), (0, 'hits 4'))
 fails, out, d = scen('hotkeys', every=2, keys=kev)
-check('0.10A runner: hotkeys whole, the stock key events modelled (kev): S+, the mirror, the lock, and the play view by '
-      'left>down, each on and off again', (fails, out[-1]), (0, 'hotkeys: PASS, 23 steps passed, 0 failed'))
+check('0.10A runner: hotkeys whole, the stock key events modelled (kev): S+ (0.14: then full level), the mirror, the lock, and the play view by '
+      'left>down, each on and off again', (fails, out[-1]), (0, 'hotkeys: PASS, 25 steps passed, 0 failed'))
 fails, out, d = scen(text='set grid off\npress left+down\nexpect grid == on within 500\n', every=2, keys=kev)
 check('0.10A runner: Left + Down set in one scan reach the stock Down first: no play view (as on the unit)', fails, 1)
 fails, out, d = scen('training-menu', every=2, keys=kev)
@@ -3753,6 +3756,54 @@ fails, out, d = scen('metro-menu', every=2, keys=kevm)
 M.realmp = False; M.legacy = (1, 0, 1, 0)
 check('0.13 runner: metro-menu whole (the stock key events modelled): Up+Right held opens the menu, Down to each of our '
       'items, Right / Left step them and the globals follow, clamped; all put back', (fails, out[-1]), (0, 'metro-menu: PASS, %d steps passed, 0 failed' % (len(spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'metro-menu.txt')).read())[0]))))
+# ---- 0.14: full level, the third state of Up+Down (off -> boost -> full level -> off) --------------------------------
+def setfull(m, on=True): m.mu.mem_write(B.SBON, bytes([1 if on else 0])); m.mu.mem_write(B.TR + B.FV_ON, bytes([1 if on else 0]))
+m = mxm(); m.mu.mem_write(B.METRO, b'\0'); one(m, B.C_STREAM, 1); setfull(m)
+rets = []
+for inp, v in ((2, 40), (0, 1), (8, 20), (9, 33), (10, 64), (11, 90), (12, 5), (15, 70), (16, 12)):
+    mxhitv(m, inp, v, 10000); rets.append(m.mu.reg_read(UC_ARM_REG_R0))
+check('0.14 full level: every input (pads, Ext 1A/1B/2, kick, hi-hat, chick, splash) returns 127 to the stock (the sound, USB and 5-pin MIDI out)',
+      rets, [127] * 9)
+loop(m, 3); loop(m, 3); loop(m, 3); loop(m, 3); loop(m, 3)
+hs = hits(m)
+check('0.14 full level: the hit stream keeps the velocity as hit', [x[:2] for x in hs], [(3, 40), (1, 1), (9, 20), (10, 33), (11, 64), (12, 90), (13, 5), (16, 70), (17, 12)])
+mt = r(m, B.C_METRICS)
+def mitem(x): b = x[3:]; return (x[2], b[0] << 14 | b[1] << 7 | b[2], b[3] << 21 | b[4] << 14 | b[5] << 7 | b[6], b[7])
+check('0.14 full level: metrics keep the velocity as hit (pad 3: sum 40, largest 40; kick 90)', (mitem(mt[3])[1:4], mitem(mt[12])[1:4]), ((1, 40, 40), (1, 90, 90)))
+check('0.14 full level: the bars full (pad 3, pad 1; Ext1, Ext2, kick, hi-hat groups); the Ext tile numbers 127',
+      (list(m.mu.mem_read(B.VS + 8, 3)), list(m.mu.mem_read(B.VS + 40, 4)), list(m.mu.mem_read(B.TR + B.EXTV, 2))), ([127, 0, 127], [127, 127, 127, 127], [127, 127]))
+m.vel_ret = 0; m.mu.mem_write(0xA00D10D0 + 0x20C, b'\3'); m.run(ENT['vel'], regs={0: B.EVSLOT + 96, 1: 50})
+check('0.14 full level: a velocity of 0 stays 0', m.mu.reg_read(UC_ARM_REG_R0), 0)
+m.mu.mem_write(B.TR + B.FV_ON, b'\0'); mxhitv(m, 2, 40)
+check('0.14 the boost alone: the velocity as hit', m.mu.reg_read(UC_ARM_REG_R0), 40)
+m.mu.mem_write(B.SBON, b'\0'); m.mu.mem_write(B.TR + B.FV_ON, b'\1'); mxhitv(m, 2, 40)
+check('0.14 FV_ON without the boost (a fresh view state cleared SBON) is not full level', m.mu.reg_read(UC_ARM_REG_R0), 40)
+# SysEx: boost 0 / 1 / 2
+m = mxm()
+sx14 = [one(m, B.C_BOOST, v)[2] for v in (2, 0x7F)] + [m.mu.mem_read(B.SBON, 1)[0], m.mu.mem_read(B.TR + B.FV_ON, 1)[0]]
+sx14 += [one(m, B.C_BOOST, 1)[2], m.mu.mem_read(B.TR + B.FV_ON, 1)[0], one(m, B.C_BOOST, 0)[2], m.mu.mem_read(B.SBON, 1)[0], one(m, B.C_BOOST, 3)[1]]
+check('0.14 SysEx boost: 2 is full level (the boost on, FV_ON set; queried 2), 1 the boost alone, 0 off, 3 out of range', sx14, [2, 2, 1, 1, 1, 0, 0, 0, B.ST_RANGE])
+setfull(m); st = one(m, B.C_STATE)
+check('0.14 SysEx state: boost reads 2 at full level', st[2 + 3], 2)
+# the S+ slot: dotted S+ off, solid S+ with the boost, the full-level meter solid at full level
+def fullicon_is(m):
+    want = [~c & 0xFF for c in B.FULLICON]
+    return cols(m, B.FULL_X, B.ICON_Y, len(want)) == want
+res = []
+for lv in (0, 1, 2):
+    m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.SBON, bytes([lv > 0])); m.mu.mem_write(B.TR + B.FV_ON, bytes([lv == 2])); draw(m)
+    res.append((icon_is(m, 1, False), icon_is(m, 1, True), fullicon_is(m), all(icon_is(m, i, False) for i in (0, 2, 3))))
+    if lv == 2: png14 = m
+check('0.14 icons: S+ slot: off a flat wave dotted, the boost a small wave, full level a full-height wave, solid (the other three icons unchanged, off)',
+      res, [(True, False, False, True), (False, True, False, True), (False, False, True, True)])
+check('0.14 icons: the three S+ waves 9x7 in S+\'s slot, apart from its neighbours; four icons as in 0.12', (len(B.SBOFFICON), len(B.ICONS[1]), len(B.FULLICON), B.FULL_X == B.ICON_X[1], B.ICON_X[0] + len(B.ICONS[0]) < B.FULL_X, B.FULL_X + 9 < B.ICON_X[2], len(B.ICONS)), (9, 9, 9, True, True, True, 4))
+m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.SBON, b'\1'); draw(m); a = fb(m)
+m.mu.mem_write(B.TR + B.FV_ON, b'\1'); draw(m)
+check('0.14 icons: going to full level redraws the grid (the redraw signature)', a != fb(m), True)
+# power-on: off
+m = M(); m.mu.mem_write(B.TR, b'\xa5' * 4); m.mu.mem_write(B.TR + B.FV_ON, b'\1'); m.mu.mem_write(B.SBON, b'\1'); sx(m); one(m, B.C_TSTATE)
+check('0.14 power-on: garbage in the training state: full level off', m.mu.mem_read(B.TR + B.FV_ON, 1)[0], 0)
+
 def writepng(m, path):
     import zlib
     S = 4

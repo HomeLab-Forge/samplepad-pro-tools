@@ -51,7 +51,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 |---|---|
 | ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view (0.12 layout) |
 | ![Loading](docs/img/loading.png)<br>Kit loading | ![Hits](docs/img/hits.png)<br>After hits |
-| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost: a small wave (off: a flat dotted line) |
+| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost: a small wave (off: a flat dotted line); the kit number and name share the top line |
 | ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
 
 | | | | |

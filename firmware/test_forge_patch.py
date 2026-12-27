@@ -864,7 +864,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1170,9 +1170,9 @@ check('tempo: HITWIN after the hit it reads 0 and the grid redraws', (tempo(m, 3
 m = grid(); named(m, 8, b'SM_CR2_A'); named(m, 9, b'SM_CHN_A')
 for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 9, 5000); hitat(m, 8, 6000); draw(m)
-check('tempo: Ext1 inputs 8 and 9 share one tempo; the role is the input hit last', (tempo(m, 8), shows(m, 0, 'Crash 2', x0=0, right=77 - pw('120') - 4, left=EL, y=L1), right(m, 0, '120', x0=0, y=L1, r=77)), (120, drawn('Crash 2'), True))
+check('tempo: Ext1 inputs 8 and 9 share one tempo; the role is the input hit last; the tile shows its velocity (0.12A: 80; was the tempo)', (tempo(m, 8), shows(m, 0, 'Crash 2', x0=0, right=77 - pw('80') - 4, left=EL, y=L1), right(m, 0, '80', x0=0, y=L1, r=77)), (120, drawn('Crash 2'), True))
 hitat(m, 9, 7000); draw(m)
-check('tempo: ...and follows input 9', (shows(m, 0, 'China', x0=0, right=77 - pw('120') - 4, left=EL, y=L1), rd(m.mu, B.VS2 + 55, '<B')), (drawn('China'), 9))
+check('tempo: ...and follows input 9', (shows(m, 0, 'China', x0=0, right=77 - pw('80') - 4, left=EL, y=L1), rd(m.mu, B.VS2 + 55, '<B')), (drawn('China'), 9))
 hitat(m, 10, 7000); hitat(m, 10, 8000); hitat(m, 11, 7000); hitat(m, 11, 7500)
 check('tempo: Ext2 group 9, Kick group 10', (tempo(m, 9), tempo(m, 10)), (120, 240))
 before = bytes(m.mu.mem_read(B.VS2, 64)); hitat(m, 12, 9000); hitat(m, 16, 9500)
@@ -3554,10 +3554,10 @@ def lesson(bpm, rm=0, re=0, beat=0, beats=4, pas=0):
 cases = [(120, 111, 123, 0, '111/123'), (280, 99, 99, 0, '99/99'), (200, 128, 128, 0, '128/128'), (280, 255, 255, 0, '255/255'), (30, 0, 1, 0, '0/1'),
          (120, 0, 0, -3, 'COUNT 2'), (280, 0, 0, -1, 'COUNT 4'), (96, 0, 0, 0, '')]
 got = []
-for bpm, rm, re, beat, right in cases:
+for bpm, rm, re, beat, rt in cases:
     m = lesson(bpm, rm, re, beat)
     xs = tink(m)
-    got.append((kline_is(m, right, bpm), min(xs) >= KX + 2, max(xs) <= KX + CW - 2))
+    got.append((kline_is(m, rt, bpm), min(xs) >= KX + 2, max(xs) <= KX + CW - 2))
 check('0.12 stat line in a lesson: "<bpm> BPM" left, the result or COUNT n right; inside the tile at the worst cases (280 255/255, ' 
       '200 128/128: " BPM" left out when they would come closer than a space)', got, [(True, True, True)] * len(cases))
 check('0.12 stat line: which cases keep " BPM"', [stat(r, b)[0].endswith('BPM') for b, _, _, _, r in cases], [True, True, False, False, True, True, False, True])
@@ -3603,6 +3603,59 @@ for n, sig in ((3, '3/4'), (7, '7/8'), (9, '9/16')):
     for k in range(1, n + 2): click(m, T0 + k * bt)
     check(f'0.12 {sig}: the count-in in the metronome\'s beats: from its 1 one bar ({-n}); from its last beat that beat and a bar more '
           f'({-n - 1}, COUNT {n}); the lesson starts on the metronome\'s 1 (0.11: the lesson\'s 4 beats)', (a_, b_, c_, trb(m, B.T_BEAT, '<h')), (-n, -n - 1, True, 0))
+
+# 0.12A: graduation with the metronome running free: the run starts off the metronome's 1 (any phase), in 4/4, 3/4,
+# 7/8 and 9/16; lesson 1 (4/4, 8ths, 13 notes a bar) played perfectly from its first step: 13/13 every bar, the tempo
+# 5 up after 4
+GRADL = {'HH': 7, 'SN': 6, 'KK': 5}
+def l01steps():
+    rows = {}
+    for ln in L01.decode().splitlines():
+        if ':' in ln and not ln.startswith('#'):
+            k, v = ln.split(':', 1); rows[k.strip()] = v.replace(' ', '').replace('|', '')
+    return [[GRADL[k] for k, v in rows.items() if k in GRADL and v[i] != '-'] for i in range(8)]
+L01S = l01steps()
+def gradfree(n, phase, bars=4, accent=True, dt=3):
+    """the run started at the metronome's beat `phase` of n; then `bars` bars of lesson 1, each hit dt ticks off its
+    step (negative: before it, so a bar's first hits come before its first click) -> (each bar's result, the tempo
+    after, hits taken)"""
+    m = gm(wait=2, lesson=L01); sets(m, pulse=0)
+    m.mu.mem_write(B.MSTATE + 3, b'\0' if accent else b'\1'); m.mu.mem_write(B.MSTATE + 6, bytes([n]))
+    bt0 = 120000 // rd(m.mu, B.TEMPO)
+    cnt = n if phase == 0 else 2 * n - phase
+    ev = [(T0 + k * bt0, 1, (phase + k) % n) for k in range(cnt + 4 * bars + 1)]         # clicks
+    t1 = T0 + cnt * bt0
+    ev += [(t1 + (b * 4 + q) * bt0 + h * bt0 // 2 + dt, 0, i) for b in range(bars) for q in range(4) for h in range(2) for i in L01S[2 * q + h]]
+    res = []
+    for t, kind, x in sorted(ev):
+        if kind: 
+            click(m, t, beat=x)
+            k = (t - t1) // bt0
+            if k > 0 and k % 4 == 0: res.append((trb(m, B.T_RM), trb(m, B.T_RE)))
+        else: hitt(m, x, t)
+    return res, rd(m.mu, B.TEMPO), trb(m, B.T_NHIT, '<H')
+got = {}
+for n in (4, 3, 7, 9):
+    for ph in sorted({0, 1, n // 2, n - 1}):
+        for dt in (3, -3, -40):
+            got[(n, ph, dt)] = gradfree(n, ph, dt=dt)
+for k, v in got.items(): print('  grad', k, v)
+check('0.12A graduation, metronome off its 1 (4/4, 3/4, 7/8, 9/16, several phases), hits 1.5 ms late, 1.5 and 20 ms early (a bar\'s first hits before its click): every bar 13/13, the tempo 60 -> 65 after 4',
+      {k: (v[0], v[1]) for k, v in got.items()}, {k: ([(13, 13)] * 4, 65) for k in got})
+
+# 0.12A: the Ext tiles: the role of the zone hit last and its velocity as hit (not faded): a dual-zone snare on Ext 1
+m = grid(); named(m, 8, b'SM_SNR_A'); named(m, 9, b'SM_RIM_A')
+for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
+m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 8, 5000, 96); draw(m)
+e1 = (shows(m, 0, 'Snare', x0=0, right=77 - pw('96') - 4, left=EL, y=L1), right(m, 0, '96', x0=0, y=L1, r=77))
+hitat(m, 9, 5600, 40); draw(m)
+e2 = (shows(m, 0, 'Rim', x0=0, right=77 - pw('40') - 4, left=EL, y=L1), right(m, 0, '40', x0=0, y=L1, r=77))
+at(m, 5600 + 2000); loop(m, 3); draw(m)
+e3 = (right(m, 0, '40', x0=0, y=L1, r=77), sbar(m, 'Ext1') < 40 * PB // 127)
+hitat(m, 10, 7700, 127); draw(m)
+check('0.12A Ext tiles: E1 Snare 96 (1A), then E1 Rim 40 (1B, role RIM); a second on, the bar faded, the number stays; E2 its own (127)',
+      (e1, e2, e3, right(m, 0, '127', x0=2 * CW, y=L1, r=77), right(m, 0, '40', x0=0, y=L1, r=77)),
+      ((drawn('Snare'), True), (drawn('Rim'), True), (True, True), True, True))
 
 def writepng(m, path):
     import zlib

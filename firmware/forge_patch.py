@@ -144,9 +144,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x04C0
+VER = 0x04C1
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -312,7 +312,7 @@ KBAR = 68                    # kit-wide load bar width when full
 ROLES = [('CRS', 'Crash'), ('CR2', 'Crash 2'), ('RID', 'Ride'), ('RDB', 'Ride'), ('SNR', 'Snare'), ('KCK', 'Kick'),
          ('RTM', 'Rack Tom'), ('FTM', 'Floor Tom'), ('TM1', 'Tom 1'), ('TM2', 'Tom 2'), ('TM3', 'Tom 3'),
          ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('HCF', 'Hi-Hat'), ('HTM', 'High Tom'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
-         ('STK', 'Stick'), ('CLP', 'Clap')]
+         ('STK', 'Stick'), ('CLP', 'Clap'), ('RIM', 'Rim')]
 # 0.3U: built-in sample names (0x35088) -> role, the first pattern found anywhere in the name ('14AcHHOp', '22AcBd1')
 BROLES = [('HH', 'Hi-Hat'), ('Bd', 'Kick'), ('Sn', 'Snare'), ('Tm', 'Tom'), ('Tom', 'Tom'), ('Cr', 'Crash'), ('Rd', 'Ride'),
           ('Spl', 'Splash'), ('Chn', 'China')]
@@ -747,6 +747,7 @@ S_WIN, S_NOPULSE, S_NOACC, S_DROP, S_CUR, T_BAR = 1000, 1001, 1002, 1003, 1004, 
 #   the window (0 EASY, 1 NORMAL, 2 TIGHT), the pulse off, the accent off, the drop-out on, the settings screen's row,
 #   the metronome's bars since it started (0 its first; 0xFF from a run's start until the next bar)
 TRCLR11 = 1008            # trget's fresh state also clears T_DR .. here
+EXTV = 1006               # 0.12A: TR + 1006, 1007: the last velocity of Ext1, Ext2 as hit (not faded), for their tiles
 assert TRCLR11 <= T_CELLS and T_DR >= T_FV + 11
 WINS = ['EASY', 'NORMAL', 'TIGHT']
 EASY_A, EASY_MIN = 420, 40   # EASY: (EASY_A - 2 x BPM) / 3 ms, at least EASY_MIN: 60 BPM 100 ms, 120 60, 150 and up 40
@@ -1050,15 +1051,19 @@ vg_rn{g}:
 """ if kick else ''
             lwidth, lfill = bw, x0 + bx0 + 2
             loading = None
+            # 0.12A: Ext: the last velocity as hit (TR + EXTV), with the role of the zone hit last: 'E1 Snare 96', 'E1 Rim 40'
+            vnum = f"""    movs r0, #{grp}
+""" if kick else f"""    {mov32('r0', TR + EXTV + g)}
+    ldrb r0, [r0]
+"""
             loaded = f"""    @ line 1: Ext 'E1' / 'E2' and the role of the input hit last ('N/A' when it has no sample; Kick: the label),
-    @ the hit tempo or offset right-aligned (0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'):
+    @ right-aligned Ext's last velocity (0.12A), Kick's hit tempo or offset (0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'):
     @ the bar (Kick: after 'Pedal'), the velocity or while loading the group's progress, then free play's verdict
 {'' if kick else ex}    cmp.w r9, #0
     bne vg_sl{g}
-    movs r0, #{grp}
-    movs r1, #{rx}
+{vnum}    movs r1, #{rx}
     movs r2, #{y0 + L1}
-    bl pbpm
+    bl {'pbpm' if kick else 'pvel'}
     b vg_sr{g}
 vg_sl{g}:
     movs r0, #{first}
@@ -4670,6 +4675,37 @@ t9t_role:
     {udiv('r1', 'r1', 'r2')}
     mls r7, r1, r11, r7
     subs r1, r1, r0
+    @ 0.12A: a hit nearest the next bar's first step, before that bar's first click (early, by up to half a step),
+    @ waits in the ring for the click, so it counts in its own bar: 0.9 to 0.12 counted it in the bar before (capped
+    @ there), and its bar lost it (a bar's first notes played early: 11/13, so graduation never stepped). Not past 2
+    @ beats after the last click (the metronome stopped)
+    cmp r1, r9
+    blt t9t_nd
+    cmp r6, #0
+    blt t9t_nd
+    push {{r1}}
+    adds r0, r6, #1
+    ldrb.w r1, [r4, #{T_BEATS}]
+    {udiv('r2', 'r0', 'r1')}
+    mls r0, r2, r1, r0
+    cbnz r0, t9t_ndp
+    bl now
+    ldr r1, [r4, #{T_CLK}]
+    subs r0, r0, r1
+    cmp.w r0, r11, lsl #1
+    bhs t9t_ndp
+    pop {{r1}}
+    ldrb r0, [r4, #{T_HR}]
+    subs r0, #1
+    and r0, r0, #7
+    strb r0, [r4, #{T_HR}]
+    ldrh.w r0, [r4, #{T_NHIT}]
+    subs r0, #1
+    strh.w r0, [r4, #{T_NHIT}]
+    b t9t_step
+t9t_ndp:
+    pop {{r1}}
+t9t_nd:
     mla r0, r6, r9, r1
     cmp r0, #0
     blt t9t_hits
@@ -6816,6 +6852,12 @@ vh_grp:
     subne r1, #1
     adds r0, #40
     strb r4, [r0, r1]
+    @ 0.12A: Ext1, Ext2: the velocity as hit, for the tile's number (VS + 40.. fades with the bar)
+    cmp r1, #2
+    bhs vh_nx
+    {mov32('r2', TR + EXTV)}
+    strb r4, [r2, r1]
+vh_nx:
     mov r0, r5
     mov r1, r4
     bl hatpad
@@ -7065,6 +7107,14 @@ bo_none:
     movs r1, #0
     bx lr
 
+pvel:
+    @ 0.12A: (value 0..999, right x, y) the number right-aligned as pbpm draws it -> r0 as pbpm
+    push {{r4, r5, r6, lr}}
+    sub sp, #8
+    mov r5, r1
+    mov r6, r2
+    movs r3, #0
+    b pb_num
 pbpm:
     @ (group, right x, y): its hit tempo (or, 0.4A, its count and surplus) right-aligned to the right x -> r0 = the right x left for the role
     @ (4 px before the number); '0' when it has none (0.3P)

@@ -2685,6 +2685,50 @@ and SENS field, the backlight animation and the training session are the same.
 
 Not checked on the unit: everything above.
 
+### 0.12A
+
+VER `0x04C1` (`V0.12A`). A scorer fix found on the unit, and the Ext tiles' number.
+
+**A bar's first notes played early counted in the bar before.** `trtick` reads
+the hit ring once a pass, after the click handling. A hit a few ms before a
+bar's first click (its nearest step the next bar's first) was read before the
+click: matched to the right step, but counted in the bar that was ending
+(capped there at the notes expected), and the next bar missed it. Lesson 1
+played on time with its downbeats a little early read 11/13 a bar, under
+graduation's 90 %, so on the unit (where about half the downbeats land early)
+the tempo never stepped. Free play's bar results had the same error; the
+emulator tests hit 2 ticks after each click, so they never saw it. Since 0.9.
+
+Now such a hit stays in the ring (and out of `hits_scored`) until the click
+comes, and is matched then, in its own bar. Only for the bar's first step,
+only once the run is past its count-in, and only up to 2 beats after the last
+click, so a stopped metronome cannot hold the ring.
+
+The emulator test that shows it: lesson 1 in graduation with the metronome
+started at several of its beats (4/4, 3/4, 7/8, 9/16), every hit 1.5 ms late,
+1.5 ms early and 20 ms early, events in time order. 0.12 scored the last bar
+11/13 with early hits and kept the tempo; 0.12A scores 13/13 every bar and
+steps 60 to 65. The 0.12 count-in change was not the cause: in 4/4 it counts
+as 0.11 did.
+
+**Ext tiles: the velocity.** For a dual-zone pad on Ext 1, the tile reads the
+role of the zone hit last and its velocity as hit: `E1 Snare 96`, then `E1 Rim
+40` once 1B is hit. The velocity is kept unfaded at `TR + 1006` (Ext1) and
+`1007` (Ext2), written by the velocity hook; the bar still fades. The roles
+come from the kit as the pads' do (`prole`, per input and layer); `RIM` is a
+new role code (`Rim`). Kick keeps the hit tempo or offset.
+
+Host: `spadtest.py`'s `sync` waits up to 2 bars + 2 steps + 1 s for the step
+to move, since the count-in can be the rest of a bar and a bar more.
+
+Code: 24212 bytes to `0x3ED94`, 128 more than 0.12; 4716 bytes left.
+
+`test_same.py` against 0.12: the pictures with Ext hits (`hits.png`,
+`tile-ext1-hit.png`, `anim-hits.gif`) and the start-up picture; the random
+play view states (their Ext numbers); in the SysEx session the version reply,
+one byte longer (`0.12A`), so the 5-pin out queue and the reply buffers after
+it are shifted. Everything else is the same.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

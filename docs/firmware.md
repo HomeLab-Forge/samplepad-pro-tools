@@ -2384,6 +2384,54 @@ strings the disassembly reads as code.
 
 Not checked on the unit: everything above.
 
+### 0.10C
+
+VER `0x04A3` (`V0.10C`). Two reports from playing lesson 1 (`01BEAT`) on the
+unit.
+
+**The bar score switched on and off.** At the end of each bar the kit cell
+showed the bar's result (`0/13 60`) for 2 s (`TRRES`), then `BPM: 60` again
+until the next bar ended. At 60 BPM a 4/4 bar is 4 s, so the line changed
+between the two every 2 s, which reads as blinking. Now the last bar's result
+stays until the next bar's replaces it; before the first bar ends the line is
+`BPM: n` as before. Guided, graduation and free all draw it through `bpmpre`,
+so all three change. One exception is kept: once a graduation has passed, the
+line shows `PASS n` 2 s after each bar's result, as in 0.9A.
+
+**Two pads at once.** The report was that when two pads are due together
+(kick and hi-hat on 1, snare and hi-hat on 2 and 4) one of them does not
+count. No fault was found in the scorer. Each hit goes into the ring on its
+own (`trhit`), and `trtick` matches each one on its own to the nearest step
+and the cell of its own role: no note is used up by an earlier hit, and no
+state is shared between pads. The new test plays 01BEAT in every kind of run,
+with the two hits of a chord in one main-loop pass or in two, in either order,
+0 or 4 ms apart, the hi-hat as pad 8 or as location 14: 13 of 13 on time and
+none wrong in every case. On the unit, the `guided` scenario's injected chords
+(`71`, through the stock handler `0x2B9DA` and `velhook`) also all counted.
+The stock trigger scan (`0x287F2`) calls the input handler once for each
+pending event slot, so two real hits in one timer 1 interrupt each reach
+`velhook`, and `trhit` timestamps each one when it runs. The 0.4A count
+(`hitbpm`), the velocity bars and the metrics take each hit the same way.
+
+What is left, untested on the unit: a real hit the stock scan never delivers
+(nothing of ours sees it, and it does not sound either), or a hit of the pair
+outside the window (min(50 ms, 35 % of a 16th)), which the bar score does not
+count because it counts only hits on time. The metrics (`spadctl metrics`)
+count every hit `velhook` sees per pad, so comparing them with the hits played
+tells the two apart. `scenarios/chords.txt` is the new unit check for the
+injected path: lesson 1 guided, 2 bars with each chord's notes sent back to
+back, every hit on time and none wrong, early or late.
+
+Code: 22968 bytes (8 more), 5960 left below `0x40000`. `test_same.py`
+against 0.10B: with 0.10C built at VER `0x04A2` everything is the same; at
+`0x04A3` the start-up picture and the SysEx session differ (the version in the
+banner and the hello reply). The bar-score change is not in those pictures
+(none is drawn 2 s after a bar), so the emulator tests check it: the result
+steady past 2 s in guided, graduation (not passed) and free, and the next
+bar's result replacing it.
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

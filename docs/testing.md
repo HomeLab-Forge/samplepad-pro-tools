@@ -58,6 +58,7 @@ every step passed and everything was put back. Screenshots go to
 | `hotkeys` | Up + Down (S+), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off |
 | `training-menu` | Left + Down held opens the list, Down / Up move, Right opens the mode screen, GUIDED started by Right, Left + Down held stops it |
 | `guided` | `train start 1 guided`, 2 bars of lesson 1 played on time: hits scored, at least 20 on time, none wrong |
+| `chords` | `train start 1 guided`, 2 bars of lesson 1 with each step's notes sent back to back (kick + hi-hat, snare + hi-hat): at least 24 hits scored and on time, none wrong, early or late |
 | `graduation` | `train start 1 grad`, up to 8 bars on time: the tempo 5 BPM up, at least 4 bars done |
 | `free` | `train start 1 free`, three hits and a screenshot of the verdicts, then a bar of snare quarters |
 | `solo` | `patterns/solo.txt`, a 34 s solo at 132 BPM, with the play view on and the stream off: every hit answered and counted, each used location hit, the largest velocity 120, the mean 60 to 100, no NAK or drop, the view darker at the end than before (the velocity bars) |

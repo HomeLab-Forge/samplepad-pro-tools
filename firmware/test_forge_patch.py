@@ -858,7 +858,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -2850,15 +2850,43 @@ hitt(m, 0, B4 + bt + 5)                 # crash: nothing there
 check('0.9 hits: in time 2, early 1, late 1, wrong 1 (this bar)', list(m.mu.mem_read(TR + B.T_BM, 4)), [2, 1, 1, 1])
 m.mu.mem_write(B.PADP, struct.pack('<I', PADS)); m.mu.mem_write(PADS + 0x20C, bytes([12])); m.vel_ret = 80; at(m, B4 + 2 * bt); m.run(ENT['vel']); loop(m, 1)
 check('0.9 hits: a HAT-mode pad\'s hi-hat location (input 12) is the HH row: in time at step 8', trb(m, B.T_BM), 3)
+# 0.10C: two pads at once (lesson 01BEAT, Groove 1: kick + hi-hat on 1, snare + hi-hat on 2): each hit is matched
+# on its own, in one main-loop pass or apart, either order, the hi-hat as pad 8 or a hi-hat location (12..14)
+L01 = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lessons', '01BEAT.TXT'), 'rb').read()
+def chords(kind, hh, apart, flip, spread):
+    m = gm(wait=kind, lesson=L01); loop(m, 2); click(m, T0, beat=0)
+    for k in range(1, 4): click(m, T0 + k * bt)
+    b0 = T0 + 4 * bt
+    for s_, ins in enumerate([(5, 7), (7,), (6, 7), (7,), (5, 7), (5, 7), (6, 7), (7,)]):
+        if kind != B.K_WAIT and s_ % 2 == 0: click(m, b0 + s_ * 1000)
+        ins = [hh if i == 7 else i for i in (ins[::-1] if flip else ins)]
+        for n, i in enumerate(ins):
+            at(m, b0 + s_ * 1000 + n * spread); hit(m, i, 90)
+            if apart: loop(m, 1)
+        loop(m, 1)
+    if kind != B.K_WAIT: click(m, b0 + 4 * bt)
+    return (trb(m, B.T_NHIT, '<H'), [trb(m, B.T_TOT + 2 * k, '<H') for k in range(6)][1:] if kind != B.K_WAIT else trb(m, B.T_BM), trb(m, B.T_BWR))
+got = {(k, hh, ap, fl, sp): chords(k, hh, ap, fl, sp) for k in (0, 1, 2, 3) for hh in (7, 14) for ap in (0, 1) for fl in (0, 1) for sp in (0, 8)}
+want = {key: (13, [13, 0, 0, 0, 13] if key[0] != B.K_WAIT else 13, 0) for key in got}
+check('0.10C chords: every kind, kick/snare + hi-hat in one pass or apart, either order, 0 or 4 ms apart: 13 hits, all 13 on time, 0 wrong',
+      [k for k in got if got[k] != want[k]], [])
 m.flush_all(); del m.sent[:]
 for k in range(5, 9): click(m, T0 + k * bt)
 check('0.9 bar: at the next bar its result (in time 3 of 14 expected) and the totals', (trb(m, B.T_RM), trb(m, B.T_RE), [trb(m, B.T_TOT + 2 * k, '<H') for k in range(6)], list(m.mu.mem_read(TR + B.T_BM, 4))),
       (3, 14, [1, 3, 1, 1, 1, 14], [0, 0, 0, 0]))
 m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 def kline_is(m, t): x0 = min(tink(m)); return cols(m, x0, GY + 19, pw(t)) == [~c & 0xFF for c in render(t)]
-check('0.9 bar: the kit cell shows "3/14 60" for 2 s instead of "BPM: 60"', kline_is(m, '3/14 60'), True)
-at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); draw(m)
-check('0.9 bar: then BPM again', kline_is(m, 'BPM: 60'), True)
+check('0.9 bar: the kit cell shows "3/14 60" instead of "BPM: 60"', kline_is(m, '3/14 60'), True)
+def ksteady(m, t, dur, step=50):
+    """the kit line reads t at every redraw from now for dur ticks (redrawn every step ticks)"""
+    t0, got = tnow(m), []
+    for dt in range(0, dur, step):
+        at(m, t0 + dt); loop(m, 1); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); got.append(kline_is(m, t))
+    return all(got)
+check('0.10C bar: the result stays steady past TRRES (0.9 to 0.10B: back to BPM after 2 s, so it switched every bar)',
+      ksteady(m, '3/14 60', B.TRRES + 400), True)
+at(m, tnow(m) + 10 * B.TRRES); loop(m, B.EVERY); draw(m)
+check('0.10C bar: ...still there 20 s on with no bar ending (the clock stopped)', kline_is(m, '3/14 60'), True)
 m.flush_all()
 check('0.9 log: t(5, in time | expected << 8) at the bar', [e[2:] for e in decode(m.sent) if e[1] == 't'][-1], (5, 3 | 14 << 8))
 # wait for me: the step waits for its hits, wrong pads counted
@@ -2936,6 +2964,7 @@ for b in range(4):
         t += bt
 click(m, t)
 check('0.9A graduation: a wrong hit over 10 % of the notes fails the bar (no tempo step)', (rd(m.mu, B.TEMPO), trb(m, B.T_STRK)), (60, 0))
+check('0.10C graduation, not passed: the last bar\'s result (4 on time of 4) steady past TRRES', ksteady(m, '4/4 60', B.TRRES + 400, 100), True)
 # free play: no guide, no tempo steps; each hit's slot shows its verdict for TRVERD ticks
 m = kindrun(3)
 check('0.9A free: no guide glow', leds(m), [0] * 8)
@@ -2955,6 +2984,9 @@ at(m, B4 + bt + 9 + B.TRVERD); loop(m, B.EVERY); draw(m)
 check('0.9A free: TRVERD ticks after the last hit: V: again', cols(m, CELL[5][0] + 3, CELL[5][1] + 15, pw('V:')) == render('V:'), True)
 for k in range(5, 9): click(m, T0 + k * bt)
 check('0.9A free: the bar\'s result as in guided, the tempo unchanged', (trb(m, B.T_RM), trb(m, B.T_RE), rd(m.mu, B.TEMPO)), (1, 14, 60))
+check('0.10C free: the result steady past TRRES, as in guided', ksteady(m, '1/14 60', B.TRRES + 400, 100), True)
+for k in range(9, 13): click(m, T0 + k * bt)
+check('0.10C free: the next bar\'s result replaces it (no hits: 0/14)', ksteady(m, '0/14 60', 400, 100), True)
 
 # training off: nothing of it shows; the grid as 0.8A's
 m = trm(); m.mu.mem_write(TR, b'\xa5' * 64); loop(m, 3); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); a = fb(m)
@@ -3249,6 +3281,9 @@ check('0.10 runner: guided: play takes the lesson file, syncs to the run\'s step
 fails, out, d = scen('graduation', **J)
 check('0.10A runner: graduation with USB latency and jitter: the stream times the hits (metronome on), play stops at the '
       'bar after the tempo steps, 60 -> 65', (fails, 'timed by the unit' in note(out, 9), 'stopped at bar' in note(out, 9), note(out, 11)), (0, True, True, 'got 65'))
+fails, out, d = scen('chords', **J)
+check('0.10C runner: chords: 2 bars of the lesson, each step\'s notes back to back with USB latency and jitter: all 28 '
+      'scored on time, none wrong, early or late', (fails, note(out, 9).split(',')[0], note(out, 11)), (0, 'hits 28', 'got 28'))
 fails, out, d = scen('free', **J)
 check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12).split(',')[0]), (0, 'hits 4'))
 fails, out, d = scen('hotkeys', every=2, keys=kev)

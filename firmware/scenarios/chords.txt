@@ -1,0 +1,15 @@
+# Two pads at once (0.10C): lesson 1 (01BEAT, Groove 1: kick + hi-hat on 1, snare + hi-hat on 2 and 4) guided,
+# 2 bars played on time from the lesson file. play sends the notes of a step back to back, so each chord's two hits
+# reach the unit within a few ms: every one must be scored on time and none wrong, early or late.
+# The card's KITS/TRAIN must hold the same lessons (play checks the name, grid and bars).
+expect train.mode == off
+train start 1 guided
+expect train.mode == run within 1000
+mark train
+play current 2
+expect train.hits_scored >= @train.hits_scored + 24 within 2000
+expect train.total_on_time >= @train.total_on_time + 24 within 4000
+expect train.total_wrong == @train.total_wrong
+expect train.total_early == @train.total_early
+expect train.total_late == @train.total_late
+screenshot chords

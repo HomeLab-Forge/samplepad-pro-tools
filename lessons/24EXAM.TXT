@@ -1,7 +1,7 @@
-# The whole set: crash, beat 1, an open hat, a tom ending, beat 1 on the ride,
-# and a 16th fill down the kit. Pass this and move on to lesson 11.
-NAME=BEAT 1 EXAM
-BPM=60-110
+# Lesson 24, the exam: crash, the beat, an open hat, tom endings, the beat on the ride,
+# and a 16th fill down the kit. After it, try the solo parts in lessons/advanced/.
+NAME=EXAM
+BPM=40-80
 SIG=4/4 GRID=16
 CR : X--------------- | ---------------- | X--------------- | ----------------
 HH : --x-x-x-x-x-x-o- | x-x-x-x-x-x----- | ---------------- | ----------------

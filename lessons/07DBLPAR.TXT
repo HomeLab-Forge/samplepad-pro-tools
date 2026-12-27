@@ -1,0 +1,8 @@
+# Lesson 7: the double paradiddle, one step per stroke: L R L R L L  R L R L R R.
+# The name shows the first half; the second is the same with the hands swapped.
+# Twelve strokes: as written 8th-note triplets; at 1/4, 1/8 or 1/16 the pattern
+# meets the bar line again after 3 bars.
+NAME=DBL PARA LRLRLL
+BPM=40-70
+SIG=4/4 GRID=12
+SN : xxxxxx xxxxxx

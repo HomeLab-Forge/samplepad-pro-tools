@@ -1,0 +1,6 @@
+# Lesson 2: single strokes, one step per stroke: L R L R. Lesson 1 without the rests.
+# Every stroke at the same level; no accents.
+NAME=SINGLES L R L R
+BPM=40-80
+SIG=4/4 GRID=4
+SN : xxxx

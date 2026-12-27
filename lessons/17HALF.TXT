@@ -1,0 +1,7 @@
+# Lesson 17: half-time. The same hi-hat, the snare only on 3: a slower, heavier feel.
+NAME=HALF TIME
+BPM=40-90
+SIG=4/4 GRID=8
+HH : xxxxxxxx | xxxxxxxx
+SN : ----x--- | ----x---
+KK : x----x-- | x-x--x--

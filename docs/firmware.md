@@ -1978,7 +1978,7 @@ switch per press, the exit), the list, demo and mode keys, the metronome and
 tempo saved, set and restored (on and off before); the folder capture; the
 parser on a good file, the limits (4 bars of 32, 15-character names, 3/4 in
 12, a role continued) and 15 bad ones (each error and its line) and a failed
-read; all 24 starter lessons in `lessons/`, parsed by the firmware; demo notes,
+read; all 24 starter lessons in `lessons/` and the solo parts in `lessons/advanced/`, parsed by the firmware, every starter lesson starting at 40 to 60 BPM; demo notes,
 velocities, the hi-hat by pedal state and step timing against the clicks and
 count-in; the guide level and its lookahead, the hit lighting full over it,
 the pad 8 pulse; the hi-hat tile blink on SWITCH and VARIABLE; the Kick tile
@@ -3110,7 +3110,10 @@ expected notes for a lesson looped over 4 bars; the guide at `1/4`; the kit
 tile's `60 1/16`, `60 1/4`, `60 BPM` as written and the crowded case; the mode
 screen's NOTES entry, its values and the demo restarting in them; the demo at
 `1/4`; graduation at `1/4`; global 22 and `train start` applying it; the
-`notes` scenario. Older tests: the globals reply has 22 entries, the mode
+`notes` scenario; the 9 starter rudiments (lessons 1 to 9) at each value, every
+stroke played on its step until the pattern meets the bar line again (3 bars
+for the 6- and 12-stroke ones at 1/4, 1/8 and 1/16): every bar's notes on time,
+none wrong. Older tests: the globals reply has 22 entries, the mode
 screen's entries are 11 px apart, the runner's put-back list includes `notes`.
 
 `test_same.py` against 0.16: `start.png` (the version), `train-mode.png` and

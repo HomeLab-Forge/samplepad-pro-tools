@@ -1,7 +1,7 @@
-# Graduation of lesson 1: 4 bars in a row with 90 % of the notes on time (70 % in the window GENTLE) raise the
-# tempo by 2 BPM (0.16; 5 before). A bar that fails keeps the tempo.
+# Graduation of lesson 12 (basic rock): 4 bars in a row with 90 % of the notes on time (70 % in the window GENTLE)
+# raise the tempo by 2 BPM (0.16; 5 before). A bar that fails keeps the tempo.
 expect train.mode == off
-train start 1 grad
+train start 12 grad
 expect train.mode == run within 1000
 expect train.kind == grad
 expect train.tempo == train.bpm_start

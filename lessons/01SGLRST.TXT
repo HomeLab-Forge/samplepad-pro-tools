@@ -1,0 +1,7 @@
+# Lesson 1: single strokes with a rest after each, one step per stroke: L . R .
+# Pick 1/4, 1/8 or 1/16 in the mode screen's NOTES; start at 1/4. Use the empty
+# step to get the next hand ready. Every stroke at the same level.
+NAME=SINGLES L . R .
+BPM=40-80
+SIG=4/4 GRID=4
+SN : x-x-

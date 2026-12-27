@@ -57,18 +57,19 @@ every step passed and everything was put back. Screenshots go to
 | `smoke` | reads only: version, state (waits up to 15 s for a kit load), training mode, keys, one screenshot |
 | `hotkeys` | Up + Down three times (S+, full level, off), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off |
 | `training-menu` | Left + Down held opens the list, Down / Up move, Right opens the mode screen, GUIDED started by Right, Left + Down held stops it |
-| `guided` | `train start 1 guided`, 2 bars of lesson 1 played on time: hits scored, at least 20 on time, none wrong |
-| `chords` | `train start 1 guided`, 2 bars of lesson 1 with each step's notes sent back to back (kick + hi-hat, snare + hi-hat): at least 24 hits scored and on time, none wrong, early or late |
-| `graduation` | `train start 1 grad`, up to 8 bars on time: the tempo 2 BPM up (0.16; 5 before), at least 4 bars done |
-| `free` | `train start 1 free`, three hits and a screenshot of the verdicts, then a bar of snare quarters |
-| `metronome` | 0.11: the window EASY, `train start 1 guided`: a hit in the count-in taken but not scored; 2 bars played 80 ms late all on time in EASY with the run's drift 60 ms or more late; NORMAL: the same 2 bars late; then free play with the metronome on: a bar of snare quarters gives a drift in `state` |
+| `guided` | `train start 12 guided`, 2 bars of lesson 12 (basic rock) played on time: hits scored, at least 20 on time, none wrong |
+| `chords` | `train start 12 guided`, 2 bars of lesson 12 with each step's notes sent back to back (kick + hi-hat, snare + hi-hat): at least 24 hits scored and on time, none wrong, early or late |
+| `graduation` | `train start 12 grad`, up to 8 bars of lesson 12 on time: the tempo 2 BPM up (0.16; 5 before), at least 4 bars done |
+| `free` | `train start 1 free` (lesson 1, snare on 1 and 3), three hits and a screenshot of the verdicts, then a bar of snare quarters |
+| `metronome` | 0.11: the window EASY, `train start 12 guided`: a hit in the count-in taken but not scored; 2 bars played 80 ms late all on time in EASY with the run's drift 60 ms or more late; NORMAL: the same 2 bars late; then free play with the metronome on: a bar of snare quarters gives a drift in `state` |
 | `metro-menu` | 0.13: Up + Right held opens the metronome menu; Down past TIME-SIG to DROPOUT, PULSE, ACCENT, WINDOW; Right / Left step each and `state` follows, clamped at the ends (0.16: WINDOW Left past EASY to GENTLE); Down after WINDOW back to SWITCH. Ends on the metronome page |
-| `notes` | 0.17: `set notes 1/4`, `train start 1 guided`: `train state` shows 4 steps a bar and 2 bars or more; `1/16`: 16 steps a bar. NOTES put back |
+| `notes` | 0.17: `set notes 1/4`, `train start 12 guided`: `train state` shows 4 steps a bar and 2 bars or more; `1/16`: 16 steps a bar. NOTES put back |
 | `solo` | `patterns/solo.txt`, a 34 s solo at 132 BPM, with the play view on and the stream off: every hit answered and counted, each used location hit, the largest velocity 120, the mean 60 to 100, no NAK or drop, the view darker at the end than before (the velocity bars) |
 
 `guided` and `graduation` play the lesson the run is on from the file of the
 same position in `lessons/`, so the card's `KITS/TRAIN` must hold the same
-lessons; `play` checks the name, the grid and the bars before it starts.
+lessons (the 24 starter lessons, not `lessons/advanced/`); `play` checks the
+name, the grid and the bars before it starts.
 
 ## Steps
 
@@ -169,7 +170,8 @@ Hits sound on the unit as real ones do.
 
 ## Without the unit
 
-`test_forge_patch.py` runs every scenario whole on the emulated unit,
+`test_forge_patch.py` runs every scenario whole on the emulated unit (`guided`,
+`graduation`, `chords`, `notes`, `metronome` and `free` with the starter lessons of `lessons/` on its card),
 through a transport that feeds the USB ring and runs the main loop and the
 metronome's clicks as time passes, and checks that a failed step stops the
 run and everything is put back. The timed ones (`guided`, `graduation`,

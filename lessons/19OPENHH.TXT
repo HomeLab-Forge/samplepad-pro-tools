@@ -1,0 +1,9 @@
+# Lesson 19: the open hi-hat. Open on the and of 4 (o), closed again on the next 1 (c);
+# bar 2 opens on the and of 2 as well. The hi-hat tile shows the pedal state each
+# note needs; pad 8 pulses where the hat is open.
+NAME=OPEN HI-HAT
+BPM=40-90
+SIG=4/4 GRID=8
+HH : cxxxxxxo | cxxocxxo
+SN : --x---x- | --x---x-
+KK : x---xx-- | x---xx--

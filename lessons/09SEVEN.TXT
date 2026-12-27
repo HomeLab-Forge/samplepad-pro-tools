@@ -1,0 +1,6 @@
+# Lesson 9: the seven stroke roll, one step per stroke: L L R R L L R, then a rest
+# of one step. Three doubles and a single to end on.
+NAME=SEVEN LLRRLLR
+BPM=40-70
+SIG=4/4 GRID=8
+SN : xxxxxxx-

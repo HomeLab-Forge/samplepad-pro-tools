@@ -1,0 +1,7 @@
+# Lesson 13: one kick more. The basic rock beat with an extra kick on the and of 3.
+NAME=KICK ON 3 AND
+BPM=40-90
+SIG=4/4 GRID=8
+HH : xxxxxxxx
+SN : --x---x-
+KK : x---xx--

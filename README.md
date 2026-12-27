@@ -45,6 +45,20 @@ count of each hit, pad backlights that follow hits, a training mode with
 lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
 
+A practice coach on a computer listens to the hit stream and speaks short,
+encouraging tips into your headphones through the Aux In: [docs/coach.md](docs/coach.md).
+
+### Web companion (spadweb)
+
+`firmware/spadweb.py` serves a training screen for a tablet on a stand at the kit, made for players starting out or
+with limited fine motor control: [docs/web.md](docs/web.md).
+
+| | |
+|---|---|
+| ![Today](docs/img/web-today.png) Today's plan, one big Start | ![Practice](docs/img/web-practice.png) The lesson scrolling past the playhead, hits placed early or late |
+| ![Jam](docs/img/web-jam.png) Jam: the groove you play, named, with one idea to try | ![Free play](docs/img/web-free.png) The pads lighting up as you hit them |
+| ![Lessons](docs/img/web-lessons.png) Pick a lesson, notes and tempo | ![Progress](docs/img/web-progress.png) Minutes, good bars and tempo over the days |
+
 ### Screens
 
 | | |

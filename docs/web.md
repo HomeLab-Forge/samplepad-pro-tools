@@ -1,0 +1,159 @@
+# spadweb: the training screen on a tablet
+
+`firmware/spadweb.py` turns a tablet on a stand at the kit (an iPad in landscape, 1180 × 820 or 1366 × 1024) into
+the drummer's screen: today's plan, the lessons, the lesson running as a scrolling grid with each hit placed early
+or late, a jam coach for free playing, the pads lighting up, the metronome and progress over the days. It is made for
+players starting out or with limited fine motor control: big buttons (64 px or more), large type, calm colours (on time
+green, a touch off amber, further off a soft violet, never red), and words that encourage rather than count misses.
+
+![Practice](img/web-practice.png)
+
+## How it fits together
+
+Safari on iPad has no Web MIDI, so the computer the unit is plugged into holds the MIDI port and the tablet talks to
+it over the network:
+
+```
+SamplePad Pro ──USB MIDI── the box: spadweb.py ──HTTP on the LAN── the tablet: the page (web/)
+                                      │
+                                      └── (optional) the coach's voice into the unit's Aux In
+```
+
+- `spadweb.py` opens the unit's ALSA rawmidi port (as `spadctl.py test` and `spadcoach.py` do), switches the hit
+  stream and events on, and serves the page from `web/`.
+- The page gets everything as Server-Sent Events from `GET /events` (hits, bar scores, the trainer's state, the
+  metronome, the kit, coach tips, jam analyses) and sends commands as `POST /api/...`.
+- Every command is one the firmware already has (docs/firmware.md, the SysEx sections): start or stop a lesson and
+  its kind, the NOTES value, the timing window, the metronome's switch, tempo and help (pulse, accent, drop-out),
+  S+ and full level, the kit. "Hear it" in Jam sends MIDI notes, which the unit plays on its pads.
+- The unit can leave USB at any time (a card swap, switched off). The page then says "Unit offline", the port is
+  waited for, and when it is back the stream and events are switched on again. If the page loses the box itself it
+  says "Box offline" and reconnects by itself.
+
+## Running it
+
+Python 3, standard library only:
+
+```
+python3 firmware/spadweb.py                         # http://0.0.0.0:8765/, the unit found with amidi -l
+python3 firmware/spadweb.py --bind 192.168.1.20 --port 8765 -p hw:3,0 --log ~/spadweb-log.jsonl
+python3 firmware/spadweb.py --coach --say 'spd-say -w {text}'          # the coach's voice too (below)
+python3 firmware/spadweb.py --ai --llm-url http://127.0.0.1:11434 --llm-model MODEL --llm-api ollama
+python3 firmware/spadweb.py --cert cert.pem --key key.pem              # HTTPS (needed for offline start)
+```
+
+| Option | Default | |
+|---|---|---|
+| `--bind`, `--port` | `0.0.0.0`, `8765` | where to listen |
+| `-p`, `--midi-port` | the `amidi -l` line naming "SamplePad Pro" | the unit's port |
+| `--lessons DIR` | the repo's `lessons/` | the lesson files the card has in `KITS/TRAIN`, in the same order, to draw the grid |
+| `--log FILE` | `spadweb-log.jsonl` | one JSON line per practice run (Progress and Today read it) |
+| `--cert`, `--key` | none | serve HTTPS |
+| `--coach` and its speech options | off | the practice coach inside, see below |
+| `--ai`, `--llm-url`, `--llm-model`, `--llm-api`, `--ai-every` | off | AI suggestions in Jam |
+
+Only one program can hold the unit's MIDI port. Stop `spadcoach.py`, a DAW's SamplePad controller or `spadctl.py
+test` before starting `spadweb.py`.
+
+Open `http://BOX:8765/` on the tablet. `http://BOX:8765/?demo` runs the page on made-up data with no box or unit
+(it also works opened straight from the files).
+
+## On the iPad: Add to Home Screen
+
+In Safari: Share, then **Add to Home Screen**. The page opens full screen from its icon, with no address bar, like an
+app (`apple-mobile-web-app-capable`, the icon and the manifest). That works over plain `http` on the LAN.
+
+Starting with no network (the shell cached by a service worker) needs a secure page: browsers run service workers
+only on `https` or `localhost`. Over plain `http` the page still works whenever the box is reachable; for offline start
+serve it with `--cert`/`--key` and a certificate the iPad trusts. Practice runs are also kept on the iPad
+(`localStorage`), so Progress shows them while the box is away.
+
+## The views
+
+| View | What it shows |
+|---|---|
+| Today | A plan from the practice log: a warm-up, the rudiment being learned, the groove being learned, a jam, about 15 minutes. One big Start runs the next step; when its minutes are up the page offers the next one and never moves on by itself. When a lesson went well twice it *suggests* moving on ("1/4 went well twice. Try 1/8?") with Keep and Try buttons. |
+| Lessons | The unit's 24 lessons (from the card), a preview grid, Guided / Wait / Graduation / Free, NOTES (as written, 1/4, 1/8, 1/16), a start tempo, Start. |
+| Practice | The lesson as lanes of steps scrolling past a fixed playhead on the bar clock, each hit a dot placed early or late, beat circles, BPM, good bars and the streak, the last coach tip in large text; big **Slower** (tempo −4), **Easier** (NOTES one step longer: 1/16 → 1/8 → 1/4, restarting the run at the same tempo) and **Stop**. |
+| Jam | Free playing with no lesson, metronome on or off: the tempo the coach hears and how steady it is, what each pad is doing, the groove being repeated with its name, one suggestion, an idea for a variation with exactly one note changed, and **Hear it**, which plays the idea on the unit for 2 bars. |
+| Free play | The pads laid out as on the unit's play view (pad 1, the kit, pad 2; pads 3 to 5; pads 6 to 8; Ext on top; hi-hat pedal and kick below), lighting with each hit's velocity; the kit number with ◀ ▶; As played / S+ / Full level. |
+| Metronome | Tempo (± 1, ± 5), the click on and off, accent, pulse and drop-out, the timing window. |
+| Progress | Minutes and good bars this week, minutes a day for 14 days, and per lesson the note values played, days, minutes, good bars and the tempo reached. |
+| Settings | The coach's voice, tips on screen, how often (calm or more), AI suggestions in Jam, the break reminder (off, 12 or 20 minutes), which hand leads (swaps L and R in the lesson names), text size. |
+
+A session timer in the top bar suggests a short break every 12 minutes (Settings changes it).
+
+| | |
+|---|---|
+| ![Today](img/web-today.png) Today: the plan, a suggestion to move on | ![Lessons](img/web-lessons.png) Lessons: pick, mode, notes, tempo |
+| ![Jam](img/web-jam.png) Jam: tempo, groove, one idea, Hear it | ![Free play](img/web-free.png) Free play: the pads light up |
+| ![Metronome](img/web-metronome.png) Metronome | ![Progress](img/web-progress.png) Progress over two weeks |
+| ![Settings](img/web-settings.png) Settings | ![Offline](img/web-offline.png) The unit off USB: a calm banner |
+
+## The coach inside (`--coach`)
+
+The port is exclusive, so the coach (`spadcoach.py`, gentle) runs inside `spadweb.py` on the same port: its Session
+reads the same stream with its own cursor and asks the trainer through the same lock. During a lesson its tips go to
+the page and, with speech set up (`--say`, or `--piper` and `--voice`, as in [coach.md](coach.md); `--silent` for the
+page only), into the headphones. Outside a lesson the jam coach speaks instead, so the two never talk over each other.
+Settings turns the voice off and sets how often (calm: at most a tip every 8 bars, more: every 4).
+
+## The jam coach
+
+`firmware/spadjam.py` listens to free playing:
+
+- **The pulse.** With the metronome on, the unit's own count and surplus put each hit on the grid. With it off, the
+  tempo comes from the gaps between onsets: hits within 60 ms are one onset (doubles and chords count once), the
+  median gap is refined to the subdivision every gap fits, and of the tempos that fit (say 60 or 120) the one whose
+  bars hold the kick on 1 and 3 and the snare on 2 and 4 best is taken. It is smoothed over the bars. How much the
+  gaps wander gives "steady", "fairly steady" or "free".
+- **The groove.** Hits are put on 16ths and cut into bars. The shortest of 1, 2 and 4 bars that repeats (a bar matches
+  another with at most one note more or less) is the phrase; "the groove you're playing" is what most of its repeats
+  have. It is named after the closest starter lesson or style (rock beat, half time, four on the floor, 8th or 16th
+  hi-hat) by the steps they share.
+- **How it is played.** Per pad: timing (ahead, behind, ahead on the &s) and evenness of force; which bar of the phrase
+  loosens; whether the tempo creeps.
+- **Suggestions.** Rule-based, gentle: something good first, at most one every two phrases, never the same words
+  twice, and after two corrections only encouragement until something good is said. Once the groove has repeated twice
+  an idea is offered: the groove with one note added or removed (a kick on the & of 3, say).
+- **AI (`--ai`).** Every few phrases a compact JSON summary (tempo, steadiness, the groove as a grid, the pads, what was
+  said lately) goes to a local LLM (an OpenAI-compatible `/v1/chat/completions` or Ollama's `/api/chat`, as with
+  `spadcoach.py --ai`). Its answer can carry one short sentence and a variation of the grid. The variation is shown
+  only if it is the same length, playable (at most two hands and a foot at once) and changes exactly one note; the
+  sentence only if it is short and not said before.
+- **Hear it** sends the idea as MIDI notes, note on and off 40 ms later, to the unit at the jam's tempo for 2 bars, on
+  its receive channel (channel 10 when it takes all channels), each note the pad's own NOTE setting (read with `get
+  pad`). The unit plays its pads from incoming notes. Hits during the playback are not analysed.
+
+## Progress and the plan
+
+Each practice run is one JSON line in `--log`: the day, the lesson, its kind, NOTES and window, the start and top
+tempo, bars, good bars (a bar that passes as graduation counts it), the best streak and the seconds played. A run went
+well with 8 bars or more and at least 70 % of them good. The plan takes the first rudiment (lessons 1 to 9) not yet
+done well twice at 1/16, at the note value last played (1/4 at first), and the first groove (10 to 24) not yet done
+well twice in Graduation; it only ever suggests the next value, the next lesson or Graduation.
+
+## API
+
+| | |
+|---|---|
+| `GET /events` | Server-Sent Events, one JSON object per `data:` line with a `type`: `status`, `state`, `train`, `clock`, `hit`, `bar`, `run`, `run_end`, `tip`, `news`, `jam`, `kits`, `unit_lessons`, `settings`. A new page gets the latest of each kept kind first |
+| `GET /api/snapshot`, `/api/lessons`, `/api/progress`, `/api/plan` | the latest events, the parsed lesson files, the log, today's plan |
+| `POST /api/train/start` | `{"lesson": 12, "kind": "guided"\|"wait"\|"grad"\|"free", "notes": "as_written"\|"1/4"\|"1/8"\|"1/16", "bpm": 44}` (notes and bpm optional) |
+| `POST /api/train/stop`, `/api/notes`, `/api/window`, `/api/metro`, `/api/tempo`, `/api/boost`, `/api/kit`, `/api/help` | `{}`, `{"value": "1/8"}`, `{"value": "gentle"}`, `{"on": true}`, `{"bpm": 72}` or `{"step": 1}`, `{"value": "full"}`, `{"number": 5}` or `{"step": -1}`, `{"name": "dropout", "on": true}` |
+| `POST /api/jam/hear` | `{"rows": {"HH": "x-x-...", "SN": "...", "KK": "..."}, "bpm": 72, "bars": 2}` |
+| `POST /api/coach` | `{"voice": false, "often": "calm"\|"more", "ai": true}` |
+
+Errors come back as `{"ok": false, "error": ...}`: 400 for bad input, 409 when the unit refuses (its reason), 503 while
+the unit is offline.
+
+## Security
+
+There is no login. Anyone who can reach the port can start lessons, change the tempo and the kit, and read the
+practice log. Run it on a home network only, bind it to the LAN address (`--bind`), and do not forward the port to the
+internet. It changes nothing on the card and nothing outside the unit's own settings.
+
+## Tests
+
+`firmware/test_spadweb.py` (a fake unit, no MIDI) and `firmware/test_spadweb_page.js` (the page in a browser):
+[testing.md](testing.md#spadweb).

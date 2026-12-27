@@ -1,0 +1,1237 @@
+"""spadweb: a web companion for the SamplePad Pro (HomeLab Forge firmware 0.17), for a tablet on a stand at the kit.
+
+    python3 spadweb.py [--bind 0.0.0.0] [--port 8765] [-p hw:C,D] [--lessons DIR] [--log FILE]
+    python3 spadweb.py --coach [--say CMD | --piper CMD --voice MODEL ...] [--coach-log FILE]
+    python3 spadweb.py --cert FILE --key FILE      (HTTPS: the service worker and offline start need it)
+
+A browser on a tablet has no MIDI (Safari on iPad has no Web MIDI), so this program holds the unit's MIDI port (the
+ALSA rawmidi device, as `spadctl.py test` and `spadcoach.py` do) and serves the page in web/ to the tablet over the
+LAN. The page gets the unit's hits, events and training state as Server-Sent Events (GET /events) and sends commands
+as POST /api/... requests, each one a spadctl command the firmware already has: start or stop a lesson, the NOTES
+value, the timing window, the metronome and its tempo, full level (S+), the kit. Only one program can hold the port,
+so with --coach the practice coach (spadcoach.py, gentle) runs inside this process and its tips also go to the page.
+
+The unit can leave USB at any time (a card swap, switched off): the page is told "unit offline", the port is waited
+for and opened again, and what was switched on (the hit stream, events) is switched on again. Practice runs are kept
+as JSON lines in --log (default: spadweb-log.jsonl beside the program's working directory) and shown on the page.
+
+There is no login: anyone on the network who can reach the port can start lessons and change the tempo. Bind to the
+LAN only (docs/web.md). Python 3 standard library only.
+"""
+import argparse, json, math, os, queue, re, ssl, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spadctl as C
+import spadjam as J
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+# --- lessons (docs/lessons.md) -------------------------------------------------------------------------------------------
+
+ROLE_ORDER = ['CR', 'RD', 'HH', 'T1', 'T2', 'SN', 'FT', 'KK', 'KP', 'E1A', 'E1B', 'E2']   # the grid's lanes, top down
+ROLE_NAMES = {'CR': 'Crash', 'RD': 'Ride', 'HH': 'Hi-hat', 'T1': 'Tom 1', 'T2': 'Tom 2', 'SN': 'Snare',
+              'FT': 'Floor tom', 'KK': 'Kick', 'KP': 'Kick pedal', 'E1A': 'Ext 1A', 'E1B': 'Ext 1B', 'E2': 'Ext 2'}
+CELLS = set('-.gxX')
+HH_CELLS = set('cChHoO')
+KINDS = {'guided': 0, 'wait': 1, 'grad': 2, 'free': 3}          # train start N [kind] (0.9A)
+NOTES_VALUES = {'as_written': 'AS WRITTEN', '1/4': '1/4', '1/8': '1/8', '1/16': '1/16'}
+NOTES_STEPS = {'1/4': 1, '1/8': 2, '1/16': 4}                    # steps a beat
+WINDOW_VALUES = ('gentle', 'easy', 'normal', 'tight')
+# where a hit lands: location (spadctl.LOCS, 1-based) -> the lesson role it plays (the trainer's matching, 0.9)
+LOC_ROLE = {1: 'CR', 2: 'RD', 3: 'T1', 4: 'T2', 5: 'FT', 6: 'KK', 7: 'SN', 9: 'E1A', 10: 'E1B', 11: 'E2', 12: 'KP',
+            13: 'HH', 14: 'HH', 15: 'HH'}
+
+
+def parse_lesson(text, fname='?'):
+    """A lesson file -> {'file', 'name', 'bpm_start', 'bpm_goal', 'beats', 'grid', 'rows': {ROLE: cells}, 'steps',
+    'bars', 'error'}. The rules are the firmware's (docs/lessons.md); 'error' is None for a good file."""
+    L = {'file': fname, 'name': os.path.splitext(os.path.basename(fname))[0].upper(), 'bpm_start': 60, 'bpm_goal': 60,
+         'beats': 4, 'grid': 16, 'rows': {}, 'steps': 0, 'bars': 0, 'error': None}
+    goal = None
+    def bad(msg, n):
+        L['error'] = '%s (line %d)' % (msg, n) if n else msg
+        return L
+    for n, line in enumerate(text.replace('\r\n', '\n').replace('\r', '\n').split('\n'), 1):
+        s = line.lstrip(' \t').rstrip()
+        if not s or s.startswith('#'):
+            continue
+        m = re.match(r'([A-Za-z0-9]+)\s*:(.*)$', s)
+        if m and '=' not in m.group(1):
+            role = m.group(1).upper()
+            if role not in ROLE_NAMES:
+                return bad('unknown name %s' % role, n)
+            cells = ''.join(c for c in m.group(2) if c not in ' \t|')
+            for c in cells:
+                if c not in CELLS and not (role == 'HH' and c in HH_CELLS):
+                    return bad('bad cell %r' % c, n)
+            L['rows'][role] = L['rows'].get(role, '') + cells
+            continue
+        s = re.sub(r'\s*=\s*', '=', s)
+        name = None
+        if re.search(r'(^|\s)NAME=', s, re.I):
+            k = re.search(r'(^|\s)NAME=', s, re.I)
+            name, s = s[k.end():], s[:k.start()]
+        for tok in s.split():
+            if '=' not in tok:
+                return bad('syntax', n)
+            k, v = tok.split('=', 1)
+            k = k.upper()
+            try:
+                if k == 'BPM':
+                    a, _, b = v.partition('-')
+                    L['bpm_start'] = int(a)
+                    goal = int(b) if b else None
+                elif k == 'SIG':
+                    a, _, b = v.partition('/')
+                    if b != '4':
+                        return bad('bad value SIG', n)
+                    L['beats'] = int(a)
+                elif k == 'GRID':
+                    L['grid'] = int(v)
+                else:
+                    return bad('unknown name %s' % k, n)
+            except ValueError:
+                return bad('bad value %s' % k, n)
+        if name is not None:
+            L['name'] = name[:15].rstrip()
+    L['bpm_goal'] = goal if goal is not None else L['bpm_start']
+    if not (30 <= L['bpm_start'] <= 280 and L['bpm_start'] <= L['bpm_goal'] <= 280):
+        return bad('bad value BPM', 0)
+    if not 1 <= L['beats'] <= 9 or not 1 <= L['grid'] <= 32 or L['grid'] % L['beats']:
+        return bad('bad value SIG or GRID', 0)
+    if not L['rows']:
+        return bad('no rows', 0)
+    lens = {len(r) for r in L['rows'].values()}
+    if len(lens) != 1 or not lens.pop() or len(next(iter(L['rows'].values()))) % L['grid']:
+        return bad('rows differ', 0)
+    L['steps'] = len(next(iter(L['rows'].values())))
+    L['bars'] = L['steps'] // L['grid']
+    if L['steps'] > 128 or L['bars'] > 4:
+        return bad('too long', 0)
+    return L
+
+
+def load_lessons(d):
+    """The lessons in a folder as the unit lists them: the .TXT files (no sub-folders), sorted by name, up to 24."""
+    out = []
+    names = sorted(f for f in os.listdir(d) if f.upper().endswith('.TXT') and os.path.isfile(os.path.join(d, f))) \
+        if d and os.path.isdir(d) else []
+    for i, fn in enumerate(names[:24], 1):
+        try:
+            with open(os.path.join(d, fn), encoding='ascii', errors='replace') as f:
+                L = parse_lesson(f.read(4095), fn)
+        except OSError as e:
+            L = {'file': fn, 'name': fn, 'rows': {}, 'error': 'read failed: %s' % e.strerror}
+        L['number'] = i
+        out.append(L)
+    return out
+
+
+def expand(L, notes='as_written'):
+    """How the unit plays a lesson with a NOTES value (0.17): {'steps_per_bar', 'bars', 'total'}. A pattern of N steps
+    takes N steps of the note value and repeats until it ends on a bar line."""
+    n, beats = L['steps'], L['beats']
+    if notes not in NOTES_STEPS:
+        return {'steps_per_bar': L['grid'], 'bars': L['bars'], 'total': n}
+    spb = beats * NOTES_STEPS[notes]
+    total = n * spb // math.gcd(n, spb)
+    return {'steps_per_bar': spb, 'bars': total // spb, 'total': total}
+
+
+# --- timing ---------------------------------------------------------------------------------------------------------------
+
+def tolerance(bpm):
+    """The 0.4A window: min(50 ms, 35 % of a 16th)."""
+    bpm = max(30, bpm or 120)
+    return min(50, (35 * 150 + bpm // 2) // bpm)
+
+
+def window_ms(window, bpm, step_ms=None):
+    """The trainer's timing window in ms for a WINDOW setting (docs/lessons.md, Scoring), never over half a step."""
+    w = (window or 'GENTLE').upper()
+    easy = max(40.0, (420 - 2 * (bpm or 60)) / 3.0)
+    ms = {'GENTLE': max(80.0, 2 * easy), 'EASY': easy, 'NORMAL': float(tolerance(bpm)),
+          'TIGHT': tolerance(bpm) / 2.0}.get(w, easy)
+    return min(ms, step_ms / 2.0) if step_ms else ms
+
+
+def verdict(off_ms, w):
+    """A calm word for how far a hit was off: 'on' (inside the window), 'near' (inside twice it) or 'loose'."""
+    a = abs(off_ms)
+    return 'on' if a <= w else 'near' if a <= 2 * w else 'loose'
+
+
+def good_bar(d, window):
+    """A bar passes as graduation counts it (0.16): 90 % on time and at most 10 % wrong, in GENTLE 70 % and 20 %."""
+    if not d or not d.get('expected'):
+        return False
+    on, wrong = (0.7, 0.2) if (window or '').upper() == 'GENTLE' else (0.9, 0.1)
+    return d['on_time'] >= on * d['expected'] and d['wrong'] <= wrong * d['expected']
+
+
+class BarClock:
+    """Where the metronome's bars fall, in the transport's seconds: from counted hits (a hit at t with count c and
+    surplus s sits on the grid point t - s, c 16ths after its bar's start), or roughly from the trainer's step."""
+
+    def __init__(self, tempo=60, beats=4):
+        self.tempo, self.beats, self.anchor, self.exact = tempo, beats, None, False
+
+    @property
+    def bar_s(self): return self.beats * 60.0 / self.tempo
+
+    def index(self, t):
+        if self.anchor is None:
+            return None
+        return self.anchor[1] + math.floor((t - self.anchor[0]) / self.bar_s + 1e-9)
+
+    def start(self, k): return self.anchor[0] + (k - self.anchor[1]) * self.bar_s
+
+    def hit(self, h, t):
+        """A counted hit -> its bar index (the anchor moves to it)."""
+        grid = t - h['surplus_ms'] / 1000.0
+        start = grid - h['count'] * self.bar_s / (4 * self.beats)
+        k = 0 if self.anchor is None else self.anchor[1] + round((start - self.anchor[0]) / self.bar_s)
+        self.anchor, self.exact = (start, k), True
+        return k
+
+    def rough(self, start):
+        """A bar start from the trainer's step (accurate to a poll): taken only with no hit to go by."""
+        if self.anchor is None or not self.exact:
+            k = 0 if self.anchor is None else self.anchor[1] + round((start - self.anchor[0]) / self.bar_s)
+            self.anchor = (start, k)
+            return True
+        return False
+
+    def retime(self, t, tempo=None, beats=None):
+        k = self.index(t)
+        start = self.start(k) if k is not None else None
+        self.tempo, self.beats = tempo or self.tempo, beats or self.beats
+        if k is not None:
+            self.anchor = (start, k)
+
+    def reset(self): self.anchor, self.exact = None, False
+
+
+# --- the page's events ------------------------------------------------------------------------------------------------------
+
+class Hub:
+    """Server-Sent Events to every page: publish() queues an event for each listener; the latest of each kept kind
+    is what a new page gets first."""
+    KEEP = ('status', 'state', 'train', 'clock', 'kits', 'unit_lessons', 'tip', 'run', 'coach', 'jam', 'settings')
+
+    def __init__(self):
+        self.lock, self.subs, self.last = threading.Lock(), [], {}
+
+    def publish(self, kind, data):
+        ev = dict(data, type=kind, ts=int(time.time() * 1000))
+        with self.lock:
+            if kind in self.KEEP:
+                self.last[kind] = ev
+            for q in list(self.subs):
+                try:
+                    q.put_nowait(ev)
+                except queue.Full:            # a page that stopped reading: drop it, it reconnects
+                    self.subs.remove(q)
+        return ev
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=2000)
+        with self.lock:
+            for k in self.KEEP:
+                if k in self.last:
+                    q.put_nowait(self.last[k])
+            self.subs.append(q)
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            if q in self.subs:
+                self.subs.remove(q)
+
+    def snapshot(self):
+        with self.lock:
+            return dict(self.last)
+
+    def close(self):
+        with self.lock:
+            for q in self.subs:
+                try:
+                    q.put_nowait(None)
+                except queue.Full:
+                    pass
+            self.subs = []
+
+
+# --- the unit ----------------------------------------------------------------------------------------------------------------
+
+class Offline(Exception):
+    pass
+
+
+def scan_port():
+    """The "SamplePad Pro" port in `amidi -l`, or None (unplugged, off, or no amidi)."""
+    try:
+        out = subprocess.run(['amidi', '-l'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.splitlines():
+        if 'SamplePad Pro' in line:
+            for tok in line.split():
+                if tok.startswith('hw:'):
+                    return tok
+    return None
+
+
+def port_opener(port=None):
+    """-> open(): a RawMidi transport on the port (given, or found), or None while there is none."""
+    def open_():
+        p = port or scan_port()
+        if not p or not os.path.exists(C.rawpath(p)):
+            return None
+        return C.RawMidi(p)
+    return open_
+
+
+class Link:
+    """Holds the unit: opens it, switches the hit stream and events on, reads what comes, polls the trainer, runs
+    the coach if there is one, and tells the hub. step() is one pass (the tests call it); run() loops in a thread."""
+    TRAIN_EVERY, BEAT_EVERY, RETRY_EVERY = 0.2, 2.0, 2.0
+
+    def __init__(self, hub, opener, log=None, coach=None, out=print, lessons=(), jam=None, speak=None):
+        self.hub, self.opener, self.log, self.coach, self.out = hub, opener, log, coach, out
+        self.lessons = list(lessons)
+        self.jam = jam if jam is not None else J.Jam(self.lessons)
+        self.speak, self.voice, self.often = speak, True, 'calm'
+        self.pad_notes, self.hear_until = {}, 0.0
+        self.state = {}
+        self.lock = threading.RLock()             # every exchange with the unit, from here and from the page
+        self.tr = self.u = self.session = None
+        self.alive, self.online, self.said_waiting = True, False, False
+        self.next_try = 0.0
+        self.run_rec = None
+        self.good_total = 0
+
+    # --- time: the transport's clock, published as wall-clock ms
+    def now(self): return self.tr.now() if self.tr else time.monotonic()
+    def ms(self, t): return int(round((t + self.base) * 1000))
+
+    # --- connecting
+    def status(self, online, why=''):
+        self.online = online
+        self.hub.publish('status', {'online': online, 'why': why, 'version': getattr(self, 'version', None)})
+
+    def connect(self):
+        """Try to open the unit once. -> True when it is ready."""
+        try:
+            tr = self.opener()
+        except (C.SpadError, OSError) as e:
+            tr = None
+            why = str(e)
+        else:
+            why = 'waiting for the unit on USB'
+        if tr is None:
+            if not self.said_waiting:
+                self.out('spadweb: %s' % why)
+                self.said_waiting = True
+            self.status(False, why)
+            return False
+        with self.lock:
+            self.tr, self.u = tr, C.Unit(tr, wait=1.0)
+            self.base = time.time() - tr.now()
+            self.restore, self.cursor, self.misses = [], len(tr.inbox), 0
+            try:
+                v = self.u.version()
+                self.version = '%s' % v['name']
+                for verb in ('stream', 'events'):
+                    was = self.u.onoff(verb)
+                    if not was:
+                        self.u.onoff(verb, 1)
+                        self.restore.append((verb, was))
+                st = self.read_state()
+                self.clock = BarClock(st['tempo'] or 60, st['beats'] if 1 <= st['beats'] <= 9 else 4)
+                self.train = None
+                self.prev_train = None
+                self.lbar = None
+                self.last_step = None
+                self.read_train()
+                self.read_kits()
+                self.read_pad_notes()
+                if self.train and self.train['mode'] == 'off':
+                    self.read_unit_lessons()
+                if self.coach:
+                    self.coach.attach(self)
+            except (C.SpadError, OSError) as e:
+                self.out('spadweb: the unit did not answer (%s)' % e)
+                self.drop('the unit did not answer')
+                return False
+            self.cursor = len(tr.inbox)
+            self.t_train = self.t_beat = self.now()
+        self.said_waiting = False
+        self.out('spadweb: unit online (%s)' % self.version)
+        self.status(True)
+        self.publish_settings()
+        return True
+
+    def drop(self, why):
+        """The unit is gone (or will not answer): close the port, finish the run, tell the page."""
+        with self.lock:
+            if self.coach:
+                self.coach.detach()
+            if self.tr:
+                if self.online:
+                    for verb, was in reversed(self.restore):
+                        try:
+                            self.u.onoff(verb, was)
+                        except (C.SpadError, OSError):
+                            break
+                try:
+                    self.tr.close()
+                except OSError:
+                    pass
+            self.tr = self.u = None
+        self.end_run()
+        if self.online or not self.said_waiting:
+            self.out('spadweb: unit offline (%s)' % why)
+            self.said_waiting = True
+        self.status(False, why)
+        self.hub.publish('train', {'mode': 'off', 'offline': True})
+
+    def close(self):
+        self.alive = False
+        if self.tr:
+            self.drop('stopped')
+
+    # --- reading the unit
+    def read_state(self):
+        st = self.u.state()
+        g = C.decode_globals(self.u.ask('getglob'))
+        notes = g.get('notes', 0)
+        self.state = {'kit': st['kit'], 'kit_name': st['kit_name'], 'metro': st['metro'], 'tempo': st['tempo'],
+                      'beats': st['beats'], 'boost': st['boost'], 'window': st.get('window', 'GENTLE'),
+                      'notes': C.NOTES[notes] if notes < len(C.NOTES) else notes, 'card': st['card'],
+                      'loading': st['loading'], 'lock': st['lock'], 'pulse': st.get('pulse', 0),
+                      'accent': st.get('accent', 0), 'dropout': st.get('dropout', 0),
+                      'rx_channel': g.get('rx_channel', 16)}
+        if not isinstance(self.state['window'], str):
+            self.state['window'] = 'GENTLE'
+        self.jam.set_metro(self.state['metro'], self.state['tempo'], self.state['beats'])
+        self.publish_state()
+        return st
+
+    def read_pad_notes(self):
+        """The MIDI note each pad answers to (the home screen's NOTE field), for "Hear it"."""
+        self.pad_notes = {}
+        for role, loc in (('CR', 1), ('RD', 2), ('T1', 3), ('T2', 4), ('FT', 5), ('KK', 6), ('SN', 7), ('HH', 15),
+                          ('E1', 9), ('E2', 11)):
+            try:
+                self.pad_notes[role] = C.decode_pad(self.u.ask('getpad', loc))['note']
+            except C.SpadError:
+                pass
+
+    def publish_settings(self):
+        c = self.coach
+        self.hub.publish('settings', {'voice': self.voice, 'often': self.often, 'speech': bool(self.speak),
+                                      'coach': bool(c), 'ai': bool(self.jam.ai and self.jam.ai_on),
+                                      'ai_available': bool(self.jam.ai)})
+
+    def say(self, text, by='jam'):
+        """A tip for the page and, with a speaker and the voice on, for the headphones."""
+        self.hub.publish('tip', {'text': text, 'by': by})
+        if self.speak and self.voice:
+            self.speak(text)
+
+    def publish_state(self):
+        if getattr(self, 'state_sent', None) != self.state:
+            self.state_sent = dict(self.state)
+            self.hub.publish('state', self.state)
+
+    def read_kits(self):
+        kits, start = [], 1
+        while start <= 99:
+            rs = self.u.ask('kits', start, 16, many=True)
+            total, _, n = rs[0][1][:3]
+            kits += [{'number': d[0], 'card': d[1], 'name': C.name(d[2:])} for _, d in rs[1:]]
+            start += n
+            if n == 0 or start > total:
+                break
+        self.hub.publish('kits', {'kits': kits})
+
+    def read_unit_lessons(self):
+        rs = self.u.ask('tlist', many=True)
+        n, err = rs[0][1][:2]
+        items = [{'number': d[0], 'bad': d[1], 'name': C.name(d[2:])} for _, d in rs[1:]]
+        self.hub.publish('unit_lessons', {'lessons': items, 'error': C.TERRORS[err] if err < len(C.TERRORS) else err})
+
+    def lesson_file(self, t):
+        """The lesson file the run is on: the same position in --lessons, if its name matches; else by name."""
+        name = (t.get('name') or '').upper().strip()
+        n = t.get('lesson') or 0
+        if 0 < n <= len(self.lessons) and self.lessons[n - 1].get('name', '').upper() == name:
+            return n
+        for L in self.lessons:
+            if L.get('name', '').upper() == name:
+                return L['number']
+        return n if 0 < n <= len(self.lessons) else None
+
+    def read_train(self):
+        t = self.u.train()
+        now = self.now()
+        t['file'] = self.lesson_file(t)
+        prev, self.train = self.train, t
+        run = t['mode'] == 'run'
+        if run and (not prev or prev['mode'] != 'run'):
+            self.start_run(t)
+        elif not run and prev and prev['mode'] == 'run':
+            self.end_run()
+        if run:
+            if t['tempo'] and t['tempo'] != self.clock.tempo:    # a run starts at its lesson's tempo
+                self.clock.retime(now, tempo=t['tempo'])
+                self.clock_last = None
+            self.track_step(t, now)
+            if self.prev_train and self.prev_train['mode'] == 'run':
+                self.bar_done(self.prev_train, t)
+            self.prev_train = t
+            if self.run_rec:
+                self.run_rec['bpm_top'] = max(self.run_rec['bpm_top'], t['tempo'])
+        else:
+            self.prev_train = None
+            self.lbar = None
+        pub = {k: v for k, v in t.items()}
+        pub['window_ms'] = round(window_ms(self.state['window'], t['tempo'] or self.state['tempo'],
+                                           self.step_s(t) * 1000 if t['steps_per_bar'] else None))
+        if getattr(self, 'train_sent', None) != pub:
+            self.train_sent = pub
+            self.hub.publish('train', pub)
+        return t
+
+    def step_s(self, t=None):
+        t = t or self.train
+        spb = (t or {}).get('steps_per_bar') or 4
+        return self.clock.bar_s / spb
+
+    def track_step(self, t, now):
+        """The trainer's step, read now: which lesson bar the metronome's bar is, and (no hits yet) where bars fall."""
+        spb, s, bars = t['steps_per_bar'], t['step'], max(1, t['bars'])
+        if t['beats'] and t['beats'] != self.clock.beats:
+            self.clock.retime(now, beats=t['beats'])
+        if s is None or not spb or t['kind'] == 'wait':
+            self.last_step = None
+            return
+        changed = False
+        if self.last_step and self.last_step[1] != s:
+            edge = (self.last_step[0] + now) / 2                 # the step began between the two reads
+            changed = self.clock.rough(edge - (s % spb) * self.clock.bar_s / spb)
+        self.last_step = (now, s)
+        k = self.clock.index(now)
+        if k is None:
+            return
+        pos = (now - self.clock.start(k)) / self.clock.bar_s * spb  # where in the bar, by the clock
+        mid = spb < 4 or 0 < s % spb < spb - 1
+        if mid and abs(pos - (s % spb + 0.5)) < spb / 2:
+            lb = (s // spb) % bars
+            new = (k, lb)
+            if self.lbar is None or (self.lbar[1] + k - self.lbar[0]) % bars != lb:
+                self.lbar = new
+                changed = True
+        if changed:
+            self.publish_clock()
+
+    def publish_clock(self):
+        if self.clock.anchor is None or not self.train or self.lbar is None:
+            return
+        k0, lb0 = self.lbar
+        self.hub.publish('clock', {'bar_start': self.ms(self.clock.start(k0)), 'bar_ms': round(self.clock.bar_s * 1000, 3),
+                                   'beats': self.clock.beats, 'steps_per_bar': self.train['steps_per_bar'],
+                                   'bars': self.train['bars'], 'lesson_bar': lb0, 'exact': self.clock.exact})
+
+    def lesson_bar(self, k):
+        if self.lbar is None or not self.train:
+            return None
+        return (self.lbar[1] + k - self.lbar[0]) % max(1, self.train['bars'])
+
+    def bar_done(self, before, after):
+        """The trainer finished one or more bars between two reads: one 'bar' event with that bar's counts."""
+        n = after['total_bars_done'] - before['total_bars_done']
+        if n <= 0:
+            return
+        d = {k: after['total_' + k] - before['total_' + k] for k in ('on_time', 'early', 'late', 'wrong', 'expected')}
+        if min(d.values()) < 0:
+            return
+        good = good_bar(d, self.state['window'])
+        r = self.run_rec
+        if r:
+            r['bars'] += n
+            r['good_bars'] += good
+            r['streak'] = r['streak'] + 1 if good else 0
+            r['best_streak'] = max(r['best_streak'], r['streak'])
+            for k in ('on_time', 'expected'):
+                r[k] += d[k]
+        self.good_total += good
+        self.hub.publish('bar', dict(d, good=good, bars=after['total_bars_done'], tempo=after['tempo'],
+                                     good_bars=r['good_bars'] if r else int(good), streak=r['streak'] if r else 0,
+                                     pass_streak=after.get('pass_streak', 0)))
+        if r:
+            self.publish_run()
+
+    # --- a practice run: one record a run, kept in --log and sent to the page
+    def start_run(self, t):
+        self.end_run()
+        self.jam.reset()
+        now = time.time()
+        self.run_rec = {'id': '%d-%d' % (int(now * 1000), t['lesson']), 'start': round(now, 3),
+                        'day': time.strftime('%Y-%m-%d', time.localtime(now)), 'lesson': t['lesson'],
+                        'file': t.get('file'), 'name': t['name'], 'kind': t['kind'], 'notes': self.state['notes'],
+                        'window': self.state['window'], 'bpm_start': t['tempo'], 'bpm_top': t['tempo'],
+                        'bars': 0, 'good_bars': 0, 'streak': 0, 'best_streak': 0, 'on_time': 0, 'expected': 0,
+                        'seconds': 0}
+        self.publish_run()
+
+    def publish_run(self):
+        r = self.run_rec
+        self.hub.publish('run', {'active': bool(r), **({} if not r else {
+            'name': r['name'], 'lesson': r['lesson'], 'bars': r['bars'], 'good_bars': r['good_bars'],
+            'streak': r['streak'], 'best_streak': r['best_streak'], 'bpm_top': r['bpm_top'], 'start': r['start']})})
+
+    def end_run(self):
+        r, self.run_rec = self.run_rec, None
+        if not r:
+            return
+        r['seconds'] = round(time.time() - r['start'])
+        r.pop('streak', None)
+        if r['seconds'] >= 10 or r['bars']:
+            if self.log:
+                try:
+                    with open(self.log, 'a') as f:
+                        f.write(json.dumps(r, sort_keys=True) + '\n')
+                except OSError as e:
+                    self.out('spadweb: cannot write %s: %s' % (self.log, e.strerror))
+            self.hub.publish('run_end', {'record': r})
+        self.publish_run()
+
+    # --- the stream
+    def read_inbox(self):
+        tr = self.tr
+        times = getattr(tr, 'times', None)
+        end = min(len(tr.inbox), len(times)) if times is not None else len(tr.inbox)
+        msgs, ts = tr.inbox[self.cursor:end], (times[self.cursor:end] if times is not None else None)
+        now = self.now()
+        self.cursor = end
+        for i, m in enumerate(msgs):
+            p = C.parse(m)
+            if not p:
+                continue
+            t = ts[i] if ts is not None else now
+            if p[0] == 'h':
+                self.on_hit(p[1], t)
+            elif p[0] == 'e':
+                self.on_event(p[1], p[2], t)
+        self.trim()
+
+    def trim(self):
+        """Keep the transport's inbox short: what every reader has read goes."""
+        tr = self.tr
+        n = self.cursor
+        if self.coach and self.coach.session:
+            n = min(n, self.coach.session.cursor)
+        if n < 4000:
+            return
+        cv = getattr(tr, 'cv', None)
+        with cv if cv is not None else self.lock:
+            del tr.inbox[:n]
+            if getattr(tr, 'times', None) is not None:
+                del tr.times[:n]
+        self.cursor -= n
+        if self.coach and self.coach.session:
+            self.coach.session.cursor -= n
+
+    def on_hit(self, h, t):
+        role = LOC_ROLE.get(h['loc'])
+        ev = {'loc': h['loc'], 'name': C.LOCS[h['loc'] - 1] if 0 < h['loc'] <= len(C.LOCS) else str(h['loc']),
+              'role': role, 'vel': h['vel'], 'layer': h['layer'], 'counted': h['counted'],
+              'out_of_time': h['out_of_time'], 'count': h['count'], 'count_name': C.count_name(h['count']),
+              'surplus_ms': h['surplus_ms'], 't': self.ms(t)}
+        tr = self.train
+        if not (tr and tr['mode'] == 'run') and self.now() >= self.hear_until:
+            self.jam.hit(t, h['loc'], h['vel'], h['counted'], h['count'], h['surplus_ms'])
+        if h['counted'] and h['loc'] not in (16,):
+            k = self.clock.hit(h, t)
+            if tr and tr['mode'] == 'run' and tr['steps_per_bar'] and tr['kind'] != 'wait':
+                step_s = self.step_s()
+                x = t - self.clock.start(k)
+                j = int(round(x / step_s))
+                off = (x - j * step_s) * 1000
+                spb, bars = tr['steps_per_bar'], max(1, tr['bars'])
+                if self.lbar is None:            # no step read yet: the trainer's step now says which bar this is
+                    self.lbar = (k, ((tr['step'] or 0) // spb) % bars)
+                lb = self.lesson_bar(k)
+                w = window_ms(self.state['window'], self.clock.tempo, step_s * 1000)
+                ev.update({'step': ((lb * spb + j) % (spb * bars)), 'offset_ms': round(off, 1),
+                           'window_ms': round(w), 'verdict': verdict(off, w)})
+            if not getattr(self, 'clock_sent_exact', False) or self.clock_moved(k):
+                self.publish_clock()
+        self.hub.publish('hit', ev)
+
+    def clock_moved(self, k):
+        """A hit's anchor more than 8 ms from the one the page has: send the clock again."""
+        a = (self.clock.start(k), self.clock.bar_s)
+        last = getattr(self, 'clock_last', None)
+        self.clock_last = a
+        self.clock_sent_exact = True
+        if not last:
+            return True
+        drift = (a[0] - last[0]) % last[1]
+        return min(drift, last[1] - drift) > 0.008 or abs(a[1] - last[1]) > 1e-6
+
+    def on_event(self, field, value, t):
+        name = C.EVENT.get(field)
+        if name == 'tempo':
+            old = self.state['tempo']
+            self.state['tempo'] = value
+            self.clock.retime(t, tempo=value)
+            self.jam.set_metro(self.state['metro'], value, self.state['beats'])
+            self.clock_last = None
+            self.publish_clock()
+            tr = self.train
+            if tr and tr['mode'] == 'run' and tr['kind'] == 'grad' and value > (old or 0):
+                self.hub.publish('news', {'key': 'tempo_up', 'text': 'Tempo up to %d. Nice work.' % value, 'bpm': value})
+        elif name == 'metro':
+            self.state['metro'] = value
+            if not value:
+                self.clock.reset()
+            self.jam.set_metro(value, self.state['tempo'], self.state['beats'])
+        elif name == 'kit':
+            self.state['kit'] = value
+            self.t_beat = 0                                   # read the name at the next pass
+        elif name == 'boost':
+            self.state['boost'] = value
+        elif name == 'lock':
+            self.state['lock'] = value
+        elif name == 'train':
+            ev = C.train_event(value)
+            if self.train and ev['goal'] and not self.train.get('goal'):
+                self.hub.publish('news', {'key': 'goal', 'text': 'Goal tempo reached. Well done!'})
+            if self.train:
+                self.train['goal'] = ev['goal']
+            self.t_train = 0                                  # read the trainer now
+        self.publish_state()
+
+    # --- one pass
+    def step(self):
+        """One pass: read the stream, poll as due, run the coach. Raises Offline when the unit has gone."""
+        with self.lock:
+            if not self.tr:
+                raise Offline('no unit')
+            reader = getattr(self.tr, 't', None)
+            if reader is not None and not reader.is_alive():
+                raise Offline('the MIDI port closed')
+            try:
+                self.read_inbox()
+                now = self.now()
+                running = self.train and self.train['mode'] in ('run', 'demo', 'mode')
+                if now - self.t_train >= (self.TRAIN_EVERY if running else self.BEAT_EVERY):
+                    self.t_train = now
+                    was = self.train['mode'] if self.train else None
+                    t = self.read_train()
+                    if t['mode'] == 'off' and was not in (None, 'off'):
+                        self.read_unit_lessons()
+                if now - self.t_beat >= self.BEAT_EVERY:
+                    self.t_beat = now
+                    self.read_state()
+                self.misses = 0
+                if self.coach:
+                    self.coach.poll(now)
+                if not (self.train and self.train['mode'] == 'run'):
+                    res = self.jam.tick(now)
+                    if res:
+                        self.hub.publish('jam', res)
+                        if res.get('suggestion'):
+                            self.say(res['suggestion']['text'])
+            except OSError as e:
+                raise Offline(str(e) or 'the MIDI port closed')
+            except C.SpadError as e:
+                if 'no reply' not in str(e):
+                    self.out('spadweb: %s' % e)
+                    return
+                self.misses += 1
+                self.t_beat = self.t_train = self.now() - self.BEAT_EVERY + 0.5   # ask again soon
+                if self.misses >= 2:
+                    raise Offline('no reply from the unit')
+
+    def run(self, period=0.02):
+        while self.alive:
+            if not self.tr:
+                if time.monotonic() >= self.next_try:
+                    self.next_try = time.monotonic() + self.RETRY_EVERY
+                    self.connect()
+                time.sleep(0.1)
+                continue
+            try:
+                self.step()
+            except Offline as e:
+                self.drop(str(e))
+                self.next_try = time.monotonic() + self.RETRY_EVERY
+                continue
+            time.sleep(period)
+
+    # --- the page's commands
+    def call(self, fn):
+        """Run fn(unit) with the unit held; then read the state and the trainer again for the page."""
+        with self.lock:
+            if not self.tr or not self.online:
+                raise Offline('unit offline')
+            try:
+                out = fn(self.u)
+                self.read_state()
+                self.read_train()
+            except OSError as e:
+                raise Offline(str(e))
+            return out
+
+    def command(self, name, body):
+        """A POST /api/NAME -> a dict for the page. Each is a spadctl command the firmware has (docs/firmware.md)."""
+        def need(k, kinds=None):
+            if k not in body:
+                raise ValueError('missing %s' % k)
+            v = body[k]
+            if kinds and v not in kinds:
+                raise ValueError('%s: one of %s' % (k, ', '.join(map(str, kinds))))
+            return v
+        if name == 'train/start':
+            lesson = int(need('lesson'))
+            kind = body.get('kind', 'guided')
+            if kind not in KINDS:
+                raise ValueError('kind: one of %s' % ', '.join(KINDS))
+            notes = body.get('notes')
+            if notes is not None and notes not in NOTES_VALUES:
+                raise ValueError('notes: one of %s' % ', '.join(NOTES_VALUES))
+            bpm = body.get('bpm')
+            if bpm is not None and not 30 <= int(bpm) <= 280:
+                raise ValueError('bpm: 30..280')
+            def go(u):
+                if notes is not None:
+                    u.setting('notes', notes)
+                u.ask('tstart', lesson, *([KINDS[kind]] if kind != 'guided' else []))
+                if bpm is not None:
+                    u.tempo(int(bpm))
+                return {'lesson': lesson, 'kind': kind}
+            return self.call(go)
+        if name == 'train/stop':
+            return self.call(lambda u: (u.ask('tstop'), {'stopped': True})[1])
+        if name == 'notes':
+            v = need('value', NOTES_VALUES)
+            return self.call(lambda u: {'notes': u.setting('notes', v)})
+        if name == 'window':
+            v = need('value', WINDOW_VALUES)
+            return self.call(lambda u: {'window': u.setting('window', v)})
+        if name == 'metro':
+            on = 1 if need('on') else 0
+            return self.call(lambda u: {'metro': u.onoff('metro', on)})
+        if name == 'tempo':
+            if 'step' in body:
+                up = 1 if int(body['step']) > 0 else 0
+                return self.call(lambda u: {'tempo': C.get14(u.ask('tstep', up), 0)})
+            bpm = int(need('bpm'))
+            if not 30 <= bpm <= 280:
+                raise ValueError('bpm: 30..280')
+            return self.call(lambda u: {'tempo': u.tempo(bpm)})
+        if name == 'boost':
+            v = need('value', ('off', 'on', 'full'))
+            return self.call(lambda u: {'boost': ['off', 'on', 'full'][u.onoff('boost', C.onoff(v))]})
+        if name == 'help':
+            which = need('name', ('pulse', 'accent', 'dropout'))
+            on = 'on' if need('on') else 'off'
+            return self.call(lambda u: {which: u.setting(which, on)})
+        if name == 'coach':
+            if 'voice' in body:
+                self.voice = bool(body['voice'])
+            if 'often' in body:
+                self.often = need('often', ('calm', 'more'))
+                self.jam.every = 2 if self.often == 'calm' else 1
+                if self.coach:
+                    self.coach.coach.every = 8 if self.often == 'calm' else 4
+            if 'ai' in body:
+                self.jam.ai_on = bool(body['ai']) and self.jam.ai is not None
+            self.publish_settings()
+            return {'voice': self.voice, 'often': self.often, 'ai': self.jam.ai_on}
+        if name == 'jam/hear':
+            return self.hear(need('rows'), body.get('bpm'), int(body.get('bars', 2)))
+        if name == 'kit':
+            if 'step' in body:
+                verb = 'kitnext' if int(body['step']) > 0 else 'kitprev'
+                return self.call(lambda u: {'kit': u.ask(verb)[0]})
+            n = int(need('number'))
+            return self.call(lambda u: {'kit': u.ask('kit', n)[0]})
+        raise KeyError(name)
+
+    def hear(self, rows, bpm=None, bars=2):
+        """Play a grid on the unit: a note on (and off) per note, on the unit's receive channel (channel 10 when it
+        takes all), each pad's own note number, `bars` bars at bpm. The unit plays its pads from incoming notes."""
+        if not isinstance(rows, dict) or not rows:
+            raise ValueError('rows: {"HH": "x-x-...", ...}')
+        steps = {len(v) if isinstance(v, str) else -1 for v in rows.values()}
+        if len(steps) != 1 or steps.pop() not in (16, 32, 48, 64) or any(r not in J.NAMES for r in rows):
+            raise ValueError('rows: 16 to 64 steps a pad, pads %s' % ' '.join(J.NAMES))
+        if not 1 <= bars <= 4:
+            raise ValueError('bars: 1..4')
+        res = self.jam.result or {}
+        bpm = int(bpm or res.get('bpm') or self.state.get('tempo') or 60)
+        if not 30 <= bpm <= 280:
+            raise ValueError('bpm: 30..280')
+        with self.lock:
+            if not self.tr or not self.online:
+                raise Offline('unit offline')
+            tr, rx = self.tr, self.state.get('rx_channel', 16)
+            notes = J.hear_notes({r: c for r, c in rows.items() if r in self.pad_notes}, bpm, self.pad_notes, bars,
+                                 9 if rx >= 16 else rx)
+            start = tr.now() + 0.05
+            self.hear_until = start + (notes[-1][0] if notes else 0) + 0.3
+        def play():
+            for dt, msg in notes:
+                tr.sleep(start + dt - tr.now())
+                try:
+                    tr.send(msg)
+                except OSError:
+                    return
+        threading.Thread(target=play, daemon=True).start()
+        return {'notes': len(notes) // 2, 'bpm': bpm, 'bars': bars, 'channel': (9 if rx >= 16 else rx) + 1}
+
+
+# --- the plan of the day --------------------------------------------------------------------------------------------------
+
+NOTES_ORDER = ['1/4', '1/8', '1/16']
+
+
+def went_well(r):
+    """A run that went well: 8 bars or more, at least 70 % of them good."""
+    return r.get('bars', 0) >= 8 and r.get('good_bars', 0) >= 0.7 * r['bars']
+
+
+def make_plan(records, lessons, today):
+    """The plan of the day from the practice log: a warm-up, the rudiment being learned, the groove being learned and
+    a jam. It only suggests moving on ("1/4 went well twice. Try 1/8?"): each step keeps what was played last
+    until the player picks the suggestion."""
+    recs = [r for r in records if isinstance(r, dict) and r.get('file')]
+    def runs(n, notes=None, kind=None):
+        return [r for r in recs if r['file'] == n and (notes is None or r.get('notes') == notes)
+                and (kind is None or r.get('kind') == kind)]
+    def well(n, notes=None, kind=None): return sum(1 for r in runs(n, notes, kind) if went_well(r))
+    names = {L['number']: L['name'] for L in lessons}
+    def step(n, kind, notes, minutes, hint=None, what=None):
+        key = notes if notes in NOTES_ORDER else 'as_written'
+        shown = notes if notes in NOTES_ORDER else 'AS WRITTEN'
+        done = any(r.get('day') == today and r['file'] == n and r.get('notes') == shown and r.get('seconds', 0) >= 60
+                   for r in recs)
+        return {'type': 'lesson', 'lesson': n, 'name': names.get(n, 'Lesson %d' % n), 'kind': kind, 'notes': key,
+                'minutes': minutes, 'done': done, 'hint': hint, 'what': what}
+    rud = [n for n in range(1, 10) if n in names]
+    groove = [n for n in range(10, 25) if n in names]
+    plan = []
+    if rud:
+        cur = next((n for n in rud if well(n, '1/16') < 2), rud[-1])
+        played = [v for v in NOTES_ORDER if runs(cur, v)]
+        value = played[-1] if played else '1/4'
+        hint = None
+        if well(cur, value) >= 2:
+            i = NOTES_ORDER.index(value)
+            if i + 1 < len(NOTES_ORDER):
+                nxt = NOTES_ORDER[i + 1]
+                hint = {'text': '%s went well twice. Try %s?' % (value, nxt), 'notes': nxt, 'label': 'Try %s' % nxt,
+                        'keep': 'Keep %s' % value}
+            elif cur + 1 in names and cur + 1 < 10:
+                hint = {'text': 'This one went well twice. Ready for the next?', 'lesson': cur + 1,
+                        'label': 'Next lesson', 'keep': 'Stay here'}
+        warm = cur - 1 if cur > 1 else cur
+        plan.append(step(warm, 'guided', '1/4', 3, what='Warm up'))
+        plan.append(step(cur, 'guided', value, 4, hint))
+    if groove:
+        g = next((n for n in groove if well(n, 'AS WRITTEN', 'grad') < 2), groove[-1])
+        kind = 'grad' if runs(g, 'AS WRITTEN', 'grad') else 'guided'
+        hint = None
+        if kind == 'guided' and well(g, 'AS WRITTEN', 'guided') >= 2:
+            hint = {'text': 'Guided went well twice. Try Graduation?', 'kind': 'grad', 'label': 'Try Graduation',
+                    'keep': 'Keep Guided'}
+        plan.append(step(g, kind, 'as_written', 5, hint))
+    plan.append({'type': 'jam', 'name': 'Jam: play anything you like', 'minutes': 3, 'done': False, 'hint': None,
+                 'what': 'The coach listens and suggests'})
+    days = {}
+    for r in recs:
+        d = days.setdefault(r.get('day'), {'seconds': 0, 'good_bars': 0, 'bpm': 0})
+        d['seconds'] += r.get('seconds', 0)
+        d['good_bars'] += r.get('good_bars', 0)
+        d['bpm'] = max(d['bpm'], r.get('bpm_top', 0))
+    import datetime
+    t = datetime.date.fromisoformat(today)
+    y = days.get((t - datetime.timedelta(days=1)).isoformat())
+    week = [days[k] for k in days if k and 0 <= (t - datetime.date.fromisoformat(k)).days < 7]
+    return {'day': today, 'steps': plan, 'minutes': sum(s['minutes'] for s in plan),
+            'yesterday': y and {'minutes': round(y['seconds'] / 60), 'good_bars': y['good_bars'], 'bpm': y['bpm']},
+            'week': {'days': len(week), 'minutes': round(sum(d['seconds'] for d in week) / 60)}}
+
+
+# --- the coach inside (spadcoach.py, gentle) --------------------------------------------------------------------------------
+
+class CoachHost:
+    """spadcoach's Session on the Link's transport: it reads the same inbox with its own cursor and asks the trainer
+    through the same lock. Its tips are spoken (if a speaker is set up) and sent to the page."""
+
+    def __init__(self, hub, every=None, log=None, out=print):
+        import spadcoach as K
+        self.K, self.hub, self.log, self.out = K, hub, log, out
+        self.coach = K.Coach(every or K.GENTLE_EVERY, gentle=True)   # kept across reconnects: no phrase twice
+        self.session = self.link = None
+
+    def say(self, text):
+        """Lesson tips only: outside a run the jam coach speaks, so the two never talk over each other."""
+        link = self.link
+        if link and link.train and link.train['mode'] == 'run':
+            link.say(text, 'coach')
+
+    def attach(self, link):
+        self.link = link
+        self.coach.restart()
+        self.session = self.K.Session(link.tr, self.coach, self.say, 'training', self.log,
+                                      out=lambda t: self.out('spadweb: %s' % t))
+        self.session.start()
+        self.hub.publish('coach', {'on': True})
+
+    def poll(self, now):
+        if self.session:
+            self.session.poll(now)
+
+    def detach(self):
+        s, self.session = self.session, None
+        if s:
+            try:
+                s.stop()
+            except (C.SpadError, OSError):
+                pass
+
+
+# --- HTTP --------------------------------------------------------------------------------------------------------------------
+
+TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+         '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.png': 'image/png',
+         '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8'}
+
+
+class App:
+    def __init__(self, hub, link, web, lessons, log=None):
+        self.hub, self.link, self.web, self.lessons, self.log = hub, link, os.path.realpath(web), lessons, log
+
+    def progress(self, limit=5000):
+        if not self.log or not os.path.exists(self.log):
+            return []
+        out = []
+        with open(self.log, errors='replace') as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+        return out[-limit:]
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'spadweb'
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, fmt, *a):
+        if self.server.verbose:
+            sys.stderr.write('spadweb: %s %s\n' % (self.address_string(), fmt % a))
+
+    @property
+    def app(self): return self.server.app
+
+    def send(self, code, body, ctype='application/json', cache='no-cache'):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', cache)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(data)
+
+    def do_HEAD(self): self.do_GET()
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == '/events':
+            return self.events()
+        if path == '/api/snapshot':
+            return self.send(200, self.app.hub.snapshot())
+        if path == '/api/lessons':
+            return self.send(200, {'lessons': self.app.lessons, 'roles': ROLE_ORDER, 'role_names': ROLE_NAMES})
+        if path == '/api/progress':
+            return self.send(200, {'records': self.app.progress()})
+        if path == '/api/plan':
+            return self.send(200, make_plan(self.app.progress(), self.app.lessons, time.strftime('%Y-%m-%d')))
+        self.static(path)
+
+    def static(self, path):
+        rel = 'index.html' if path in ('', '/') else path.lstrip('/')
+        full = os.path.realpath(os.path.join(self.app.web, rel))
+        if not full.startswith(self.app.web + os.sep) or not os.path.isfile(full):
+            return self.send(404, b'not found\n', 'text/plain')
+        with open(full, 'rb') as f:
+            data = f.read()
+        self.send(200, data, TYPES.get(os.path.splitext(full)[1].lower(), 'application/octet-stream'))
+
+    def events(self):
+        q = self.app.hub.subscribe()
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('X-Accel-Buffering', 'no')
+            self.end_headers()
+            self.wfile.write(b'retry: 2000\n\n')
+            self.wfile.flush()
+            while not self.server.stopping:
+                try:
+                    ev = q.get(timeout=10)
+                except queue.Empty:
+                    self.wfile.write(b': ping\n\n')
+                    self.wfile.flush()
+                    continue
+                if ev is None:
+                    break
+                self.wfile.write(b'data: ' + json.dumps(ev, separators=(',', ':')).encode() + b'\n\n')
+                self.wfile.flush()
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.app.hub.unsubscribe(q)
+            self.close_connection = True
+
+    def do_POST(self):
+        path = urlsplit(self.path).path
+        if not path.startswith('/api/'):
+            return self.send(404, {'ok': False, 'error': 'not found'})
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+            body = json.loads(self.rfile.read(n) or b'{}') if n else {}
+            if not isinstance(body, dict):
+                raise ValueError('a JSON object, please')
+            out = self.app.link.command(path[5:], body)
+            self.send(200, dict(out, ok=True))
+        except KeyError:
+            self.send(404, {'ok': False, 'error': 'no such command'})
+        except (ValueError, TypeError) as e:
+            self.send(400, {'ok': False, 'error': str(e)})
+        except Offline as e:
+            self.send(503, {'ok': False, 'error': str(e)})
+        except C.SpadError as e:
+            self.send(409, {'ok': False, 'error': str(e)})
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, addr, app, verbose=False):
+        super().__init__(addr, Handler)
+        self.app, self.verbose, self.stopping = app, verbose, False
+
+
+def serve(app, bind='0.0.0.0', port=8765, cert=None, key=None, verbose=False):
+    """Start the HTTP(S) server in a thread. -> the server (server.server_address has the port)."""
+    srv = Server((bind, port), app, verbose)
+    if cert:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def stop(srv, link, hub):
+    srv.stopping = True
+    hub.close()
+    link.close()
+    srv.shutdown()
+    srv.server_close()
+
+
+# --- main ----------------------------------------------------------------------------------------------------------------
+
+def main(argv=None, opener=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--bind', default='0.0.0.0', help='the address to listen on (default 0.0.0.0: every interface)')
+    ap.add_argument('--port', type=int, default=8765, help='the TCP port (default 8765)')
+    ap.add_argument('-p', '--midi-port', help='amidi port hw:C,D (default: the "SamplePad Pro" one, waited for)')
+    ap.add_argument('--lessons', default=os.path.join(ROOT, 'lessons'),
+                    help='the lessons the card has in KITS/TRAIN, for the grid (default: the repo\'s lessons/)')
+    ap.add_argument('--web', default=os.path.join(ROOT, 'web'), help='the page (default: the repo\'s web/)')
+    ap.add_argument('--log', default='spadweb-log.jsonl', help='practice runs as JSON lines (default spadweb-log.jsonl)')
+    ap.add_argument('--cert', help='serve HTTPS with this certificate (PEM)')
+    ap.add_argument('--key', help='the certificate\'s private key (PEM)')
+    ap.add_argument('-v', '--verbose', action='store_true', help='log every request')
+    g = ap.add_argument_group('the coach (spadcoach.py, gentle) inside this process')
+    g.add_argument('--coach', action='store_true', help='run the practice coach; its tips go to the page')
+    g.add_argument('--every', type=int, help='at most one tip every N bars (default 8)')
+    g.add_argument('--coach-log', help='the coach\'s bar records (spadcoach.py report FILE reads them)')
+    g.add_argument('--say', help='speak with CMD: {text} is replaced by the tip, or the tip goes on stdin')
+    g.add_argument('--piper', help='the piper command'); g.add_argument('--voice', help='piper\'s voice model')
+    g.add_argument('--data-dir', help='piper\'s --data-dir'); g.add_argument('--target', help='PipeWire node or ALSA device')
+    g.add_argument('--player', choices=('pw-play', 'aplay'), help='the WAV player')
+    g.add_argument('--silent', action='store_true', help='tips on the page only, never spoken')
+    g = ap.add_argument_group('AI suggestions in Jam (a local LLM, as spadcoach.py --ai)')
+    g.add_argument('--ai', action='store_true', help='ask the model for a jam tip and a groove variation')
+    g.add_argument('--llm-url', help='the server, e.g. http://127.0.0.1:11434')
+    g.add_argument('--llm-model', help='the model name the server knows')
+    g.add_argument('--llm-api', choices=('openai', 'ollama'), default='openai', help='openai (default) or ollama')
+    g.add_argument('--ai-every', type=int, default=4, help='ask every N phrases (default 4)')
+    g.add_argument('--ai-timeout', type=float, default=20.0, help='give a request up after S seconds (default 20)')
+    a = ap.parse_args(argv)
+    if a.ai and not (a.llm_url and a.llm_model):
+        ap.error('--ai needs --llm-url and --llm-model')
+    if bool(a.cert) != bool(a.key):
+        ap.error('--cert and --key go together')
+    lessons = load_lessons(a.lessons)
+    print('spadweb: %d lessons from %s' % (len(lessons), a.lessons), flush=True)
+    hub = Hub()
+    coach = speaker = clog = speak = None
+    import spadcoach as K
+    if a.coach:
+        if not a.silent:
+            try:
+                fn, how = K.default_speaker(a)
+                speaker = K.Speaker(fn, 3.0)
+                speak = speaker.say
+                print('spadweb: coach speech: %s' % how, flush=True)
+            except C.SpadError as e:
+                print('spadweb: coach tips on the page only (%s)' % e, flush=True)
+        clog = open(a.coach_log, 'a') if a.coach_log else None
+        coach = CoachHost(hub, a.every, clog)
+    ai = None
+    if a.ai:
+        ai = J.JamAI(K.make_ask(a.llm_url, a.llm_model, a.llm_api, a.ai_timeout, J.JAM_PROMPT, 200, 0.6), a.ai_timeout)
+        print('spadweb: jam suggestions from %s via %s (%s)' % (a.llm_model, a.llm_url, a.llm_api), flush=True)
+    jam = J.Jam(lessons, ai=ai, ai_every=a.ai_every, clean=lambda t, recent: K.clean_tip(t, recent))
+    link = Link(hub, opener or port_opener(a.midi_port), a.log, coach, out=lambda t: print(t, flush=True),
+                lessons=lessons, jam=jam, speak=speak)
+    app = App(hub, link, a.web, lessons, a.log)
+    srv = serve(app, a.bind, a.port, a.cert, a.key, a.verbose)
+    print('spadweb: serving %s on %s://%s:%d/' % (a.web, 'https' if a.cert else 'http', a.bind, srv.server_address[1]),
+          flush=True)
+    import signal
+    def interrupt(*_): raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        link.run()
+    except KeyboardInterrupt:
+        print('spadweb: stopping', flush=True)
+    finally:
+        stop(srv, link, hub)
+        if speaker:
+            speaker.close(2.0)
+        if clog:
+            clog.close()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

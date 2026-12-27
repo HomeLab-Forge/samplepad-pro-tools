@@ -1,0 +1,205 @@
+// The page in a browser against spadweb.py with a fake unit (test_spadweb.py --serve): no MIDI port is opened.
+//
+//     node firmware/test_spadweb_page.js [--shots docs/img]
+//
+// Needs Playwright (require('playwright') and its Chromium). Checks, at an iPad's landscape size (1180 x 820): every
+// view renders, a hit lands on the practice grid and lights its pad, the buttons send their commands, the jam view
+// names a groove and offers an idea, "unit offline" and "box offline" are shown. With --shots it also writes
+// web-*.png of each view at device scale 2.
+'use strict';
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.dirname(__dirname);
+const PORT = 8700 + Math.floor(Math.random() * 200);
+const shotsAt = process.argv.indexOf('--shots');
+const SHOTS = shotsAt > 0 ? path.resolve(process.argv[shotsAt + 1]) : null;
+let fails = 0;
+function check(name, ok, got) { if (!ok) fails += 1; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '  (got ' + JSON.stringify(got) + ')')); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// a practice log over the last two weeks, for Today and Progress
+function seedLog(file) {
+  const day = (k) => { const d = new Date(); d.setDate(d.getDate() - k); return d.toISOString().slice(0, 10); };
+  const names = { 1: 'SINGLES L . R .', 2: 'SINGLES L R L R', 5: 'PARAD LRLL RLRR', 12: 'BASIC ROCK' };
+  const rows = [[13, 1, '1/4', 9, 20, 44], [12, 1, '1/4', 12, 30, 46], [10, 1, '1/4', 14, 36, 48], [9, 1, '1/4', 10, 26, 48],
+    [7, 1, '1/8', 11, 28, 50], [6, 1, '1/8', 13, 34, 50], [4, 2, '1/4', 8, 22, 44], [3, 2, '1/4', 14, 40, 48],
+    [2, 12, 'AS WRITTEN', 11, 31, 44], [1, 2, '1/4', 9, 24, 46], [1, 12, 'AS WRITTEN', 6, 20, 52]];
+  fs.writeFileSync(file, rows.map(([k, n, notes, min, good, top], i) => JSON.stringify({ id: 'seed-' + i, day: day(k),
+    start: Date.now() / 1000 - k * 86400, file: n, lesson: n, name: names[n], kind: 'guided', notes, window: 'GENTLE',
+    seconds: min * 60, bars: Math.round(good / 0.8), good_bars: good, best_streak: 6, on_time: good * 7, expected: good * 8,
+    bpm_start: 40, bpm_top: top })).join('\n') + '\n');
+}
+
+(async () => {
+  const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'spadweb-page-')), 'log.jsonl');
+  seedLog(log);
+  const srv = spawn('python3', [path.join(__dirname, 'test_spadweb.py'), '--serve', String(PORT), '--log', log],
+    { stdio: ['pipe', 'pipe', 'inherit'] });
+  const say = (line) => srv.stdin.write(line + '\n');
+  await new Promise((ok) => srv.stdout.on('data', (d) => { if (String(d).includes('serving')) ok(); }));
+  const URL = 'http://127.0.0.1:' + PORT + '/';
+  const browser = await chromium.launch();
+  const page = await (await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 1 })).newPage();
+  const shot = SHOTS && await (await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2 })).newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const posts = [];
+  page.on('request', (r) => { if (r.method() === 'POST') posts.push([r.url().replace(URL, ''), r.postData()]); });
+  const lastPost = (p) => { const x = posts.filter((q) => q[0] === p).pop(); return x && JSON.parse(x[1]); };
+  const S = (expr) => page.evaluate(expr);
+  async function snap(view, name, prep) {
+    if (!shot) return;
+    await shot.evaluate((v) => { location.hash = v; }, view);
+    if (prep) await prep();
+    await shot.waitForTimeout(400);
+    await shot.screenshot({ path: path.join(SHOTS, 'web-' + name + '.png') });
+  }
+  async function view(v) { await page.click('nav button[data-v="' + v + '"]'); await page.waitForTimeout(250); }
+
+  await page.goto(URL + '#today');
+  if (shot) await shot.goto(URL + '#today');
+  await page.waitForFunction(() => document.querySelector('#statustext').textContent.startsWith('Unit online'), null, { timeout: 8000 });
+  check('status: unit online with the kit name', (await page.textContent('#statustext')) === 'Unit online · MULDJORD', await page.textContent('#statustext'));
+
+  // Today: the plan from the log, with a suggestion that only suggests
+  await page.waitForSelector('.pstep');
+  const steps = await page.$$eval('.pstep .t', (e) => e.map((x) => x.textContent));
+  check('Today: warm-up, rudiment, groove, jam', steps.length === 4 && steps[3].startsWith('Jam'), steps);
+  const hint = await page.$$eval('.hint', (e) => e.map((x) => x.textContent));
+  check('Today: a suggestion to move on, not a move', hint.some((x) => /went well twice/.test(x)), hint);
+  check('Today: yesterday from the log', /minutes/.test(await page.textContent('#yday')), await page.textContent('#yday'));
+  await snap('today', 'today');
+
+  // Lessons: 24, pick lesson 12, start it
+  await view('lessons');
+  check('Lessons: 24 lessons in the list', (await page.$$('.lesson')).length === 24, (await page.$$('.lesson')).length);
+  await page.$$eval('.lesson', (els) => els.find((e) => e.querySelector('b').textContent === '12' || /Basic rock/.test(e.textContent)).click());
+  await page.click('[data-pick="notes"] [data-val="as_written"]');
+  check('Lessons: the preview shows lesson 12', (await page.textContent('#pkname')) === 'BASIC ROCK', await page.textContent('#pkname'));
+  await snap('lessons', 'lessons', async () => {
+    await shot.$$eval('.lesson', (els) => els.find((e) => /Basic rock/.test(e.textContent)).click());
+    await shot.click('[data-pick="notes"] [data-val="as_written"]');
+  });
+  await page.click('#pkstart');
+  await page.waitForTimeout(400);
+  check('Start posts train/start for lesson 12', JSON.stringify(lastPost('api/train/start')) === JSON.stringify({ lesson: 12, kind: 'guided', notes: 'as_written' }), lastPost('api/train/start'));
+  await page.waitForFunction(() => document.querySelector('#prname').textContent === 'Basic rock', null, { timeout: 5000 });
+  check('Practice: the lesson is on screen', true);
+
+  // hits: play along through the count-in and two bars
+  say('tip four good bars, well done. Keep the shoulders loose');
+  await page.waitForFunction(() => window.spadweb.clock, null, { timeout: 10000 }).catch(() => {});
+  say('play 4 60');
+  await page.waitForFunction(() => window.spadweb.hits.length > 6, null, { timeout: 25000 }).catch(() => {});
+  const nhits = await S(() => window.spadweb.hits.length);
+  check('Practice: hits land on the grid with a calm verdict', nhits > 6, nhits);
+  const verdicts = await S(() => [...new Set(window.spadweb.hits.map((h) => h.cls))]);
+  check('Practice: verdicts are on, near or loose only', verdicts.every((v) => ['on', 'near', 'loose'].includes(v)), verdicts);
+  await page.waitForFunction(() => Number(document.querySelector('#prgood').textContent) >= 1, null, { timeout: 15000 }).catch(() => {});
+  check('Practice: good bars counted', Number(await page.textContent('#prgood')) >= 1, await page.textContent('#prgood'));
+  check('Practice: the coach tip in large text', /Four good bars/.test(await page.textContent('#prtip')), await page.textContent('#prtip'));
+  await snap('practice', 'practice');
+  await page.click('#slower');
+  await page.waitForTimeout(300);
+  check('Slower posts the tempo 4 down', lastPost('api/tempo') && lastPost('api/tempo').bpm === 36, lastPost('api/tempo'));
+  await page.click('#prstop');
+  await page.waitForTimeout(300);
+  check('Stop posts train/stop', posts.some((p) => p[0] === 'api/train/stop'), posts.map((p) => p[0]));
+
+  // Free play: a hit lights its pad
+  await view('free');
+  say('hit 7 110');
+  await page.waitForSelector('.pad[data-loc="7"].lit', { timeout: 3000 }).catch(() => {});
+  check('Free play: a snare hit lights pad 7', await page.$('.pad[data-loc="7"].lit') !== null, null);
+  check('Free play: the kit shows its number only', (await page.textContent('#kitnum')) === '3', await page.textContent('#kitnum'));
+  await page.click('#kitnext');
+  await page.waitForTimeout(300);
+  check('Kit ▶ posts kit step +1', lastPost('api/kit') && lastPost('api/kit').step === 1, lastPost('api/kit'));
+  await page.click('[data-pick="boost"] [data-val="full"]');
+  await page.waitForTimeout(200);
+  check('Full level posts boost full', lastPost('api/boost') && lastPost('api/boost').value === 'full', lastPost('api/boost'));
+  await snap('free', 'free', async () => { say('hit 7 110'); say('hit 15 70'); say('hit 12 120'); say('hit 2 60'); await shot.waitForTimeout(120); });
+
+  // Metronome
+  await view('metronome');
+  await page.click('#mtoggle');
+  await page.waitForTimeout(300);
+  check('Metronome: the click toggles', posts.some((p) => p[0] === 'api/metro'), posts.map((p) => p[0]));
+  await page.click('[data-help="dropout"]');
+  await page.waitForTimeout(200);
+  check('Metronome: drop-out posts help', lastPost('api/help') && lastPost('api/help').name === 'dropout', lastPost('api/help'));
+  await page.click('#mtoggle');
+  await page.waitForTimeout(300);
+  await snap('metronome', 'metronome');
+
+  // Jam: a rock groove with the metronome off; the page shows the tempo, the groove, an idea, Hear it
+  const metro = await S(() => window.spadweb.state.metro);
+  if (metro) { await page.click('#mtoggle'); await page.waitForTimeout(300); }
+  await view('jam');
+  say('jam 14 96');
+  await page.waitForFunction(() => window.spadweb.jam && window.spadweb.jam.variation, null, { timeout: 45000 }).catch(() => {});
+  const jam = await S(() => window.spadweb.jam && { bpm: window.spadweb.jam.bpm, name: window.spadweb.jam.groove && window.spadweb.jam.groove.name, v: !!window.spadweb.jam.variation });
+  check('Jam: about 96 BPM, Rock beat, an idea offered', jam && Math.abs(jam.bpm - 96) <= 2 && jam.name === 'Rock beat' && jam.v, jam);
+  check('Jam: the groove named on screen', /Rock beat/.test(await page.textContent('#jname')), await page.textContent('#jname'));
+  await page.click('#hear');
+  await page.waitForTimeout(300);
+  check('Hear it posts the variation', lastPost('api/jam/hear') && !!lastPost('api/jam/hear').rows.KK, lastPost('api/jam/hear'));
+  await snap('jam', 'jam');
+
+  // Progress and Settings
+  await view('progress');
+  const rows = await page.$$eval('#pgtable tr', (e) => e.length);
+  check('Progress: a row a lesson played', rows >= 3, rows);
+  await snap('progress', 'progress');
+  await view('settings');
+  await page.click('[data-pick="often"] [data-val="more"]');
+  await page.waitForTimeout(200);
+  check('Settings: How often posts coach often', lastPost('api/coach') && lastPost('api/coach').often === 'more', lastPost('api/coach'));
+  await page.click('[data-pick="often"] [data-val="calm"]');
+  await snap('settings', 'settings');
+
+  // big touch targets everywhere
+  let small = [];
+  for (const v of ['today', 'lessons', 'practice', 'jam', 'free', 'metronome', 'progress', 'settings']) {
+    await view(v);
+    small = small.concat(await page.$$eval('button', (bs) => bs.filter((b) => b.offsetParent).map((b) => {
+      const r = b.getBoundingClientRect(); return [b.textContent.trim().slice(0, 20), Math.round(Math.min(r.width, r.height))];
+    }).filter((x) => x[1] < 64)));
+  }
+  check('every visible button is 64 px or more', small.length === 0, small);
+  const overflow = [];
+  for (const v of ['today', 'practice', 'jam', 'free', 'metronome', 'settings']) {
+    await view(v);
+    if (await page.evaluate(() => document.body.scrollWidth > 1180 || document.querySelector('.view.on').scrollHeight > document.querySelector('.view.on').clientHeight + 2)) overflow.push(v);
+  }
+  check('nothing spills off the screen', overflow.length === 0, overflow);
+
+  // the unit leaves USB, comes back; then the box goes away
+  await view('practice');
+  say('unplug');
+  await page.waitForFunction(() => /Unit offline/.test(document.querySelector('#statustext').textContent), null, { timeout: 8000 }).catch(() => {});
+  check('unplugged: "Unit offline" and a calm banner', /Unit offline/.test(await page.textContent('#statustext')) && await page.isVisible('#banner'), await page.textContent('#statustext'));
+  await snap('practice', 'offline');
+  say('plug');
+  await page.waitForFunction(() => /Unit online/.test(document.querySelector('#statustext').textContent), null, { timeout: 8000 }).catch(() => {});
+  check('plugged in again: online', /Unit online/.test(await page.textContent('#statustext')), await page.textContent('#statustext'));
+  say('quit');
+  await new Promise((ok) => srv.on('exit', ok));
+  await page.waitForFunction(() => /Box offline/.test(document.querySelector('#statustext').textContent), null, { timeout: 8000 }).catch(() => {});
+  check('server gone: "Box offline", reconnecting', /Box offline/.test(await page.textContent('#statustext')), await page.textContent('#statustext'));
+
+  // the demo mode works without a box
+  const demo = await (await browser.newContext({ viewport: { width: 1180, height: 820 } })).newPage();
+  await demo.goto('file://' + path.join(ROOT, 'web', 'index.html') + '?demo#practice');
+  await demo.waitForTimeout(1500);
+  check('?demo: runs on made-up data with no box', /Unit online/.test(await demo.textContent('#statustext')) &&
+    (await demo.textContent('#prname')) === 'Basic rock', await demo.textContent('#statustext'));
+  check('no script errors', errors.length === 0, errors);
+  await browser.close();
+  console.log(fails ? fails + ' FAILED' : 'ALL PASS');
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

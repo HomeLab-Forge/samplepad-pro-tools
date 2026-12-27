@@ -188,3 +188,21 @@ key names and ordered presses, the screen files and tearing, the hit reply
 check, the lesson and pattern parsers, that every scenario parses, `python3
 -I`, and the timing correction against a simulated clock with jitter,
 uncounted hits, lost stream messages, spikes and a jump in latency.
+
+## spadweb
+
+`python3 firmware/test_spadweb.py` runs the web companion against a fake unit
+that answers the SysEx commands, plays lessons and counts hits on a clock the
+test steps: the lesson parser and the grid, the SSE events for hits, bars and
+the trainer, that each `POST /api/...` sends the right SysEx, the practice log
+and the plan, the unit leaving USB and coming back, the coach inside, and the
+jam coach on synthetic hit streams (tempo with the metronome off, octave
+choice, phrases of 1, 2 and 4 bars, groove names, suggestions never repeating,
+variations with one change, Hear it sending notes).
+
+`node firmware/test_spadweb_page.js` needs Playwright and its Chromium. It
+starts `test_spadweb.py --serve` with the fake unit, opens the page at
+1180 × 820 and checks every view, a hit landing on the grid and the pads,
+the buttons posting commands, the offline banner and `?demo`.
+`node firmware/test_spadweb_page.js --shots docs/img` also renders the
+screenshots `docs/img/web-*.png` at twice the resolution.

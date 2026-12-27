@@ -461,9 +461,9 @@ class Runner:
             elif a[0] in SWITCHES:
                 u.onoff(a[0], C.onoff(a[1]))
             elif a[0] in C.SETTINGS:
-                u.setting(a[0], a[1])          # 0.11: set window easy|normal|tight, set pulse|accent|dropout on|off
+                u.setting(a[0], a[1])          # 0.11: set window easy|normal|tight (0.16: gentle), set pulse|accent|dropout on|off
             else:
-                raise Fail('set tempo N | set %s on|off | set window easy|normal|tight | set pulse|accent|dropout on|off' % '|'.join(SWITCHES))
+                raise Fail('set tempo N | set %s on|off | set window gentle|easy|normal|tight | set pulse|accent|dropout on|off' % '|'.join(SWITCHES))
         elif v == 'train':
             if a[0] == 'start':
                 k = a[2].lower() if len(a) > 2 else 'guided'

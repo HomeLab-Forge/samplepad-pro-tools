@@ -2879,6 +2879,176 @@ Code: 25116 bytes to `0x3F11C`, 64 more than 0.14; 3812 bytes left.
 the random play view states; in the SysEx session only the version reply
 (`0.15`).
 
+### 0.15A
+
+The same firmware as 0.15 in less code. Nothing a user, a SysEx host or the
+log sees changes: the screens, keys, commands and replies, events, the hit
+stream, the state, metrics and training replies are as in 0.15. Only the
+version (`0x04F1`, `V0.15A` on the start-up screen and in the hello reply)
+differs.
+
+Code: 24436 bytes to `0x3EE74`, 680 fewer than 0.15; 4492 bytes left below
+`0x40000` (was 3812). Where the bytes came from (each step measured on the
+build before it, so pools and alignment make them approximate):
+
+| Change | Bytes |
+|---|---|
+| `arrow` gone: the kit arrows are the font's `0x80` / `0x81` glyphs (the same 4-column triangles) drawn with `bmp`. Its up / down code had no caller since 0.15 dropped the BPM arrows | 176 (with the next two) |
+| `bmp` without the dotted flag (`0x100`, no caller since the 7x7 and 9x7 icons went) | |
+| `glyph` folded into `textl` (its one caller, the start-up Src line), each glyph's five columns through `bmp`; the capitals-only `text` entry (no caller) and `glyph`'s clamp of characters past `0x7F` (the line has none) gone | |
+| The icon table holds the nine bitmaps the tile shows (`I11USED`), not twelve: w0 on, w1 off and w2 off were never drawn. The sensitivity slot's index is 2 + the level; no 0/1 normalising after `pmon` and `lklocked`, which give 0 or 1 | 88 |
+| Ext1 and Ext2 tiles in one loop (they differ only in constants that follow from the tile's number) | 128 |
+| The pedal tile's `Pedal` label and bar frame drawn once before its three forms (loading, SWITCH, VARIABLE), which drew it each; nothing else they draw touches those rows | 60 |
+| `ldchunk`: the streaming file's chunks read / total, written out twice (`kitprog`, `lstate`) and once more in `ldots` | 56 |
+| The pedal tile's two threshold ticks in a loop | 40 |
+| `vg_hsel`: the VARIABLE pedal tile's word inverted for a state, shared by the stock state and `trhh` | 24 |
+| The metronome menu's labels 9 bytes apart (16 in 0.13) | 28 |
+| The kit name copied in one loop (0.15 measured its length first) | 12 |
+| `cbz`/`cbnz` for about 35 more `cmp rN, #0` + `beq`/`bne` (the 0.10B flag check: no path reads the flags), 2 narrow forms | 76 |
+
+Considered and left: working out the off bitmaps at run time (the offpix
+rule) would now save only the lock's and the target's (44 bytes), about what
+the code to derive them costs; a cleaned-up lowercase font is not possible,
+as `ptext` draws a kit name's lowercase letters from it.
+
+How identity was shown: the compacted source built at 0.15's VER `0x04F0`
+passes `test_same.py` against the 0.15 build with no difference at all (90
+pictures, 160 random play view states, the SysEx session's 215 messages, the
+5-pin queue and the peripheral SRAM, the training session and list). At
+`0x04F1`, `test_same.py` against 0.15 differs only in `start.png` (the
+version line) and in the session's two hello replies (`0.15A`, a byte
+longer), which shifts what follows them in the 5-pin out queue and the reply
+ring in the peripheral SRAM. Coverage over `test_same.py` (unicorn block
+hooks): every new or changed routine runs; what is not reached is as before
+(error branches, strings the disassembly reads as code). The build is
+reproducible: two builds give the same bytes.
+
+Not checked on the unit: everything above.
+
+### 0.16
+
+VER `0x0500` (`V0.16`). Forgiving training, for players starting out or with
+limited fine motor control. Everything outside a lesson run is as in 0.15A,
+except the window's new default, which the 0.4A count outside training also
+uses.
+
+**The window GENTLE** (`tolms`). Twice EASY: 2 x max(40, (420 - 2 x BPM) / 3)
+ms, so at least 80 ms. It is `S_WIN` = 3 (`W_GENTLE`), after TIGHT, so EASY,
+NORMAL and TIGHT keep their SysEx values (global 18 now takes 0..3):
+
+| BPM | 30 | 60 | 96 | 120 | 150 | 200 | 280 |
+|---|---|---|---|---|---|---|---|
+| GENTLE | 240 | 200 | 152 | 120 | 80 | 80 | 80 |
+| EASY | 120 | 100 | 76 | 60 | 40 | 40 | 40 |
+
+The scorer matches a hit to the nearest step first, so the window that takes
+effect is never more than half a step (at 60 BPM: 125 ms for 16ths, 250 ms for
+8ths). The 0.4A count snaps to the nearest 16th, so from about 60 BPM every hit
+it counts is in time in GENTLE.
+
+- **Power-on.** `trget`'s fresh state sets `S_WIN` to 3 with the pulse and accent
+  off flags. Settings are still not stored: every power-on starts GENTLE.
+- **The metronome menu.** `WINDOW:` shows GENTLE, EASY, NORMAL, TIGHT, wide to
+  tight; Right steps toward TIGHT, Left toward GENTLE, stopping at the ends.
+  Each item's table byte now holds an offset `k` and the value shown is
+  `(byte + k) & max`: the off flags (`k` 1, max 1) show as before, the window
+  (`k` 1, max 3) shows byte 3 first. 0.13 had an off-flag bit there and the
+  window shown as stored.
+- **METRONOME HELP.** Right cycles the window 0, 1, 2, 3, 0 (EASY, NORMAL,
+  TIGHT, GENTLE, EASY), so from the power-on GENTLE it goes wide to tight as
+  well. The value strings gain `GENTLE`.
+
+| | |
+|---|---|
+| ![Our page](img/menu-metro-help.png) | ![WINDOW, Right once](img/menu-metro-window.png) |
+
+**Graduation** (`trgrad`). 4 passing bars in a row step the tempo `GRAD_STEP` =
+2 BPM up (was 5), capped at the goal. The tempo never goes down: 0.9A to 0.15A
+stepped it 5 down after 2 bars under 60 %, not below the start; now a bar that
+does not pass only starts the count of 4 again, at the same tempo, and `T_LOW`
+(the state reply's `low_streak`) stays 0. A bar passes with at least 90 % of its
+notes on time and at most 10 % wrong, or in GENTLE `GRAD_PASS_G` = 70 % and
+`GRAD_WRONG_G` = 20 %. 70 % takes 3 of 4 quarter notes, 10 of 13 notes of lesson
+1. At the goal, 4 passing bars set `PASS` with NORMAL or TIGHT and `GOAL` with
+GENTLE or EASY (the 0.11 rule, `S_WIN - 1 < 2`).
+
+**Double hits** (`trdbl`, `trrole`). A hand that shakes or bounces can land a
+second hit on the same pad a few tens of ms after the first. 0.15A scored it as
+another hit on the same step (on time, capped at the notes expected) or, past
+half a step, as a wrong one. Now, in every kind of run, a hit is not scored when
+an earlier hit on the same role was scored at most min(`DBL_MS` = 60 ms, a third
+of the lesson's step) before it. It is still taken (`hits_scored` counts it), and
+it is not wrong, not on time, early or late, not in the drift, and gets no free
+play verdict. Only scoring looks at it: the sound, the pad light, the hit tempo,
+the metrics and the hit stream are as before.
+
+The limit: a bounce or a shake of the hand lands within a few tens of ms, while
+a real second note on a pad is a whole step after the first (250 ms for 16ths
+at 60 BPM). How far apart doubles really come on the unit is not measured yet. A third of a
+step keeps fast notes scored where a step is short: 16ths at 200 BPM are 75 ms
+apart, so there the limit is 25 ms. A flam on one pad (grace then main within
+the limit) scores once. The hi-hat's three zones are one role (HH), as the
+scorer takes them.
+
+How: the hit ring's entries (`T_HITS`, 8 x 8 bytes) keep their spare byte 6
+(`T_DBLF`); the scorer sets it to 1 for a double and 0 for a hit it went on to
+score. `trdbl` looks at the other seven entries for one with `T_DBLF` 0, the same
+role and a time 0..limit ticks before. Entries not yet read are later, so their
+difference wraps past the limit; the writer (`trhit`) never touches byte 6. The
+limit is measured from the last scored hit, so in a run of three hits 40 ms
+apart the third (80 ms after the first) is scored. A hit the 0.12A rule leaves in
+the ring for the next click is checked again when it is read, with the same
+answer.
+
+**No out-of-time inversion in a lesson** (`oot`). The 0.3P flash inverts a pad
+cell or an Ext / Kick tile for 150 ms after a hit out of the window, whenever the
+metronome runs. During a lesson (training mode 4) that read as a failure flash on
+every hit off the beat, and it is the same inversion the guide uses for a Kick or
+Ext note that is due. `oot` gives the flag to the screen as 0 while a lesson
+runs; the three readers (`vgrid`'s pad cells, `trflash` for the strips,
+`vbcell` for the borders between inverted cells) go through it. The flag itself
+is set as before, so the metrics' out-of-time count and the hit stream are
+unchanged. Free play's verdict letters (`E`, `L`, `X`) stay: they are that mode's
+purpose. Missed notes never flashed anything; the bar's score has been steady
+since 0.10C (no blinking `0/13`), and a test now checks a missed bar's `1/6`
+across `TRRES`.
+
+**Host.** `spadctl.py set window gentle`, `state` shows `GENTLE`; `spadtest`
+takes `set window gentle`. `scenarios/graduation.txt` expects 2 BPM; `metro-menu`
+steps Left past EASY to GENTLE; `smoke` expects `0.16`.
+
+Code: 24532 bytes from `0x38F00` to `0x3EED4`, 96 more than 0.15A; 4396 bytes
+left below `0x40000`.
+
+Tests: the GENTLE model (30 to 280 BPM) and the 0.4A count at its limit; guided
+scoring in GENTLE at 60 BPM (200 ms early and late on time, 201 out) and 120 BPM
+(120 / 121), EASY 101 ms late; the settings screen's GENTLE and `+-152 MS` at 96
+BPM, Right to EASY; the menu's power-on GENTLE, Right to EASY, NORMAL, TIGHT and
+clamped, Left on GENTLE clamped; power-on globals 18..21 raw 3 1 1 0; graduation
+60 to 70 in 2 BPM steps (NORMAL, EASY, GENTLE), `PASS` / `GOAL`, missed bars at
+64 and at the goal keep the tempo, `T_LOW` 0; GENTLE passing 3 of 4 (75 %),
+failing 1 of 4, 5 notes with 1 wrong passing and 2 wrong failing, NORMAL with 1
+wrong failing; doubles at 59 / 61 ms, a triple, on a pad with no note, kick +
+snare together, the hi-hat's zones, at 200 BPM 20 / 30 ms, in wait for me, the
+velocity hook passing both hits on, the bar counting the kick once; out-of-time
+flags set in a lesson with no inversion of the pad or the Kick tile, and both
+inverted with training off; a missed bar's result steady. Older tests: the
+graduation ones now expect 2 BPM steps and no step down, the wait-for-me hits
+are 150 ms apart (5 ms apart was a double), the menu and settings tests start
+from GENTLE where they start from power-on.
+
+`test_same.py` against 0.15A: `start.png` (the version), `menu-metro-help.png`
+and `menu-metro-window.png` (they start from the power-on state: `WINDOW:
+GENTLE`, then EASY after one Right), `anim-train-free.gif` (free play's hits off
+the beat no longer invert their cells); in the SysEx session the version reply,
+one byte shorter (`0.16`), so the 5-pin out queue and the reply buffers after it
+are shifted. A build of the same code numbered `0x04F1` (`0.15A`) differs from
+0.15A only in those three pictures: the SysEx session, the training session and
+list and the 160 random play view states are the same (their settings are set
+explicitly, so the new power-on window does not show there).
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

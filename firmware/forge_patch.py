@@ -1155,6 +1155,7 @@ ICONS_BIN += b'\0' * ((len(CIRCLES) + len(ICONS_BIN)) & 1)   # 0.14: an even tab
 ICON_X = [KX + 1 + (CW - 1) * (2 * i + 1) // 8 - len(ic) // 2 for i, ic in enumerate(ICONS)]
 FULL_X = ICON_X[1]        # 0.14: the three S+ slot pictures are all 9 wide
 ICON_Y = KY + 39
+KAL, KAR, KAY = KX + 3, KX + CW - 4, KY + 10   # 0.14: the kit arrows' tips: the tile's left and right sides, mid number + name
 def kicon(i):
     """0.12: icon i at its slot, r0 non-zero when it is on (else dotted)"""
     return f"""    movs r3, #{len(ICONS[i])}
@@ -9371,31 +9372,20 @@ vg_lend:
     movs r1, #{KY + 3}
     movs r3, #1
     bl glyph
-    @ 0.4: locked: both arrows point in at the number, >12<, in the same columns as the outward ones
+    @ 0.14: locked: no arrows (the lock icon shows it; 0.4 to 0.13 pointed them in, >12<)
     bl lklocked
-    cbz r0, vg_arr
-    movs r0, #{KX + 27}
-    movs r1, #{KY + 6}
-    movs r2, #4
-    movs r3, #1
-    bl arrow
-    movs r0, #{KX + 52}
-    movs r1, #{KY + 6}
-    movs r2, #4
-    movs r3, #0
-    bl arrow
-    b vg_nor
-vg_arr:
+    cmp r0, #0
+    bne vg_nor
     cmp r10, #0
     bge vg_nor
-    @ arrows where Left / Right can switch: Left while the number is above 1, Right while
-    @ a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
+    @ arrows where Left / Right can switch, at the tile's sides (0.14) level with the number and the name: Left while
+    @ the number is above 1, Right while a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
     add.w r0, r7, #0x7000
     ldrb.w r8, [r0, #0xec4]
     cmp r8, #0
     beq vg_nol
-    movs r0, #{KX + 24}
-    movs r1, #{KY + 6}
+    movs r0, #{KAL}
+    movs r1, #{KAY}
     movs r2, #4
     movs r3, #0
     bl arrow
@@ -9417,8 +9407,8 @@ vg_nol:
     cmp r8, r0
     bhs vg_nor
 vg_r:
-    movs r0, #{KX + 55}
-    movs r1, #{KY + 6}
+    movs r0, #{KAR}
+    movs r1, #{KAY}
     movs r2, #4
     movs r3, #1
     bl arrow

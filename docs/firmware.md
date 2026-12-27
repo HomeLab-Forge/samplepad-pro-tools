@@ -2815,15 +2815,26 @@ The other three icons and the slots are as in 0.12.
 |---|---|---|
 | ![](img/key-ud-before.png) | ![](img/key-ud-after.png) | ![](img/key-ud-full.png) |
 
+**Kit arrows.** The Left / Right arrows move from beside the number to the
+kit tile's sides: tips at `x + 3` (left) and `x + 76` (right), 4 columns by 7
+rows as before, centred on `y + 10`, between the number and the name. Each
+still shows only toward a kit that exists. While the kit is locked there are
+none (0.4 to 0.13 pointed them in, `>12<`); the padlock icon shows the lock.
+The number and the name stay centred on their lines.
+
+| Unlocked | Locked | First kit |
+|---|---|---|
+| ![](img/key-lr-after.png) | ![](img/key-lrlock-after.png) | ![](img/tile-kit-first.png) |
+
 **SysEx.** `30` (boost) takes and reports 0 off, 1 the boost, 2 full level;
 3 or more is out of range. The state reply's boost byte and event 3 report the
 same 0..2. `spadctl.py boost on|off|full`; scenario steps `set boost full` and
 `expect boost == full`. The runner already puts `boost` back as it was.
 
-Code: 25076 bytes to `0x3F0F4`, 200 more than 0.13; 3852 bytes left.
+Code: 25052 bytes to `0x3F0DC`, 176 more than 0.13; 3876 bytes left.
 
-`test_same.py` against 0.13: every picture with the kit tile's icons (the S+
-slot is a wave now) and `start.png`; the random play view states for the same
+`test_same.py` against 0.13: every picture with the kit tile (the S+ slot is a
+wave now, the arrows moved) and `start.png`; the random play view states for the same
 reason; in the SysEx session only the version (`0.14`, the same length as
 `0.13`, so nothing is shifted).
 

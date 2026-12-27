@@ -127,7 +127,7 @@ power-on). They are reset at power-on, and also set over SysEx (`spadctl.py set 
 | Up + Down again: full level, every hit plays and goes out at 127 (tall wave); a third press: off | ![](docs/img/key-ud-after.png) | ![](docs/img/key-ud-full.png) |
 | Up + Down, pad screen | ![](docs/img/key-ud-sens-off.png) | ![](docs/img/key-ud-sens-on.png) |
 | Left + Right short: pan mirror (left/right flipped, every kit) | ![](docs/img/key-lrmirror-before.png) | ![](docs/img/key-lrmirror-after.png) |
-| Left + Right held 1 s: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
+| Left + Right held 1 s: kit lock (kit changes blocked, the arrows hidden) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
 | Left + Down held 1 s: training (lessons from `KITS/TRAIN`) | ![](docs/img/tile-kit.png) | ![](docs/img/tile-kit-train.png) |
 | Left + Right held 1 s, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
 

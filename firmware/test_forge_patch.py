@@ -968,19 +968,21 @@ check('page: view stays on', VS(m, 4), 1)
 m.mu.mem_write(B.PAGE, b'\0'); cycle(m)
 check('page: home again -> grid redrawn in full', (m.pushes[-1], px(m, 0, 0), fb(m) != b'\x33' * 3600), (0x7FFF, 1, True))
 
-# arrows beside the kit number: Left while the number is above 1; Right before kit 10, and past it while
+# arrows at the kit tile's sides (0.14; beside the number before), level with the number and the name: Left while the number is above 1; Right before kit 10, and past it while
 # the card has later kits (0x10005D88 set, list count at *(0x10005DEC + 0x218) + 0x108; 10 kits here)
 def kitarrows(num0, card=1):
     m = grid(); m.mu.mem_write(KIT + 0x7EC4, bytes([num0])); m.mu.mem_write(B.CARDIN, bytes([card])); draw(m)
-    return (int(not px(m, KX + 24, KY + 6)), int(not px(m, KX + 55, KY + 6)))
+    return (int(not px(m, B.KAL, B.KAY)), int(not px(m, B.KAR, B.KAY)))
 check('kit arrows: kit 1 only right', kitarrows(0), (0, 1))
 check('kit arrows: kit 5 both', kitarrows(4), (1, 1))
 check('kit arrows: kit 10, no card kits: only left', kitarrows(9, card=0), (1, 0))
 check('kit arrows: kit 10, card kits: both', kitarrows(9), (1, 1))
 check('kit arrows: kit 19 (9th of 10 card kits) both', kitarrows(18), (1, 1))
 check('kit arrows: kit 20 (last card kit) only left', kitarrows(19), (1, 0))
-m = grid(); draw(m)
-check('kit arrows: arrow shape (4 columns, tip 1 px, base 7 px)', [sum(1 - px(m, x, y) for y in range(KY + 1, KY + 10)) for x in range(KX + 24, KX + 28)], [1, 3, 5, 7])
+m = grid(); m.mu.mem_write(KIT + 0x7EC4, b'\4'); m.mu.mem_write(B.CARDIN, b'\1'); draw(m)
+check('kit arrows: arrow shape (4 columns, tip 1 px, base 7 px), 0.14: tips at the tile\'s sides, centred on y + 10 (the number and the name)',
+      ([sum(1 - px(m, x, y) for y in range(B.KAY - 4, B.KAY + 5)) for x in range(B.KAL, B.KAL + 4)], [sum(1 - px(m, x, y) for y in range(B.KAY - 4, B.KAY + 5)) for x in range(B.KAR - 3, B.KAR + 1)],
+       [y for y in range(KY + 1, KY + 20) if not px(m, B.KAL + 3, y)], (B.KAL, B.KAR) == (KX + 3, KX + CW - 4)), ([1, 3, 5, 7], [7, 5, 3, 1], list(range(B.KAY - 3, B.KAY + 4)), True))
 
 # 0.3S: while the kit loads the kit cell keeps its three lines: the number in place (no arrows), the name, and
 # one bar for the whole kit on the third line where 'BPM: 96' goes. Only layers that exist count (present byte +0x1D):
@@ -995,7 +997,7 @@ lnum = kitnum(m); lname = ink(m, KY + 11, KY + 18)
 check('kit cell loading: the number where it is once loaded, no arrows', (min(lnum) >= KX + 34, max(lnum)), (True, KX + 44))
 check('kit cell loading: no "Loading..." line, the name on line 2', lname != [] and not centred(m, KY + 11, 'Loading...'), True)
 m.mu.mem_write(KIT + 8, b'\3'); draw(m)
-check('kit cell loaded: number and name at the same places, arrows added', (kitnum(m)[0] < KX + 34, [x for x in kitnum(m) if KX + 30 <= x <= KX + 50] == lnum, ink(m, KY + 11, KY + 18) == lname), (True, True, True))
+check('kit cell loaded: number and name at the same places, arrows added (0.14: at the sides)', (px(m, B.KAL, B.KAY) == 0, [x for x in kitnum(m) if B.KAL + 3 < x < B.KAR - 3] == lnum, [x for x in ink(m, KY + 11, KY + 18) if B.KAL + 3 < x < B.KAR - 3] == lname), (True, True, True))
 m = grid(); loading(m, 3, 0, 5, 10, b_present=False); draw(m)
 check('kit bar: no layer B anywhere -> (3 x 10 + 5) x KBAR / 80', kitbar(m), 35 * KB // 80)
 m = grid(); loading(m, 8, 0, 0, 10); draw(m)
@@ -1008,7 +1010,7 @@ m = grid(); loading(m, 1, 0, 0, 10); draw(m); before = fb(m)
 m.mu.mem_write(PADS + 0x20C, bytes([5, 0]))
 check('kit bar: progress redraws', (draw(m), kitbar(m)), (0x7FFF, 10 * KB // 16))
 m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.METRO, b'\1'); draw(m)
-check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, KX + 24, KY + 6)), len(tink(m)) > 0, ink(m, KY + 10, KY + 11) == [], ink(m, KY + 11, KY + 18) != []), (1, True, True, True))
+check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, B.KAL, B.KAY)), len(tink(m)) > 0, [x for x in ink(m, KY + 10, KY + 11) if B.KAL + 3 < x < B.KAR - 3] == [], ink(m, KY + 11, KY + 18) != []), (1, True, True, True))
 
 # 0.3K strips: Ext1 | Ext2 on top, HHat | Kick at the bottom. Line 1: label (hi-hat: then OPN / MID / CLS) and the
 # sample name right-aligned; line 2: 'V:' and the bar of the group's last velocity, or its load progress
@@ -1867,23 +1869,23 @@ check('kit lock (0.4): locked: the gates call nothing', [gate(m, e) for e in ('k
 lrc(m, LEFT, RIGHT)
 check('kit lock (0.4): unlocked: each gate calls its stock routine', [gate(m, e) for e in ('kgnext', 'kgprev', 'kgsel')], [[B.KITNEXT], [B.KITPREV], [B.KITSEL]])
 
-# the kit cell: arrows point in at the number (>12<) in the outward arrows' columns, both whatever the kit;
-# a 7x7 padlock at the bottom right, opposite S+; unlocked the cell is as before
-def acols(m, x0): return [sum(1 - px(m, x, y) for y in range(KY + 1, KY + 10)) for x in range(x0, x0 + 4)]
+# the kit cell: locked, no arrows (0.14; 0.4 to 0.13 pointed them in, >12<); the padlock icon solid
+def acols(m, x0): return [sum(1 - px(m, x, y) for y in range(B.KAY - 4, B.KAY + 5)) for x in range(x0, x0 + 4)]
+AL, AR = B.KAL, B.KAR - 3
 def kc(num0=4, lock=0, metro=0, bpm=96, flag=3):
     m = grid(); m.mu.mem_write(KIT + 0x7EC4, bytes([num0])); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(KIT + 8, bytes([flag]))
     m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', bpm))
     m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); draw(m); return m
 u, l = kc(), kc(lock=1)
-check('kit cell (0.4): unlocked: outward arrows <12>', (acols(u, KX + 24), acols(u, KX + 52)), ([1, 3, 5, 7], [7, 5, 3, 1]))
-check('kit cell (0.4): locked: inward arrows >12< in the same columns', (acols(l, KX + 24), acols(l, KX + 52)), ([7, 5, 3, 1], [1, 3, 5, 7]))
-check('kit cell (0.4): locked: the number line\'s ink in the same columns as unlocked (nothing shifts)', kitnum(l), kitnum(u))
-check('kit cell (0.4): locked, first and last kit: both arrows', [(acols(kc(n, 1), KX + 24), acols(kc(n, 1), KX + 52)) for n in (0, 19)], [([7, 5, 3, 1], [1, 3, 5, 7])] * 2)
+check('kit cell (0.4): unlocked: outward arrows at the sides', (acols(u, AL), acols(u, AR)), ([1, 3, 5, 7], [7, 5, 3, 1]))
+check('kit cell (0.14): locked: no arrows', (acols(l, AL), acols(l, AR)), ([0] * 4, [0] * 4))
+check('kit cell (0.4): locked: the number line\'s ink in the same columns as unlocked (nothing shifts; 0.14: no arrows)', kitnum(l), [x for x in kitnum(u) if B.KAL + 3 < x < B.KAR - 3])
+check('kit cell (0.14): locked, first and last kit: no arrows', [(acols(kc(n, 1), AL), acols(kc(n, 1), AR)) for n in (0, 19)], [([0] * 4, [0] * 4)] * 2)
 LOCKGLYPH = B.ICONS[2]
 check('kit cell (0.12): locked: the padlock solid in its slot (0.4: a 7x7 padlock), unlocked: dotted', (icon_is(l, 2, True), icon_is(u, 2, False)), (True, True))
 diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(kitcell(u), kitcell(l))) if a != b}
 check('kit cell (0.4): locked vs unlocked: only the arrows\' and the padlock\'s pixels differ',
-      all((KX + 24 <= x <= KX + 27 or KX + 52 <= x <= KX + 55) and KY + 3 <= y <= KY + 9 or (x, y) in iconbox(2) for x, y in diff), True)
+      all((AL <= x <= AL + 3 or AR <= x <= AR + 3) and B.KAY - 3 <= y <= B.KAY + 3 or (x, y) in iconbox(2) for x, y in diff), True)
 check('kit cell (0.4): the rest of the grid is the same', [px(u, x, y) == px(l, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and KY < y < KY + KTH)].count(False), 0)
 for bpm in (96, 120, B.TMAX):
     lm = kc(lock=1, metro=1, bpm=bpm); um = kc(metro=1, bpm=bpm)
@@ -1893,8 +1895,8 @@ check('kit cell (0.4): locked with S+: both solid', (icon_is(sb, 1, True), icon_
 def kload(lock):
     m = grid(); loading(m, 3, 0, 5, 10); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.LOCK, bytes([lock | 2, 0, B.LKMAGIC & 0xFF, B.LKMAGIC >> 8])); draw(m); return m
 lm, um = kload(1), kload(0)
-check('kit cell (0.4): locked while a kit loads: inward arrows (unlocked: none), the padlock solid, the kit bar the same',
-      (acols(lm, KX + 24), acols(lm, KX + 52), acols(um, KX + 24), acols(um, KX + 52), icon_is(lm, 2, True), [px(lm, x, y) == px(um, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 11, KY + 37)].count(False)), ([7, 5, 3, 1], [1, 3, 5, 7], [0] * 4, [0] * 4, True, 0))
+check('kit cell (0.4): locked while a kit loads: no arrows (0.14; unlocked: none either), the padlock solid, the kit bar the same',
+      (acols(lm, AL), acols(lm, AR), acols(um, AL), acols(um, AR), icon_is(lm, 2, True), [px(lm, x, y) == px(um, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 11, KY + 37)].count(False)), ([0] * 4, [0] * 4, [0] * 4, [0] * 4, True, 0))
 
 # the stock home screen (view off): its kit line 0x10EBE, run for real. A card kit's inverted 'C' right-aligned at
 # 0xEF becomes 'LC'; a built-in kit gets an inverted 'L' in the same place

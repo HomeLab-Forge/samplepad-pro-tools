@@ -94,8 +94,12 @@ is in `spadctl.py state` (0.12 took it off the screen).
 
 The settings: the timing window (EASY at power-on: about ±100 ms at 60 BPM,
 ±60 ms at 120; NORMAL is the 0.4A window; TIGHT half of it), the beat on the
-pads, a louder 1, and a click that drops out every other bar. They are reset
-at power-on, and also set over SysEx (`spadctl.py set window easy`).
+pads, a louder 1, and a click that drops out every other bar (these three off at
+power-on). They are reset at power-on, and also set over SysEx (`spadctl.py set window easy`).
+
+| | |
+|---|---|
+| ![Metronome menu](docs/img/menu-metro-help.png)<br>Metronome menu (Up + Right held): Down past TIME-SIG to the four settings | ![Window](docs/img/menu-metro-window.png)<br>Right / Left change the value, as on the stock items |
 
 ### Pad backlight
 

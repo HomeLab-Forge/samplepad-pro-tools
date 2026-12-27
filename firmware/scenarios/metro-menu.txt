@@ -1,0 +1,57 @@
+# 0.13: the metronome help in the stock metronome menu, by keys. Up + Right held opens the menu (page 2) on
+# SWITCH; six Downs pass TIME-SIG to DROPOUT, then PULSE, ACCENT, WINDOW. Right steps a value up, Left down,
+# stopping at the ends. Starts on the home page with no training run; the runner puts the window, pulse,
+# accent and drop-out back as they were. It ends on the metronome page: back home by hand (Up + Left held opens
+# Options, as from any page). Not yet run on the unit.
+expect train.mode == off
+expect state.page == 0
+set dropout off
+set pulse off
+set accent off
+set window easy
+hold up+right 2000
+expect state.page == 2 within 1000
+screenshot metro-stock
+press down
+press down
+press down
+press down
+press down
+press down
+screenshot metro-help
+# DROPOUT
+press right
+expect state.dropout == 1 within 500
+press right
+expect state.dropout == 1
+press left
+expect state.dropout == 0 within 500
+# PULSE
+press down
+press right
+expect state.pulse == 1 within 500
+press left
+expect state.pulse == 0 within 500
+# ACCENT
+press down
+press right
+expect state.accent == 1 within 500
+press left
+expect state.accent == 0 within 500
+# WINDOW: EASY, NORMAL, TIGHT, and no further
+press down
+press right
+expect state.window == NORMAL within 500
+press right
+expect state.window == TIGHT within 500
+press right
+expect state.window == TIGHT
+screenshot metro-window
+press left
+press left
+expect state.window == EASY within 500
+# Down after WINDOW: back to the stock SWITCH; the metronome stays as it was
+mark state
+press down
+expect state.metro == @state.metro
+expect state.page == 2

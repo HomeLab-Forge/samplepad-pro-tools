@@ -8,7 +8,8 @@
     python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
     python3 spadctl.py get globals       set global hh_open 100
-    python3 spadctl.py set window easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help)
+    python3 spadctl.py set window easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help;
+                                           power-on: easy, pulse, accent and dropout off; 0.13: also in the metronome menu)
     python3 spadctl.py state             kits               metrics [reset]
     python3 spadctl.py stream on|off     events on|off      watch
     python3 spadctl.py keys left+down --ms 1200   keys left>down   hit sn 90   screen [--out FILE.png] [--text] [--half]  (0.10)

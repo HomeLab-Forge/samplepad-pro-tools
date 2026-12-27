@@ -62,6 +62,7 @@ every step passed and everything was put back. Screenshots go to
 | `graduation` | `train start 1 grad`, up to 8 bars on time: the tempo 5 BPM up, at least 4 bars done |
 | `free` | `train start 1 free`, three hits and a screenshot of the verdicts, then a bar of snare quarters |
 | `metronome` | 0.11: the window EASY, `train start 1 guided`: a hit in the count-in taken but not scored; 2 bars played 80 ms late all on time in EASY with the run's drift 60 ms or more late; NORMAL: the same 2 bars late; then free play with the metronome on: a bar of snare quarters gives a drift in `state` |
+| `metro-menu` | 0.13: Up + Right held opens the metronome menu; Down past TIME-SIG to DROPOUT, PULSE, ACCENT, WINDOW; Right / Left step each and `state` follows, clamped at the ends; Down after WINDOW back to SWITCH. Ends on the metronome page |
 | `solo` | `patterns/solo.txt`, a 34 s solo at 132 BPM, with the play view on and the stream off: every hit answered and counted, each used location hit, the largest velocity 120, the mean 60 to 100, no NAK or drop, the view darker at the end than before (the velocity bars) |
 
 `guided` and `graduation` play the lesson the run is on from the file of the
@@ -156,7 +157,7 @@ the card are never changed by the runner, and no step saves anything.
 
 SysEx is read in the main loop, not while a stock menu (Options, Save) is
 open, so a stock menu stops the runner: the next step gets no reply, and so
-does the restore. No scenario here opens one; a new scenario that does must
+does the restore. No scenario here opens one (`metro-menu` opens the metronome page, a page of the main loop; that SysEx answers there is not yet checked on the unit); a new scenario that does must
 close it with timed presses (a timed `70` press is released in the menu too).
 Hits sound on the unit as real ones do.
 
@@ -167,11 +168,13 @@ through a transport that feeds the USB ring and runs the main loop and the
 metronome's clicks as time passes, and checks that a failed step stops the
 run and everything is put back. The timed ones (`guided`, `graduation`,
 `free`, `solo`) get 4 ms of USB latency and +-3 ms of jitter on every
-message. `hotkeys` and `training-menu` run with a model of the stock's key
+message. `hotkeys`, `training-menu` and `metro-menu` run with a model of the stock's key
 events (the emulator does not run the stock scanner): in a scan the keys
 go in bit order, a press with no key held is type 0 and becomes the held
 key, a press with one held is type 2, a release is a click unless a second
-key came; the events are dispatched after the scan. Left + Down injected
+key came; the events are dispatched after the scan. For `metro-menu` it also
+queues type 4 for a combination held 1.2 s and calls the metronome page's own
+handlers for clicks. Left + Down injected
 together fails there as it does on the unit. `test_spadctl.py` checks the
 key names and ordered presses, the screen files and tearing, the hit reply
 check, the lesson and pattern parsers, that every scenario parses, `python3

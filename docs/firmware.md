@@ -2537,7 +2537,7 @@ kept as off flags so a cleared state is the default); `dropout` 0 off, 1 on.
 They live at `TR + 1000..1003` (after the training list, `T_DR` and `T_FR` at
 `TR + 984` and `992`, the settings row and the bar count at `+1004`, `+1005`),
 cleared with a fresh training state, so every power-on starts EASY, pulse on,
-accent on, drop-out off. Keeping them on the card (a line like `@LOCK` in
+accent on, drop-out off (0.13: pulse and accent off, see there). Keeping them on the card (a line like `@LOCK` in
 ORDER.TXT) was left out: it would need a second parse at start-up and a write
 path for the settings screen, for four values that take a few key presses.
 
@@ -2728,6 +2728,62 @@ Code: 24212 bytes to `0x3ED94`, 128 more than 0.12; 4716 bytes left.
 play view states (their Ext numbers); in the SysEx session the version reply,
 one byte longer (`0.12A`), so the 5-pin out queue and the reply buffers after
 it are shifted. Everything else is the same.
+
+### 0.13
+
+VER `0x04D0` (`V0.13`). The metronome help's four settings in the stock
+metronome menu, and new power-on values.
+
+**In the menu.** The stock metronome page (Up + Right held, or Options →
+Metronome) has six items: SWITCH, SOUND, TEMPO, LEVEL and the two halves of
+TIME-SIG (cursor `0x100001EC` 0..5). Down past the last one now opens a second
+page with the same title and four more rows, drawn in the stock font at the
+stock positions (labels at x 0, values at x 160, y 40 + 16 per row, the value
+inverted under the cursor):
+
+| Item | Values | Same as |
+|---|---|---|
+| `DROPOUT:` | OFF, ON | METRONOME HELP's drop-out, global 21 |
+| `PULSE:` | OFF, ON | the beat on the pads, global 19 |
+| `ACCENT:` | OFF, ON | the louder 1, global 20 |
+| `WINDOW:` | EASY, NORMAL, TIGHT | the timing window, global 18 |
+
+Right steps a value up, Left down, stopping at the ends. Down after WINDOW goes
+back to SWITCH, Up from SWITCH to WINDOW. The bytes are the ones the training
+mode's METRONOME HELP screen and SysEx use (`TR + 1000..1003`), so the three
+always agree. Nothing is written to the card or the flash.
+
+How: the page's entry (`0x1678A`) ends with its draw request (`bl 0x10934` at
+`0x167B8`); `mmenter` takes that call, puts our Up / Down (`+0x30`, `+0x34`)
+in place of the stock's, and puts the cursor back on SWITCH when it was left
+on one of ours. Up / Down move the cursor 0..9; on 0..5 they install the stock
+item's Left / Right through `0x166BC` as before, on 6..9 ours. The screen
+handler's full draw (`bl 0x1289E` at `0x129EA`) and cursor redraw (`bl 0x128EA`
+at `0x129F6`) go through `mmfull` and `mmcur`, which call the stock routines on
+0..5 and draw our rows on 6..9; crossing between the pages clears the rows'
+bands and draws the other page whole.
+
+**Power-on.** A fresh training state (every power-on) now starts with the
+window EASY, pulse off, accent off and drop-out off: `trget` sets the pulse
+and accent off flags after clearing. Graduation still shows `GOAL` in EASY.
+
+| | |
+|---|---|
+| ![Stock page](img/menu-metro-stock.png) | ![Our page](img/menu-metro-help.png) |
+
+Host: a scenario, `metro-menu`, opens the menu by keys and steps each item
+(see testing.md). The emulator's key model now queues the stock's type 4 for
+a combination held 1.2 s and calls the metronome page's handlers for clicks,
+as `0x14D40` does, so the scenario runs whole there.
+
+Code: 24876 bytes to `0x3F02C`, 664 more than 0.12A; 4052 bytes left.
+
+`test_same.py` against 0.12A: the two pictures of our page (`menu-metro-help`,
+`menu-metro-window`) and the start-up picture; in the SysEx session the
+version reply, one byte shorter (`0.13`), so the 5-pin out queue and the
+buffers after it are shifted. A build of the same code named `0.12A` differs
+from 0.12A only in the two menu pictures. (The SysEx session and the pictures
+set their settings explicitly, so the new power-on values do not show there.)
 
 ### Velocity
 

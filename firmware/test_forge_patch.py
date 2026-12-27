@@ -95,6 +95,8 @@ class M:
                 t = min(B.TMAX, t + 1) if addr == B.TEMPOUP else max(B.TMIN, t - 1)
                 uc.mem_write(B.TEMPO, struct.pack('<H', t))
                 s.tempo.append('+' if addr == B.TEMPOUP else '-'); ret(uc)
+            elif addr == B.METROPAGE and getattr(s, 'realmp', False):   # 0.13: the stock page entry runs
+                pass
             elif addr in (B.METROSTART, B.METROSTOP, B.METROPAGE):
                 s.metro.append({B.METROSTART: 'start', B.METROSTOP: 'stop', B.METROPAGE: 'page'}[addr]); ret(uc)
             elif addr == B.SCRREQ:
@@ -864,7 +866,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -3103,10 +3105,20 @@ def kev(m):
                 if k == held or not new: held = 5
         if not new: m.combo = False
         m.mu.mem_write(B.HELD, bytes([held]))
+        if getattr(m, 'kev4', False):   # 0.13: a two-key combination held 1.2 s (0x3C ticks of 20 ms) queues type 4 once
+            if not m.combo or bin(new).count('1') != 2: m.c4 = None
+            elif getattr(m, 'c4', None) is None: m.c4 = [tnow(m), [k for k in range(4) if new >> k & 1 and k != held][0], False]
+    c4 = getattr(m, 'c4', None)
+    if c4 and not c4[2] and tnow(m) - c4[0] >= 2 * 0x3C * 20:      # tnow counts 0.5 ms
+        evs.append((4, c4[1])); c4[2] = True
     del KQ[:]
     for typ, k in evs:
         m.mu.mem_write(0x10009400, bytes([typ, k, 0, 0, 0, 0, 0, 0])); m.run(ENT['evlog'], regs={4: 0x10009400})
+        ev = m.mu.mem_read(0x10009400, 2)
+        if getattr(m, 'kev4', False) and ev[1] != 0xFF and ev[0] == 1 and m.mu.mem_read(B.PAGE, 1)[0] == 2:
+            m.run(rd(m.mu, 0x100029C4 + (0x30, 0x34, 0x20, 0x24)[ev[1]], '<I'))   # 0.13: the metronome page's handlers, as 0x14D40 calls them
     loop(m, 1)
+def kevm(m): m.kev4 = True; kev(m)
 def kset(m, how, *ks):
     v = sum(1 << k for k in ks)
     if how == 'raw': m.mu.mem_write(RAWK, bytes([v]))
@@ -3359,8 +3371,9 @@ def u14_(v): return [v >> 7 & 0x7F, v & 0x7F]
 M.legacy = None
 m = sx(M()); m.mu.mem_write(TR, b'\xa5' * 4); m.mu.mem_write(TR + B.S_WIN, bytes([2, 1, 1, 1, 3, 5])); one(m, B.C_TSTATE)
 gl = one(m, B.C_GETGLOB)
-check('0.11 power-on: garbage in the training state (no magic): the window EASY, pulse on, accent on, drop-out off (globals '
-      '18..21 raw 0 0 0 0), the settings row and bar count 0', (gl[2], u14(gl[3:])[17:], list(m.mu.mem_read(TR + B.S_WIN, 6))), (21, [0, 0, 0, 0], [0] * 6))
+check('0.13 power-on: garbage in the training state (no magic): the window EASY, pulse off, accent off, drop-out off (globals '
+      '18..21 raw 0 1 1 0: pulse and accent are off flags), the cursor and bar count 0',
+      (gl[2], u14(gl[3:])[17:], list(m.mu.mem_read(TR + B.S_WIN, 6))), (21, [0, 1, 1, 0], [0, 1, 1, 0, 0, 0]))
 M.legacy = (1, 0, 1, 0)
 # the window: EASY (420 - 2 BPM) / 3 ms, at least 40; NORMAL 0.4A's; TIGHT half of it
 check('0.11 window: the Python model: EASY 120 100 76 60 40 40 40, NORMAL 50 50 50 44 35 26 19, TIGHT 25 25 25 22 17 13 9',
@@ -3657,6 +3670,89 @@ check('0.12A Ext tiles: E1 Snare 96 (1A), then E1 Rim 40 (1B, role RIM); a secon
       (e1, e2, e3, right(m, 0, '127', x0=2 * CW, y=L1, r=77), right(m, 0, '40', x0=0, y=L1, r=77)),
       ((drawn('Snare'), True), (drawn('Rim'), True), (True, True), True, True))
 
+# ---- 0.13: the metronome help in the stock metronome menu ---------------------------------------------------------------
+MMS = 0x100029C4; MMC = 0x100001EC
+def mmenu(legacy=None):
+    M.legacy = legacy
+    m = M(); m.realmp = True; m.texts = []
+    def th(uc, a, sz, _):
+        r = [uc.reg_read(x) for x in REGS[:4]]
+        st = bytes(uc.mem_read(r[3], 24)).split(b'\0')[0].decode('latin-1')
+        m.texts.append((r[0], r[2], st.rstrip(), uc.mem_read(B.FONTST + 4, 1)[0]))
+    m.mu.hook_add(UC_HOOK_CODE, th, begin=B.TEXT, end=B.TEXT)
+    m.mu.mem_write(MMC, b'\0\0'); m.run(B.METROPAGE)
+    return m
+def mmh(m, off): return rd(m.mu, MMS + off, '<I')
+def mmpress(m, off):
+    m.run(mmh(m, off)); return m.mu.mem_read(MMC, 1)[0]
+def mmdraw(m, kind=0):
+    m.texts = []; m.mu.mem_write(0x10009500, bytes([2, kind])); m.run(0x129C0, regs={0: 0x10009500})
+    return [(x, y, t, inv) for x, y, t, inv in m.texts]
+def rows(t): return {y: [s for x, yy, s, inv in t if yy == y] for y in sorted({y for _, y, _, _ in t})}
+def inv(t): return sorted({(y, s) for x, y, s, i in t if i})
+m = mmenu()
+up0, dn0 = mmh(m, 0x30), mmh(m, 0x34)
+check('0.13 menu: the stock page entry installs our Up / Down (in the patch) and leaves the cursor on SWITCH',
+      (B.BASE <= up0 - 1 < 0x40000 and up0 - 1 >= 0x38F00, dn0 - 1 >= 0x38F00, m.mu.mem_read(MMC, 1)[0]), (True, True, 0))
+st = mmdraw(m)
+check('0.13 menu: cursor 0: the stock page as before (METRONOME, SWITCH .. TIME-SIG), none of our labels',
+      ([s for _, _, s, _ in st if s in ('METRONOME',) or s.startswith(('SWITCH', 'SOUND', 'TEMPO', 'LEVEL', 'TIME'))][:6] != [],
+       any(s in B.MMLABELS for _, _, s, _ in st)), (True, False))
+stock = []
+for c in range(6):
+    stock.append((mmh(m, 0x20), mmh(m, 0x24)))
+    if c < 5: mmpress(m, 0x34)
+seen = []
+for c in range(6, 10):
+    seen.append(mmpress(m, 0x34))
+check('0.13 menu: Down past TIME-SIG goes through our 4 items (6..9), then back to SWITCH', (seen, mmpress(m, 0x34)), ([6, 7, 8, 9], 0))
+check('0.13 menu: Up from SWITCH to WINDOW (9), Up again to ACCENT (8)', (mmpress(m, 0x30), mmpress(m, 0x30)), (9, 8))
+m2 = mmenu(); s2 = []
+for c in range(6):
+    m2.mu.mem_write(MMC, bytes([c])); m2.run(B.MMSET); s2.append((mmh(m2, 0x20), mmh(m2, 0x24)))
+check('0.13 menu: on the stock items (0..5) Left / Right are the stock page\'s own handlers', stock, s2)
+m = mmenu()
+for _ in range(6): mmpress(m, 0x34)
+t = mmdraw(m, 1); t0 = mmdraw(m, 0)
+rw = rows(t)
+check('0.13 menu: the stock page inverts only the cursor row\'s value (SWITCH at y 40: OFF); ours does the same', inv(st), [(40, 'OFF')])
+check('0.13 menu: our page: title METRONOME, DROPOUT: OFF, PULSE: OFF, ACCENT: OFF, WINDOW: EASY (power-on), DROPOUT\'s value inverted, a full draw the same rows plus the title',
+      ([s for _, _, s, _ in t0 if s == 'METRONOME'] != [], [rw.get(40 + 16 * i) for i in range(4)], inv(t), rows(t0) == rw | {8: ['METRONOME']}),
+      (True, [['DROPOUT:', 'OFF'], ['PULSE:', 'OFF'], ['ACCENT:', 'OFF'], ['WINDOW:', 'EASY']], [(40, 'OFF')], True))
+check('0.13 menu: our page draws ink in its rows and nothing of the stock rows', (any(px(m, x, 44) for x in range(240)), any(px(m, x, 108) for x in range(240))), (True, False))
+def trs(m): return list(m.mu.mem_read(TR + B.S_WIN, 4))
+def gls(m): g = one(sx(m), B.C_GETGLOB); return u14(g[3:])[17:]
+res = []
+for item, _ in enumerate([('ON', 'OFF'), ('ON', 'OFF'), ('ON', 'OFF'), ('NORMAL', 'EASY')]):
+    m = mmenu()
+    for _ in range(6 + item): mmpress(m, 0x34)
+    m.run(mmh(m, 0x20)); a1 = (trs(m), mmdraw(m, 1))
+    m.run(mmh(m, 0x20)); a2 = trs(m)
+    m.run(mmh(m, 0x24)); m.run(mmh(m, 0x24)); m.run(mmh(m, 0x24)); a3 = (trs(m), mmdraw(m, 1))
+    res.append((a1[0], [s for _, y, s, _ in a1[1] if y == 40 + 16 * item], a2, a3[0], [s for _, y, s, _ in a3[1] if y == 40 + 16 * item]))
+check('0.13 menu: Right / Left step each item and its global (clamped at the ends): DROPOUT, PULSE, ACCENT (off flags), WINDOW',
+      res, [([0, 1, 1, 1], ['DROPOUT:', 'ON'], [0, 1, 1, 1], [0, 1, 1, 0], ['DROPOUT:', 'OFF']),
+            ([0, 0, 1, 0], ['PULSE:', 'ON'], [0, 0, 1, 0], [0, 1, 1, 0], ['PULSE:', 'OFF']),
+            ([0, 1, 0, 0], ['ACCENT:', 'ON'], [0, 1, 0, 0], [0, 1, 1, 0], ['ACCENT:', 'OFF']),
+            ([1, 1, 1, 0], ['WINDOW:', 'NORMAL'], [2, 1, 1, 0], [0, 1, 1, 0], ['WINDOW:', 'EASY'])])
+m = mmenu()
+for _ in range(9): mmpress(m, 0x34)
+m.run(mmh(m, 0x20)); m.run(mmh(m, 0x20))
+check('0.13 menu: WINDOW TIGHT in the menu is SysEx global 18 = 2 (the same byte as METRONOME HELP)', gls(m)[0], 2)
+m = mmenu(); setg(sx(m), 18, 1)
+for _ in range(9): mmpress(m, 0x34)
+check('0.13 menu: a window set over SysEx (NORMAL) shows in the menu', [s for _, y, s, _ in mmdraw(m, 1) if y == 88], ['WINDOW:', 'NORMAL'])
+m = mmenu()
+for _ in range(6): mmpress(m, 0x34)
+m.run(B.METROPAGE)
+check('0.13 menu: entering the page again with the cursor on our item: back on SWITCH', m.mu.mem_read(MMC, 1)[0], 0)
+M.legacy = (1, 0, 1, 0)
+
+M.realmp = True; M.legacy = None
+fails, out, d = scen('metro-menu', every=2, keys=kevm)
+M.realmp = False; M.legacy = (1, 0, 1, 0)
+check('0.13 runner: metro-menu whole (the stock key events modelled): Up+Right held opens the menu, Down to each of our '
+      'items, Right / Left step them and the globals follow, clamped; all put back', (fails, out[-1]), (0, 'metro-menu: PASS, %d steps passed, 0 failed' % (len(spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'metro-menu.txt')).read())[0]))))
 def writepng(m, path):
     import zlib
     S = 4

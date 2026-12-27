@@ -283,6 +283,11 @@ class Coach:
         i = n if n < len(ps) else len(ps) - 1 - (n - len(ps) + 1) % 2 * (len(ps) > 1)
         return ps[i].format(role=role or '')
 
+    def restart(self):
+        """A new run of bars (after the unit came back): bar numbers start again; what was said is remembered."""
+        self.bars, self.level, self.spoken = [], {}, {}
+        self.last_bar, self.streak, self.praised = -10 ** 9, 0, 0
+
     def fresh(self, texts):
         """The first text not said this session, or None."""
         return next((t for t in texts if norm(t) not in self.ever), None)
@@ -1207,15 +1212,14 @@ def main(argv=None):
         return 0
     if a.words:
         ap.error('unknown command %r' % a.words[0])
-    try:
-        if a.dry_run:
-            speak, how = (lambda text: print('  say: %s' % text, flush=True)), 'dry run (printed)'
-        else:
+    if a.dry_run:
+        speak, how = (lambda text: print('  say: %s' % text, flush=True)), 'dry run (printed)'
+    else:
+        try:
             speak, how = default_speaker(a)
-        print('speech: %s' % how)
-        tr = C.RawMidi(a.port or C.find_port())
-    except C.SpadError as e:
-        sys.exit(str(e))
+        except C.SpadError as e:
+            sys.exit(str(e))
+    print('speech: %s' % how)
     speaker = Speaker(speak, a.stale)
     log = open(a.log, 'a') if a.log else None
     ai = None
@@ -1225,25 +1229,54 @@ def main(argv=None):
         ai = AI(ask, a.ai_every, timeout=a.ai_timeout)
         print('ai: %s every %d bars and at a pause, via %s (%s)' % (a.llm_model, a.ai_every, a.llm_url, a.llm_api))
     print('coach: %s, at most one tip every %d bars' % ('gentle' if gentle else 'firm', a.every))
-    s = Session(tr, Coach(a.every, gentle=gentle), speaker.say, a.mode, log, out=lambda t: print(t, flush=True), ai=ai)
+    coach = Coach(a.every, gentle=gentle)       # kept across reconnects: no phrase twice in a session
     def interrupt(*_): raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, interrupt)
     try:
-        s.start()
-        s.run()
+        while True:                             # the unit switched off or unplugged (a card swap): wait, go on
+            port = a.port or wait_port()
+            try:
+                tr = C.RawMidi(port)
+            except (C.SpadError, OSError) as e:
+                print('cannot open %s: %s' % (port, e), file=sys.stderr)
+                time.sleep(2)
+                continue
+            coach.restart()
+            s = Session(tr, coach, speaker.say, a.mode, log, out=lambda t: print(t, flush=True), ai=ai)
+            try:
+                s.start()
+                s.run()
+                return 0
+            except (OSError, C.SpadError) as e:
+                print('unit gone (%s): waiting for it' % e, flush=True)
+            finally:
+                try:
+                    s.stop()
+                except (OSError, C.SpadError):
+                    pass
+                tr.close()
+            time.sleep(2)
     except KeyboardInterrupt:
         print('stopping')
-    except C.SpadError as e:
-        print(str(e), file=sys.stderr)
     finally:
-        try:
-            s.stop()
-        finally:
-            speaker.close(2.0)
-            tr.close()
-            if log:
-                log.close()
+        speaker.close(2.0)
+        if log:
+            log.close()
     return 0
+
+
+def wait_port(every=2.0):
+    """The "SamplePad Pro" port, waiting while the unit is off or unplugged."""
+    said = False
+    while True:
+        out = subprocess.run(['amidi', '-l'], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            if 'SamplePad Pro' in line:
+                return next(t for t in line.split() if t.startswith('hw:'))
+        if not said:
+            print('waiting for the SamplePad on USB', flush=True)
+            said = True
+        time.sleep(every)
 
 
 if __name__ == '__main__':

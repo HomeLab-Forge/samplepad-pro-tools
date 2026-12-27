@@ -244,6 +244,20 @@ for n, sig in ((3, '3-4'), (4, '4-4'), (7, '7-8'), (9, '9-16')):
 m = trdemo({'01BEAT': LESSONS['01BEAT']}); T.sets(m, win=0, pulse=1); T.thold(m); press(m, RIGHT, RIGHT)
 m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\4')
 T.click(m, 100000, beat=1); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-count', KITBOX)
+# 0.13: the stock metronome menu (Up+Right held): its own page, then past TIME-SIG our page of the metronome help
+leg = T.M.legacy
+NOTE, LEVEL = 4, 80
+def mmshot(name, downs, rights=0):
+    m = T.mmenu()
+    m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(T.MMS + 0x69, bytes([4, NOTE]))   # 120 BPM, 4/4
+    m.mu.mem_write(0x100001E0, struct.pack('<I', 0xA0100000)); m.mu.mem_write(0xA0100000 + 0x7ED3, bytes([LEVEL]))
+    for _ in range(downs): T.mmpress(m, 0x34)
+    for _ in range(rights): m.run(T.mmh(m, 0x20))
+    m.mu.mem_write(T.MMS + 2, b'\1'); T.mmdraw(m, 0); png(m, name)
+mmshot('menu-metro-stock', 2)
+mmshot('menu-metro-help', 6)
+mmshot('menu-metro-window', 9, 1)
+T.M.legacy = leg
 
 # ---- animations: emulated time stepped through the main-loop hook, a frame drawn every so often ---------------
 # GIFs need Pillow; without it the stills above are still written.

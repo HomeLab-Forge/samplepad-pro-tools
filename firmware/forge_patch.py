@@ -144,9 +144,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x04C1
+VER = 0x04D0
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -739,8 +739,8 @@ EVFIELDS = EVFIELDS + ['keys']
 ABS = ABS + (KEYSCAN,)
 # ---- 0.11: metronome help: the beat on the pads, a louder 1, a count-in, the drift, the window, the click drop-out ---
 # Settings and state in the training state's free bytes after the folder list (TR + 984..1007, not in TRCLR: trget's
-# fresh state clears them too). The settings read 0 as their default, so a fresh state is EASY, pulse on, accent on,
-# drop-out off; they are not kept over a power cycle.
+# fresh state clears them too). The settings read 0 as their default, and since 0.13 trget sets the pulse and accent
+# off flags, so a fresh state is EASY, pulse off, accent off, drop-out off; they are not kept over a power cycle.
 T_DR = 984                # a lesson run's drift: +0 the sum of the bar's errors in ms (s32), +4 its hits, +5 the hits of
 T_FR = 992                #   the last bar closed, +6 that bar's mean error in ms (s16); T_FR the same for free play (0.4A)
 S_WIN, S_NOPULSE, S_NOACC, S_DROP, S_CUR, T_BAR = 1000, 1001, 1002, 1003, 1004, 1005
@@ -3755,6 +3755,10 @@ t9g_z:
     blo t9g_z
     movs r1, #0xFF
     strb r1, [r0, #{T_LES}]
+    @ 0.13: the beat pulse and the louder 1 off at power-on (their off flags set), as the drop-out; the window EASY
+    movs r1, #1
+    strb.w r1, [r0, #{S_NOPULSE}]
+    strb.w r1, [r0, #{S_NOACC}]
 t9g_out:
     pop {{r1, r2, pc}}
 
@@ -6030,8 +6034,12 @@ ASM0 = f"""
     b.w keyscan
     b.w moutb
     b.w mouts
+    b.w mmenter
+    b.w mmfull
+    b.w mmcur
 {{MXCODE}}
 {{TRCODE}}
+{{MMCODE}}
 
 capture:
     cmp r5, #3
@@ -10749,14 +10757,287 @@ def disasm(code, skip):
         a = max(a, o + n)
     return ins
 
+# 0.13: the four metronome help settings as items of the stock metronome page (Options -> Metronome, Up+Right held).
+# The page (entry 0x1678A) has six items on one screen, its cursor at MMCUR (0..5, the one before at +1), Up / Down
+# (+0x30 / +0x34 of the handler table) moving it with a wrap, and 0x166BC installing the item's Left / Right (+0x24 /
+# +0x20). Its screen command 2 draws the page whole (0x1289E: the title, then a row per item, 12 px font at y 40, 56,
+# 72, 88, 104, the value at x 160 inverted under the cursor) or redraws two rows (0x128EA: the cursor and the one before).
+# Ours are cursor 6..9 on a second screen with the same title and rows: DROPOUT, PULSE, ACCENT, WINDOW
+MMCUR = 0x100001EC        # the metronome page's cursor (+1: the one before)
+MMST = 0x100029C4         # the page state: +0x20 Right, +0x24 Left, +0x30 Up, +0x34 Down
+MMQ = 0x10934             # queue a screen command (screen, kind, 0)
+MMSET = 0x166BC           # install the cursor item's Left / Right
+MMENTRY = 0x167B8         # the entry's bl MMQ (2, 0, 0), after its handlers are in
+MMFULLS, MMFULL0 = 0x129EA, 0x1289E   # screen 2, kind 0: the bl of the whole page
+MMCURS, MMCUR0 = 0x129F6, 0x128EA     # screen 2, kind 1: the bl of the cursor rows
+MMFIELDS = [0x120FA, 0x1217C, 0x121D8, 0x12280, 0x1237C, 0x123C2, 0x1241C]   # the stock rows (TIME-SIG in three parts)
+MMTITLE = 0x3341D         # 'METRONOME'
+FONTSET = 0x10B82         # the font of FONTST + 0 into the text state
+CLRBANDS = 0x108DC        # (first band, end band) cleared
+ABS = ABS + (MMQ, MMSET, MMFULL0, MMCUR0, FONTSET, CLRBANDS, *MMFIELDS)   # 0.13: the stock routines the menu items call
+MMLABELS = ['DROPOUT:', 'PULSE:', 'ACCENT:', 'WINDOW:']
+MMVALS = ['OFF', 'ON', 'EASY', 'NORMAL', 'TIGHT']
+MMITEMS = [(S_DROP - 1000, 0, 1), (S_NOPULSE - 1000, 1, 1), (S_NOACC - 1000, 1, 1), (S_WIN - 1000, 0, 2)]   # (TR + 1000 + n, kept as an off flag, max)
+MMDATA_BIN = (bytes(b for n, inv, mx in MMITEMS for b in (n | inv << 4, mx)) + b''.join(t.encode().ljust(16, b'\0') for t in MMLABELS)
+              + b''.join(t.encode().ljust(6).ljust(8, b'\0') for t in MMVALS))
+def mm_asm():
+    return f"""
+mmenter:
+    @ 0.13: (in place of the metronome page entry's draw request) our Up / Down, and the cursor back to the first
+    @ item when it was left on one of ours; then the request
+    push {{r0, r1, r2, lr}}
+    {mov32('r3', MMST)}
+    adr.w r0, mmup
+    adds r0, #1
+    str r0, [r3, #0x30]
+    adr.w r0, mmdown
+    adds r0, #1
+    str r0, [r3, #0x34]
+    {mov32('r3', MMCUR)}
+    ldrb r0, [r3]
+    cmp r0, #6
+    blo mme_go
+    movs r0, #0
+    strb r0, [r3]
+    strb r0, [r3, #1]
+    bl #{MMSET:#x}
+mme_go:
+    pop {{r0, r1, r2}}
+    bl #{MMQ:#x}
+    pop {{pc}}
+
+mmdown:
+    @ 0.13: Down: the next item, 0..5 the stock's, 6..9 ours, after 9 the first
+    push {{r4, lr}}
+    {mov32('r1', MMCUR)}
+    ldrb r0, [r1]
+    strb r0, [r1, #1]
+    adds r0, #1
+    cmp r0, #9
+    it hi
+    movhi r0, #0
+    b mm_mv
+mmup:
+    @ 0.13: Up: the item before, before the first our last
+    push {{r4, lr}}
+    {mov32('r1', MMCUR)}
+    ldrb r0, [r1]
+    strb r0, [r1, #1]
+    subs r0, #1
+    it mi
+    movmi r0, #9
+mm_mv:
+    strb r0, [r1]
+    bl mmkeys
+    movs r0, #2
+    movs r1, #1
+    movs r2, #0
+    bl #{MMQ:#x}
+    pop {{r4, pc}}
+
+mmkeys:
+    @ 0.13: the cursor item's Left / Right: the stock's (MMSET), or ours
+    push {{lr}}
+    {mov32('r1', MMCUR)}
+    ldrb r0, [r1]
+    cmp r0, #6
+    bhs mk_ours
+    bl #{MMSET:#x}
+    pop {{pc}}
+mk_ours:
+    {mov32('r3', MMST)}
+    adr.w r0, mminc
+    adds r0, #1
+    str r0, [r3, #0x20]
+    adr.w r0, mmdec
+    adds r0, #1
+    str r0, [r3, #0x24]
+    pop {{pc}}
+
+mminc:
+    @ 0.13: Right on one of ours: its next value (ON after OFF, NORMAL after EASY ...), Left the one before; they stop at
+    @ the ends, as the stock items do. The same bytes as the METRONOME HELP screen and SysEx globals 18..21
+    movs r3, #1
+    b mm_step
+mmdec:
+    mov.w r3, #-1
+mm_step:
+    push {{r4, r5, lr}}
+    mov r5, r3
+    bl trget
+    {mov32('r1', MMCUR)}
+    ldrb r1, [r1]
+    subs r1, #6
+    adr.w r2, mmitems
+    add.w r2, r2, r1, lsl #1
+    ldrb r3, [r2]
+    ldrb r2, [r2, #1]
+    and r1, r3, #15
+    addw r1, r1, #1000
+    add r1, r0
+    ldrb r0, [r1]
+    tst r3, #16
+    it ne
+    eorne r0, r0, #1
+    adds r0, r0, r5
+    it mi
+    movmi r0, #0
+    cmp r0, r2
+    it gt
+    movgt r0, r2
+    tst r3, #16
+    it ne
+    eorne r0, r0, #1
+    strb r0, [r1]
+    movs r0, #2
+    movs r1, #1
+    movs r2, #0
+    bl #{MMQ:#x}
+    pop {{r4, r5, pc}}
+
+mmrows:
+    @ 0.13: our four rows, as the stock's: the label at x 0, the value at x 160, inverted under the cursor
+    push {{r4, r5, r6, lr}}
+    movs r4, #0
+    {mov32('r5', FONTST)}
+mr_l:
+    movs r0, #1
+    strb r0, [r5]
+    bl #{FONTSET:#x}
+    movs r0, #0
+    strb r0, [r5, #4]
+    strb r0, [r5, #5]
+    adr.w r3, mmlab
+    add.w r3, r3, r4, lsl #4
+    lsls r2, r4, #4
+    adds r2, #40
+    movs r1, #0xef
+    movs r0, #0
+    bl #{TEXT:#x}
+    {mov32('r1', MMCUR)}
+    ldrb r1, [r1]
+    subs r1, #6
+    cmp r1, r4
+    ite eq
+    moveq r0, #1
+    movne r0, #0
+    strb r0, [r5, #4]
+    bl trget
+    adr.w r2, mmitems
+    ldrb.w r3, [r2, r4, lsl #1]
+    and r1, r3, #15
+    addw r1, r1, #1000
+    ldrb r1, [r0, r1]
+    tst r3, #16
+    it ne
+    eorne r1, r1, #1
+    cmp r4, #3
+    it eq
+    addeq r1, #2
+    lsls r1, r1, #3
+    adr.w r3, mmvals
+    add r3, r1
+    lsls r2, r4, #4
+    adds r2, #40
+    movs r1, #0xef
+    movs r0, #0xa0
+    bl #{TEXT:#x}
+    adds r4, #1
+    cmp r4, #4
+    blo mr_l
+    {mov32('r0', DIRTY)}
+    ldrh r1, [r0]
+    orr r1, r1, #0x1FE0
+    strh r1, [r0]
+    pop {{r4, r5, r6, pc}}
+
+mmfull:
+    @ 0.13: the whole page (screen 2, kind 0): the stock's, or with the cursor on ours, the title as the stock draws
+    @ it and our rows
+    push {{r4, lr}}
+    {mov32('r0', MMCUR)}
+    ldrb r0, [r0]
+    cmp r0, #6
+    bhs mf_ours
+    bl #{MMFULL0:#x}
+    pop {{r4, pc}}
+mf_ours:
+    {mov32('r4', FONTST)}
+    movs r0, #2
+    strb r0, [r4]
+    bl #{FONTSET:#x}
+    movs r0, #0
+    strb r0, [r4, #4]
+    movs r0, #1
+    strb r0, [r4, #5]
+    {mov32('r3', MMTITLE)}
+    movs r2, #8
+    movs r1, #0xef
+    movs r0, #0
+    bl #{TEXT:#x}
+    {mov32('r0', DIRTY)}
+    ldrh r1, [r0]
+    orr r1, r1, #3
+    strh r1, [r0]
+    bl mmrows
+    pop {{r4, pc}}
+
+mmcur:
+    @ 0.13: the cursor moved (screen 2, kind 1): within the stock's items the stock's two rows; within ours our rows;
+    @ across, the rows' bands cleared and the other screen's rows drawn
+    push {{r4, lr}}
+    {mov32('r1', MMCUR)}
+    ldrb r0, [r1]
+    ldrb r2, [r1, #1]
+    cmp r0, #6
+    ite hs
+    movhs r3, #1
+    movlo r3, #0
+    cmp r2, #6
+    it hs
+    eorhs r3, r3, #1
+    cbnz r3, mc_page
+    cmp r0, #6
+    bhs mc_ours
+    bl #{MMCUR0:#x}
+    pop {{r4, pc}}
+mc_page:
+    movs r0, #5
+    movs r1, #15
+    bl #{CLRBANDS:#x}
+    {mov32('r0', DIRTY)}
+    ldrh r1, [r0]
+    movw r2, #0x7FE0
+    orrs r1, r2
+    strh r1, [r0]
+    {mov32('r0', MMCUR)}
+    ldrb r0, [r0]
+    cmp r0, #6
+    blo mc_stock
+mc_ours:
+    bl mmrows
+    pop {{r4, pc}}
+mc_stock:
+{''.join(f'    bl #{a:#x}\n' for a in MMFIELDS)}    pop {{r4, pc}}
+
+    .align 2
+mmitems:
+    .byte {', '.join(str(n | inv << 4) + ', ' + str(mx) for n, inv, mx in MMITEMS)}
+mmlab:
+    .byte {', '.join(str(b) for b in b''.join(t.encode().ljust(16, b'\0') for t in MMLABELS))}
+mmvals:
+    .byte {', '.join(str(b) for b in b''.join(t.encode().ljust(6).ljust(8, b'\0') for t in MMVALS))}
+    .align 1
+"""
+
 ENTRY = {n: CODE + 4 * k for k, n in enumerate(   # the veneers at the start of the code, in this order (0.9 clean: kread gone)
     ['capture', 'post', 'inshook', 'flush', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal',
      'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx',
-     'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan', 'moutb', 'mouts'])}
-DATA = (FONT, ROLES_BIN, BROLES_BIN, RNAMES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN, bytes(CIRCLES) + ICONS_BIN)   # tables in the code: skipped by the call checks
+     'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan', 'moutb', 'mouts', 'mmenter', 'mmfull', 'mmcur'])}
+DATA = (FONT, ROLES_BIN, BROLES_BIN, RNAMES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN, bytes(CIRCLES) + ICONS_BIN, MMDATA_BIN)   # tables in the code: skipped by the call checks
 
 def full_asm(flush=None):
-    a = ASM0.replace('{MXCODE}', mx_asm()).replace('{TRCODE}', tr_asm())
+    a = ASM0.replace('{MXCODE}', mx_asm()).replace('{TRCODE}', tr_asm()).replace('{MMCODE}', mm_asm())
     return litpools(a, poolplan(a) if flush is None else flush)
 ASM = None                # the source as last assembled (assemble)
 
@@ -10893,6 +11174,9 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (USBSITE, USBPARSE, 'usbrx'),    # 0.6: USB MIDI bytes to the SysEx command parser, then the stock parser
     (DINSITE, DINPARSE, 'dinrx'),    # 0.6: 5-pin MIDI In: the stock parser, then the bytes it took to the SysEx parser
     (KEYSITE, KEYSCAN, 'keyscan'),   # 0.10: the key scanner reads the raw key byte OR the injected keys
+    (MMENTRY, MMQ, 'mmenter'),       # 0.13: the metronome page's entry, its draw request: our Up / Down first
+    (MMFULLS, MMFULL0, 'mmfull'),    # 0.13: the page's full draw: ours while the cursor is on our items
+    (MMCURS, MMCUR0, 'mmcur'),       # 0.13: the page's cursor redraw
 ]
 
 JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)

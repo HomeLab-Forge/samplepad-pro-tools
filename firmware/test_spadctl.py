@@ -143,11 +143,16 @@ check('keys (0.10): left+right for 1200 ms -> the keys and the ms left', (u.keys
 
 # the scenario runner's files (the runs themselves are checked on the emulated unit, test_forge_patch.py)
 import spadtest as T
-L = T.lesson(open(os.path.join(T.LESSONS, '01BEAT.TXT')).read())
-check('lesson file (0.10): 01BEAT: 8 steps, step 0 kick accent and closed hat, step 2 snare accent, step 5 kick, step 7 open hat',
+L = T.lesson(open(os.path.join(T.LESSONS, '13KICK3A.TXT')).read())
+check('lesson file (0.10): 13KICK3A: 8 steps, step 0 kick and closed hat, step 2 snare, step 5 kick, step 7 the hat alone',
       (L['name'], L['grid'], L['bars'], sorted(L['steps'][0]), sorted(L['steps'][2]), sorted(L['steps'][5]), L['steps'][7]),
-      ('BEAT 1', 8, 1, [(6, 127), (15, 96)], [(7, 127), (15, 96)], [(6, 127), (15, 96)], [(13, 96)]))
-ls = [T.lesson(open(os.path.join(T.LESSONS, f)).read()) for f in sorted(os.listdir(T.LESSONS))]
+      ('KICK ON 3 AND', 8, 1, [(6, 96), (15, 96)], [(7, 96), (15, 96)], [(6, 96), (15, 96)], [(15, 96)]))
+L = T.lesson(open(os.path.join(T.LESSONS, '19OPENHH.TXT')).read())
+check('lesson file: 19OPENHH: the open hat on step 7, accents and ghosts as velocities (23GHOST)',
+      (L['steps'][7], sorted(T.lesson(open(os.path.join(T.LESSONS, '23GHOST.TXT')).read())['steps'][3])), ([(13, 96)], [(7, 40)]))
+LF = sorted(f for f in os.listdir(T.LESSONS) if f.upper().endswith('.TXT'))
+AD = os.path.join(T.LESSONS, 'advanced')
+ls = [T.lesson(open(os.path.join(T.LESSONS, f)).read()) for f in LF] + [T.lesson(open(os.path.join(AD, f)).read()) for f in sorted(os.listdir(AD))]
 check('lesson files (0.10): every starter lesson parses, steps = grid x bars, every note a location 1..17',
       [x['name'] for x in ls if len(x['steps']) != x['grid'] * x['bars'] or any(not 1 <= l <= 17 for st in x['steps'] for l, _ in st)], [])
 VERBS = set(T.VERBS)

@@ -1,0 +1,5 @@
+# Lesson 8: double strokes in 16ths: L L R R, four notes per click.
+NAME=DOUBLES 16THS
+BPM=40-60
+SIG=4/4 GRID=16
+SN : xxxxxxxxxxxxxxxx

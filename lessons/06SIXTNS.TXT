@@ -1,0 +1,6 @@
+# Lesson 6: 16th notes all the way through, four strokes per click, L R L R.
+# Keep the strokes small and even.
+NAME=16TH NOTES
+BPM=40-60
+SIG=4/4 GRID=16
+SN : xxxxxxxxxxxxxxxx

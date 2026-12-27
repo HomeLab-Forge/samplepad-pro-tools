@@ -1,0 +1,7 @@
+# Lesson 4: 8th notes all the way through, two strokes per click.
+# Sticking L R L R (you lead with L); the pads cannot tell hands, so keep the
+# sticking yourself. Every stroke at the same level.
+NAME=8TH NOTES
+BPM=40-80
+SIG=4/4 GRID=8
+SN : xxxxxxxx

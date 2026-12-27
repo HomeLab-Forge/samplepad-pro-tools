@@ -1,0 +1,6 @@
+# Lesson 3: two strokes per click, then a rest. 8th notes on beats 1 and 2
+# (L R L R), nothing on 3 and 4.
+NAME=8THS + REST
+BPM=40-80
+SIG=4/4 GRID=8
+SN : xxxx----

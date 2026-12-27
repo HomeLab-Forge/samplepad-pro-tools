@@ -1,6 +1,6 @@
-# Graduation of lesson 1: 4 bars in a row with 90 % of the notes on time raise the tempo by 5 BPM.
+# Graduation of lesson 12 (basic rock): 4 bars in a row with 90 % of the notes on time raise the tempo by 5 BPM.
 expect train.mode == off
-train start 1 grad
+train start 12 grad
 expect train.mode == run within 1000
 expect train.kind == grad
 expect train.tempo == train.bpm_start

@@ -1,0 +1,6 @@
+# Lesson 9: the single paradiddle in 16ths: L R L L  R L R R. Singles and doubles
+# from lessons 6 and 8 in one sticking. Every note at the same level.
+NAME=PARADIDDLE
+BPM=40-60
+SIG=4/4 GRID=16
+SN : xxxxxxxxxxxxxxxx

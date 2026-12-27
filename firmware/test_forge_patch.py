@@ -2714,16 +2714,20 @@ check('0.9 parse: a read that fails: E2', (one(m, B.C_TSTART, 1)[1], tstate(m)['
 # the starter lessons in lessons/: each one read by the firmware's own parser, accepted, its name and size as written
 LDIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lessons')
 got, want = [], []
-for fn in sorted(os.listdir(LDIR)):
+LFILES = sorted(fn for fn in os.listdir(LDIR) if fn.upper().endswith('.TXT'))
+AFILES = sorted('advanced/' + fn for fn in os.listdir(os.path.join(LDIR, 'advanced')) if fn.upper().endswith('.TXT'))
+for fn in LFILES + AFILES:
     txt = open(os.path.join(LDIR, fn), 'rb').read()
     hdr = dict(kv.split(b'=', 1) for ln in txt.splitlines() if not ln.startswith(b'#') for kv in ln.split() if b'=' in kv)
     nm = [ln.split(b'=', 1)[1] for ln in txt.splitlines() if ln.startswith(b'NAME=')][0]
     m, st = parse(txt); s9 = tstate(m)
     lo = int(hdr[b'BPM'].split(b'-')[0])
-    got.append((fn, st[1], s9['err'], s9['name'], s9['lo'], s9['grid'], len(fn.split('.')[0]) <= 8, len(txt) <= B.TRMAXF))
+    got.append((fn, st[1], s9['err'], s9['name'], s9['lo'], s9['grid'], len(os.path.basename(fn).split('.')[0]) <= 8, len(txt) <= B.TRMAXF))
     want.append((fn, OKS, 0, nm, lo, int(hdr[b'GRID']), True, True))
-check(f'0.9 lessons/: all {len(got)} starter lessons parse, 8.3 names, start BPM as written', got, want)
-check('0.9 lessons/: every start tempo is 50..70 BPM', [g[4] for g in got if not 50 <= g[4] <= 70], [])
+check(f'0.9 lessons/: all {len(got)} starter and advanced lessons parse, 8.3 names, start BPM as written', got, want)
+check('0.9 lessons/: 24 starter lessons (the most the unit lists), the advanced ones apart', (len(LFILES), len(AFILES) > 0), (24, True))
+# the starter ladder is for players starting out or with limited fine motor control: every run starts slow
+check('0.9 lessons/: every starter lesson starts at 40..60 BPM', [g[4] for g in got[:len(LFILES)] if not 40 <= g[4] <= 60], [])
 
 # the clicks drive the runs' clock (0.4A); 0.9A: the demo keeps its own
 def click(m, t, beat=None):
@@ -3205,16 +3209,19 @@ class Emu:
                 at(s.m, end); s.keys(s.m); s.pull(); return
             s.pull()
     def close(s): pass
-def scen(name=None, text=None, upto=None, every=40, lessons=None, **emu):
+def scen(name=None, text=None, upto=None, every=40, lessons=None, starter=False, **emu):
     """A scenario from scenarios/ (its steps before the line `upto`) or a text, on a fresh emulated unit with two
-    lessons on its card; lessons/ for play holds GOOD. -> (failures, the report lines, the screenshots folder)"""
+    lessons on its card; lessons/ for play holds GOOD. starter: the card holds the starter lessons of lessons/, as
+    the unit's KITS/TRAIN does, and play reads them. -> (failures, the report lines, the screenshots folder)"""
     steps, restore = spadtest.parse(text if text is not None else open(os.path.join(spadtest.SCENARIOS, name + '.txt')).read())
     if upto:
         steps = steps[:[' '.join(w) for _, w in steps].index(upto)]
+    if starter:
+        lessons = {fn.split('.')[0]: open(os.path.join(LDIR, fn), 'rb').read() for fn in LFILES}
     em = Emu(hm(sx(trm(lessons or {'B1': GOOD, 'B2': GOOD}))), every=every, **emu)
     out, d = [], tempfile.mkdtemp()
     open(os.path.join(d, '01ROCK.TXT'), 'wb').write(GOOD)
-    fails = spadtest.Runner(C.Unit(em), shots=os.path.join(d, 'shots'), lessons=d, out=out.append).run(steps, restore, name or 'text')
+    fails = spadtest.Runner(C.Unit(em), shots=os.path.join(d, 'shots'), lessons=LDIR if starter else d, out=out.append).run(steps, restore, name or 'text')
     scen.em = em
     return fails, out, os.path.join(d, 'shots')
 def note(out, k): return next((l.rsplit('(', 1)[-1].rstrip(')') for l in out if l.startswith('PASS  %3d ' % k)), out)   # step k's note
@@ -3223,13 +3230,13 @@ check('0.10 runner: smoke on the emulated unit: every step passes, the screensho
       (fails, out[-2:], open(os.path.join(d, 'home.png'), 'rb').read()[:4] if os.path.isfile(os.path.join(d, 'home.png')) else out),
       (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
 J = dict(lat=0.004, jit=0.003)      # 0.10A: 4 ms of USB latency, +-3 ms of jitter, on every message to the unit
-fails, out, d = scen('guided', **J)
-check('0.10 runner: guided: play takes the lesson file, syncs to the run\'s step and plays 2 bars, all 28 notes on time, none wrong',
-      (fails, note(out, 8).split(',')[0], note(out, 10), os.path.isfile(os.path.join(d, 'guided.png'))), (0, 'hits 28', 'got 28', True))
-fails, out, d = scen('graduation', **J)
+fails, out, d = scen('guided', starter=True, **J)
+check('0.10 runner: guided: lesson 12 of lessons/ on the card, play takes its file, syncs to the run\'s step and plays 2 bars, '
+      'all 24 notes on time, none wrong', (fails, note(out, 8).split(',')[0], note(out, 10), os.path.isfile(os.path.join(d, 'guided.png'))), (0, 'hits 24', 'got 24', True))
+fails, out, d = scen('graduation', starter=True, **J)
 check('0.10A runner: graduation with USB latency and jitter: the stream times the hits (metronome on), play stops at the '
-      'bar after the tempo steps, 60 -> 65', (fails, 'timed by the unit' in note(out, 9), 'stopped at bar' in note(out, 9), note(out, 11)), (0, True, True, 'got 65'))
-fails, out, d = scen('free', **J)
+      'bar after the tempo steps, lesson 12 at 40 -> 45', (fails, 'timed by the unit' in note(out, 9), 'stopped at bar' in note(out, 9), note(out, 11)), (0, True, True, 'got 45'))
+fails, out, d = scen('free', starter=True, **J)
 check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12).split(',')[0]), (0, 'hits 4'))
 fails, out, d = scen('hotkeys', every=2, keys=kev)
 check('0.10A runner: hotkeys whole, the stock key events modelled (kev): S+, the mirror, the lock, and the play view by '

@@ -1,0 +1,6 @@
+# Lesson 5: four strokes per click, then a rest. 16th notes on beat 1 and on
+# beat 3 (L R L R), nothing on 2 and 4.
+NAME=16THS + REST
+BPM=40-70
+SIG=4/4 GRID=16
+SN : xxxx----xxxx----

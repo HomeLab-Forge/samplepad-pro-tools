@@ -1,0 +1,6 @@
+# Lesson 2: a stroke on every click. Snare quarter notes, L R L R.
+# Same level for every stroke; no accents yet.
+NAME=QUARTER NOTES
+BPM=40-80
+SIG=4/4 GRID=4
+SN : xxxx

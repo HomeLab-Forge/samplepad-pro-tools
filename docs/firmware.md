@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.8A)
+# Firmware notes and the patch (0.9)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -32,12 +32,15 @@ way restores the stock firmware.
 | Range | Use |
 |---|---|
 | `0x0000A000`.. | The app (linked here, above the bootloader) |
-| `0x38E52`..`0x40000` | Zero padding, free for new code (0.4 uses `0x38F00`..`0x3C03C`) |
+| `0x38E52`..`0x40000` | Zero padding, free for new code (0.9 uses `0x38F00`..`0x3E69C`, see **Code space** under 0.9) |
 | `0x10000000`..`0x1000FE20` | Main SRAM: data, then the stack, which starts at `0x1000FE20` and grows down |
 | `0x1000FE20`..`0x10010000` | Unused by the firmware: log state and send buffer (`0x1000FE20`; 0.4: the start-up kit in its last word, `0x1000FE3C`; 0.3Z: sends 32 bytes, `SARR`, the boost flags, the pedal mode and calibration and the tempo repeat in the last 32, `0x1000FE60`), play view state (`0x1000FE80`, 48 bytes), hit state (`0x1000FEB0`, 64 bytes, 0.3O), log ring (`0x1000FEF0`, 67 packets; 68 before 0.4), kit lock (`0x1000FFFC`, 4 bytes, 0.4). The stack starts below `0x1000FE20` (the vector table's initial SP) |
 | `0x20000000`..`0x20000048` | Peripheral SRAM, unused by the firmware (no code, literal, pointer table or scatter-load region reaches it): 0.5's pad backlight state |
 | `0x20000100`..`0x20000C64` | Peripheral SRAM: 0.6's MIDI control state (SysEx buffers, reply ring, hit queue, metrics) |
 | `0x20000C64`..`0x20000C74` | Peripheral SRAM: 0.8's pan mirror state (on, pans to send, the Left+Right press time, the engine message) |
+| `0x20000C74`..`0x20001674` | Peripheral SRAM: 0.9's training state (mode, lesson clock, counters, guide levels, hit ring, the lesson list and the parsed lesson) |
+| `0x20001674`..`0x200017D4` | Peripheral SRAM: 0.10's test hook state (injected keys, the hit event, the screen dump and its band message) |
+| `0x200017D4`..`0x200025E4` | Peripheral SRAM: 0.10A's copy of the framebuffer a screen dump sends from |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 
@@ -182,7 +185,15 @@ F0 7D 53 seq 4E idx c0 c1 c2 c3 c4 c5 c6 c7 F7   a kit name ('N')
 Status: `0x30` captured, `0x31` record found, `0x32` read failed, `0x33`
 read, `0x34` list checked, `0x39` sorted (before 0.5), `0` nothing captured.
 
-A dump follows the first pass, every rebuild and every sort. Events queue in an
+0.9 sends `B`, `C`, `P`, `S`, `R`, `E`, `k`, `@`, `#`, `m` and `t` and the 0.6
+replies, events and hits. The code-space cleanup in 0.9 dropped the 0.2 to
+0.3 diagnostics: `D` and `N` (the kit list dump), `G`, `K`, `I`, `J`, `V`,
+`W`, `X`, `L`, `M`, `Q`, `H`, `Z`, `A`, `F`, `Y`, and `T` and `U` (tempo and
+Up+Right, which only `spadlog.py` listed). The table keeps them for logs from
+older builds; 0.6's events report the same switches (kit, lock, S+, view,
+metronome, tempo, pedal mode).
+
+Up to 0.9 before the cleanup, a dump followed the first pass, every rebuild and every sort. Events queue in an
 67-packet ring (84 before 0.3O, 68 before 0.4), so they are kept from before USB is up. When the ring is full,
 new events are dropped and counted. The first batch is lost if the host has
 not set up the USB connection yet.
@@ -496,7 +507,7 @@ a load. It also logs `L` and `M` so the next log shows each load's progress.
   each glyph dropped, 1 px between glyphs, 3 px per space), with a 2-row up
   arrow below 280 and down arrow above 30. The tempo is not part of the kit.
   It is kept in the global settings record (`0x2F854` copies it to offset 2
-  of the block at `0x1000F9AC`, written to internal flash at `0xB000`) when
+  of the block at `0x1000F9AC`, written to the SPI flash chip at `0xB000`) when
   the stock writes those settings. A kit Save does not store it.
 - Up+Right was taken for the stock metronome key; it is not (see 0.3M):
   the stock has no such shortcut, and 0.3J..0.3L let it pass to pages that
@@ -535,7 +546,7 @@ about 30 routines, and most of them branch on "below 10 = built-in":
   `0x10002BB3`..`0x10002BB5` is the Save / Copy menu's working state (the
   `NN to NN` numbers `0x131C8` draws; `0x1EC68` takes the kit number from it
   for a save-as). The global settings record (`0x2F854`, 20 bytes and a sum
-  at `0x1000F9AC`, internal flash `0xB000`, read back by `0x2F930` at boot)
+  at `0x1000F9AC`, SPI flash `0xB000`, read back by `0x2F930` at boot)
   holds the metronome, tempo, trigger and hi-hat settings and a few kit
   fields (`+0x7ED3`, `+0x7ED6`..`+0x7ED9`), but no kit number; the unit starts
   on kit 1.
@@ -1690,7 +1701,7 @@ are busy off the home page and while a kit loads.
 | 17 | auto_shutdown | 0 OFF, 1 15 MIN, 2 60 MIN | `0x10002BF8`; `0x15EFA` re-arms the timer |
 
 Save globals calls the stock Save Global Settings (`0x2F854`, which writes the
-record in internal flash at `0xB000`), only from the home page. Saving a kit
+record to the external SPI flash chip at `0xB000`; see **Code space** under 0.9), only from the home page. Saving a kit
 writes the card through the stock Save/Copy menu's state machine, which 0.6
 does not drive: use the stock Save menu (Down + Right) for that.
 
@@ -1863,6 +1874,471 @@ evenly spaced, 1 px apart. The mark is 9 px wide instead of 11 (`KX + 3..11`). N
 
 Tests: the mark's columns, its width, the column after it clear, and the corners with the mirror and the lock.
 
+### 0.9
+
+VER `0x0490` (`V0.9`). **Training mode**: lessons from the card, a demo
+played by the unit itself, and a guided run that lights the next pads. The
+lesson format is in [lessons.md](lessons.md); the starter lessons are in
+`lessons/`.
+
+![Lesson list](img/train-list.png) ![Mode](img/train-mode.png)
+
+**Keys** (`trkey`, from `vkey`; `trpoll` every main-loop pass for the hold).
+
+- Left + Down held `LKLONG` (1 s, the same as the 0.8 lock) enters training:
+  the metronome's switch and the tempo are kept, the lesson list read, the
+  list screen shown (`trenter`). Held again, at any point in training, it
+  stops: guide off, tempo and metronome as they were (`trexit`). A short Left +
+  Down still toggles the play view; during training it does nothing.
+- List (mode 1): Up / Down move (9 rows, scrolling; a bad file marked `!`),
+  Right reads the lesson, sets its start tempo, switches the metronome on and
+  plays its demo (mode 2, the name flashes). A bad file shows `ERROR`, its name
+  and line on the bottom line instead.
+- Demo: Left back to the list (the metronome as it was), Right: the mode screen (3), the lesson's BPM,
+  signature and bars, `GUIDED` or `GUIDED, WAIT FOR ME` (Up / Down). Left back
+  to the list, Right starts (mode 4).
+- The tempo is the lesson's start BPM and the metronome on (switched through
+  its page's SWITCH routines, `trmet`, as 0.3M does); the grid comes back with a target mark (7x7, a ring with a 3 px cross,
+  `trmark`) in the kit cell's free top-right corner, `KX + 71..77`, `GY +
+  3..9`. On the list, demo and mode screens every key event is ours.
+
+![Guided grid with the target mark](img/train-grid.png)
+
+**The lesson clock** (`trtick`, every main-loop pass while training). It
+follows the metronome's beat clicks, as 0.4A does (the click time at `VS2 +
+56`): the first click takes the metronome's beat (`MBEAT`) so the lesson's
+bar starts on the metronome's bar, after a count-in; each click is the next
+beat, and the lesson loops. The step is beat x steps per beat plus the part of
+a beat since the click, `(now - click) x spb / (120000 / tempo)`. So the
+lesson runs only while the metronome does, at its tempo: Up / Down change both.
+
+**Demo playback** (`trnote`). Each step's notes go to the stock per-layer
+play `0x2B518(input, velocity)` with `PADP + 0x20C` set to the input, as the
+MIDI note-in path does (`0x1C5E4` -> `0x2C404`), with timer 1 (IRQ 2, the pad
+scan) held off around the call. Nothing plays while a kit loads (`LDSTATE`
+`0x10000370`, the kit flag 2, or `0x10002AA4`). Velocities: `g` 40, `x` 96,
+`X` 127. The hi-hat plays input 12 + its pedal state (12 open, 13 half, 14
+closed). The demo's own notes do not light the pads.
+
+**Guided** (mode 4).
+
+- The guide glow: the pads of the next step with notes, up to a beat ahead,
+  get `T_GUIDE[p]` = `GUIDE` = 6 of the 32 backlight levels (`GUIDE_PCT` 20 %,
+  a constant), silent. 0.5's `ledtick` takes the larger of its own level and
+  the guide (`trglev` at `lk_set`), so a hit still lights its pad full and
+  fades over the glow.
+- Hi-hat: a cell marked with a state (`c`, `h`, `o`) makes the hi-hat tile
+  blink that word (`trhh`; on SWITCH `OPN` stands for open and half-open,
+  `CLS` for closed); open and half-open make pad 8's guide pulse.
+- Kick and Ext inputs have no LED: their tile inverts for 120 ms (`TRFLT`) when
+  a note is due (`trflash`, beside 0.4A's out-of-time flash).
+- Hits (`trhit`, from `velhook` in the timer interrupt) go into an 8-entry
+  ring; `trtick` matches each to the nearest step with the 0.4A tolerance,
+  min(50 ms, 35 % of a 16th): the right input on time, early or late past the
+  tolerance, or wrong (no note there). Inputs 12..14 are the `HH` role; the
+  pedal (15, 16) is ignored. Counters per bar and totals (bars, on time,
+  early, late, wrong, expected) are kept for 0.9A/B.
+- At each bar's end the kit cell shows the bar's result for 2 s in place of
+  `BPM: n`, `on time/expected tempo` (`14/14 60`), and `t(5, ...)` is logged.
+- Wait for me: no clock; the step waits until every note of it has been hit
+  (wrong pads count, nothing moves), then the next one is guided.
+
+**Card.** The KITS scan's capture hook (`0x22CF6`) also notes a folder entry
+named `TRAIN` and keeps its cluster (`T_TCM` = `TRCL`, `T_TCL`); `post`
+clears it before each scan. `trscan` reads the folder as a file with the
+stock read `0x1E8B0` (2048 bytes, 64 entries), takes each `.TXT` (not deleted,
+a folder or a long-name entry), up to 24, sorted by 8.3 name, and reads each
+one through `trload` for its name and whether it is good. `trload` reads at
+most 4095 bytes into the kit scratch buffer and parses it into 12 rows of 128
+cells (one row per role).
+
+**SysEx** (0.6 protocol).
+
+| Cmd | Data | Reply |
+|---|---|---|
+| `60` | | the lessons (read from the card when training is off): count, error; then per lesson (`7F` items) number, bad, name (16) |
+| `61` | lesson 1.., [wait 0/1] | training on, the lesson read and started guided; `5` no such lesson, `7` rejected (`train state` has why) |
+| `62` | | training off -> 0 |
+| `63` | | mode (0 off, 1 list, 2 demo, 3 mode screen, 4 guided), lesson, lessons, wait, error, its line u14, tempo u14, start u14, goal u14, beats, steps a bar, bars, step (127 none), last bar on time, expected, totals 6 x u14, this bar's counters 4, name (16) |
+
+Event 10 reports each change: mode | lesson index << 3. `spadctl.py train
+list|start N [wait]|stop|state`. Log tag `t(event, value)`: 1 lessons shown
+(count), 2 off, 3 demo (lesson), 4 start (lesson | wait << 8), 5 bar (on time
+| expected << 8), 6 rejected (error | line << 8).
+
+RAM: `TR` = `0x20000C74`, 2560 bytes after 0.8's state, to `0x20001674`:
+state and counters (`+0..183`, magic `TRN9`), the folder (`+184`), the list
+(`+192`, 24 x 32), the cells (`+1024`, 12 x 128). The training code took the
+new code to `0x3F270` (25456 bytes from `0x38F00`, 3472 bytes left below
+`0x40000`); the cleanup in **Code space** below brings it to `0x3E69C` (22428
+bytes), which leaves 6500.
+
+Tests: the hold (a tick short and at 1 s, a short press, from power-on, one
+switch per press, the exit), the list, demo and mode keys, the metronome and
+tempo saved, set and restored (on and off before); the folder capture; the
+parser on a good file, the limits (4 bars of 32, 15-character names, 3/4 in
+12, a role continued) and 15 bad ones (each error and its line) and a failed
+read; all 24 starter lessons in `lessons/`, parsed by the firmware; demo notes,
+velocities, the hi-hat by pedal state and step timing against the clicks and
+count-in; the guide level and its lookahead, the hit lighting full over it,
+the pad 8 pulse; the hi-hat tile blink on SWITCH and VARIABLE; the Kick tile
+flash; the target mark's pixels; hit matching (on time, early, late, wrong,
+the hi-hat locations); the bar result and log; wait for me; the screens;
+SysEx `60`-`63` and event 10. With training off the grid is 0.8A's: all 66
+earlier doc images render identical with both builds, except the start-up
+banner.
+
+Not checked on the unit: everything above. In particular: reading a folder as
+a file through `0x1E8B0` (the stock reads only files), the peripheral SRAM
+being there up to `0x20001674` (2 x 16 KB on the larger LPC177x/8x parts),
+calling `0x2B518` from the main loop (the stock calls it from MIDI input in
+the main loop too, so it should), whether the first click's `MBEAT` lines the
+bar up with the metronome's, and the guide level (20 % may need 25).
+Known limits: a hit counted twice if the scanner reports it twice; a late hit
+in the last step counts in the next bar; a folder named `TRAIN` in another
+scanned folder could be taken instead of `KITS/TRAIN`.
+
+#### Code space
+
+Still 0.9 (VER `0x0490`): a cleanup before its release, to make room for 0.9A
+to 0.9C. What the unit does is unchanged; only debug log messages are gone.
+The new code shrinks from 25456 to 22428 bytes (`0x38F00`..`0x3E69C`), 3028
+bytes less; 6500 bytes are free below `0x40000` (3472 before).
+
+| Change | Bytes |
+|---|---|
+| 32-bit constants into `r0`..`r7` load from literal pools (2 bytes a load, the word shared) instead of `movw`/`movt` (8); constants below `0x10000` are one `movw` | about 1530 |
+| The 0.2 to 0.3 debug log messages (see **Debug log**), the kit list dump and `lognm`, the unused `kread` and its veneer, `states`, the view heartbeat counters and the H/Y/F/Q bookkeeping in `vloop` | about 900 |
+| The 0.6 code's branches: forced wide (`b.w`) in 0.6 to 0.9 because keystone might not widen a narrow one out of reach; keystone now sizes them and the build checks each one (below) | 504 |
+| The grid lines (12 fills) and the borders between inverted cells (19 tested fills, unrolled) become tables (`gridlines`, `borders`) walked by `fills` and `vborders`; the four bar outlines and the kit bar use one `frame` routine | 572 |
+| `emit` and `remit` share the USB-MIDI packet builder `mkpk` | 32 |
+
+Kept on purpose: the boot line `B`, the card scan's `C`, `P`, `S`, `R` and the
+ORDER.TXT result `E` (rare, and the 0.9C card writes may want them), `k`, `m`,
+`t`, `@` and `#`; the log ring and its framing, which the 0.6 replies share;
+the click counter at `VS2 + 60` (the tests read it). The view state bytes the
+dropped messages used (`VS + 20..27`, `+31`, `+38`, `HHMODE` bits 5 and 6) are
+no longer written; nothing else read them.
+
+**Checks in the build.** `check_refs` puts a label in front of every line that
+names a label (branches, `cbz`/`cbnz`, internal `bl`, `adr`, literal loads)
+and in front of every call to a firmware routine, assembles that source again
+(it must give the same bytes), and decodes the instruction at each label: each
+must reach the label it names. Keystone gets a `cbz` past its 126 bytes wrong
+without a word, and absolute calls 2 to over 1000 bytes off; those calls are
+now re-encoded at the addresses the labels give, not matched by order.
+`litpools` places a pool only after an unconditional branch, `bx` or
+`pop {..pc}`, in front of a label and never inside a `cbz` span; `poolplan`
+picks as few pools as keep every load within reach (all 343 loads are the
+2-byte form).
+
+**Tests.** The emulator suite passes with the checks of the dropped messages
+removed (the overflow and interleaving tests use `P` and `S` now).
+`firmware/test_same.py OLD NEW` runs the suite on NEW, then loads each build
+in turn into the same harness and compares: all 73 pictures and animations
+`render_docs.py` makes, byte for byte; 160 random play view states (flashed
+cells, bars, kit or none, loading, metronome, S+, lock, mirror, pedal), the
+framebuffer; a SysEx session over USB and 5-pin with every command, good and
+bad arguments, hits with the stream on, metrics, events, and the training
+commands with lessons on the card (the replies, events and hits, the 5-pin
+out queue, and the 0.5 to 0.9 state in the peripheral SRAM). Against the 0.9
+build before the cleanup: all identical. Against 0.8 and 0.8A it reports the
+differences.
+
+**Flash above `0x40000` (studied, not used).** The update's app record is
+named `ARM2_216k.bin` and is `0x36000` bytes: 216 KB, `0xA000`..`0x40000`, a
+fixed budget. Whether the chip has flash past it is not known from the app:
+it never asks (no IAP call at all, no part ID read, no sector table), and only
+needs 64 KB of main SRAM, which every LPC177x/8x with 256 or 512 KB flash has.
+Save Global (`0x2F854`) and the kit saves do not write internal flash: they
+write an external SPI NOR chip on SSP0 (`0x40088000`; commands `06` `05` `03`
+`20` `02` `AF` `52` `60`), so the app has no code that could rewrite its own
+flash, and no updater besides the bootloader's. The bootloader (not in the
+update file) programs from the header's offset, length and sum and an `.ini`
+per part (the 16 MB record's sets up the parallel NOR on EMC CS1; the app's
+`LDSP_ARM.ini` reads `[nothing]`). Whether it takes record 1's length as it is
+or a fixed 216 KB, and what it does past the end of a 256 KB part, cannot be
+seen. A longer image is therefore a risk without evidence either way: on a
+256 KB part sector 22 does not exist and the app would jump into nothing
+(recoverable while the updater still runs); a length or buffer overflow in
+the bootloader could stop the updater itself. Before trying, read the
+bootloader (over SWD). Until then more room is cheaper elsewhere: data in the
+SPI or parallel NOR, or tables in the peripheral SRAM.
+
+### 0.9A
+
+VER `0x0491` (`V0.9A`). What 0.9 did on the unit (2026-12-26): the lesson
+list showed the 24 lessons, guided training ran, but the demo played only the
+metronome, and Right on a lesson started the demo where a choice of training
+was expected. 0.9A makes the demo audible, adds the mode screen, and two kinds
+of run: graduation and free play.
+
+![Mode screen](img/train-mode.png) ![Free play](img/train-free.png) ![Graduation passed](img/train-grad.png)
+
+**Why the demo was silent.** The stock MIDI note-in handler (`0x1C5E4`, from
+the USB parser `0x1CD2A` and the 5-pin parser `0x1C3BC`) does three things for a
+note on: `0x2C404(note, velocity)`, which for each input whose note matches
+calls `0x2B518(input, velocity)`; then, for the same inputs (`0x1C35C` collects
+their voices from the table `0x34663`), the note callback
+`(*0x100002D0)(status & 0xF0, voice, velocity)`; then the pad's light,
+`0x150BC(0x363AE[pad], 8, 1)`. `0x2B518` only checks the input's sample
+files (the `LAYER A SOUND FILE ERROR` and `NO SD CARD` messages) and lights
+LEDs on those errors. The sound is the callback: `0x100002D0` is set at
+start-up by `0x1C250` from the table at `0x335D8` to `0x1AF2C`, which puts the
+three bytes into the sound engine's queue (the ring at `0x1000020C`). 0.9
+called `0x2B518` alone, so nothing reached the engine. The tests stubbed
+`0x2B518` and could not tell.
+
+**The demo** (`trdemo`, `trplay`, `trnote`, `trsnd`, `troff`).
+
+- Each note goes the way a MIDI note in goes: `trsnd(0x90, input, velocity)`
+  sends the input's voice through `*0x100002D0`, with timer 1 held off around
+  the call, then `0x150BC(0x363AE[pad], 8, 1)` lights the pad (0.5's `ledtap`
+  makes that a hit that fades); the hi-hat (inputs 12, 13, 14 by the cell's
+  state) lights pad 8. `0x2B518` is no longer called.
+- Note offs: the inputs played are kept in a mask (`T_DOFF`); the next step
+  sends `0x80` to each first, and so do the demo's end, Left, a start and the
+  exit (`troff`).
+- The demo keeps its own clock at the lesson's **goal** tempo: the step is
+  `(now - start) x steps per beat / (120000 / goal)`. The metronome is switched
+  off for it (the tempo is left alone) and comes back as it was on Left; a run
+  switches it on. It plays at least `DEMO_BARS` (4) bars and at least twice
+  through the lesson (a 1-bar lesson 4 times, a 4-bar lesson twice), then stops.
+- Nothing plays while a kit loads (as before).
+
+**Keys.** Right on a lesson opens the **mode screen** (mode 2 while the demo
+plays, 3 once it has ended) and starts the demo. The entries, 13 px apart from
+y 30, the chosen one inverted: `GUIDED`, `GUIDED, WAIT FOR ME`,
+`GRADUATION: TEMPO UP TO THE GOAL`, `FREE: NO GUIDE, EACH HIT MARKED`,
+`DEMO, AT THE GOAL TEMPO`. Up / Down choose (`T_MCUR`, kept for the next
+lesson), Right starts the run of that kind (`trstart(kind)`, mode 4) or, on
+DEMO, plays the demo again; Left goes back to the list. The bottom line reads
+`DEMO PLAYING.  LEFT: BACK  RIGHT: START` while it plays. The list's hint is
+now `UP/DOWN, RIGHT: CHOOSE`.
+
+**The kind of run** is `T_WAIT`: 0 guided, 1 wait for me (as 0.9), 2
+graduation, 3 free. All four take hits the same way: `trhit` from `velhook`
+while the mode is 4, matched in `trtick` (0.4A's tempo-scaled window); a pad
+with no note at the nearest step counts wrong, and `T_NHIT` counts every hit
+the scorer took (`train state` shows it, to see on the unit that hits arrive).
+
+**Graduation** (`trgrad`, from `trbar` at each bar's end).
+
+- No guide glow, no Kick / Ext tile flash, no hi-hat word; the click on; the
+  target mark and the bar's result in the kit cell as in guided.
+- A bar passes with at least `GRAD_PASS` (90 %) of its notes on time and wrong
+  hits at most `GRAD_WRONG` (10 %) of its notes. `GRAD_UP` (4) passing bars in
+  a row: the tempo `GRAD_STEP` (5) BPM up, not past the goal (`t(8, tempo)`).
+  `GRAD_DN` (2) bars in a row under `GRAD_LOW` (60 %): 5 down, not below the
+  start (`t(8, tempo)`). A bar in between resets both runs.
+- At the goal (or above), 4 passing bars in a row pass the lesson: `T_PASS`,
+  `t(7, lesson)`, event 10 (bit 10), and the kit cell reads `PASS 120` in place
+  of `BPM: 120` (the bar's result still shows for 2 s after each bar). The run
+  goes on; the tempo can still step down, the pass stays.
+
+**Free play.** No guide, no tempo steps. Each hit's verdict goes to its slot
+(pads 1-8 by role, Ext1 for `E1A`/`E1B`, Ext2, Kick): the slot's `V:` label is
+replaced by `G` (in time), `E` (early), `L` (late) or `X` (wrong), inverted in
+a 9 x 9 box (`trvtxt`), until `TRVERD` (2 s) after the last hit. The kit cell
+shows each bar's result as in guided. With training off `trvtxt` draws `V:`
+exactly as before.
+
+**SysEx and log.**
+
+| Cmd | Data | Reply |
+|---|---|---|
+| `61` | lesson 1.., [kind 0 guided, 1 wait, 2 graduation, 3 free] | as 0.9; kind 4 or more: range |
+| `63` | | as 0.9, the `wait` byte now the kind; after the name: passed, passing bars in a row, low bars in a row, hits the scorer took u14 |
+
+Event 10: mode | lesson index << 3 | kind << 8 | passed << 10. Log tag `t`:
+4 start (lesson | kind << 8), and new 7 graduation passed (lesson), 8
+graduation tempo (BPM). `spadctl.py train start N [guided|wait|grad|free]`;
+`train state` shows `kind`, `passed`, the two runs of bars and `hits_scored`;
+`spadlog.py` decodes `t` 7 and 8. Training modes in `spadctl`: `off`, `list`,
+`demo` (the mode screen, demo playing), `mode`, `run`.
+
+RAM: `T_PASS` at `TR + 182` (cleared with the state), and after the list at
+`TR + 960`: the two runs of bars, `T_NHIT`, `T_DOFF`, the last verdict's time,
+a verdict count and the 11 verdicts. Code: 23260 bytes from `0x38F00` to
+`0x3E9DC`, 832 more than 0.9; 5668 bytes left below `0x40000`.
+
+Tests: the mode screen's keys (the five entries, the ends, Right on DEMO, Left
+with the metronome as it was), the demo (at once, the goal tempo's steps, the
+voices through the MIDI-in callback, note offs at the next step and at the end
+and on Left, the pads lit, nothing while loading, 4 bars for a 1-bar lesson and
+twice for a 4-bar one), hits through `velhook` in all four kinds (the counters
+and `T_NHIT`), graduation (60-70 BPM: up at bars 4 and 8, passed at 12, the log,
+`PASS 70`; missed bars down 5 every 2, not below 60; a 75 % bar and a bar with
+too many wrong hits break the run), free play (the verdicts per slot, the
+inverted letters on pads and the Kick strip, gone after 2 s, the bar result),
+the mode screen's picture and SysEx `61`/`63`. `test_same.py --train-off`
+against the 0.9 build: every picture but the training ones and the banner, the
+160 random grid states and the SysEx session without the training commands and
+the version reply are identical.
+
+Not checked on the unit: everything above; in particular that `*0x100002D0`
+from the main loop with timer 1 held off sounds as a MIDI note in does (the
+stock calls it from the main loop, in the MIDI parsers), and whether a note off
+at the next step cuts a long sample short (the stock passes note offs it
+receives the same way).
+
+### 0.10
+
+Three SysEx commands for testing the unit from a host: keys and hits as if
+pressed and played, and the screen read back. With none of them used, 0.10
+does what 0.9A does.
+
+| Command | Data | Reply |
+|---|---|---|
+| `70` | [keys 0..15 [ms u14]] | keys injected (bit 0 Up, 1 Down, 2 Right, 3 Left), ms left before they are released (0: held until `70 00`). No data: the same, a query. `00` releases |
+| `71` | location 1..17, velocity 1..127 | location, velocity, the input the handler took + 1, 1 if the velocity stage ran; no input handler: busy |
+| `72` | [band 0..14] | one reply per band: band, frame counter u14, the band's 240 bytes packed (275 bytes); no data: all 15 bands |
+
+Event 11 (`keys`) is the injected keys, sent when they change, so a host sees
+a timed press end. A real key never sends it.
+
+**Keys.** The key scanner `0x149A0` reads the raw key byte through the pointer
+at `0x100027D0` (`ldr.w sb, [r0]`, then `ldrb r1, [sb], #1`, one byte) and
+keeps it in `KEYS` (`0x100027D4`) for the press, hold and release timing. Its
+one call, `bl 0x149A0` at `0x14F2E` in `0x14F1E`, runs from the main loop
+(`0xDDC2`), the menu loop (`0x16186`) and the USB storage loop (`0x2F78C`).
+0.10 replaces that call with `keyscan`. With keys injected it points
+`0x100027D0` at a copy of the raw byte OR'ed with them, calls the scanner and
+points it back. The real keys still work, and with nothing injected the stock
+call runs alone. Only the two scanner functions load the pointer (its two
+literal pool entries are at `0x14A88` and `0x14F50`), and the timer 0 key scan
+writes the raw byte without it, so swapping it for the call is safe. A timed
+injection is released by `keyscan` once it falls due, so it ends in a menu too,
+where the SysEx parser does not run. The injected keys go through the stock's
+own timing: a hold opens what the same hold opens (Left + Down for 1 s: the
+training list; Left + Right: the lock).
+
+**Hits.** The trigger scan in the timer 1 interrupt (`0x287F2`) builds a 32-byte
+event per hit (`0x283A4` for the hi-hat: byte 0, `+0x12` the scaled raw reading,
+`+0x19` the pedal state) and calls the input handler of the page shown,
+`*0x1000044C` (`0x2B9DA` on the home page). That handler reads only bytes 0,
+`+0x12` and `+0x19`, and dispatches on byte 0: `0x0C` the hi-hat, the input 12,
+13 or 14 from `+0x19` (open, half, closed); `0x0F` the pedal, input 15 (chick),
+or 16 (splash) when `0x1000045B` is set, which it then clears; any other value
+is the input itself (`0x2C0A2`). It stores the input in `*(0x100009A8) + 0x20C`
+and calls the velocity curve `0x2B9B4` from `velhook`. `71` builds such an event
+in its own buffer (locations 1..12 byte 0 = location - 1; 13..15 `0x0C` with
+the state; 16 and 17 `0x0F` with `0x1000045B` cleared or set for the call, then
+put back as it was) and calls the handler from the main loop with timer 1 held
+off, as a hit at that moment would run. `velhook` returns the requested
+velocity in place of the curve's, so the stock plays it at that velocity and
+the hit tempo (0.3O), the metronome count (0.4A), the backlight (0.5), the
+metrics and hit stream (0.6) and the training scorer (0.9) all take it as a
+real hit. All 17 locations can be injected. Two things differ from a real hit.
+The handler is called whatever page is shown, so off the home page the page's
+own handler gets it, as a real hit would. A pad in HAT mode plays its hi-hat
+location, but `hatpad` does not credit the pad's cell because the event is not
+in the pad's slot. The byte at `*(0x100009A8) + 0x210`, which `0x283A4` sets to
+the channel, is left alone: the handler does not read it.
+
+**Screen.** The framebuffer at `0xA0000000` is 240 x 120, 1 bit per pixel, in 15
+bands of 240 bytes (byte `band x 240 + x`, bit `y & 7` the row). A reply is
+`F0 7D 53 seq 'r' 72 00 band frame_hi frame_lo` and 275 bytes, `F7`: 286 bytes,
+longer than the reply builder takes (92), so `xband` builds it apart and queues
+it whole. The packing takes 7 bytes at a time: first a byte of their top bits
+(bit i = byte i's bit 7), then their low 7 bits (the last group has 2 bytes).
+The first band goes out at once if the reply ring has room (96 packets, and an
+event's kept free); `mxpoll` sends the rest, one a pass. Over 5-pin, a band
+waits until it fits whole in the 1024-byte out queue (about 0.1 s a band at
+31250 baud). The frame counter is the number of LCD pushes (both push hooks,
+`vd_push`), so if two bands carry different counters the screen changed
+between them. A new `72` replaces a dump still going.
+
+State: `0x20001674` (after 0.9's), magic `Z10A`. The banner clears the magic
+and the keys, the pending velocity and the frame counter at start-up.
+
+Code: 24088 bytes from `0x38F00` to `0x3ED18`, 828 more than 0.9A; 4840 bytes
+left below `0x40000`.
+
+Tests: Left + Down injected and held 1 s opens the training list as the same
+raw key byte does (the scanner stubbed to copy the byte it is pointed at), and
+the pointer is restored after each scan. Injected keys are OR'ed with real ones,
+`70 00` releases them, a timed press is released at its tick and not before, a
+query gives the ms left, event 11 is sent, and garbage state injects nothing.
+For hits: the stock bytes of `0x2B9DA`'s dispatch, then each of locations 1..17
+through a handler that follows it. Each gets input location - 1 at the velocity
+asked, with timer 1 held off. The metrics count them, `0x1000045B` is put back,
+there are range, length and busy errors, and a training run of each kind
+scores them as `hitt` does. For the screen: the frame counter on both pushes,
+15 bands that reassemble to the framebuffer, a single band, a push during the
+dump showing in the counter, and a band over 5-pin. `test_same.py` against
+0.9A, with 0.10 built at VER `0x0491` so the version cannot differ, is all
+identical.
+
+Host side: `spadctl.py keys`, `hit` and `screen`, and `spadctl.py test
+SCENARIO`, which runs a scenario from `firmware/scenarios/` (keys, hits,
+lesson bars played on time, expectations on `state` and `train state`,
+screenshots) and puts back what it changed. [testing.md](testing.md) has
+the steps and the scenarios. `test_forge_patch.py` runs four of them whole
+on the emulated unit and two up to the stock key events.
+
+Not checked on the unit: everything above. In particular, that the stock's key
+timing takes the swapped byte as a real one, and that calling the input handler
+from the main loop with timer 1 held off plays as a hit does. The stock calls it
+from that interrupt, which can preempt the main loop at any point, so it should.
+
+### 0.10A
+
+Fixes from the first tests on the unit. With no screen dump asked, 0.10A
+does what 0.10 does.
+
+**Screen.** On the unit, training redraws the screen on every LCD push, so
+the 15 bands of a `72` dump never came from one frame and `spadctl.py
+screen` gave up. Now the dump copies the framebuffer (3600 bytes) to
+`0x200017D4`, after 0.10's state in the peripheral SRAM, when it is asked
+for, and keeps the frame counter of that moment at `X10 + 18`. Every band
+is sent from the copy with that counter. A single band is copied the same
+way. The copy is a word loop of 900 in the main loop, where the screen is
+not being drawn.
+
+Code: 24132 bytes from `0x38F00` to `0x3ED44`, 44 more than 0.10; 4796
+bytes left below `0x40000`. The patch line on the start-up screen is 20
+characters (`HomeLab Forge V0.10A`), the first that long; it still ends
+before x 214.
+
+Host side ([testing.md](testing.md)):
+
+- The play view toggle is Down arriving while Left is held. Keys injected
+  in one `70` are set in one scan, and the stock scans Down before Left,
+  so Down came first and the toggle never fired. `press left>down` (and
+  `spadctl.py keys left>down`) injects Left, waits 60 ms, then Left + Down.
+  Pressed by hand as `keys left` and then, a call later, `keys left+down`,
+  Left was held alone for a second or more before Down came, and the second
+  toggle (off to on) did not fire. The emulator, with a model of the stock
+  key events, toggles both ways with Left then Down, so the likely cause is
+  what the stock does with a long Left hold on the home page with the view
+  off, which the emulator does not run. Real presses work both ways; the
+  patch's key handling is unchanged.
+- `play` keeps time with the error to the nearest lesson step (not the
+  bar), the median of the last 8 errors (not the mean), each hit's stream
+  message paired with the oldest hit at its location whether counted or
+  not, outliers dropped and the correction held within 40 % of a step and
+  150 ms. It stops at the bar after a graduation tempo step.
+- The emulator now models the metronome switch a run turns on, so the hit
+  stream counts the hits there too; before, no hit was counted in the
+  emulated runs and the correction never ran.
+- `pattern FILE` plays a pattern file of hits on schedule without waiting
+  for each reply; `scenarios/solo.txt` plays `patterns/solo.txt`.
+- `python3 -I spadctl.py test` finds `spadtest.py`.
+
+Tests: a dump while the screen changes between every band reassembles to
+the picture of when it was asked, with one frame counter. `hotkeys` and
+`training-menu` run whole on the emulator with a model of the stock's key
+events (presses in bit order, the second key type 2, a click on release
+unless a second key came, dispatched after the scan); Left + Down in one
+scan fails there as on the unit. `guided`, `graduation`, `free` and `solo`
+run with 4 ms of USB latency and +-3 ms of jitter on every message. 48
+`71` commands in one main-loop pass are all run and answered in order.
+`test_same.py` against 0.10, with 0.10A built at VER `0x04A0`, is all
+identical.
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called
@@ -1912,7 +2388,7 @@ A key that arrives while it is pending goes through to the page as usual
 `firmware/test_forge_patch.py` runs the new code in the unicorn emulator, with
 stubs for the firmware's own card read, scan, insert, USB tick, USB write,
 velocity routine, LCD push and screen command. It covers the log encoding,
-the busy flag, ring overflow, the dump, the rebuild hook, the ORDER.TXT
+the busy flag, ring overflow, the rebuild hook, the ORDER.TXT
 capture, the sort with good and bad files, and the play view: the power-on
 default, toggling and swallowing, the latch over a gesture, velocity capture,
 the drawn grid (lines, bars, right-aligned names), the strips, the pedal tile and its sampling, the fade, the layer a hit plays, redraw only on change, the
@@ -1922,4 +2398,5 @@ off. The sound engine's send routine `0x2918E` is stubbed and records the
 messages. With a second argument it
 renders the view with sample data to a PNG. `firmware/render_docs.py` imports
 the suite (it must pass) and renders the pictures in
-the README to `docs/img/`.
+the README to `docs/img/`. `firmware/test_same.py OLD NEW` checks that two
+builds draw and answer the same (see **Code space** under 0.9).

@@ -1,0 +1,30 @@
+# The patch's key combinations on the home page, injected with 70. Starts from S+, mirror,
+# lock and the play view off; the runner puts all four back as they were.
+expect train.mode == off
+set boost off
+set mirror off
+set lock off
+set grid off
+# Up + Down: S+ (sensitivity +3) on, and off again
+press up+down
+expect boost == on within 500
+press up+down
+expect boost == off within 500
+# Left + Right short: the pan mirror
+press left+right
+expect mirror == on within 500
+press left+right
+expect mirror == off within 500
+# Left + Right held 1 s: the kit lock (the mirror stays as it was)
+hold left+right 1300
+expect lock == on within 500
+expect mirror == off
+hold left+right 1300
+expect lock == off within 500
+# Left, then Down with Left held: the play view. The order matters: the toggle is Down while Left is held, and
+# keys set in one scan reach the stock Down first, so left>down presses Left a scan before Down
+press left>down
+expect grid == on within 500
+screenshot grid
+press left>down
+expect grid == off within 500

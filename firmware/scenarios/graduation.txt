@@ -1,0 +1,12 @@
+# Graduation of lesson 1: 4 bars in a row with 90 % of the notes on time raise the tempo by 5 BPM.
+expect train.mode == off
+train start 1 grad
+expect train.mode == run within 1000
+expect train.kind == grad
+expect train.tempo == train.bpm_start
+mark train
+# up to 8 bars: play stops at the bar after the tempo steps (it reads the tempo once)
+play current 8
+expect train.total_bars_done >= @train.total_bars_done + 4
+expect train.tempo == train.bpm_start + 5 within 3000
+screenshot graduation

@@ -1,0 +1,8 @@
+# Solo part: groups of three 16ths across 4/4 (an accent every third 16th),
+# tom 1 and snare taking turns, the kick on the beat. It comes round after 3 bars.
+NAME=3 OVER 4
+BPM=50-90
+SIG=4/4 GRID=16
+T1 : X-----X-----X--- | --X-----X-----X- | ----X-----X-----
+SN : -xxXxx-xxXxx-xxX | xx-xxXxx-xxXxx-x | xXxx-xxXxx-xxXxx
+KK : X---X---X---X--- | X---X---X---X--- | X---X---X---X---

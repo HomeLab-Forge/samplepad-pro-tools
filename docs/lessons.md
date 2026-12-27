@@ -40,7 +40,8 @@ and `:` are allowed.
 
 The guided, wait-for-me and free runs start at the start tempo; the demo plays
 at the goal tempo, and graduation (0.9A) raises the tempo from the start towards
-the goal as the bars pass.
+the goal as the bars pass (0.16: 2 BPM at a time, never down; see **Scoring and
+graduation**).
 
 ## Rows
 
@@ -90,6 +91,40 @@ On `HH` rows only, the hi-hat pedal state:
 
 Scoring does not look at velocity yet (planned: ghost below 64, normal 64-111,
 accent 112 or more).
+
+## Scoring and graduation
+
+Each hit is matched to the nearest step of the lesson's grid. It is on time
+when it is within the timing window of that step (the metronome menu's
+`WINDOW`, or the mode screen's `METRONOME HELP`), else early or late; a hit
+on a pad with no note at its step is wrong. The window is never wider than half
+a step, because a hit further off is nearer the next step.
+
+| Window | At 60 BPM | At 120 BPM | Notes |
+|---|---|---|---|
+| `GENTLE` (0.16, the power-on default) | ±200 ms | ±120 ms | twice EASY, at least ±80 ms |
+| `EASY` | ±100 ms | ±60 ms | (420 - 2 x BPM) / 3 ms, at least ±40 ms |
+| `NORMAL` | ±50 ms | ±44 ms | the 0.4A window |
+| `TIGHT` | ±25 ms | ±22 ms | half of NORMAL |
+
+The defaults suit players starting out or with limited fine motor control
+(0.16):
+
+- **Double hits.** A second hit on the same pad within 60 ms of a hit that was
+  scored, or within a third of the lesson's step when that is shorter (25 ms
+  for 16ths at 200 BPM), is not scored: not wrong, not an extra note. It still
+  sounds. The hi-hat's open, half-open and closed zones count as one pad. The
+  third of a step keeps fast repeated notes on one pad (16ths, rolls) scored:
+  two real notes are a whole step apart. A flam played on one pad counts once.
+- **Graduation** goes up 2 BPM after 4 passing bars in a row, up to the goal,
+  and never down: a bar that does not pass starts the count of 4 again at the
+  same tempo. A bar passes with 90 % of its notes on time and at most 10 %
+  wrong hits, or in `GENTLE` 70 % on time and at most 20 % wrong. At the goal,
+  4 passing bars show `PASS` in `NORMAL` or `TIGHT` and `GOAL` in `GENTLE` or
+  `EASY`.
+- **No flashing.** During a lesson a hit off the beat does not invert its pad
+  or tile (outside training it still does, 0.3P); the bar's score `on time /
+  notes` stays steady until the next bar's.
 
 ## Errors
 

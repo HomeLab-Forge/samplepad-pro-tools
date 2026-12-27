@@ -8,8 +8,9 @@
     python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
     python3 spadctl.py get globals       set global hh_open 100
-    python3 spadctl.py set window easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help;
-                                           power-on: easy, pulse, accent and dropout off; 0.13: also in the metronome menu)
+    python3 spadctl.py set window gentle|easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help;
+                                           power-on: gentle (0.16; easy before), pulse, accent and dropout off;
+                                           0.13: also in the metronome menu)
     python3 spadctl.py state             kits               metrics [reset]
     python3 spadctl.py stream on|off     events on|off      watch
     python3 spadctl.py keys left+down --ms 1200   keys left>down   hit sn 90   screen [--out FILE.png] [--text] [--half]  (0.10)
@@ -55,7 +56,7 @@ FOOT = ['STOP ALL', 'NEXT KIT', 'PREV KIT', 'TEMPO', 'CLICK']
 YESNO = ['YES', 'NO']
 CLOCK = ['OFF', 'SEND', 'RECEIVE']
 SHUTDOWN = ['OFF', '15 MIN', '60 MIN']
-WINDOWS = ['EASY', 'NORMAL', 'TIGHT']   # 0.11: the timing window
+WINDOWS = ['EASY', 'NORMAL', 'TIGHT', 'GENTLE']   # 0.11: the timing window (raw 0..2; 0.16: GENTLE 3, twice EASY)
 ONOFF0 = ['ON', 'OFF']
 # globals in id order: (name, names of the raw values or None, raw -> shown offset). Channels and the pad curve
 # are 0-based in the unit and shown 1-based as on its screen
@@ -175,7 +176,7 @@ def decode_state(d):
     if len(d) > 50:                       # 0.8: the pan mirror
         s['mirror'] = d[50]
     if len(d) > 62:                       # 0.11: the metronome help, the bar count, the last bar's drift (free play, the run)
-        s['window'] = WINDOWS[d[51]] if d[51] < 3 else d[51]
+        s['window'] = WINDOWS[d[51]] if d[51] < len(WINDOWS) else d[51]
         s['pulse'], s['accent'], s['dropout'] = 1 - d[52], 1 - d[53], d[54]
         s['settings_row'], s['bar'] = d[55], d[56]
         s['drift_hits'], s['drift_ms'] = d[57], get14(d, 58) - 8192
@@ -198,7 +199,7 @@ def decode_train(d):
     t['name'] = name(d[35:51])
     if len(d) > 55:                       # 0.9A: graduation passed, bars in a row, the hits the scorer took
         t['passed'], t['pass_streak'], t['low_streak'], t['hits_scored'] = int(d[51] == 1), d[52], d[53], get14(d, 54)
-        t['goal'] = int(d[51] in (1, 2))   # 0.11: the goal tempo reached with 4 passing bars; passed only with NORMAL or TIGHT
+        t['goal'] = int(d[51] in (1, 2))   # 0.11: the goal tempo reached with 4 passing bars; passed only with NORMAL or TIGHT (0.16: GENTLE as EASY)
     return t
 
 
@@ -684,7 +685,7 @@ def commands(args, a, verb, u, port, wait):
         for i, (k, v) in enumerate(decode_globals(ask('getglob')).items()):
             print('%-14s %s' % (k, show_global(i, v)))
     elif verb == 'set' and a[1] in SETTINGS:
-        # 0.11: set window easy|normal|tight, set pulse|accent|dropout on|off
+        # 0.11: set window easy|normal|tight (0.16: gentle), set pulse|accent|dropout on|off
         print(a[1], u.setting(a[1], a[2]))
     elif verb == 'set' and a[1] == 'global':
         i, v = global_value(a[2], a[3])

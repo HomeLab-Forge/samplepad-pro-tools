@@ -73,7 +73,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 |---|---|
 | ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back |
 | ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash | ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads |
-| ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +5 BPM after 4 good bars, `PASS` at the goal |
+| ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +2 BPM after 4 good bars, never slower, `PASS` at the goal |
 | ![Grid](docs/img/train-grid.png)<br>Training on: target icon solid, `COUNT 4` in the count-in | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 120 BPM |
 
 Lessons are text files in `KITS/TRAIN/` ([format](docs/lessons.md)); starter
@@ -90,12 +90,18 @@ is in `spadctl.py state` (0.12 took it off the screen).
 
 | | |
 |---|---|
-| ![Goal](docs/img/tile-kit-goal.png)<br>Goal tempo reached in EASY: `GOAL`; `PASS` needs NORMAL | ![Settings](docs/img/train-settings.png)<br>Mode screen → `METRONOME HELP`: Up / Down a row, Right changes it |
+| ![Goal](docs/img/tile-kit-goal.png)<br>Goal tempo reached in GENTLE or EASY: `GOAL`; `PASS` needs NORMAL | ![Settings](docs/img/train-settings.png)<br>Mode screen → `METRONOME HELP`: Up / Down a row, Right changes it |
 
-The settings: the timing window (EASY at power-on: about ±100 ms at 60 BPM,
-±60 ms at 120; NORMAL is the 0.4A window; TIGHT half of it), the beat on the
-pads, a louder 1, and a click that drops out every other bar (these three off at
-power-on). They are reset at power-on, and also set over SysEx (`spadctl.py set window easy`).
+The settings: the timing window (GENTLE at power-on, 0.16: about ±200 ms at 60
+BPM, ±120 ms at 120; EASY half of that; NORMAL is the 0.4A window; TIGHT half of
+it), the beat on the pads, a louder 1, and a click that drops out every other bar
+(these three off at power-on). They are reset at power-on, and also set over SysEx
+(`spadctl.py set window gentle`).
+
+Training is forgiving for players starting out or with limited fine motor control
+(0.16): a quick second hit on the same pad (a bounce) is not counted against you,
+graduation goes up 2 BPM at a time and never slows down, and a hit off the beat
+does not flash the pad during a lesson.
 
 | | |
 |---|---|

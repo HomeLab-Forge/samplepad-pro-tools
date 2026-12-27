@@ -128,6 +128,10 @@ first click louder, a full bar of count-in with its beat big in the kit cell, th
 or dragging, in ms) beside its score and, with no lesson, in place of 'BPM:', a timing window EASY / NORMAL / TIGHT
 (EASY at power-on; graduation's PASS needs NORMAL or TIGHT, EASY shows GOAL), and a click that drops out every other
 bar. The settings: the mode screen's METRONOME HELP, and SysEx globals 18..21.
+0.16 (VER 0x0500): forgiving training (docs/firmware.md, 0.16): a fourth window GENTLE, twice EASY, at power-on;
+graduation steps 2 BPM up and never down (GENTLE passes a bar at 70 % on time, 20 % wrong); a second hit on the same
+pad within min(60 ms, a third of the lesson's step) after a scored one is not scored; no out-of-time inversion of the
+cells while training.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -144,9 +148,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x04F1
+VER = 0x0500
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -682,9 +686,9 @@ TRSTR = [('t9z_title', 'TRAINING'), ('t9z_none', 'NO LESSONS IN KITS/TRAIN'),
          ('t9z_g4', 'FREE: NO GUIDE, EACH HIT MARKED'), ('t9z_g5', 'DEMO, AT THE GOAL TEMPO'),
          ('t9z_g6', 'METRONOME HELP'),   # 0.11: the sixth entry, and the settings screen's title
          ('t9z_dash', '-'), ('t9z_errs', '\0'.join(ERRNAMES)),
-         # 0.11: the settings screen: the rows, the values (EASY NORMAL TIGHT ON OFF), the window line, the keys
+         # 0.11: the settings screen: the rows, the values (EASY NORMAL TIGHT ON OFF; 0.16: GENTLE after TIGHT), the window line, the keys
          ('t9z_s1', 'WINDOW'), ('t9z_s2', 'BEAT ON THE PADS'), ('t9z_s3', 'LOUDER 1'), ('t9z_s4', 'CLICK EVERY OTHER BAR'),
-         ('t9z_vals', 'EASY\0NORMAL\0TIGHT\0ON\0OFF'), ('t9z_wat', 'WINDOW AT'), ('t9z_wbpm', 'BPM: +-'), ('t9z_ms', 'MS'),
+         ('t9z_vals', 'EASY\0NORMAL\0TIGHT\0GENTLE\0ON\0OFF'), ('t9z_wat', 'WINDOW AT'), ('t9z_wbpm', 'BPM: +-'), ('t9z_ms', 'MS'),
          ('t9z_h4', 'UP/DOWN, RIGHT: CHANGE.  LEFT: BACK')]
 TRDATA_BIN = (TRWORDS_BIN + CELLCH.encode() + bytes(CELLCODE) + bytes(VEL9)
               + b''.join(s.encode() + b'\0' for _, s in TRSTR))
@@ -705,13 +709,15 @@ T_STRK, T_LOW, T_NHIT, T_DOFF, T_FVT, T_FVN, T_FV = 960, 961, 962, 964, 968, 972
 K_GUIDED, K_WAIT, K_GRAD, K_FREE, MDEMO = range(5)    # T_WAIT is the kind of run; the mode screen's entries, DEMO last
 KINDS = ['guided', 'wait', 'grad', 'free']
 DEMO_BARS = 4             # the demo: at least this many bars and twice through the lesson
-GRAD_PASS, GRAD_WRONG, GRAD_LOW = 90, 10, 60          # % of the bar's notes: on time to pass, wrong at most, under: low
-GRAD_UP, GRAD_DN, GRAD_STEP = 4, 2, 5                 # passing bars in a row: tempo up; low bars in a row: down; BPM
-assert GRAD_PASS % 10 == 0 and GRAD_LOW % 10 == 0 and GRAD_WRONG == 10
+GRAD_PASS, GRAD_WRONG = 90, 10                        # % of the bar's notes: on time to pass, wrong at most
+GRAD_PASS_G, GRAD_WRONG_G = 70, 20                    # 0.16: the same in the window GENTLE
+GRAD_UP, GRAD_STEP = 4, 2                             # passing bars in a row: tempo up, BPM (0.16: 2, was 5; never down)
+assert GRAD_PASS % 10 == 0 and GRAD_PASS_G % 10 == 0 and GRAD_WRONG == 10 and GRAD_WRONG_G == 20
 TRVERD = 4000             # ticks free play's verdict marks stay after the last hit (2 s)
 VERDS = ['', 'G', 'E', 'L', 'X']   # the verdict: none (0.12: nothing; was 'V:'), in time, early, late, wrong
 VLAB_BIN = b''.join(v.encode().ljust(4, b'\0') for v in VERDS)
 TRDATA_BIN = TRWORDS_BIN + VLAB_BIN + TRDATA_BIN[len(TRWORDS_BIN):]   # t9vlab sits after t9words
+TRDATA_BIN += b'\0' * (len(TRDATA_BIN) & 1)   # 0.16: GENTLE made it odd
 assert len(TRDATA_BIN) % 2 == 0   # the code after it must start on a halfword (the build's disassembly skips the table)
 ABS = ABS + (LEDSET,)
 # ---- 0.10: test hooks over SysEx: key inject, hit inject, screen dump -------------------------------------------------
@@ -749,18 +755,23 @@ TRCLR11 = 1016            # trget's fresh state also clears T_DR .. here (0.14: 
 FV_ON = 1008              # 0.14: full level on (with SBON: fvon); cleared with a fresh state, so off at power-on
 EXTV = 1006               # 0.12A: TR + 1006, 1007: the last velocity of Ext1, Ext2 as hit (not faded), for their tiles
 assert TRCLR11 <= T_CELLS and T_DR >= T_FV + 11
-WINS = ['EASY', 'NORMAL', 'TIGHT']
+WINS = ['EASY', 'NORMAL', 'TIGHT', 'GENTLE']   # S_WIN 0..3 (0.16: GENTLE is 3, so 0..2 keep their SysEx values)
+W_GENTLE = 3              # 0.16: the window at power-on (trget); the settings screen cycles 3, 0, 1, 2 (wide to tight)
 EASY_A, EASY_MIN = 420, 40   # EASY: (EASY_A - 2 x BPM) / 3 ms, at least EASY_MIN: 60 BPM 100 ms, 120 60, 150 and up 40
 def tol_ms(bpm, win=1):
     n = min(TOL_MAX_MS, (TOL_PCT * 150 + bpm // 2) // bpm)
-    return n if win == 1 else n // 2 if win == 2 else max(EASY_MIN, (EASY_A - 2 * bpm) // 3)
+    e = max(EASY_MIN, (EASY_A - 2 * bpm) // 3)
+    return n if win == 1 else n // 2 if win == 2 else 2 * e if win == W_GENTLE else e
+DBL_MS = 60               # 0.16: a second hit on a pad within min(DBL_MS, a third of the lesson's step) of a scored
+                          # one is a double (a bounce or a shake of the hand), not scored
+T_DBLF = 6                # 0.16: the hit ring entry's byte set when the scorer took it as a double (it was spare)
 ACCENT = 40               # the bar's first beat this much louder (velocity, at most 127); the other clicks at most 127 - it
 PULSE_T, PULSE1, PULSE0 = 160, 12, 4   # the beat pulse: ticks (80 ms) after a beat click, its level on beat 1 and on the others
 MGAP = 8000               # ticks between beat clicks after which the bar count starts again (the metronome was off)
 MSET, MHELP = 5, 5        # the settings screen's mode, and its entry on the mode screen (after DEMO)
 MOUTB = [0x2C796, 0x2C7D4, 0x2C830, 0x2C868, 0x2C8A8, 0x2C8FE]   # the click callback's beat sends: ldr r3, [r3]; blx r3
 MOUTS = [0x2C808, 0x2C8D4]                                       # and its sends of a click between the beats
-GLOB = GLOB + [('window', 0, 0, 0, 2, TR + S_WIN), ('pulse', 0, 0, 0, 1, TR + S_NOPULSE), ('accent', 0, 0, 0, 1, TR + S_NOACC),
+GLOB = GLOB + [('window', 0, 0, 0, 3, TR + S_WIN), ('pulse', 0, 0, 0, 1, TR + S_NOPULSE), ('accent', 0, 0, 0, 1, TR + S_NOACC),
                ('dropout', 0, 0, 0, 1, TR + S_DROP)]   # 0.11: over SysEx 42 / 43 (pulse and accent: 0 on, 1 off)
 NGLOB = len(GLOB)
 GLOBTAB_BIN = b'GLBT' + b''.join(struct.pack('<BBBBI', k, a, lo, hi, ad) for _, k, a, lo, hi, ad in GLOB)
@@ -3876,10 +3887,13 @@ t9g_z:
     blo t9g_z
     movs r1, #0xFF
     strb r1, [r0, #{T_LES}]
-    @ 0.13: the beat pulse and the louder 1 off at power-on (their off flags set), as the drop-out; the window EASY
+    @ 0.13: the beat pulse and the louder 1 off at power-on (their off flags set), as the drop-out. 0.16: the window
+    @ GENTLE (0.11 to 0.15: EASY)
     movs r1, #1
     strb.w r1, [r0, #{S_NOPULSE}]
     strb.w r1, [r0, #{S_NOACC}]
+    movs r1, #{W_GENTLE}
+    strb.w r1, [r0, #{S_WIN}]
 t9g_out:
     pop {{r1, r2, pc}}
 
@@ -4120,7 +4134,7 @@ t9k_out:
     pop {{r1, r2, r3, r4, r5, pc}}
 t9k_set:
     @ 0.11: the settings screen: Up / Down the row (S_CUR), Right its next value (the window EASY, NORMAL, TIGHT;
-    @ the others off and on), Left back to the mode screen
+    @ the others off and on), Left back to the mode screen. 0.16: the window cycles 0..3, so GENTLE (3) to EASY
     add.w r3, r4, #{S_WIN}
     ldrb r0, [r3, #{S_CUR - S_WIN}]
     cmp r2, #{K_LEFT}
@@ -4146,7 +4160,7 @@ t9k_s2:
     adds r1, #1
     cmp r0, #0
     ite eq
-    moveq r2, #3
+    moveq r2, #{len(WINS)}
     movne r2, #2
     cmp r1, r2
     it hs
@@ -4540,9 +4554,10 @@ t9b_clr:
 
 trgrad:
     @ 0.9A graduation (kind 2), at a bar's end (its result in T_RM / T_RE, its wrong hits in T_BWR): the bar passes
-    @ with at least GRAD_PASS % of its notes on time and wrong hits at most GRAD_WRONG % of them. GRAD_UP passing
-    @ bars in a row: the tempo GRAD_STEP up, to the goal; there, the lesson passed (T_PASS, t(7, lesson)). GRAD_DN
-    @ bars in a row under GRAD_LOW %: GRAD_STEP down, not below the start. A tempo step logs t(8, tempo)
+    @ with at least GRAD_PASS % of its notes on time and wrong hits at most GRAD_WRONG % of them (0.16: GENTLE
+    @ GRAD_PASS_G %, GRAD_WRONG_G %). GRAD_UP passing bars in a row: the tempo GRAD_STEP up, to the goal; there, the
+    @ lesson passed (T_PASS, t(7, lesson)). A tempo step logs t(8, tempo). 0.16: a bar that fails only starts the
+    @ count again: the tempo never goes down (0.9A to 0.15: 2 bars under 60 %, 5 BPM down), T_LOW stays 0
     push {{r4, r5, r6, lr}}
     bl trget
     mov r4, r0
@@ -4554,15 +4569,18 @@ trgrad:
     movs r0, #10
     muls r6, r6, r0
     ldrb r1, [r4, #{T_BWR}]
+    ldrb.w r2, [r4, #{S_WIN}]
+    movs r3, #{GRAD_PASS // 10}
+    cmp r2, #{W_GENTLE}
+    itt eq
+    moveq r0, #{100 // GRAD_WRONG_G}
+    moveq r3, #{GRAD_PASS_G // 10}
     muls r1, r1, r0
     cmp r1, r5
     bhi t9r_fail
-    movs r0, #{GRAD_PASS // 10}
-    muls r0, r5, r0
-    cmp r6, r0
+    muls r3, r5, r3
+    cmp r6, r3
     blo t9r_fail
-    movs r0, #0
-    strb.w r0, [r4, #{T_LOW}]
     ldrb.w r0, [r4, #{T_STRK}]
     adds r0, #1
     strb.w r0, [r4, #{T_STRK}]
@@ -4575,15 +4593,17 @@ trgrad:
     ldrh.w r1, [r4, #{T_BPMHI}]
     cmp r0, r1
     blo t9r_up
-    @ 0.11: passed (1) with the window NORMAL or TIGHT, t(7, lesson); the goal reached in EASY (2), t(9, lesson)
+    @ 0.11: passed (1) with the window NORMAL or TIGHT, t(7, lesson); the goal reached in EASY (2), t(9, lesson).
+    @ 0.16: GENTLE as EASY
     ldrb.w r0, [r4, #{T_PASS}]
     cmp r0, #1
     beq t9r_out
     ldrb.w r1, [r4, #{S_WIN}]
+    subs r1, #1
     movs r2, #1
-    cmp r1, #0
-    it eq
-    moveq r2, #2
+    cmp r1, #2
+    it hs
+    movhs r2, #2
     cmp r0, r2
     beq t9r_out
     strb.w r2, [r4, #{T_PASS}]
@@ -4597,29 +4617,6 @@ t9r_up:
     cmp r0, r1
     it hi
     movhi r0, r1
-    b t9r_set
-t9r_fail:
-    movs r0, #0
-    strb.w r0, [r4, #{T_STRK}]
-    movs r0, #{GRAD_LOW // 10}
-    muls r0, r5, r0
-    cmp r6, r0
-    bhs t9r_ok
-    ldrb.w r0, [r4, #{T_LOW}]
-    adds r0, #1
-    cmp r0, #{GRAD_DN}
-    blo t9r_lset
-    movs r0, #0
-    strb.w r0, [r4, #{T_LOW}]
-    {mov32('r2', TEMPO)}
-    ldrh r2, [r2]
-    ldrh.w r1, [r4, #{T_BPMLO}]
-    subs r0, r2, #{GRAD_STEP}
-    cmp r0, r1
-    it lt
-    movlt r0, r1
-    cmp r0, r2
-    bhs t9r_out
 t9r_set:
     mov r5, r0
     bl settempo
@@ -4629,10 +4626,9 @@ t9r_log:
     movs r0, #{TRTAG}
     bl log
     b t9r_out
-t9r_ok:
+t9r_fail:
     movs r0, #0
-t9r_lset:
-    strb.w r0, [r4, #{T_LOW}]
+    strb.w r0, [r4, #{T_STRK}]
 t9r_out:
     pop {{r4, r5, r6, pc}}
 
@@ -4774,6 +4770,13 @@ t9t_hits:
     movs r0, #7
 t9t_role:
     mov r8, r0
+    @ 0.16: a double hit (trdbl) is taken, not scored: no wrong, no extra note, no verdict, no drift
+    mov r0, r2
+    mov r1, r11
+    mov r2, r9
+    bl trdbl
+    cmp r0, #0
+    bne t9t_hits
     ldrb r1, [r4, #{T_WAIT}]
     cmp r1, #{K_WAIT}
     beq t9t_hwait
@@ -5052,6 +5055,59 @@ t9t_nores:
 t9t_out:
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 
+trdbl:
+    @ 0.16: (the ring entry being scored, beat ticks, steps per beat) -> r0 1 when it is a double: another entry the
+    @ scorer took and scored (T_DBLF clear) on the same role, at most min(DBL_MS, a third of the lesson's step)
+    @ before it. The entry's T_DBLF is set to the answer. Entries not read yet are later (the difference wraps past
+    @ the limit), and the ring writer (trhit) never writes T_DBLF. r1..r3 change
+    push {{r4, r5, r6, r7, lr}}
+    mov r4, r0
+    add.w r2, r2, r2, lsl #1
+    {udiv('r6', 'r1', 'r2')}
+    cmp r6, #{2 * DBL_MS}
+    it hi
+    movhi r6, #{2 * DBL_MS}
+    ldrb r0, [r4, #4]
+    bl trrole
+    mov r7, r0
+    {mov32('r5', TR + T_HITS)}
+    add.w r3, r5, #64
+    movs r1, #0
+t9d_l:
+    cmp r5, r4
+    beq t9d_n
+    ldrb r0, [r5, #{T_DBLF}]
+    cbnz r0, t9d_n
+    ldrb r0, [r5, #4]
+    bl trrole
+    cmp r0, r7
+    bne t9d_n
+    ldr r0, [r4]
+    ldr r2, [r5]
+    subs r0, r0, r2
+    cmp r0, r6
+    it ls
+    movls r1, #1
+t9d_n:
+    adds r5, #8
+    cmp r5, r3
+    blo t9d_l
+    strb r1, [r4, #{T_DBLF}]
+    mov r0, r1
+    pop {{r4, r5, r6, r7, pc}}
+
+trrole:
+    @ 0.16: (input) -> r0 its training role as trtick takes it: inputs 0..11 themselves, the hi-hat 12..14 HH (7),
+    @ the pedal and the splash 0xFF. Only r0 changes
+    cmp r0, #12
+    blo t9o_out
+    cmp r0, #15
+    ite lo
+    movlo r0, #7
+    movhs r0, #0xFF
+t9o_out:
+    bx lr
+
 trglev:
     @ 0.9: from ledtick (level r0, pad r3) -> r0 the larger of it and the pad's guide level. r1..r3 kept
     push {{r1, r2, r3, lr}}
@@ -5070,12 +5126,13 @@ t9gl_out:
 
 trflash:
     @ 0.9: (strip 0 Ext1, 1 Ext2, 2 Kick) -> r0 non-zero when its tile is inverted: out of time (VS2 + 44 + 8 + strip,
-    @ flag 2) or a training hit due (T_FM)
+    @ flag 2; 0.16: not in a lesson, oot) or a training hit due (T_FM)
     push {{r4, lr}}
     mov r4, r0
     {mov32('r1', VS2 + 52)}
-    ldrb r1, [r1, r0]
-    and r1, r1, #2
+    ldrb r0, [r1, r0]
+    bl oot
+    mov r1, r0
     bl trget
     ldrb r0, [r0, #{T_FM}]
     lsrs r0, r4
@@ -5487,14 +5544,15 @@ t9s_sz:
     ldrb r0, [r6], #1
     cmp r0, #0
     bne t9s_sz
-    @ the value's string: the window 0..2; the pulse and the accent (kept as off) ON, OFF; the drop-out OFF, ON
+    @ the value's string: the window 0..3 (0.16: GENTLE 3); the pulse and the accent (kept as off) ON, OFF; the
+    @ drop-out OFF, ON
     add.w r0, r4, #{S_WIN}
     ldrb r0, [r0, r7]
     cbz r7, t9s_sv
-    adds r0, #3
+    adds r0, #{len(WINS)}
     cmp r7, #3
     it eq
-    rsbeq r0, r0, #7
+    rsbeq r0, r0, #{2 * len(WINS) + 1}
 t9s_sv:
     adr r2, t9z_vals
 t9s_vs:
@@ -9199,14 +9257,28 @@ vb_n:
     bne vb_l
     pop {{r4, r5, r6, r7, pc}}
 vbcell:
-    @ (cell) -> r0 non-zero when it is inverted (r4 = VS2 + 44, r5 = the kit)
+    @ (cell) -> r0 non-zero when it is inverted (r4 = VS2 + 44, r5 = the kit). 0.16: a group's flag through oot
     cmp r0, #0xFF
-    ittt ne
-    ldrbne r0, [r4, r0]
-    andne r0, r0, #2
-    bxne lr
+    beq vbc_kit
+    ldrb r0, [r4, r0]
+    b oot
+vbc_kit:
     mov r0, r5
     bx lr
+
+oot:
+    @ 0.16: (a group's hit flags) -> r0 its out-of-time flag (2) for the screen: 0 while a lesson runs (training
+    @ mode 4), so no cell or strip is inverted for a hit off the beat there (the scorer counts it; the metrics and
+    @ the hit stream still read the flag itself). Only r0 changes
+    push {{r1, lr}}
+    and r1, r0, #2
+    bl trget
+    ldrb r0, [r0, #{T_MODE}]
+    cmp r0, #4
+    ite eq
+    moveq r0, #0
+    movne r0, r1
+    pop {{r1, pc}}
 
 frame:
     @ (x, y, w, h): a 1 px rectangle outline: top, bottom, left, right
@@ -9378,10 +9450,11 @@ vg_bard:
     adds r1, r5, #5
     add.w r2, r6, #{L2}
     bl trvtxt
-    @ 0.3P: a hit out of time inverts the cell for FLASH ticks
+    @ 0.3P: a hit out of time inverts the cell for FLASH ticks (0.16: not while a lesson runs, oot)
     {mov32('r0', VS2 + 44)}
     ldrb r0, [r0, r4]
-    tst r0, #2
+    bl oot
+    cmp r0, #0
     beq vg_nofl
     adds r0, r5, #1
     adds r1, r6, #1
@@ -10497,8 +10570,9 @@ mbeat1:
 
 tolms:
     @ 0.11: (BPM) -> r0 the timing window in ms by the setting (S_WIN): NORMAL min(TOL_MAX_MS, TOL_PCT % of a 16th),
-    @ rounded, as 0.4A; TIGHT half of that; EASY (EASY_A - 2 x BPM) / 3, at least EASY_MIN. r1..r3 kept
-    push {{r1, r2, lr}}
+    @ rounded, as 0.4A; TIGHT half of that; EASY (EASY_A - 2 x BPM) / 3, at least EASY_MIN. 0.16: GENTLE twice EASY.
+    @ r1..r3 kept
+    push {{r1, r2, r3, lr}}
     mov r1, r0
     bl trget
     ldrb.w r2, [r0, #{S_WIN}]
@@ -10510,19 +10584,24 @@ tolms:
     movhi r0, #{TOL_MAX_MS}
     cmp r2, #1
     beq tl_out
-    bhi tl_half
+    cmp r2, #2
+    beq tl_half
     movs r0, #{EASY_MIN}
     cmp r1, #{(EASY_A - 3 * EASY_MIN) // 2}
-    bhs tl_out
+    bhs tl_easy
     movw r0, #{EASY_A}
     sub.w r0, r0, r1, lsl #1
-    movs r2, #3
-    {udiv('r0', 'r0', 'r2')}
+    movs r3, #3
+    {udiv('r0', 'r0', 'r3')}
+tl_easy:
+    cmp r2, #{W_GENTLE}
+    it eq
+    lsleq r0, r0, #1
     b tl_out
 tl_half:
     lsrs r0, r0, #1
 tl_out:
-    pop {{r1, r2, pc}}
+    pop {{r1, r2, r3, pc}}
 
 msil:
     @ 0.11: (TR) -> r0 1 when the metronome's bar is a silent one of the drop-out (S_DROP): bars 2, 4, 6 ... (T_BAR),
@@ -10796,8 +10875,11 @@ ABS = ABS + (MMQ, MMSET, MMFULL0, MMCUR0, FONTSET, CLRBANDS, *MMFIELDS)   # 0.13
 MMLABELS = ['DROPOUT:', 'PULSE:', 'ACCENT:', 'WINDOW:']
 MMLW = 9                  # 0.15A: bytes a label (the longest and its NUL; 0.13 had 16)
 assert max(len(t) for t in MMLABELS) < MMLW
-MMVALS = ['OFF', 'ON', 'EASY', 'NORMAL', 'TIGHT']
-MMITEMS = [(S_DROP - 1000, 0, 1), (S_NOPULSE - 1000, 1, 1), (S_NOACC - 1000, 1, 1), (S_WIN - 1000, 0, 2)]   # (TR + 1000 + n, kept as an off flag, max)
+MMVALS = ['OFF', 'ON', 'GENTLE', 'EASY', 'NORMAL', 'TIGHT']
+MMITEMS = [(S_DROP - 1000, 0, 1), (S_NOPULSE - 1000, 1, 1), (S_NOACC - 1000, 1, 1), (S_WIN - 1000, 1, 3)]
+# (TR + 1000 + n, k, max): the value shown is (byte + k) & max, so the off flags (k 1) show ON for 0, and the window
+# (0.16, k 1) shows GENTLE (3) first, then EASY, NORMAL, TIGHT (0..2); 0.13 to 0.15 had an off-flag bit in place of k
+assert all(mx in (1, 3) and k in (0, 1) for _, k, mx in MMITEMS) and len(MMVALS) == 2 + len(WINS)
 MMDATA_BIN = (bytes(b for n, inv, mx in MMITEMS for b in (n | inv << 4, mx)) + b''.join(t.encode().ljust(MMLW, b'\0') for t in MMLABELS)
               + b''.join(t.encode().ljust(6).ljust(8, b'\0') for t in MMVALS))
 def mm_asm():
@@ -10876,7 +10958,7 @@ mk_ours:
 
 mminc:
     @ 0.13: Right on one of ours: its next value (ON after OFF, NORMAL after EASY ...), Left the one before; they stop at
-    @ the ends, as the stock items do. The same bytes as the METRONOME HELP screen and SysEx globals 18..21
+    @ the ends, as the stock items do (0.16: the window GENTLE, EASY, NORMAL, TIGHT, in the order shown: mmitems' k). The same bytes as the METRONOME HELP screen and SysEx globals 18..21
     movs r3, #1
     b mm_step
 mmdec:
@@ -10896,18 +10978,16 @@ mm_step:
     addw r1, r1, #1000
     add r1, r0
     ldrb r0, [r1]
-    tst r3, #16
-    it ne
-    eorne r0, r0, #1
+    add.w r0, r0, r3, lsr #4
+    ands r0, r2
     adds r0, r0, r5
     it mi
     movmi r0, #0
     cmp r0, r2
     it gt
     movgt r0, r2
-    tst r3, #16
-    it ne
-    eorne r0, r0, #1
+    sub.w r0, r0, r3, lsr #4
+    ands r0, r2
     strb r0, [r1]
     movs r0, #2
     movs r1, #1
@@ -10945,13 +11025,14 @@ mr_l:
     strb r0, [r5, #4]
     bl trget
     adr.w r2, mmitems
-    ldrb.w r3, [r2, r4, lsl #1]
+    add.w r2, r2, r4, lsl #1
+    ldrb r3, [r2]
+    ldrb r2, [r2, #1]
     and r1, r3, #15
     addw r1, r1, #1000
     ldrb r1, [r0, r1]
-    tst r3, #16
-    it ne
-    eorne r1, r1, #1
+    add.w r1, r1, r3, lsr #4
+    ands r1, r2
     cmp r4, #3
     it eq
     addeq r1, #2

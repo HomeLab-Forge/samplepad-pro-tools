@@ -38,7 +38,7 @@ press right
 expect state.accent == 1 within 500
 press left
 expect state.accent == 0 within 500
-# WINDOW: EASY, NORMAL, TIGHT, and no further
+# WINDOW: EASY, NORMAL, TIGHT, and no further; Left back past EASY to GENTLE (0.16, the widest) and no further
 press down
 press right
 expect state.window == NORMAL within 500
@@ -50,6 +50,10 @@ screenshot metro-window
 press left
 press left
 expect state.window == EASY within 500
+press left
+expect state.window == GENTLE within 500
+press left
+expect state.window == GENTLE
 # Down after WINDOW: back to the stock SWITCH; the metronome stays as it was
 mark state
 press down

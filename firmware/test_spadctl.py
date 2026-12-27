@@ -141,6 +141,11 @@ pic = bytes((x * 7) & 0xFF for x in range(3600))
 dump = lambda frames: [band(b, frames[b], pic[b * 240:b * 240 + 240]) for b in range(15)]
 u = C.Unit(Fake([frm('r', 0x43, 0, 18, 0, 2)]))
 check('setting (0.11): set window tight -> SETGLOB 18 = 2, shown TIGHT', (u.setting('window', 'tight'), u.tr.sent), ('TIGHT', [C.build('setglob', 18, 0, 2)]))
+u = C.Unit(Fake([frm('r', 0x43, 0, 18, 0, 3)]))
+check('setting (0.16): set window gentle -> SETGLOB 18 = 3, shown GENTLE; state and globals show raw 3 as GENTLE',
+      (u.setting('window', 'gentle'), u.tr.sent, C.decode_state(st + [1] + [3, 1, 0, 1, 3, 5, 3] + C.u14(8192) + [7] + C.u14(8192))['window'],
+       C.show_global(17, 3), C.global_value('window', 'gen')),
+      ('GENTLE', [C.build('setglob', 18, 0, 3)], 'GENTLE', 'GENTLE', (18, 3)))
 u = C.Unit(Fake(dump([5] * 15)))
 check('screen (0.10): 15 bands, one frame: the picture', u.screen(), pic)
 u = C.Unit(Fake(dump([5] * 7 + [6] * 8), dump([6] * 14 + [7])))

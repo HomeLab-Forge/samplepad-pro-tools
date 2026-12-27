@@ -132,6 +132,8 @@ bar. The settings: the mode screen's METRONOME HELP, and SysEx globals 18..21.
 graduation steps 2 BPM up and never down (GENTLE passes a bar at 70 % on time, 20 % wrong); a second hit on the same
 pad within min(60 ms, a third of the lesson's step) after a scored one is not scored; no out-of-time inversion of the
 cells while training.
+0.17 (VER 0x0510): NOTES on the mode screen (docs/firmware.md, 0.17): as written, 1/4, 1/8 or 1/16, each step of the
+lesson that note value at the tempo, the lesson looped to whole bars; SysEx global 22.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -148,9 +150,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0500
+VER = 0x0510
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -678,6 +680,7 @@ VEL9 = [0, 40, 96, 127]   # the demo's velocity for ghost, normal, accent
 E_NOLES, E_READ, E_SYNTAX, E_NAME, E_CELL, E_VALUE, E_ROWS, E_LONG, E_EMPTY = range(1, 10)
 ERRNAMES = ['NO LESSONS', 'READ FAILED', 'SYNTAX', 'UNKNOWN NAME', 'BAD CELL', 'BAD VALUE', 'ROWS DIFFER',
             'TOO LONG', 'NO ROWS']
+NOTEVALS = ['AS WRITTEN', '1/4', '1/8', '1/16']   # 0.17: S_NOTES 0..3; 1..3 are 1 << (n - 1) steps a beat
 TRSTR = [('t9z_title', 'TRAINING'), ('t9z_none', 'NO LESSONS IN KITS/TRAIN'),
          ('t9z_h1', 'UP/DOWN, RIGHT: CHOOSE.  HOLD LEFT+DOWN: EXIT'), ('t9z_h2', 'DEMO PLAYING.  LEFT: BACK  RIGHT: START'),
          ('t9z_h3', 'LEFT: BACK  RIGHT: START'), ('t9z_err', 'ERROR'), ('t9z_line', 'LINE'),
@@ -685,6 +688,8 @@ TRSTR = [('t9z_title', 'TRAINING'), ('t9z_none', 'NO LESSONS IN KITS/TRAIN'),
          ('t9z_g2', 'GUIDED, WAIT FOR ME'), ('t9z_g3', 'GRADUATION: TEMPO UP TO THE GOAL'),
          ('t9z_g4', 'FREE: NO GUIDE, EACH HIT MARKED'), ('t9z_g5', 'DEMO, AT THE GOAL TEMPO'),
          ('t9z_g6', 'METRONOME HELP'),   # 0.11: the sixth entry, and the settings screen's title
+         ('t9z_g7', 'NOTES'),            # 0.17: the seventh entry, its value at x NOTEX
+         ('t9z_nv', 'AS WRITTEN\0' + '\0'.join(NOTEVALS[1:])),
          ('t9z_dash', '-'), ('t9z_errs', '\0'.join(ERRNAMES)),
          # 0.11: the settings screen: the rows, the values (EASY NORMAL TIGHT ON OFF; 0.16: GENTLE after TIGHT), the window line, the keys
          ('t9z_s1', 'WINDOW'), ('t9z_s2', 'BEAT ON THE PADS'), ('t9z_s3', 'LOUDER 1'), ('t9z_s4', 'CLICK EVERY OTHER BAR'),
@@ -753,8 +758,9 @@ S_WIN, S_NOPULSE, S_NOACC, S_DROP, S_CUR, T_BAR = 1000, 1001, 1002, 1003, 1004, 
 #   the metronome's bars since it started (0 its first; 0xFF from a run's start until the next bar)
 TRCLR11 = 1016            # trget's fresh state also clears T_DR .. here (0.14: up to the full velocity's bytes)
 FV_ON = 1008              # 0.14: full level on (with SBON: fvon); cleared with a fresh state, so off at power-on
+S_NOTES, W_GRID = 1009, 1010   # 0.17: the NOTES setting (0 as written, 1/4, 1/8, 1/16), the lesson's own GRID (trnotes)
 EXTV = 1006               # 0.12A: TR + 1006, 1007: the last velocity of Ext1, Ext2 as hit (not faded), for their tiles
-assert TRCLR11 <= T_CELLS and T_DR >= T_FV + 11
+assert TRCLR11 <= T_CELLS and T_DR >= T_FV + 11 and FV_ON < S_NOTES < W_GRID < TRCLR11
 WINS = ['EASY', 'NORMAL', 'TIGHT', 'GENTLE']   # S_WIN 0..3 (0.16: GENTLE is 3, so 0..2 keep their SysEx values)
 W_GENTLE = 3              # 0.16: the window at power-on (trget); the settings screen cycles 3, 0, 1, 2 (wide to tight)
 EASY_A, EASY_MIN = 420, 40   # EASY: (EASY_A - 2 x BPM) / 3 ms, at least EASY_MIN: 60 BPM 100 ms, 120 60, 150 and up 40
@@ -769,10 +775,14 @@ ACCENT = 40               # the bar's first beat this much louder (velocity, at 
 PULSE_T, PULSE1, PULSE0 = 160, 12, 4   # the beat pulse: ticks (80 ms) after a beat click, its level on beat 1 and on the others
 MGAP = 8000               # ticks between beat clicks after which the bar count starts again (the metronome was off)
 MSET, MHELP = 5, 5        # the settings screen's mode, and its entry on the mode screen (after DEMO)
+MNOTES = 6                # 0.17: the NOTES entry, the last; the entries 11 px apart from y MY0 (0.9A to 0.16: 13 from 30)
+MY0, MDY, NOTEX = 28, 11, 80
+assert MY0 + MDY * MNOTES + 9 < 107
 MOUTB = [0x2C796, 0x2C7D4, 0x2C830, 0x2C868, 0x2C8A8, 0x2C8FE]   # the click callback's beat sends: ldr r3, [r3]; blx r3
 MOUTS = [0x2C808, 0x2C8D4]                                       # and its sends of a click between the beats
 GLOB = GLOB + [('window', 0, 0, 0, 3, TR + S_WIN), ('pulse', 0, 0, 0, 1, TR + S_NOPULSE), ('accent', 0, 0, 0, 1, TR + S_NOACC),
                ('dropout', 0, 0, 0, 1, TR + S_DROP)]   # 0.11: over SysEx 42 / 43 (pulse and accent: 0 on, 1 off)
+GLOB = GLOB + [('notes', 0, 0, 0, 3, TR + S_NOTES)]     # 0.17: global 22
 NGLOB = len(GLOB)
 GLOBTAB_BIN = b'GLBT' + b''.join(struct.pack('<BBBBI', k, a, lo, hi, ad) for _, k, a, lo, hi, ad in GLOB)
 
@@ -4101,6 +4111,15 @@ t9k_m2r:
     bne t9k_m3u
     cmp r0, #{MDEMO}
     beq t9k_dm
+    @ 0.17: NOTES: the next value (as written, 1/4, 1/8, 1/16, as written), the demo again in it (trdemo, trnotes)
+    cmp r0, #{MNOTES}
+    bne t9k_nh
+    ldrb.w r0, [r4, #{S_NOTES}]
+    adds r0, #1
+    and r0, r0, #3
+    strb.w r0, [r4, #{S_NOTES}]
+    b t9k_dm
+t9k_nh:
     @ 0.11: METRONOME HELP: the settings screen (the demo stops, the metronome stays off)
     cmp r0, #{MHELP}
     bne t9k_st
@@ -4123,7 +4142,7 @@ t9k_m3u:
 t9k_m3d:
     cmp r2, #{K_DOWN}
     bne t9k_sw
-    cmp r0, #{MHELP}
+    cmp r0, #{MNOTES}
     bhs t9k_sw
     adds r0, #1
 t9k_mset:
@@ -4203,6 +4222,7 @@ trdemo:
     @ clock from now (trtick)
     push {{r4, lr}}
     bl troff
+    bl trnotes
     bl trget
     mov r4, r0
     movs r0, #0
@@ -4238,8 +4258,10 @@ trstart:
     pop {{r4, pc}}
 
 trgo:
-    @ 0.9: the lesson's start tempo, the metronome on, the clock and counters from the start
+    @ 0.9: the lesson's start tempo, the metronome on, the clock and counters from the start. 0.17: the steps as
+    @ NOTES has them (trnotes)
     push {{r4, lr}}
+    bl trnotes
     bl trget
     mov r4, r0
     ldrh.w r0, [r4, #{T_BPMLO}]
@@ -4278,6 +4300,62 @@ trgo:
     ldrb r0, [r4, #{T_HW}]
     strb r0, [r4, #{T_HR}]
     pop {{r4, pc}}
+
+trnotes:
+    @ 0.17: the lesson's steps as the NOTES setting (S_NOTES) has them: as written (0) its GRID (W_GRID) a bar; 1/4,
+    @ 1/8, 1/16 (1..3) 1, 2, 4 steps a beat, so beats << (n - 1) a bar. T_GRID and T_SPB from that; T_NBARS the bars
+    @ until the lesson and the bar line start together again: T_NSTEPS / gcd(T_NSTEPS, T_GRID) (as written: the
+    @ lesson's bars). Nothing without a lesson. r0..r3 change
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    ldrb.w r0, [r4, #{T_NSTEPS}]
+    cbz r0, t9q_out
+    ldrb.w r1, [r4, #{W_GRID}]
+    ldrb.w r2, [r4, #{T_BEATS}]
+    ldrb.w r3, [r4, #{S_NOTES}]
+    cbz r3, t9n_g
+    subs r3, #1
+    lsl.w r1, r2, r3
+t9n_g:
+    strb.w r1, [r4, #{T_GRID}]
+    {udiv('r3', 'r1', 'r2')}
+    strb.w r3, [r4, #{T_SPB}]
+    mov r3, r0
+t9n_gcd:
+    {udiv('r2', 'r3', 'r1')}
+    mls r2, r2, r1, r3
+    mov r3, r1
+    movs r1, r2
+    bne t9n_gcd
+    {udiv('r0', 'r0', 'r3')}
+    strb.w r0, [r4, #{T_NBARS}]
+t9q_out:
+    pop {{r4, pc}}
+
+trexp:
+    @ 0.17: (bar, 0-based) -> r0 the notes it expects: the roles with a note on each of its T_GRID steps, the lesson
+    @ looped (tridx). 0.9 to 0.16 counted them at load into T_BEXP, which a bar of another length cannot use.
+    @ r1..r3 change
+    push {{r4, r5, r6, r7, lr}}
+    {mov32('r4', TR)}
+    ldrb.w r5, [r4, #{T_GRID}]
+    mul r6, r0, r5
+    add r5, r6
+    movs r7, #0
+t9x_l:
+    mov r0, r6
+    bl tridx
+    bl trmsk
+t9x_c:
+    lsrs r0, r0, #1
+    adc r7, r7, #0
+    bne t9x_c
+    adds r6, #1
+    cmp r6, r5
+    blo t9x_l
+    mov r0, r7
+    pop {{r4, r5, r6, r7, pc}}
 
 trhit:
     @ 0.9: from velhook in the timer 1 interrupt (input, velocity): while a lesson runs, the hit and its time go into
@@ -4507,8 +4585,9 @@ trbar:
     ldrb r0, [r4, #{T_WAIT}]
     cmp r0, #{K_WAIT}
     beq t9b_clr
-    adds r1, r4, r5
-    ldrb.w r1, [r1, #{T_BEXP}]
+    mov r0, r5
+    bl trexp
+    mov r1, r0
     ldrb r0, [r4, #{T_BM}]
     cmp r0, r1
     it hi
@@ -5043,6 +5122,8 @@ t9t_nores:
     eorlt r6, r6, r1, lsl #22
     ldr.w r1, [r4, #{S_WIN}]
     eors r6, r1
+    ldrb.w r1, [r4, #{S_NOTES}]
+    eor r6, r6, r1, lsl #13
     ldrb.w r1, [r4, #{S_CUR}]
     eor r6, r6, r1, lsl #5
     ldr r1, [r4, #{T_DSIG}]
@@ -5491,9 +5572,10 @@ t9s_mode:
     ldrb.w r2, [r4, #{T_GRID}]
     movs r1, #16
     bl trpnum
-    @ 0.9A: the entries (GUIDED, WAIT FOR ME, GRADUATION, FREE, DEMO) 13 px apart from y 30, the chosen one inverted
+    @ 0.9A: the entries (GUIDED, WAIT FOR ME, GRADUATION, FREE, DEMO) 13 px apart from y 30, the chosen one inverted.
+    @ 0.17: seven (NOTES last, its value at NOTEX), MDY px apart from MY0
     adr r6, t9z_g1
-    movs r7, #30
+    movs r7, #{MY0}
 t9s_me:
     mov r2, r6
     movs r0, #10
@@ -5503,13 +5585,27 @@ t9s_mz:
     ldrb r0, [r6], #1
     cmp r0, #0
     bne t9s_mz
-    adds r7, #13
-    cmp r7, #{30 + 13 * 6}
+    adds r7, #{MDY}
+    cmp r7, #{MY0 + MDY * (MNOTES + 1)}
     blo t9s_me
+    adr.w r2, t9z_nv
+    ldrb.w r0, [r4, #{S_NOTES}]
+t9s_nn:
+    cbz r0, t9s_nd
+t9s_nz:
+    ldrb r1, [r2], #1
+    cmp r1, #0
+    bne t9s_nz
+    subs r0, #1
+    b t9s_nn
+t9s_nd:
+    movs r0, #{NOTEX}
+    movs r1, #{MY0 + MDY * MNOTES}
+    bl ptext
     ldrb r0, [r4, #{T_MCUR}]
-    movs r1, #13
+    movs r1, #{MDY}
     muls r1, r0, r1
-    adds r1, #28
+    adds r1, #{MY0 - 2}
     movs r0, #0
     movs r2, #240
     movs r3, #11
@@ -6111,27 +6207,9 @@ t9l_have:
     bhi t9l_long
     strb.w r0, [r4, #{T_NSTEPS}]
     strb.w r2, [r4, #{T_NBARS}]
-    @ the notes each bar expects
-    movs r2, #0
-    str.w r2, [r4, #{T_BEXP}]
-t9l_e:
-    mov r0, r2
-    bl trmsk
-    movs r3, #0
-t9l_ec:
-    lsrs r0, r0, #1
-    adc r3, r3, #0
-    bne t9l_ec
-    ldrb.w r1, [r4, #{T_GRID}]
-    {udiv('r0', 'r2', 'r1')}
-    add r0, r4
-    ldrb.w ip, [r0, #{T_BEXP}]
-    add ip, r3
-    strb.w ip, [r0, #{T_BEXP}]
-    adds r2, #1
-    ldrb.w r0, [r4, #{T_NSTEPS}]
-    cmp r2, r0
-    blo t9l_e
+    @ 0.17: the lesson's own GRID, for trnotes (the notes each bar expects: trexp at the bar's end; 0.9 to 0.16
+    @ counted them here into T_BEXP)
+    strb.w r1, [r4, #{W_GRID}]
     ldr r0, [sp, #4]
     strb r0, [r4, #{T_LES}]
     movs r0, #0
@@ -9352,7 +9430,7 @@ dirtyall:
 {vg_hsel_asm()}
 vgrid:
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
-    sub sp, #16
+    sub sp, #20
     mov r11, r0
     adr r0, gridlines
     movs r1, #{len(GRIDLINES)}
@@ -9585,12 +9663,25 @@ vg_bpm:
     b vg_beats
 vg_les:
     @ a lesson runs: the tempo at the left, the bar's result (bpmpre: 'matched/expected', PASS, GOAL, COUNT n) right-aligned;
-    @ ' BPM' is left out when the two would come closer than a space (only past 99 notes a bar or at 280 BPM in the count-in)
-    add r0, sp, #8
+    @ ' BPM' is left out when the two would come closer than a space (only past 99 notes a bar or at 280 BPM in the count-in).
+    @ 0.17: with NOTES set, ' 1/4', ' 1/8' or ' 1/16' in place of ' BPM' (left out the same way); bpmpre's text at sp + 12
+    bl trget
+    ldrb.w r1, [r0, #{S_NOTES}]
+    cbz r1, vg_lb
+    {mov32('r2', int.from_bytes(b' 1/\0', 'little'))}
+    str r2, [r6]
+    movs r0, #2
+    lsls r0, r1
+    adds r1, r6, #3
+    bl trdec
+    movs r1, #0
+    strb r1, [r0]
+vg_lb:
+    add r0, sp, #12
     bl bpmpre
     movs r0, #0
     movs r1, #200
-    add r2, sp, #8
+    add r2, sp, #12
     bl ptext
     rsb r8, r0, #{KX + CW - 2}
     movs r0, #0
@@ -9608,7 +9699,7 @@ vg_les:
     bl ptext
     mov r0, r8
     movs r1, #{KY + 14}
-    add r2, sp, #8
+    add r2, sp, #12
     bl ptext
 vg_beats:
     @ 0.12: a circle per beat of the metronome's bar (nbeats: the stock time signature, 1..9), the beat of the last
@@ -9682,7 +9773,7 @@ vg_out:
     movs r2, #{CW - 1}
     movs r3, #{KH - 1}
     bl xfill
-    add sp, #16
+    add sp, #20
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 
     .align 2

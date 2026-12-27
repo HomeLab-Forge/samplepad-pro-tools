@@ -71,7 +71,7 @@ Details are in [docs/firmware.md](docs/firmware.md).
 
 | | |
 |---|---|
-| ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back |
+| ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back. NOTES (0.17): Right plays the lesson as 1/4, 1/8 or 1/16 notes |
 | ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash | ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads |
 | ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +2 BPM after 4 good bars, never slower, `PASS` at the goal |
 | ![Grid](docs/img/train-grid.png)<br>Training on: target icon solid, `COUNT 4` in the count-in | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 120 BPM |

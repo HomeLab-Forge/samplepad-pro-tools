@@ -3049,6 +3049,80 @@ explicitly, so the new power-on window does not show there).
 
 Not checked on the unit: everything above.
 
+### 0.17
+
+VER `0x0510` (`V0.17`). NOTES: a lesson's pattern played as quarters, 8ths or
+16ths, so a rudiment written once (one step per stroke) can be practised at
+each note value. The lesson format is unchanged; [lessons.md](lessons.md#notes-one-pattern-as-quarters-8ths-or-16ths-017)
+has an example.
+
+**The setting.** `S_NOTES` (`TR + 1009`): 0 as written, 1 `1/4`, 2 `1/8`, 3 `1/16`.
+It is cleared with a fresh training state, so every power-on starts as written.
+The mode screen has a seventh entry, `NOTES`, with its value at x 80; Right on
+it steps the value (wrapping) and starts the demo again. The entries are now 11
+px apart from y 28 (13 from 30 before), so seven fit above the hint line. Over
+SysEx it is global 22 (0..3), so the globals reply has 22 entries.
+
+![Mode screen](img/train-mode.png)
+
+**The steps** (`trnotes`, called by `trdemo` and `trgo`, so by every demo and
+run start, including `train start` over SysEx). The loader keeps the lesson's
+own GRID in `W_GRID` (`TR + 1010`). As written, `T_GRID` is that; otherwise
+`T_GRID` = beats << (n - 1) (1, 2 or 4 steps a beat). `T_SPB` = `T_GRID` /
+beats, and `T_NBARS` = `T_NSTEPS` / gcd(`T_NSTEPS`, `T_GRID`): the bars until the
+pattern and the bar line start together again (as written: the lesson's bars).
+Everything that times or scores a step already took `T_SPB`, `T_GRID`, `T_NBARS`
+and `tridx` (the step mod `T_NSTEPS`), so the demo, the guide (a beat ahead),
+the hi-hat and Kick / Ext cues, the scorer, the 0.12A early-downbeat rule, the
+count-in and graduation follow without change. The beat circles show the
+metronome's beats, which the bar keeps.
+
+| Lesson | As written | `1/4` | `1/8` | `1/16` |
+|---|---|---|---|---|
+| 4 steps, GRID 4 in 4/4 (a rudiment) | 4 a bar, 1 bar | 4, 1 | 8, 1 (twice) | 16, 1 (4 times) |
+| 16 steps, GRID 16 | 16, 1 | 4, 4 | 8, 2 | 16, 1 |
+| 12 steps, GRID 12 (triplets) | 12, 1 | 4, 3 | 8, 3 | 16, 3 |
+| 6 steps, GRID 6 in 3/4 | 6, 1 | 3, 2 | 6, 1 | 12, 1 |
+
+**A bar's notes** (`trexp`). 0.9 to 0.16 counted each bar's expected notes at
+load into `T_BEXP` (4 bytes, `MAXBARS`). A re-timed lesson can run to many more
+bars (two bars of 16ths at `1/4` are 8), so `trbar` now counts them at the bar's
+end: the roles with a note on each of its `T_GRID` steps, through `tridx`. As
+written that is the same count; the load-time loop is gone and `T_BEXP` is
+unused.
+
+**The kit tile.** While a run is on and NOTES is set, the stat line reads
+`60 1/8` in place of `60 BPM`, and leaves the value out where it leaves ` BPM`
+out (the result would come closer than a space). The tile's text buffer grew
+from 16 to 20 bytes so `280 1/16` and `128/128` both fit.
+
+**Host.** `spadctl.py set notes as_written|1/4|1/8|1/16` and `get globals`; the
+runner takes `set notes ...` and puts it back. `scenarios/notes.txt` starts
+lesson 1 at `1/4` and `1/16` and checks the steps a bar in `train state`.
+
+Code: 24744 bytes to `0x3EFA8`, 212 more than 0.16; 4184 bytes left below
+`0x40000`.
+
+Tests: steps a bar, a beat and bars for four lessons at each value; the step
+a beat and 1/4 or 3/4 into it at each value; scoring at `1/16` (16 / 16, every
+other 8 / 16) and `1/4` (4 / 4, 16ths off the beats early or late); each bar's
+expected notes for a lesson looped over 4 bars; the guide at `1/4`; the kit
+tile's `60 1/16`, `60 1/4`, `60 BPM` as written and the crowded case; the mode
+screen's NOTES entry, its values and the demo restarting in them; the demo at
+`1/4`; graduation at `1/4`; global 22 and `train start` applying it; the
+`notes` scenario. Older tests: the globals reply has 22 entries, the mode
+screen's entries are 11 px apart, the runner's put-back list includes `notes`.
+
+`test_same.py` against 0.16: `start.png` (the version), `train-mode.png` and
+`anim-train-menu.gif` (the seventh entry, the entries 11 px apart); in the
+SysEx session the version reply (`0.17`, the same length) and the globals
+replies, one entry longer, so the 5-pin out queue and the reply buffers after
+them differ; in the training session the replies are the same and the training
+state differs only in its bytes: `T_BEXP` is no longer written and `W_GRID` is.
+The 160 random play view states and the 31 training list screens are the same.
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

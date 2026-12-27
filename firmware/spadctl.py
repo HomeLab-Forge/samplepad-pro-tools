@@ -11,6 +11,7 @@
     python3 spadctl.py set window gentle|easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help;
                                            power-on: gentle (0.16; easy before), pulse, accent and dropout off;
                                            0.13: also in the metronome menu)
+    python3 spadctl.py set notes as_written|1/4|1/8|1/16   (0.17: each lesson step as that note, from the next start)
     python3 spadctl.py state             kits               metrics [reset]
     python3 spadctl.py stream on|off     events on|off      watch
     python3 spadctl.py keys left+down --ms 1200   keys left>down   hit sn 90   screen [--out FILE.png] [--text] [--half]  (0.10)
@@ -58,6 +59,7 @@ CLOCK = ['OFF', 'SEND', 'RECEIVE']
 SHUTDOWN = ['OFF', '15 MIN', '60 MIN']
 WINDOWS = ['EASY', 'NORMAL', 'TIGHT', 'GENTLE']   # 0.11: the timing window (raw 0..2; 0.16: GENTLE 3, twice EASY)
 ONOFF0 = ['ON', 'OFF']
+NOTES = ['AS WRITTEN', '1/4', '1/8', '1/16']   # 0.17: the training NOTES setting
 # globals in id order: (name, names of the raw values or None, raw -> shown offset). Channels and the pad curve
 # are 0-based in the unit and shown 1-based as on its screen
 GLOBALS = [('metro_sound', SOUNDS, 0), ('tempo', None, 0), ('metro_level', None, 0), ('tsig_beats', None, 0),
@@ -66,8 +68,9 @@ GLOBALS = [('metro_sound', SOUNDS, 0), ('tempo', None, 0), ('metro_level', None,
            ('rx_program', YESNO, 0), ('tx_program', YESNO, 0), ('ext_clock', CLOCK, 0), ('pad_curve', None, 1),
            ('auto_shutdown', SHUTDOWN, 0),
            # 0.11: the metronome help (pulse and accent are kept as 'off' flags: raw 0 is on)
-           ('window', WINDOWS, 0), ('pulse', ONOFF0, 0), ('accent', ONOFF0, 0), ('dropout', ['OFF', 'ON'], 0)]
-SETTINGS = ('window', 'pulse', 'accent', 'dropout')   # 0.11: `set NAME VALUE`
+           ('window', WINDOWS, 0), ('pulse', ONOFF0, 0), ('accent', ONOFF0, 0), ('dropout', ['OFF', 'ON'], 0),
+           ('notes', NOTES, 0)]   # 0.17: global 22
+SETTINGS = ('window', 'pulse', 'accent', 'dropout', 'notes')   # 0.11: `set NAME VALUE` (0.17: notes)
 LOCS = ['pad1', 'pad2', 'pad3', 'pad4', 'pad5', 'pad6', 'pad7', 'pad8', 'ext1a', 'ext1b', 'ext2', 'kick',
         'hh_open', 'hh_mid', 'hh_closed', 'hh_pedal', 'hh_splash']
 

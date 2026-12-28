@@ -4,6 +4,7 @@
     python3 firmware/test_spadweb.py
     python3 firmware/test_spadweb.py --serve PORT [--log FILE]   the server on 127.0.0.1:PORT with a fake unit in real
                                                                  time, driven by lines on stdin (the page test uses it)
+    python3 firmware/test_spadweb.py --demo-feed web/demo-feed.js   the made-up feed and replay of the page's ?demo
 
 The fake unit answers the commands spadweb sends (hello, state, globals, kits, pads, the lesson list, train state,
 the switches, tempo, kit, train start/stop), keeps a metronome and a training run on its own clock, streams the hits
@@ -14,6 +15,7 @@ import http.client, json, math, os, random, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spadctl as C
 import spadjam as J
+import spadtake as T
 import spadweb as W
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -821,6 +823,215 @@ def test_jam():
     ev.close()
 
 
+def test_voice():
+    said = []
+    u = FakeUnit()
+    hub, op, link, srv, port = setup([u], speak=said.append)
+    ev = Events(port)
+    link.say('one')
+    check('voice: the box speaks tips by default', said, ['one'])
+    code, out = post(port, '/api/voice', {'box': False})
+    link.say('two')
+    check('POST voice box false: the box is muted, the tip still goes to the page, the speaker is not called',
+          (code, out['box'], said, bool(ev.wait(lambda e: e['type'] == 'tip' and e['text'] == 'two'))), (200, False, ['one'], True))
+    check('voice: muted needs no unit (works while it is offline)', link.online, False)
+    s = ev.wait(lambda e: e['type'] == 'settings' and e['voice'] is False)
+    check('SSE: settings say the box is muted', bool(s), True)
+    code, out = post(port, '/api/voice', {'box': True, 'test': True})
+    link.say('three')
+    check('POST voice box true with test: unmuted, a test line spoken, then tips again',
+          (code, out['spoke'], said[1].startswith('This is the coach'), said[2:]), (200, True, True, ['three']))
+    check('POST voice: bad input refused', [post(port, '/api/voice', b)[0] for b in ({}, {'box': 'yes'})], [400, 400])
+    post(port, '/api/voice', {'box': False})
+    code, out = post(port, '/api/voice', {'box': False, 'test': True})
+    check('POST voice test while muted: nothing spoken', (out['spoke'], len(said)), (False, 3))
+    ev.close()
+    stop_all(srv, link, hub)
+
+
+ROCK = {'HH': 'x-x-x-x-x-x-x-x-', 'SN': '----x-------x---', 'KK': 'x-------x-------'}
+
+
+def take_of(bars, rows=ROCK, ms=2000.0, window='NORMAL', w=None, kind='jam', spb=16):
+    """A take from {bar: {(step, role): offset ms or None (left out)}}, extra hits as ('x', t ms, role, vel)."""
+    out = []
+    step = ms / spb
+    for changes in bars:
+        hs = []
+        for r, cells in rows.items():
+            for j, c in enumerate(cells[:spb]):
+                if c in '-.':
+                    continue
+                off = changes.get((j, r), 0)
+                if off is None:
+                    continue
+                hs.append([j * step + off, r, changes.get(('v', j, r), 90)])
+        hs += [[t, r, v] for k, t, r, v in changes.get('x', [])]
+        b = {'ms': ms, 'lb': 0, 'hits': sorted(hs)}
+        if w:
+            b['w'] = w
+        out.append(b)
+    return {'id': 'tk', 'kind': kind, 'title': 'Test', 'beats': 4, 'steps_per_bar': spb, 'window': window, 'rows': rows,
+            'bars': out}
+
+
+def test_replay():
+    # the highlights: on time, early, late, missed, extra, a double not counted
+    tk = take_of([{(8, 'KK'): 70, (2, 'HH'): -45}, {(12, 'SN'): None, 'x': [('x', 1062.0, 'T1', 60), ('x', 530.0, 'SN', 50)],
+                  (10, 'KK'): None}], w=30)
+    m = T.classify(tk)
+    b0, b1 = m['bars']
+    st = lambda b, s, r: next(n['st'] for n in b['notes'] if (n['s'], n['r']) == (s, r))
+    check('classify: kick 70 ms late, hi-hat 45 ms early (window 30 ms), the rest on time',
+          (st(b0, 8, 'KK'), st(b0, 2, 'HH'), st(b0, 0, 'KK'), sum(1 for n in b0['notes'] if n['st'] == 'on')), ('late', 'early', 'on', 10))
+    check('classify: a snare left out is missed; a tom nobody asked for is extra; a snare 30 ms after one is a bounce, not extra',
+          (st(b1, 12, 'SN'), [(x['r'], x['t']) for x in b1['extras']]), ('missed', [('T1', 1062.0)]))
+    check('classify: the summary is calm and says the two things to look at',
+          m['windows'][0]['summary'], 'Nearly all on time (21 of 24). Hi-hat a touch early on the & of 1, kick a little late on 3.')
+    tk = take_of([{(4, 'SN'): None}, {}], w=30)
+    check('classify: one snare missed in bar 1', T.classify(tk)['windows'][0]['summary'],
+          'Nearly all on time (23 of 24). One snare missed in bar 1.')
+    check('classify: every note on time', T.classify(take_of([{}, {}], w=30))['windows'][0]['summary'], 'Every note on time. Lovely.')
+    tk = take_of([{(8, 'KK'): 40}] * 2, w=30)
+    check('classify: the same note late in both bars is said once, as one place', T.classify(tk)['windows'][0]['summary'],
+          'Nearly all on time (22 of 24). Kick a touch late on 3.')
+    tk = take_of([{('v', j, 'HH'): v for j, v in zip(range(0, 16, 2), (40, 120, 50, 115, 45, 120, 40, 118))}], w=30)
+    check('classify: uneven force on the hi-hat said gently', T.classify(tk)['windows'][0]['summary'],
+          'Every note on time. Hi-hat force a little uneven.')
+    words = ' '.join(w['summary'] for w in m['windows']).lower()
+    check('classify: never "wrong", "fail" or "bad"', any(x in words for x in ('wrong', 'fail', 'bad')), False)
+    run = take_of([{}] * 6 + [{(0, 'KK'): None, (4, 'SN'): None}] + [{}] * 3, kind='run', w=30)
+    m = T.classify(run)
+    check('classify: a run in windows of 2 bars (16ths), the one with most to look at opened first',
+          ([(w['first'], w['count']) for w in m['windows']], m['show']), ([(0, 2), (2, 2), (4, 2), (6, 2), (8, 2)], 3))
+    check('place: as a drummer counts', [T.place(j, 16, 4) for j in (0, 2, 6, 15)] + [T.place(3, 8, 4), T.place(2, 4, 4)],
+          ['on 1', 'on the & of 1', 'on the & of 2', 'on the a of 4', 'on the & of 2', 'on 3'])
+
+    # the MIDI for "On the unit": as played (recorded times and force), as written (each note on its step)
+    tk = take_of([{(0, 'KK'): -20, (4, 'SN'): 35, ('v', 4, 'SN'): 110}, {}], ms=2000.0, w=30)
+    notes = {'HH': 42, 'SN': 38, 'KK': 36}
+    played = [(round(t, 3), m.hex()) for t, m in T.replay_notes(tk, notes, 'played') if m[0] == 0x99]
+    right = [(round(t, 3), m.hex()) for t, m in T.replay_notes(tk, notes, 'right') if m[0] == 0x99]
+    check('replay as played: the early kick first (everything shifted 20 ms so it is not in the past), snare 35 ms late at 110',
+          (played[0], [x for x in played if x[1].startswith('9926')][0], len(played)), ((0.0, '99245a'), (0.555, '99266e'), 24))
+    check('replay as written: on the steps, at the player\'s own force for each pad',
+          ([x for x in right if x[1].startswith('9926')][:2], right[0][0], len(right)), ([(0.5, '99265f'), (1.5, '99265f')], 0.0, 24))
+    offs = [t for t, m in T.replay_notes(tk, notes, 'right') if m[0] == 0x89 and m[1] == 36]
+    check('replay: note off 40 ms after each note on', [round(t, 3) for t in offs], [0.04, 1.04, 2.04, 3.04])
+    check('replay: a window of bars (the second bar alone)', len([1 for t, m in T.replay_notes(tk, notes, 'right', first=1, count=1)
+          if m[0] == 0x99]), 12)
+
+    # the jam feed through the server: phrases with their takes, ideas, tips; kept across a restart; cleared on purpose
+    d = tempfile.mkdtemp(prefix='spadweb-feed-')
+    log = os.path.join(d, 'log.jsonl')
+    u = FakeUnit()
+    hub, op, link, srv, port = setup([u], log=log)
+    link.connect()
+    ev = Events(port)
+    hs = groove_hits('rock', 72, 26, seed=9)
+    step = 60 / 72 / 4
+    hs = [(t - 100.0 + u.now() + 0.2, l) for t, l, v in hs if not (l == 7 and round((t - 100.0) / step) == 16 * 20 + 12)]
+    advance(link, u, 26 * 16 * step + 1, hits=hs)
+    time.sleep(0.3)
+    items = [e['item'] for e in ev.of('feed_item')]
+    kinds = [i['kind'] for i in items]
+    check('feed: phrases, an idea and tips, each once', ('phrase' in kinds, 'idea' in kinds, kinds.count('tip') >= 2,
+          len({i['id'] for i in items}) == len(items)), (True, True, True, True))
+    ph = [i for i in items if i['kind'] == 'phrase']
+    check('feed: a phrase comes with its take (2 bars of the rock beat at 72) and its highlights',
+          (ph[0]['name'], ph[0]['take']['id'] == ph[0]['id'], len(ph[0]['take']['bars']), ph[0]['take']['rows']['SN'],
+           'summary' in ph[0]['take']['marks']['windows'][0]), ('Rock beat', True, 2, '----x-------x---', True))
+    check('feed: the same groove again later gets a fresh take, nothing is replaced', len(ph) >= 2, True)
+    logged = [json.loads(l) for l in open(log)]
+    check('feed: every item a line in --log', [r['id'] for r in logged if r.get('type') == 'feed'], [i['id'] for i in items])
+    code, ctype, body = get(port, '/api/feed')
+    check('GET /api/feed: the same items', [i['id'] for i in json.loads(body)['items']], [i['id'] for i in items])
+    code, ctype, body = get(port, '/api/take?id=' + ph[-1]['id'])
+    check('GET /api/take: a phrase\'s take, classified', (code, json.loads(body)['take']['marks']['windows'][0]['notes']), (200, 24))
+    check('GET /api/take: an unknown one is 404', get(port, '/api/take?id=nope')[0], 404)
+    code, out = post(port, '/api/replay', {'id': ph[-1]['id'], 'which': 'right'})
+    check('POST replay: plays the take on the unit (24 notes, channel 10)', (code, out['notes'], out['channel'], out['count']),
+          (200, 24, 10, 2))
+    check('POST replay: bad input refused', [post(port, '/api/replay', b)[0] for b in ({'id': 'nope'}, {'id': ph[-1]['id'], 'which': 'loud'},
+          {'id': ph[-1]['id'], 'first': 9})], [400, 400, 400])
+    check('progress and the plan ignore the feed\'s lines', json.loads(get(port, '/api/progress')[2])['records'], [])
+    ev.close()
+    stop_all(srv, link, hub)
+
+    u2 = FakeUnit()
+    hub, op, link, srv, port = setup([u2], log=log)
+    ev = Events(port)
+    first = ev.wait(lambda e: e['type'] == 'feed')
+    check('restart: a new page gets the kept feed first, with the takes', (first and [i['id'] for i in first['items']][-5:],
+          first and first['items'][0]['take']['marks']['windows'][0]['count']) if first else None,
+          ([i['id'] for i in items][-5:], 2))
+    check('clear: refused without {"confirm": true}', post(port, '/api/feed/clear', {})[0], 400)
+    code, out = post(port, '/api/feed/clear', {'confirm': True})
+    check('clear: done on purpose; the page is told', (code, out['cleared'] == len(items),
+          bool(ev.wait(lambda e: e['type'] == 'feed' and e.get('cleared')))), (200, True, True))
+    ev.close()
+    stop_all(srv, link, hub)
+    hub, op, link, srv, port = setup([FakeUnit()], log=log)
+    check('clear: still clear after a restart, and nothing was deleted from the log',
+          (link.feed.recent(), len([1 for l in open(log) if '"feed"' in l]) == len(items)), ([], True))
+    stop_all(srv, link, hub)
+
+    # a lesson run is recorded bar by bar; its replay opens on the bars to look at
+    log2 = os.path.join(d, 'runs.jsonl')
+    u = FakeUnit()
+    hub, op, link, srv, port = setup([u], log=log2)
+    link.connect()
+    ev = Events(port)
+    post(port, '/api/train/start', {'lesson': 12})
+    advance(link, u, u.run['t0'] - u.now() + 0.05)
+    sp = u.bar_s / u.run['spb']
+    hs = [h for h in lesson_hits(u, 6, off=lambda b, j: 260 if (b, j) == (3, 4) else 0)
+          if not (h[1] == 7 and abs(h[0] - (u.run['t0'] + 4 * u.bar_s + 2 * sp)) < 0.01)]
+    advance(link, u, 6 * u.bar_s + 0.3, hits=hs)
+    post(port, '/api/train/stop')
+    advance(link, u, 0.3)
+    time.sleep(0.3)
+    end = ev.wait(lambda e: e['type'] == 'run_end')
+    tk = end and end['take']
+    check('run: recorded bar by bar against the lesson (6 bars, 12 notes each, the window as played)',
+          tk and (len(tk['bars']), [len(b['hits']) for b in tk['bars']], tk['rows'], tk['bars'][0]['w']),
+          (6, [12, 12, 12, 12, 11, 12], LESSONS[11]['rows'], 226.7))
+    w = tk['marks']['windows']
+    check('run: highlights in windows of 4 bars (8ths), the one with most to look at opened first',
+          ([(x['first'], x['count']) for x in w], tk['marks']['show'], w[0]['summary'], w[1]['summary']),
+          ([(0, 4), (4, 2)], 0, 'Nearly all on time (46 of 48). Hi-hat and kick a touch late in bar 4.',
+           'Nearly all on time (23 of 24). One snare missed in bar 1.'))
+    check('run: the kick 260 ms late in bar 4 (window 227 ms) marked late',
+          [n['st'] for n in tk['marks']['bars'][3]['notes'] if (n['s'], n['r']) == (4, 'KK')], ['late'])
+    recs = json.loads(get(port, '/api/progress')[2])['records']
+    check('progress: the run says it can be replayed, without the take itself', (recs[-1]['replay'], 'take' in recs[-1]), (True, False))
+    code, ctype, body = get(port, '/api/take?id=' + recs[-1]['id'])
+    check('GET /api/take: the run\'s take from --log', (code, len(json.loads(body)['take']['bars'])), (200, 6))
+    u.sent.clear()
+    code, out = post(port, '/api/replay', {'id': recs[-1]['id'], 'which': 'played', 'first': 4, 'count': 2})
+    check('POST replay: the run\'s bars 5 and 6 as played: 23 notes', (code, out['notes'], out['first']), (200, 23, 4))
+    ev.close()
+    stop_all(srv, link, hub)
+
+    # the replay's timing on the unit, in real time: as played vs as written
+    u = FakeUnit(real=True)
+    hub, op, link, srv, port = setup([u], log=log2)
+    link.connect()
+    rid = recs[-1]['id']
+    for which in ('played', 'right'):
+        u.sent.clear()
+        code, out = post(port, '/api/replay', {'id': rid, 'which': which, 'first': 3, 'count': 1})
+        time.sleep(out['seconds'] + 0.4)
+        got = [t - u.sent[0][0] for t, m in u.sent if m[0] == 0x99]
+        want = [t for t, m in T.replay_notes(link.find_take(rid), link.pad_notes, which, 9, 3, 1) if m[0] == 0x99]
+        check('POST replay %s: the notes reach the unit at their times (within 30 ms)' % which,
+              (len(got), max(abs(a - b) for a, b in zip(got, want)) < 0.03), (len(want), True))
+    late = [t for t, m in T.replay_notes(link.find_take(rid), link.pad_notes, 'played', 9, 3, 1) if m[:2] == bytes([0x99, 36])]
+    right = [t for t, m in T.replay_notes(link.find_take(rid), link.pad_notes, 'right', 9, 3, 1) if m[:2] == bytes([0x99, 36])]
+    check('replay: the late kick 260 ms after where it is written', round((late[1] - right[1]) * 1000), 260)
+    stop_all(srv, link, hub)
+
+
 def stop_all(srv, link, hub):
     srv.stopping = True
     hub.close()
@@ -836,7 +1047,8 @@ def stop_all(srv, link, hub):
 def serve(port, log=None):
     """The real server on 127.0.0.1:PORT with a real-time fake unit. Lines on stdin drive it:
     hit LOC VEL [MS]   a hit now                      play BARS [SPREAD]   the run's notes, played (SPREAD ms jitter)
-    jam BARS BPM       a rock groove, metronome off   unplug / plug        the unit leaves USB / comes back
+    jam BARS BPM [DROP]  a rock groove, metronome off (DROP: share of notes left out)
+    unplug / plug        the unit leaves USB / comes back
     tip TEXT           a coach tip                    quit"""
     units = []
     plugged = [True]
@@ -873,7 +1085,8 @@ def serve(port, log=None):
             threading.Thread(target=player, args=(hs, u), daemon=True).start()
         elif w[0] == 'jam' and u:
             bars, bpm = int(w[1]), float(w[2])
-            hs = [(t - 100.0 + u.now() + 0.1, l, v) for t, l, v in groove_hits('rock', bpm, bars, jitter=0.012, seed=4)]
+            drop = float(w[3]) if len(w) > 3 else 0.0
+            hs = [(t - 100.0 + u.now() + 0.1, l, v) for t, l, v in groove_hits('rock', bpm, bars, jitter=0.012, seed=4, drop=drop)]
             threading.Thread(target=player, args=(hs, u), daemon=True).start()
         elif w[0] == 'unplug':
             plugged[0] = False
@@ -889,11 +1102,56 @@ def serve(port, log=None):
     stop_all(srv, link, hub)
 
 
+def demo_feed(path):
+    """web/demo-feed.js: a few made-up feed items and a lesson replay, classified, for the page's ?demo."""
+    rnd = random.Random(3)
+    def wobble(bars, spb=16, rows=ROCK):
+        out = []
+        for ch in bars:
+            d = dict(ch)
+            for r, cells in rows.items():
+                for j, c in enumerate(cells[:spb]):
+                    if c not in '-.':
+                        d.setdefault((j, r), round(rnd.gauss(0, 9)))
+                        d.setdefault(('v', j, r), rnd.randint(78, 108))
+            out.append(d)
+        return out
+    rock = take_of(wobble([{(8, 'KK'): 52}, {(8, 'KK'): 48, (12, 'SN'): None}]), ms=2500.0, window='JAM', w=37.0)
+    rock.update(title='Rock beat', bpm=96)
+    half = take_of(wobble([{}, {(6, 'HH'): -40}], rows={'HH': 'x-x-x-x-x-x-x-x-', 'SN': '--------x-------', 'KK': 'x---------------'}),
+                   ms=3429.0, window='JAM', w=50.0, rows={'HH': 'x-x-x-x-x-x-x-x-', 'SN': '--------x-------', 'KK': 'x---------------'})
+    half.update(title='Half time', bpm=70)
+    L = LESSONS[11]['rows']
+    run = take_of(wobble([{}, {(4, 'KK'): 260}, {(2, 'SN'): None}, {}], spb=8, rows=L), ms=6000.0, window='GENTLE', w=226.7,
+                  kind='run', rows=L, spb=8)
+    run.update(id='demo-run', title='BASIC ROCK', lesson=12, bpm=40, notes='AS WRITTEN')
+    var = dict(ROCK, KK='x-------x-x-----')
+    items = [
+        {'id': 'demo-1', 'kind': 'phrase', 'ago': 610, 'name': 'Half time', 'like_lesson': 17, 'bpm': 70, 'phrase': 1, 'steady': 'steady',
+         'rows': half['rows'], 'take': dict(half, id='demo-1')},
+        {'id': 'demo-2', 'kind': 'tip', 'ago': 560, 'bpm': 70, 'text': 'lovely half time, steady'},
+        {'id': 'demo-3', 'kind': 'phrase', 'ago': 300, 'name': 'Rock beat', 'like_lesson': 12, 'bpm': 96, 'phrase': 1,
+         'steady': 'fairly steady', 'rows': ROCK, 'take': dict(rock, id='demo-3')},
+        {'id': 'demo-4', 'kind': 'idea', 'ago': 280, 'bpm': 96, 'text': 'Kick on the & of 3', 'name': 'Rock beat', 'rows': var,
+         'base': ROCK, 'by': 'rules'},
+        {'id': 'demo-5', 'kind': 'tip', 'ago': 240, 'bpm': 96, 'text': 'kick a touch behind, no worries, relax into the beat'},
+        {'id': 'demo-6', 'kind': 'tip', 'ago': 120, 'bpm': 96, 'text': 'when you feel ready, try the idea on screen'},
+    ]
+    items = [T.with_marks(i) for i in items]
+    with open(path, 'w') as f:
+        f.write('// Made-up feed items and a lesson replay for ?demo, written by firmware/test_spadweb.py --demo-feed.\n')
+        f.write('window.DemoFeed = ' + json.dumps({'items': items, 'run': T.with_marks({'take': run})['take']},
+                                                   separators=(',', ':')) + ';\n')
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--demo-feed']:
+        demo_feed(sys.argv[2])
+        sys.exit(0)
     if sys.argv[1:2] == ['--serve']:
         serve(int(sys.argv[2]), sys.argv[4] if sys.argv[3:4] == ['--log'] else None)
         sys.exit(0)
-    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam):
+    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay, test_voice):
         t()
     print('ALL PASS' if not fails else '%d FAILED' % fails)
     sys.exit(1 if fails else 0)

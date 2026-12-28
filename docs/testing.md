@@ -198,11 +198,32 @@ the trainer, that each `POST /api/...` sends the right SysEx, the practice log
 and the plan, the unit leaving USB and coming back, the coach inside, and the
 jam coach on synthetic hit streams (tempo with the metronome off, octave
 choice, phrases of 1, 2 and 4 bars, groove names, suggestions never repeating,
-variations with one change, Hear it sending notes).
+variations with one change, Hear it sending notes), and the recordings behind
+Replay: the highlights (on time, early, late, missed, extra, a bounce not
+counted) and their words, the MIDI of a replay as played and as written (and
+its timing on a real-time fake unit), a lesson run recorded bar by bar, the
+jam feed through the server, kept across a restart and cleared only with
+`{"confirm": true}`, and the box's voice muted and unmuted with `POST /api/voice`
+(a muted speaker is never called). `--demo-feed web/demo-feed.js` writes the made-up feed of
+the page's `?demo`.
 
 `node firmware/test_spadweb_page.js` needs Playwright and its Chromium. It
 starts `test_spadweb.py --serve` with the fake unit, opens the page at
 1180 × 820 and checks every view, a hit landing on the grid and the pads,
-the buttons posting commands, the offline banner and `?demo`.
+the buttons posting commands, the jam feed surviving a reload and clearing
+only on a long press, Replay animating a phrase at its recorded length with its
+highlights and asking the unit to play it, the voice (with speech stubbed: a tip
+spoken once in iPad mode, not at all in Box mode, the choice kept over a
+reload), the offline banner and `?demo`.
 `node firmware/test_spadweb_page.js --shots docs/img` also renders the
 screenshots `docs/img/web-*.png` at twice the resolution.
+
+`python3 firmware/test_spadseq.py` covers the "SamplePad Forge" port and the
+network source with a fake sequencer layer: the forwarding filter (SysEx
+dropped, running status written out, messages split across reads, clock
+passing inside a note), both directions and the added latency, the unit over a
+sequencer port (SysEx split over several events joined, the reader ending when
+the port goes), the choice of source (`auto`, `raw`, `seq:NAME`) and failover
+from USB to the network and back. Where libasound and `/dev/snd/seq` exist it
+also runs against the real ALSA sequencer with short-lived test clients; it
+never opens the unit's port. Elsewhere that part prints SKIP.

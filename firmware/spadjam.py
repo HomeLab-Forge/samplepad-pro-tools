@@ -23,6 +23,7 @@ from collections import deque
 
 STEPS = 16                                            # 16ths in a bar of 4/4
 CHORD_S = 0.06                                        # hits closer than this are one onset
+TAKE_BARS = 8                                         # a jam take: up to this many bars
 DOUBLE_S = 0.06                                       # the same pad again within this: a double, not a note
 ROLE = {1: 'CR', 2: 'RD', 3: 'T1', 4: 'T2', 5: 'FT', 6: 'KK', 7: 'SN', 8: 'HH', 9: 'E1', 10: 'E1', 11: 'E2',
         12: 'KK', 13: 'HH', 14: 'HH', 15: 'HH', 17: 'CR'}   # the hi-hat pedal (16) is not a note
@@ -520,14 +521,14 @@ class Jam:
         return out
 
     def take(self, res):
-        """The phrase's last bars as played, against the groove (a take, see spadtake.py): a 1-bar phrase over 2
-        bars, a longer one once. None without a groove."""
+        """The last bars as played, against the groove (a take, see spadtake.py): whole phrases, up to 8 bars (the
+        analysis window), at least 2. None without a groove."""
         g = res.get('groove') if res else None
         if not g or not getattr(self, 'geom', None):
             return None
         hits, step, origin, last = self.geom
         L = res['phrase']
-        span = max(L, 2)
+        span = max(L, 2, L * (min(res['bars'], TAKE_BARS) // L))
         if span > res['bars']:
             return None
         first = last - span + 1

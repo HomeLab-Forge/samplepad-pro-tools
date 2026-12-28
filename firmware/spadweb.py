@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spadctl as C
 import spadjam as J
 import spadtake as T
+import spaddemo as D
 import spadseq as Q
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -310,6 +311,7 @@ class Link:
         self.jam = jam if jam is not None else J.Jam(self.lessons)
         self.speak, self.voice, self.often = speak, True, 'calm'
         self.pad_notes, self.hear_until = {}, 0.0
+        self.demo_q, self.demo_gen = [], 0                 # demo hits due: [(t, hit)], sorted
         self.state = {}
         self.lock = threading.RLock()             # every exchange with the unit, from here and from the page
         self.tr = self.u = self.session = None
@@ -670,13 +672,13 @@ class Link:
         return None
 
     def jam_feed(self, res):
-        """What a jam analysis found that the feed keeps: a groove (again every 12 bars, with a fresh take), a new
+        """What a jam analysis found that the feed keeps: a groove (again every 8 bars, with a fresh take), a new
         idea, a suggestion."""
         g = res.get('groove')
         self.jam_bars += 1
         if g and res.get('repeats', 0) >= 2:
             key = (g['name'], json.dumps(g['rows'], sort_keys=True))
-            if key != self.last_phrase or self.jam_bars >= 12:
+            if key != self.last_phrase or self.jam_bars >= J.TAKE_BARS:
                 tk = self.jam.take(res)
                 if tk:
                     self.last_phrase, self.jam_bars = key, 0
@@ -826,6 +828,7 @@ class Link:
                 raise Offline('the MIDI port closed')
             try:
                 self.read_inbox()
+                self.feed_demo()
                 now = self.now()
                 running = self.train and self.train['mode'] in ('run', 'demo', 'mode')
                 if now - self.t_train >= (self.TRAIN_EVERY if running else self.BEAT_EVERY):
@@ -964,6 +967,14 @@ class Link:
                 spoke = True
             self.publish_settings()
             return {'box': self.voice, 'spoke': spoke}
+        if name == 'demo':
+            return self.start_demo(body.get('name', 'mistakes'), int(body.get('bpm', 80)), int(body.get('bars', 12)),
+                                   float(body.get('delay', 0)))
+        if name == 'demo/stop':
+            with self.lock:
+                n, self.demo_q = len(self.demo_q), []
+                self.demo_gen += 1
+            return {'stopped': n}
         if name == 'jam/hear':
             return self.hear(need('rows'), body.get('bpm'), int(body.get('bars', 2)))
         if name == 'replay':
@@ -1011,6 +1022,46 @@ class Link:
         notes = J.hear_notes({r: c for r, c in rows.items() if r in self.pad_notes}, bpm, self.pad_notes, bars, ch)
         self.play(notes)
         return {'notes': len(notes) // 2, 'bpm': bpm, 'bars': bars, 'channel': ch + 1}
+
+    def start_demo(self, name, bpm=80, bars=12, delay=0.0):
+        """Play a demo groove on the unit and feed the same hits to Jam, the feed and Replay at the same moments, as
+        if played on the pads (the unit sounds notes it is sent but does not report them as hits)."""
+        if not 0 <= delay <= 30:
+            raise ValueError('delay: 0..30 s')
+        ev = D.demo(name, bpm, bars)
+        with self.lock:
+            if not self.tr or not self.online:
+                raise Offline('unit offline')
+            tr = self.tr
+            self.demo_gen += 1
+            gen = self.demo_gen
+            start = self.now() + delay
+            self.jam.reset()
+            self.last_phrase, self.jam_bars = None, 0
+            self.demo_q = [(start + t, {'loc': loc, 'vel': v, 'layer': 'A', 'counted': False, 'out_of_time': False,
+                                        'count': 0, 'surplus_ms': 0, 'demo': True}) for t, loc, v in ev]
+            notes = D.notes(ev, self.channel())
+        if delay:
+            self.hub.publish('news', {'key': 'demo', 'text': 'Demo starts in %d seconds.' % round(delay)})
+        def go():
+            for dt, msg in notes:
+                if self.demo_gen != gen:
+                    return
+                tr.sleep(start + dt - tr.now())
+                try:
+                    tr.send(msg)
+                except OSError:
+                    return
+        threading.Thread(target=go, daemon=True).start()
+        return {'name': name, 'bpm': bpm, 'bars': bars, 'hits': len(ev), 'delay': delay,
+                'seconds': round(ev[-1][0], 1) if ev else 0}
+
+    def feed_demo(self):
+        """Hand the demo hits that are due to on_hit, as the unit's own would be."""
+        now = self.now()
+        while self.demo_q and self.demo_q[0][0] <= now:
+            t, h = self.demo_q.pop(0)
+            self.on_hit(h, t)
 
     def channel(self):
         """The channel the unit takes notes on, 0-based: its receive channel, 9 (MIDI channel 10) when it takes all."""

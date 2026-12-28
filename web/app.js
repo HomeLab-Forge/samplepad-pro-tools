@@ -19,13 +19,13 @@ const LS = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem('spadweb.' + k)); return v == null ? d : v; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('spadweb.' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
 };
-const PREF = Object.assign({ tips: true, break: 12, lead: 'L', text: 'large', voice: 'ipad' }, LS.get('prefs', {}));
+const PREF = Object.assign({ tips: true, break: 12, lead: 'L', text: 'large', voice: 'ipad', demo: true }, LS.get('prefs', {}));
 const S = {
   box: false, online: false, why: '', version: null, state: {}, train: null, clock: null, kits: [], unitLessons: [],
   lessons: [], run: null, lastBar: null, tip: null, jam: null, jamTip: null, settings: {}, plan: null, records: [],
   offset: null, hits: [], view: 'today', pick: { lesson: 1, kind: 'guided', notes: '1/4', bpm: null },
   planChoice: {}, planDone: {}, planRun: null, sessionStart: null, breakShown: false,
-  feed: [], feedClearedAt: 0, jamPane: 'now', lastTake: null, replay: null,
+  feed: [], feedClearedAt: 0, jamPane: 'now', lastTake: null, replay: null, jamHits: [], jamRaf: null,
 };
 
 // --- talking to the box ---------------------------------------------------------------------------------------------
@@ -264,6 +264,64 @@ function onHit(ev) {
     }
   }
   $('#lasthit').textContent = (LOC_NAMES[ev.loc] || ev.name) + ' · ' + ev.vel;
+  if (ev.role && !(S.train && S.train.mode === 'run')) {      // the jam grid: every hit as it lands
+    const r = ev.role.replace(/^E1[AB]$/, 'E1').replace(/^KP$/, 'KK');
+    S.jamHits.push({ role: r, t: ev.t, v: ev.vel });
+    while (S.jamHits.length && S.jamHits[0].t < ev.t - 12000) S.jamHits.shift();
+    if (S.view === 'jam' && S.jamPane === 'now') liveJam();
+  }
+}
+
+// The jam grid, live: the groove the coach heard (once it has), the hits of the last two bars on it as they land, and a
+// playhead. Before a groove is heard: the hits on a two-bar timeline at the last tempo (80 to start with).
+// The lesson demo: one switch for the Lessons page, on by default. While on, the unit plays the picked lesson with
+// the picked note value and tempo when the page opens and after each change (a moment after the last tap).
+function playDemo() {
+  const L = lessonFile(S.pick.lesson) || {};
+  post('lesson/demo', { lesson: S.pick.lesson, notes: S.pick.notes, bpm: S.pick.bpm || L.bpm_start || 40 });
+}
+function demoAgain() {
+  if (!PREF.demo || S.view !== 'lessons' || !lessonFile(S.pick.lesson)) return;
+  clearTimeout(S.demoT); S.demoT = setTimeout(playDemo, 600);
+}
+function renderDemo() {
+  const b = $('#pkdemo'); if (!b) return;
+  b.innerHTML = PREF.demo ? '⏸ Demo is on <span class="muted" style="font-size:18px">tap to pause</span>'
+    : '🔊 Demo is paused <span class="muted" style="font-size:18px">tap to play</span>';
+  b.classList.toggle('sel', !!PREF.demo);
+}
+function toggleDemo() {
+  PREF.demo = !PREF.demo; LS.set('prefs', PREF); renderDemo();
+  if (PREF.demo) demoAgain(); else { clearTimeout(S.demoT); post('lesson/demo/stop', {}); }
+}
+
+function liveJam() {
+  const cv = $('#jamnow'); if (!cv) return;
+  const j = S.jam || {}, g = j.groove;
+  const step = j.step_ms || 60000 / (j.bpm || 80) / 4, bar = 16 * step;
+  const now = serverNow();
+  const last = S.jamHits.length ? S.jamHits[S.jamHits.length - 1].t : now;
+  if (now - last > 4 * bar) { if (S.jamRaf) { cancelAnimationFrame(S.jamRaf); S.jamRaf = null; } return; }
+  let bar0 = j.bar0;
+  if (bar0 == null || !g) bar0 = S.jamHits.length ? S.jamHits[0].t : now;
+  const posNow = (now - bar0) / step;
+  const start = (Math.floor(posNow / 16) - 1) * 16;
+  const lanes = g ? lanesOf(g.rows) : [];
+  for (const hh of S.jamHits) if (!lanes.some((l) => l.role === hh.role) && ROLE_NAMES[hh.role])
+    lanes.push({ role: hh.role, name: ROLE_NAMES[hh.role], cells: '' });
+  lanes.sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
+  const hits = [];
+  for (const hh of S.jamHits) {
+    const pos = (hh.t - bar0) / step - 0.5, lane = lanes.findIndex((l) => l.role === hh.role);
+    if (lane < 0 || pos < start - 1) continue;
+    const off = (pos + 0.5 - Math.round(pos + 0.5)) * step;
+    const cell = (lanes[lane].cells || '')[((Math.round(pos + 0.5) % 16) + 16) % 16] || '-';
+    const cls = g && (cell === '-' || cell === '.') ? 'extra' : Math.abs(off) <= 45 ? 'on' : off < 0 ? 'early' : 'late';
+    hits.push({ lane, pos, v: hh.v, cls });
+  }
+  drawGrid(cv, { lanes, start, steps: 32, spb: 16, spbeat: 4, head: Math.min(1, (posNow - start) / 32), hits,
+    empty: 'Play a few bars' });
+  if (!S.jamRaf) S.jamRaf = requestAnimationFrame(() => { S.jamRaf = null; if (S.view === 'jam' && S.jamPane === 'now') liveJam(); });
 }
 
 // --- views ----------------------------------------------------------------------------------------------------------------
@@ -271,7 +329,10 @@ function onHit(ev) {
 function show(v) {
   if (!TITLES[v]) v = 'today';
   if (v === 'replay' && !S.replay) v = 'jam';
+  if (v !== 'lessons' && S.view === 'lessons' && PREF.demo) { clearTimeout(S.demoT); post('lesson/demo/stop', {}); }
+  const toLessons = v === 'lessons' && S.view !== 'lessons';
   S.view = v;
+  if (toLessons) demoAgain();
   $$('.view').forEach((e) => e.classList.toggle('on', e.id === 'v-' + v));
   $$('nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === v || (v === 'replay' && b.dataset.v === (S.replay || {}).from)));
   $('#title').textContent = TITLES[v];
@@ -332,7 +393,7 @@ function renderLessons() {
     const s = h('span', '', niceName(l.name));
     s.appendChild(h('small', '', l.bad ? 'this file has an error' : l.bpm_start ? l.bpm_start + '-' + l.bpm_goal + ' BPM' : ''));
     b.appendChild(s);
-    b.addEventListener('click', () => { S.pick.lesson = l.number; S.pick.bpm = null; renderLessons(); });
+    b.addEventListener('click', () => { S.pick.lesson = l.number; S.pick.bpm = null; renderLessons(); demoAgain(); });
     el.appendChild(b);
   }
   const L = lessonFile(S.pick.lesson) || {};
@@ -459,7 +520,8 @@ function renderJam() {
   if (S.view !== 'jam') return;
   const o = (rows, changed) => ({ lanes: lanesOf(rows), start: 0, steps: rows ? Object.values(rows)[0].length : 16, spb: 16,
     spbeat: 4, head: null, changed, empty: 'Play a few bars' });
-  drawGrid($('#jamnow'), g ? o(g.rows) : { lanes: [], start: 0, steps: 16, spb: 16, spbeat: 4, empty: 'Play a few bars' });
+  if (S.jamHits.length && serverNow() - S.jamHits[S.jamHits.length - 1].t < 6000) liveJam();
+  else drawGrid($('#jamnow'), g ? o(g.rows) : { lanes: [], start: 0, steps: 16, spb: 16, spbeat: 4, empty: 'Play a few bars' });
   const v = j.variation;
   if (v) {
     drawGrid($('#jamtry'), o(v.rows, changedCells(g.rows, v.rows)));
@@ -925,7 +987,7 @@ function wire() {
     seg.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       const group = seg.dataset.pick, val = b.dataset.val;
-      if (group === 'kind' || group === 'notes') { S.pick[group] = val; renderLessons(); }
+      if (group === 'kind' || group === 'notes') { S.pick[group] = val; renderLessons(); if (group === 'notes') demoAgain(); }
       else if (group === 'boost') { selectSeg(group, val); await post('boost', { value: val }); }
       else if (group === 'window') { selectSeg(group, val); await post('window', { value: val }); }
       else if (group === 'often') { selectSeg(group, val); await post('coach', { often: val }); }
@@ -936,8 +998,9 @@ function wire() {
       }
     });
   }
-  $('#pkminus').addEventListener('click', () => { const L = lessonFile(S.pick.lesson) || {}; S.pick.bpm = Math.max(30, (S.pick.bpm || L.bpm_start || 40) - 2); renderLessons(); });
-  $('#pkplus').addEventListener('click', () => { const L = lessonFile(S.pick.lesson) || {}; S.pick.bpm = Math.min(280, (S.pick.bpm || L.bpm_start || 40) + 2); renderLessons(); });
+  $('#pkminus').addEventListener('click', () => { const L = lessonFile(S.pick.lesson) || {}; S.pick.bpm = Math.max(30, (S.pick.bpm || L.bpm_start || 40) - 2); renderLessons(); demoAgain(); });
+  $('#pkplus').addEventListener('click', () => { const L = lessonFile(S.pick.lesson) || {}; S.pick.bpm = Math.min(280, (S.pick.bpm || L.bpm_start || 40) + 2); renderLessons(); demoAgain(); });
+  $('#pkdemo').addEventListener('click', toggleDemo); renderDemo();
   $('#pkstart').addEventListener('click', () => {
     const L = lessonFile(S.pick.lesson) || {};
     const o = { lesson: S.pick.lesson, kind: S.pick.kind, notes: S.pick.notes };

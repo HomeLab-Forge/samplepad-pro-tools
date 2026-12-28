@@ -805,6 +805,30 @@ def test_jam():
           sorted(ons[:2]), ons[-1]), (200, 26, 10, 26, [(0.0, '992464'), (0.0, '992a64')], (3.75, '992a64')))
     check('POST jam/hear: bad rows refused', [post(port, '/api/jam/hear', b)[0] for b in ({'rows': {'HH': 'x-'}}, {'rows': {'ZZ': 'x' * 16}},
           {'rows': {'HH': 'x' * 16}, 'bpm': 999})], [400, 400, 400])
+    L1 = LESSONS[0]
+    u.sent.clear()
+    code, out = post(port, '/api/lesson/demo', {'lesson': 1, 'notes': '1/8', 'bpm': 120})
+    time.sleep(out.get('seconds', 0) + 0.4)
+    ons = [m for t, m in u.sent if m[0] == 0x99]
+    check('POST lesson/demo: lesson 1 at 1/8, 120 BPM, two bars or more, every note sent', (code, out['bars'] >= 2,
+          len(ons) == out['notes_played'] > 0), (200, True, True))
+    check('POST lesson/demo: unknown lesson and bad tempo refused',
+          [post(port, '/api/lesson/demo', b)[0] for b in ({'lesson': 99}, {'lesson': 1, 'bpm': 999})], [400, 400])
+    u.sent.clear()
+    post(port, '/api/lesson/demo', {'lesson': 1, 'bpm': 40})
+    time.sleep(0.3)
+    code, out = post(port, '/api/lesson/demo/stop', {})
+    n = len(u.sent)
+    time.sleep(1.2)
+    check('POST lesson/demo/stop: the demo playing stops', (code, len(u.sent) == n), (200, True))
+    u.sent.clear()
+    code, out = post(port, '/api/demo', {'name': 'groove', 'bpm': 120, 'bars': 4, 'delay': 0})
+    time.sleep(out['seconds'] + 0.5)
+    ons = [m for t, m in u.sent if m[0] == 0x99]
+    check('POST demo: the groove is played on the unit, one note per hit', (code, out['hits'], len(ons)),
+          (200, out['hits'], out['hits']))
+    check('POST demo: bad name and delay refused',
+          [post(port, '/api/demo', b)[0] for b in ({'name': 'x'}, {'name': 'groove', 'delay': 99})], [400, 400])
     stop_all(srv, link, hub)
     ev.close()
 

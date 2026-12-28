@@ -1,9 +1,9 @@
 """spaddemo: demo grooves for spadweb. The box plays them on the unit and feeds the same hits to Jam, the feed and
 Replay, as if they had been played on the pads (notes sent to the unit sound, but the unit does not report them).
 
-A demo is [(seconds from start, loc, velocity)], loc as the unit reports a pad (6 kick, 7 snare, 8 hi-hat, ...)."""
+A demo is [(seconds from start, loc, velocity)], loc as the unit reports a pad (6 kick, 7 snare, 15 closed hi-hat, ...)."""
 
-LOC = {'CR': 1, 'RD': 2, 'T1': 3, 'T2': 4, 'FT': 5, 'KK': 6, 'SN': 7, 'HH': 8}
+LOC = {'CR': 1, 'RD': 2, 'T1': 3, 'T2': 4, 'FT': 5, 'KK': 6, 'SN': 7, 'HH': 15}   # hi-hat: closed, as the unit reports it
 NOTE = {'CR': 67, 'RD': 63, 'T1': 64, 'T2': 65, 'FT': 66, 'KK': 54, 'SN': 58, 'HH': 62}   # core16 bank B
 ROLE_OF = {v: k for k, v in LOC.items()}
 

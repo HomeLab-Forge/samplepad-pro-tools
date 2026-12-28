@@ -846,6 +846,8 @@ class Link:
                 if not (self.train and self.train['mode'] == 'run'):
                     res = self.jam.tick(now)
                     if res:
+                        if self.jam.down_t is not None:          # where bar 0 starts, so the page can place live hits
+                            res['bar0'] = self.ms(self.jam.down_t)
                         self.hub.publish('jam', res)
                         self.jam_feed(res)
                         if res.get('suggestion'):
@@ -975,6 +977,13 @@ class Link:
                 n, self.demo_q = len(self.demo_q), []
                 self.demo_gen += 1
             return {'stopped': n}
+        if name == 'lesson/demo/stop':
+            with self.lock:
+                self.play_gen = getattr(self, 'play_gen', 0) + 1
+                self.hear_until = 0.0
+            return {'stopped': True}
+        if name == 'lesson/demo':
+            return self.lesson_demo(int(need('lesson')), body.get('notes', 'as_written'), body.get('bpm'))
         if name == 'jam/hear':
             return self.hear(need('rows'), body.get('bpm'), int(body.get('bars', 2)))
         if name == 'replay':
@@ -1048,6 +1057,8 @@ class Link:
                 if self.demo_gen != gen:
                     return
                 tr.sleep(start + dt - tr.now())
+                if self.demo_gen != gen:
+                    return
                 try:
                     tr.send(msg)
                 except OSError:
@@ -1063,6 +1074,34 @@ class Link:
             t, h = self.demo_q.pop(0)
             self.on_hit(h, t)
 
+    def lesson_demo(self, number, notes='as_written', bpm=None):
+        """Play a lesson on the unit as it would run: its pattern with the NOTES value, at bpm (its start tempo by
+        default), at least two bars and at most four. A new demo or replay cuts off the one playing."""
+        L = next((x for x in self.lessons if x.get('number') == number), None)
+        if not L or L.get('error') or not L.get('rows'):
+            raise ValueError('no such lesson')
+        bpm = int(bpm or L['bpm_start'])
+        if not 30 <= bpm <= 280:
+            raise ValueError('bpm: 30..280')
+        e = expand(L, notes)
+        spb, n = e['steps_per_bar'], L['steps']
+        step = 60.0 / bpm * L['beats'] / spb
+        length = min(4 * spb, max(2 * spb, e['total']))
+        ch, pads = self.channel(), dict(D.NOTE, **self.pad_notes)
+        out = []
+        for i in range(length):
+            for r, cells in L['rows'].items():
+                c, note = cells[i % n], pads.get(r)
+                if c in '-.' or note is None:
+                    continue
+                v = 127 if c in 'XOH' else 45 if c == 'g' else 100
+                out.append((i * step, bytes([0x90 | ch, note & 0x7F, v])))
+                out.append((i * step + 0.04, bytes([0x80 | ch, note & 0x7F, 0])))
+        out.sort(key=lambda x: x[0])
+        self.play(out)
+        return {'lesson': number, 'notes': notes, 'bpm': bpm, 'bars': length // spb, 'notes_played': len(out) // 2,
+                'seconds': round(length * step, 2)}
+
     def channel(self):
         """The channel the unit takes notes on, 0-based: its receive channel, 9 (MIDI channel 10) when it takes all."""
         rx = self.state.get('rx_channel', 16)
@@ -1076,9 +1115,15 @@ class Link:
             tr = self.tr
             start = tr.now() + 0.05
             self.hear_until = start + (notes[-1][0] if notes else 0) + 0.3
+            self.play_gen = getattr(self, 'play_gen', 0) + 1
+            gen = self.play_gen
         def go():
             for dt, msg in notes:
+                if self.play_gen != gen:                       # a newer demo or replay took over
+                    return
                 tr.sleep(start + dt - tr.now())
+                if self.play_gen != gen:
+                    return
                 try:
                     tr.send(msg)
                 except OSError:

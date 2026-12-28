@@ -445,6 +445,7 @@ class Jam:
 
     def analyse(self, hits, step, origin, tempo, wander, source, last):
         """The last (up to) 8 bars that have ended: bars, the phrase, the groove, its name, how it is played."""
+        self.geom = (hits, step, origin, last)
         bars = {}
         offs = {}
         vel = {}
@@ -517,6 +518,27 @@ class Jam:
             out['drift_ms'] = round(d, 1)
             out['drift'] = 'speeding up a little' if d < -30 else 'slowing a little' if d > 30 else None
         return out
+
+    def take(self, res):
+        """The phrase's last bars as played, against the groove (a take, see spadtake.py): a 1-bar phrase over 2
+        bars, a longer one once. None without a groove."""
+        g = res.get('groove') if res else None
+        if not g or not getattr(self, 'geom', None):
+            return None
+        hits, step, origin, last = self.geom
+        L = res['phrase']
+        span = max(L, 2)
+        if span > res['bars']:
+            return None
+        first = last - span + 1
+        bars = []
+        for b in range(first, last + 1):
+            start = origin + (b * STEPS + self.down) * step
+            hs = [[round((t - start) * 1000, 1), r, v] for t, r, v, *_ in hits
+                  if (round((t - origin) / step) - self.down) // STEPS == b]
+            bars.append({'ms': round(STEPS * step * 1000, 1), 'lb': (b - first) % L, 'hits': hs})
+        return {'kind': 'jam', 'title': g['name'], 'bpm': res['bpm'], 'beats': 4, 'steps_per_bar': STEPS,
+                'window': 'JAM', 'rows': dict(g['rows']), 'bars': bars}
 
     def name(self, canon):
         bar0 = {(s, r if r != 'RD' else 'HH') for s, r in canon if s < STEPS}

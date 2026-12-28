@@ -51,13 +51,15 @@ encouraging tips into your headphones through the Aux In: [docs/coach.md](docs/c
 ### Web companion (spadweb)
 
 `firmware/spadweb.py` serves a training screen for a tablet on a stand at the kit, made for players starting out or
-with limited fine motor control: [docs/web.md](docs/web.md).
+with limited fine motor control: [docs/web.md](docs/web.md). It also passes the unit's MIDI to a DAW on the
+sequencer port "SamplePad Forge", and can reach the unit over the network when it sits on an iPad in another room.
 
 | | |
 |---|---|
 | ![Today](docs/img/web-today.png) Today's plan, one big Start | ![Practice](docs/img/web-practice.png) The lesson scrolling past the playhead, hits placed early or late |
 | ![Jam](docs/img/web-jam.png) Jam: the groove you play, named, with one idea to try | ![Free play](docs/img/web-free.png) The pads lighting up as you hit them |
 | ![Lessons](docs/img/web-lessons.png) Pick a lesson, notes and tempo | ![Progress](docs/img/web-progress.png) Minutes, good bars and tempo over the days |
+| ![Jam feed](docs/img/web-jam-feed.png) The jam feed: every groove, idea and tip kept | ![Replay](docs/img/web-replay.png) Replay: each hit where it landed, a missed note ringed |
 
 ### Screens
 

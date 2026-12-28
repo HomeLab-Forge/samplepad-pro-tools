@@ -169,3 +169,38 @@ body.larger .tip { font-size: 40px; }
 body.larger .big { font-size: 38px; }
 body.larger .pstep .t, body.larger .lesson span { font-size: 25px; }
 body.larger .muted { font-size: 1.05em; }
+
+/* the iPad's voice: a one-time chip while Safari still needs a tap */
+.pill.chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; min-height: 64px; padding: 0 20px;
+  border-radius: 999px; background: #1b3152; border: 2px solid var(--blue); font-size: 19px; font-weight: 700; cursor: pointer; }
+
+/* the jam feed and the replay */
+#jamseg { width: 270px; flex: none; }
+.feed { height: calc(100% - 88px); overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column;
+  gap: 12px; padding-right: 4px; }
+.fitem { display: flex; gap: 18px; align-items: center; background: var(--panel); border: 2px solid var(--line);
+  border-radius: 16px; padding: 12px 18px; flex: none; }
+.fitem .fwhen { width: 92px; flex: none; display: flex; flex-direction: column; }
+.fitem .fwhen b { font-size: 24px; }
+.fitem .fwhen small { font-size: 16px; color: var(--muted); }
+.fitem .ft { font-size: 24px; font-weight: 700; }
+.fitem .ft span { font-size: 18px; font-weight: 600; color: var(--muted); }
+.fitem .fs { font-size: 19px; color: var(--muted); margin-top: 4px; }
+.fitem canvas.mini { height: 96px; margin-top: 8px; }
+.fitem.k-tip .ft { font-weight: 600; font-size: 22px; }
+.fitem.k-tip .ft::before { content: "\201C"; color: var(--blue); }
+.fitem.k-tip .ft::after { content: "\201D"; color: var(--blue); }
+.fitem .fact { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.fitem .fact .btn { min-width: 190px; }
+.btn.hold { position: relative; overflow: hidden; }
+.btn.hold i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(185,172,236,.35); }
+.btn.hold.holding i { width: 100%; transition: width 1.5s linear; }
+.btn.hold span { position: relative; }
+.legend span.ring::before { background: transparent; border: 3px dashed var(--text); width: 12px; height: 12px; }
+.legend span.small::before { width: 9px; height: 9px; }
+.runitem { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 2px solid var(--line); }
+.runitem:first-child { border-top: 0; }
+.runitem b { display: block; font-size: 20px; }
+.runitem small { display: block; font-size: 16px; color: var(--muted); }
+#v-progress table { font-size: 19px; }
+#v-progress td { padding: 12px 8px; }

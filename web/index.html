@@ -28,6 +28,7 @@
 <header>
   <h1 id="title">Today</h1>
   <div class="seg" id="jamseg" hidden><button class="btn small" data-jam="now">Now</button><button class="btn small" data-jam="feed">Feed <span id="feedn"></span></button></div>
+  <button class="pill chip" id="voicechip" hidden>🔈 Tap to enable voice</button>
   <span class="pill" id="timer">⏱ <span id="timertext">ready when you are</span></span>
   <span class="pill off" id="status"><span class="dot"></span><span id="statustext">Connecting…</span></span>
 </header>
@@ -245,7 +246,7 @@
   <div class="row" style="gap:20px;align-items:stretch">
     <div class="card grow">
       <div class="label" style="margin-bottom:6px">Coach</div>
-      <div class="toggle" data-set="voice"><div>Voice in the headphones</div><span class="sw"></span></div>
+      <div class="toggle"><div>Voice<div class="muted" style="font-size:16px" id="voicenote"></div></div><div class="seg" data-pick="voice" style="width:420px"><button class="btn small" data-val="box">Box</button><button class="btn small" data-val="ipad">iPad</button><button class="btn small" data-val="both">Both</button><button class="btn small" data-val="off">Off</button></div></div>
       <div class="toggle" data-local="tips"><div>Tips on this screen</div><span class="sw"></span></div>
       <div class="toggle"><div>How often</div><div class="seg" data-pick="often" style="width:340px"><button class="btn small" data-val="calm">Calm</button><button class="btn small" data-val="more">More</button></div></div>
       <div class="toggle" data-set="ai"><div>Jam suggestions from the AI</div><span class="sw"></span></div>
@@ -262,6 +263,7 @@
       <div class="muted" style="font-size:18px;line-height:1.4">There is no login: anyone on your home network can open this page and start a lesson.</div>
       <div class="muted" style="font-size:18px;line-height:1.4;margin-top:12px" id="homehow" hidden>On the iPad: Share, then Add to Home Screen. It then opens full screen, like an app.</div>
       <button class="btn" style="margin-top:22px;width:100%" id="homebtn">Add to Home Screen: how</button>
+      <button class="btn" style="margin-top:12px;width:100%" id="testvoice">🔊 Test voice</button>
     </div>
   </div>
 </section>

@@ -945,6 +945,16 @@ class Link:
                 self.jam.ai_on = bool(body['ai']) and self.jam.ai is not None
             self.publish_settings()
             return {'voice': self.voice, 'often': self.often, 'ai': self.jam.ai_on}
+        if name == 'voice':
+            if not isinstance(body.get('box'), bool):
+                raise ValueError('box: true or false')
+            self.voice = body['box']
+            spoke = False
+            if body.get('test') and self.voice and self.speak:
+                self.speak('This is the coach, from the box. Nice and easy, you are doing well.')
+                spoke = True
+            self.publish_settings()
+            return {'box': self.voice, 'spoke': spoke}
         if name == 'jam/hear':
             return self.hear(need('rows'), body.get('bpm'), int(body.get('bars', 2)))
         if name == 'replay':

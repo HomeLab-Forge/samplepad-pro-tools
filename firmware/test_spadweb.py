@@ -823,6 +823,32 @@ def test_jam():
     ev.close()
 
 
+def test_voice():
+    said = []
+    u = FakeUnit()
+    hub, op, link, srv, port = setup([u], speak=said.append)
+    ev = Events(port)
+    link.say('one')
+    check('voice: the box speaks tips by default', said, ['one'])
+    code, out = post(port, '/api/voice', {'box': False})
+    link.say('two')
+    check('POST voice box false: the box is muted, the tip still goes to the page, the speaker is not called',
+          (code, out['box'], said, bool(ev.wait(lambda e: e['type'] == 'tip' and e['text'] == 'two'))), (200, False, ['one'], True))
+    check('voice: muted needs no unit (works while it is offline)', link.online, False)
+    s = ev.wait(lambda e: e['type'] == 'settings' and e['voice'] is False)
+    check('SSE: settings say the box is muted', bool(s), True)
+    code, out = post(port, '/api/voice', {'box': True, 'test': True})
+    link.say('three')
+    check('POST voice box true with test: unmuted, a test line spoken, then tips again',
+          (code, out['spoke'], said[1].startswith('This is the coach'), said[2:]), (200, True, True, ['three']))
+    check('POST voice: bad input refused', [post(port, '/api/voice', b)[0] for b in ({}, {'box': 'yes'})], [400, 400])
+    post(port, '/api/voice', {'box': False})
+    code, out = post(port, '/api/voice', {'box': False, 'test': True})
+    check('POST voice test while muted: nothing spoken', (out['spoke'], len(said)), (False, 3))
+    ev.close()
+    stop_all(srv, link, hub)
+
+
 ROCK = {'HH': 'x-x-x-x-x-x-x-x-', 'SN': '----x-------x---', 'KK': 'x-------x-------'}
 
 
@@ -1125,7 +1151,7 @@ if __name__ == '__main__':
     if sys.argv[1:2] == ['--serve']:
         serve(int(sys.argv[2]), sys.argv[4] if sys.argv[3:4] == ['--log'] else None)
         sys.exit(0)
-    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay):
+    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay, test_voice):
         t()
     print('ALL PASS' if not fails else '%d FAILED' % fails)
     sys.exit(1 if fails else 0)

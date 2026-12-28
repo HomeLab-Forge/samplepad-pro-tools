@@ -44,7 +44,14 @@ function seedLog(file) {
   await new Promise((ok) => srv.stdout.on('data', (d) => { if (String(d).includes('serving')) ok(); }));
   const URL = 'http://127.0.0.1:' + PORT + '/';
   const browser = await chromium.launch();
-  const page = await (await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 1 })).newPage();
+  const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => {               // speech, stubbed: what the page says is kept in window.__spoken
+    window.__spoken = [];
+    const synth = { speak(u) { if (u.text.trim()) window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 20); },
+      cancel() {}, getVoices() { return [{ lang: 'en-GB', name: 'Test voice' }]; } };
+    Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
+  });
+  const page = await ctx.newPage();
   const shot = SHOTS && await (await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2 })).newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -232,6 +239,37 @@ function seedLog(file) {
   await page.waitForTimeout(200);
   check('Settings: How often posts coach often', lastPost('api/coach') && lastPost('api/coach').often === 'more', lastPost('api/coach'));
   await page.click('[data-pick="often"] [data-val="calm"]');
+
+  // the voice: from the iPad by default (the box muted so nothing is heard twice), the box, both or off
+  check('Voice: iPad by default, the box told to stay quiet', (await page.getAttribute('[data-pick="voice"] [data-val="ipad"]', 'class')).includes('sel') &&
+    posts.filter((p) => p[0] === 'api/voice').every((p) => JSON.parse(p[1]).box === false) && posts.some((p) => p[0] === 'api/voice'),
+    posts.filter((p) => p[0] === 'api/voice'));
+  check('Voice: unlocked by a tap, no "Tap to enable voice" chip', await page.isHidden('#voicechip'), null);
+  await S(() => { window.__spoken = []; });
+  say('tip lovely and relaxed, keep going');
+  await page.waitForFunction(() => window.__spoken.length > 0, null, { timeout: 4000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  check('Voice iPad: a tip is spoken once by the page', (await S(() => window.__spoken.filter((x) => x === 'Lovely and relaxed, keep going.').length)) === 1,
+    await S(() => window.__spoken));
+  await page.click('[data-pick="voice"] [data-val="box"]');
+  await page.waitForTimeout(300);
+  check('Voice Box: the box unmuted', lastPost('api/voice') && lastPost('api/voice').box === true, lastPost('api/voice'));
+  await S(() => { window.__spoken = []; });
+  say('tip nice steady hands');
+  await page.waitForTimeout(800);
+  check('Voice Box: the page stays quiet', (await S(() => window.__spoken.length)) === 0, await S(() => window.__spoken));
+  const nv = posts.length;
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#statustext').textContent.startsWith('Unit online'), null, { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  check('Voice: the choice survives a reload and is sent again', (await S(() => JSON.parse(localStorage.getItem('spadweb.prefs')).voice)) === 'box' &&
+    posts.slice(nv).some((p) => p[0] === 'api/voice' && JSON.parse(p[1]).box === true), posts.slice(nv));
+  await view('settings');
+  await S(() => { window.__spoken = []; });
+  await page.click('[data-pick="voice"] [data-val="ipad"]');
+  await page.click('#testvoice');
+  await page.waitForTimeout(400);
+  check('Test voice: spoken by the iPad', (await S(() => window.__spoken)).includes('This is the coach. Nice and easy, you are doing well.') && lastPost('api/voice').box === false, await S(() => window.__spoken));
   await snap('settings', 'settings');
 
   // big touch targets everywhere

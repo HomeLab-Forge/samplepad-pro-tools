@@ -19,7 +19,7 @@ const LS = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem('spadweb.' + k)); return v == null ? d : v; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('spadweb.' + k, JSON.stringify(v)); } catch (e) { /* private mode */ } },
 };
-const PREF = Object.assign({ tips: true, break: 12, lead: 'L', text: 'large' }, LS.get('prefs', {}));
+const PREF = Object.assign({ tips: true, break: 12, lead: 'L', text: 'large', voice: 'ipad' }, LS.get('prefs', {}));
 const S = {
   box: false, online: false, why: '', version: null, state: {}, train: null, clock: null, kits: [], unitLessons: [],
   lessons: [], run: null, lastBar: null, tip: null, jam: null, jamTip: null, settings: {}, plan: null, records: [],
@@ -57,7 +57,7 @@ function friendly(err) {
 
 function connect() {
   const es = DEMO ? window.Demo.source() : new EventSource('events');
-  es.onopen = () => { S.box = true; renderStatus(); };
+  es.onopen = () => { S.box = true; renderStatus(); sendVoice(); };
   es.onmessage = (m) => { try { on(JSON.parse(m.data)); } catch (e) { console.error(e); } };
   es.onerror = () => { S.box = false; renderStatus(); };      // EventSource tries again by itself
 }
@@ -79,8 +79,8 @@ function on(ev) {
     case 'run': S.run = ev.active ? ev : null; renderPractice(); break;
     case 'run_end': saveRecord(ev.record); if (ev.take) { S.lastTake = ev.take; renderPractice(); } break;
     case 'feed': onFeed(ev); break;
-    case 'feed_item': addFeed([ev.item]); break;
-    case 'tip': S.tip = ev; if (ev.by === 'jam') S.jamTip = ev.text; renderTips(); break;
+    case 'feed_item': addFeed([ev.item]); if (ev.item.kind === 'idea') Speech.say('An idea to try: ' + ev.item.text, ev.item.ts); break;
+    case 'tip': S.tip = ev; if (ev.by === 'jam') S.jamTip = ev.text; renderTips(); Speech.say(ev.text, ev.ts); break;
     case 'news': note(ev.text, '', null, 6000); break;
     case 'jam': S.jam = ev; if (ev.suggestion) S.jamTip = ev.suggestion.text; renderJam(); break;
     case 'settings': S.settings = ev; renderSettings(); break;
@@ -823,6 +823,57 @@ function holdToClear(btn, ms, go) {
   btn.addEventListener('click', () => { if (!timer) note('Hold the button to clear the feed', 'A single tap keeps everything.', null, 3500); });
 }
 
+// The coach's voice from the iPad (Web Speech): only the newest waiting tip is spoken, one older than 3 s is dropped,
+// as the box's speaker does. Safari speaks only after a tap, so the first tap anywhere unlocks it.
+const Speech = {
+  unlocked: false, pending: null, speaking: false, timer: null,
+  ok() { return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window; },
+  on() { return PREF.voice === 'ipad' || PREF.voice === 'both'; },
+  unlock() {
+    if (this.unlocked || !this.ok()) return;
+    const u = new SpeechSynthesisUtterance(' '); u.volume = 0;
+    window.speechSynthesis.speak(u);
+    this.unlocked = true;
+    renderVoiceChip();
+    this.pump();
+  },
+  voice() {
+    const vs = window.speechSynthesis.getVoices() || [];
+    return vs.find((v) => /^en[-_](GB|US)/i.test(v.lang) && /samantha|daniel|serena|google/i.test(v.name)) ||
+      vs.find((v) => /^en/i.test(v.lang)) || null;
+  },
+  say(text, ts, force) {
+    if (!text || !this.ok() || (!force && !this.on())) return;
+    this.pending = { text: cap(text), ts: ts || serverNow() };
+    this.pump();
+  },
+  pump() {
+    if (this.speaking || !this.pending) return;
+    if (!this.unlocked) { renderVoiceChip(); return; }
+    const p = this.pending; this.pending = null;
+    if (serverNow() - p.ts > 3000) return;                     // stale: something newer will come
+    const u = new SpeechSynthesisUtterance(p.text);
+    const v = this.voice(); try { if (v) u.voice = v; } catch (e) { /* not a voice this browser knows */ }
+    u.lang = v ? v.lang : 'en-GB'; u.rate = 0.95; u.pitch = 1;
+    const done = () => { clearTimeout(this.timer); this.speaking = false; this.pump(); };
+    u.onend = done; u.onerror = done;
+    this.speaking = true;
+    this.timer = setTimeout(done, 15000);                     // in case the end never comes
+    window.speechSynthesis.speak(u);
+  },
+};
+
+function renderVoiceChip() { $('#voicechip').hidden = Speech.unlocked || !Speech.on() || !Speech.ok(); }
+
+async function sendVoice(test) {
+  if (DEMO) return;
+  const box = PREF.voice === 'box' || PREF.voice === 'both';
+  try {
+    await fetch('api/voice', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(test ? { box, test: true } : { box }) });
+  } catch (e) { /* the box is away: sent again when it is back */ }
+}
+
 // Settings
 function renderSettings() {
   const st = S.settings || {};
@@ -833,6 +884,11 @@ function renderSettings() {
   }
   for (const el of $$('[data-local]')) el.querySelector('.sw').classList.toggle('on', !!PREF[el.dataset.local]);
   selectSeg('often', st.often || 'calm');
+  selectSeg('voice', PREF.voice);
+  $('#voicenote').textContent = { box: 'from the box, into the headphones', ipad: 'spoken by this iPad',
+    both: 'from the box and this iPad', off: 'tips on screen only' }[PREF.voice] +
+    ((PREF.voice === 'box' || PREF.voice === 'both') && !st.speech ? ' (the box has no speaker set up)' : '');
+  renderVoiceChip();
   selectSeg('break', PREF.break); selectSeg('lead', PREF.lead); selectSeg('text', PREF.text);
   document.body.classList.toggle('larger', PREF.text === 'larger');
   $('#boxstate').textContent = !S.box ? 'Not reachable' : S.online ? 'Connected' : 'Waiting for the unit';
@@ -871,6 +927,7 @@ function wire() {
       else if (group === 'boost') { selectSeg(group, val); await post('boost', { value: val }); }
       else if (group === 'window') { selectSeg(group, val); await post('window', { value: val }); }
       else if (group === 'often') { selectSeg(group, val); await post('coach', { often: val }); }
+      else if (group === 'voice') { PREF.voice = val; LS.set('prefs', PREF); renderSettings(); Speech.unlock(); sendVoice(); }
       else {
         PREF[group] = group === 'break' ? Number(val) : val; LS.set('prefs', PREF);
         S.breakShown = false; renderSettings(); renderLessons(); renderPlan();
@@ -916,6 +973,13 @@ function wire() {
   for (const el of $$('[data-local]')) el.addEventListener('click', () => { PREF[el.dataset.local] = !PREF[el.dataset.local]; LS.set('prefs', PREF); renderSettings(); renderTips(); });
   $('#planstart').addEventListener('click', () => runStep(planSteps().find((s) => !s.done)));
   $('#homebtn').addEventListener('click', () => { $('#homehow').hidden = !$('#homehow').hidden; });
+  $('#testvoice').addEventListener('click', () => {
+    Speech.unlock();
+    if (Speech.on()) Speech.say('This is the coach. Nice and easy, you are doing well.', serverNow(), true);
+    if (PREF.voice === 'box' || PREF.voice === 'both') sendVoice(true);
+    if (PREF.voice === 'off') note('The voice is off', 'Pick Box, iPad or Both to hear the tips.', null, 4000);
+  });
+  for (const ev of ['click', 'touchend']) document.addEventListener(ev, () => Speech.unlock(), true);
   window.addEventListener('hashchange', () => show(location.hash.slice(1)));
   window.addEventListener('resize', () => { renderLessons(); renderJam(); drawFeed(); });
 }

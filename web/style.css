@@ -170,6 +170,10 @@ body.larger .big { font-size: 38px; }
 body.larger .pstep .t, body.larger .lesson span { font-size: 25px; }
 body.larger .muted { font-size: 1.05em; }
 
+/* the iPad's voice: a one-time chip while Safari still needs a tap */
+.pill.chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; min-height: 64px; padding: 0 20px;
+  border-radius: 999px; background: #1b3152; border: 2px solid var(--blue); font-size: 19px; font-weight: 700; cursor: pointer; }
+
 /* the jam feed and the replay */
 #jamseg { width: 270px; flex: none; }
 .feed { height: calc(100% - 88px); overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column;

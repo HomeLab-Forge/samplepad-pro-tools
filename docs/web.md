@@ -81,7 +81,7 @@ serve it with `--cert`/`--key` and a certificate the iPad trusts. Practice runs 
 | Free play | The pads laid out as on the unit's play view (pad 1, the kit, pad 2; pads 3 to 5; pads 6 to 8; Ext on top; hi-hat pedal and kick below), lighting with each hit's velocity; the kit number with ◀ ▶; As played / S+ / Full level. |
 | Metronome | Tempo (± 1, ± 5), the click on and off, accent, pulse and drop-out, the timing window. |
 | Progress | Minutes and good bars this week, minutes a day for 14 days, per lesson the note values played, days, minutes, good bars and the tempo reached, and the recent runs with Replay. |
-| Settings | The coach's voice, tips on screen, how often (calm or more), AI suggestions in Jam, the break reminder (off, 12 or 20 minutes), which hand leads (swaps L and R in the lesson names), text size. |
+| Settings | The coach's voice (Box, iPad, Both or Off) with Test voice, tips on screen, how often (calm or more), AI suggestions in Jam, the break reminder (off, 12 or 20 minutes), which hand leads (swaps L and R in the lesson names), text size. |
 
 A session timer in the top bar suggests a short break every 12 minutes (Settings changes it).
 
@@ -99,7 +99,24 @@ The port is exclusive, so the coach (`spadcoach.py`, gentle) runs inside `spadwe
 reads the same stream with its own cursor and asks the trainer through the same lock. During a lesson its tips go to
 the page and, with speech set up (`--say`, or `--piper` and `--voice`, as in [coach.md](coach.md); `--silent` for the
 page only), into the headphones. Outside a lesson the jam coach speaks instead, so the two never talk over each other.
-Settings turns the voice off and sets how often (calm: at most a tip every 8 bars, more: every 4).
+Settings sets how often (calm: at most a tip every 8 bars, more: every 4) and where the voice comes from (below).
+
+## The voice: from the box or from the iPad
+
+Settings has **Voice: Box / iPad / Both / Off** (iPad at first), kept on the iPad and sent to the box again whenever
+the page reconnects.
+
+- **iPad**: the page speaks each coach tip and jam idea it receives with the browser's speech (an English voice,
+  rate 0.95). Like the box's speaker it speaks only the newest waiting tip and drops one older than 3 s. Safari speaks
+  only after a tap, so the first tap anywhere turns it on; until then a small "Tap to enable voice" chip shows. The
+  box is muted (`POST /api/voice {"box": false}`) so nothing is heard twice.
+- **Box**: the `--coach` speaker on the box speaks, the page stays quiet. **Both**: both. **Off**: tips on screen only.
+  The box's speaker keeps running while muted; it just does not speak.
+- **Test voice** speaks a line from wherever the voice is set to come from.
+
+To hear the iPad's voice in the SamplePad's headphones: the iPad Air has no headphone jack, so use a USB-C to 3.5 mm
+adapter and a stereo 3.5 mm cable into the SamplePad's Aux In. Running the iPad on battery while it plays avoids the
+ground-loop hum a charger can add.
 
 ## The jam coach
 
@@ -171,6 +188,7 @@ well twice in Graduation; it only ever suggests the next value, the next lesson 
 | `POST /api/replay` | `{"id": ID, "which": "played"\|"right", "first": 0, "count": 2}`: plays bars first.. of a recording on the unit |
 | `POST /api/feed/clear` | `{"confirm": true}` |
 | `POST /api/coach` | `{"voice": false, "often": "calm"\|"more", "ai": true}` |
+| `POST /api/voice` | `{"box": true}` mutes (false) or unmutes the box's speaker; `"test": true` also speaks a test line |
 
 Errors come back as `{"ok": false, "error": ...}`: 400 for bad input, 409 when the unit refuses (its reason), 503 while
 the unit is offline.

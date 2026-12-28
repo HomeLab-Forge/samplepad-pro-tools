@@ -23,6 +23,7 @@ from collections import deque
 
 STEPS = 16                                            # 16ths in a bar of 4/4
 CHORD_S = 0.06                                        # hits closer than this are one onset
+TAKE_BARS = 8                                         # a jam take: up to this many bars
 DOUBLE_S = 0.06                                       # the same pad again within this: a double, not a note
 ROLE = {1: 'CR', 2: 'RD', 3: 'T1', 4: 'T2', 5: 'FT', 6: 'KK', 7: 'SN', 8: 'HH', 9: 'E1', 10: 'E1', 11: 'E2',
         12: 'KK', 13: 'HH', 14: 'HH', 15: 'HH', 17: 'CR'}   # the hi-hat pedal (16) is not a note
@@ -341,6 +342,7 @@ class Jam:
         self.down = None                              # the bar line: 16th offset under the grid
         self.down_t = None                            # ... as a time, kept from one analysis to the next
         self.last_tick = None                         # when the last analysis was made
+        self.done_bar = None                          # ... and when the bar it read ended
         self.phrases_since = 0
         self.bars_since_tip = 0
         self.said = set()
@@ -370,7 +372,7 @@ class Jam:
 
     def reset(self):
         self.hits.clear()
-        self.bpm = self.down = self.down_t = self.last_tick = None
+        self.bpm = self.down = self.down_t = self.last_tick = self.done_bar = None
 
     # the grid
     def grid(self, now):
@@ -428,13 +430,19 @@ class Jam:
         timed = source == 'metronome'
         hits = [h for h in self.hits if now - h[0] < 16 * STEPS * step + 1]
         bar_s = STEPS * step
-        if self.last_tick is not None and now - self.last_tick < bar_s:
-            return None                               # one analysis a bar
-        new_bars = 1 if self.last_tick is None else max(1, round((now - self.last_tick) / bar_s))
-        self.last_tick = now
-        self.down = self.bar_line(hits, step, origin, timed)
+        down = self.bar_line(hits, step, origin, timed)
+        # the last bar that has ended: its last 16th, even half a step late, is in, so read it now, not a bar later
+        cur = math.floor((now - origin - down * step + step / 2) / bar_s) - 1
+        ended = origin + down * step + (cur + 1) * bar_s          # when that bar ended (the bar number is relative
+        if self.done_bar is not None and now - self.last_tick < 4 * bar_s:   # to origin, which moves; the time does not)
+            if ended < self.done_bar + bar_s / 2:
+                return None                           # one analysis a bar, as soon as it has ended
+            new_bars = max(1, round((ended - self.done_bar) / bar_s))
+        else:
+            new_bars = 1
+        self.last_tick, self.done_bar = now, ended
+        self.down = down
         self.down_t = origin + self.down * step
-        cur = math.floor((now - origin - self.down * step + step / 2) / bar_s) - 1   # the last bar that has ended
         res = self.analyse(hits, step, origin, tempo, wander, source, cur)
         if res is None:
             return None
@@ -520,14 +528,14 @@ class Jam:
         return out
 
     def take(self, res):
-        """The phrase's last bars as played, against the groove (a take, see spadtake.py): a 1-bar phrase over 2
-        bars, a longer one once. None without a groove."""
+        """The last bars as played, against the groove (a take, see spadtake.py): whole phrases, up to 8 bars (the
+        analysis window), at least 2. None without a groove."""
         g = res.get('groove') if res else None
         if not g or not getattr(self, 'geom', None):
             return None
         hits, step, origin, last = self.geom
         L = res['phrase']
-        span = max(L, 2)
+        span = max(L, 2, L * (min(res['bars'], TAKE_BARS) // L))
         if span > res['bars']:
             return None
         first = last - span + 1

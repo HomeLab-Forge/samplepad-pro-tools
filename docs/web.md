@@ -74,11 +74,13 @@ serve it with `--cert`/`--key` and a certificate the iPad trusts. Practice runs 
 |---|---|
 | Today | A plan from the practice log: a warm-up, the rudiment being learned, the groove being learned, a jam, about 15 minutes. One big Start runs the next step; when its minutes are up the page offers the next one and never moves on by itself. When a lesson went well twice it *suggests* moving on ("1/4 went well twice. Try 1/8?") with Keep and Try buttons. |
 | Lessons | The unit's 24 lessons (from the card), a preview grid, Guided / Wait / Graduation / Free, NOTES (as written, 1/4, 1/8, 1/16), a start tempo, Start. |
-| Practice | The lesson as lanes of steps scrolling past a fixed playhead on the bar clock, each hit a dot placed early or late, beat circles, BPM, good bars and the streak, the last coach tip in large text; big **Slower** (tempo −4), **Easier** (NOTES one step longer: 1/16 → 1/8 → 1/4, restarting the run at the same tempo) and **Stop**. |
-| Jam | Free playing with no lesson, metronome on or off: the tempo the coach hears and how steady it is, what each pad is doing, the groove being repeated with its name, one suggestion, an idea for a variation with exactly one note changed, and **Hear it**, which plays the idea on the unit for 2 bars. |
+| Practice | The lesson as lanes of steps scrolling past a fixed playhead on the bar clock, each hit a dot placed early or late, beat circles, BPM, good bars and the streak, the last coach tip in large text; big **Slower** (tempo −4), **Easier** (NOTES one step longer: 1/16 → 1/8 → 1/4, restarting the run at the same tempo), **Replay** (the run just played) and **Stop**. |
+| Jam: Now | Free playing with no lesson, metronome on or off: the tempo the coach hears and how steady it is, what each pad is doing, the groove being repeated with its name, one suggestion, an idea for a variation with exactly one note changed, and **Hear it**, which plays the idea on the unit for 2 bars. |
+| Jam: Feed | Everything the jam coach found, kept and newest on top: each groove (with a fresh recording every 12 bars of the same groove), each idea (with Hear it) and each tip, with the time and tempo. Nothing goes when a new phrase comes in. **Hold to clear the feed** clears it after a 1.5 s press; a tap does nothing. |
+| Replay | A recorded groove or lesson run on its grid: the playhead moves at the tempo it was played, each hit appears where it landed (on time green, early amber, late violet, never red; a missed note a dashed ring, an extra note a small grey dot, a harder hit a bigger dot), with a short summary under it ("Nearly all on time (21 of 24). Kick a touch late on 3, one snare missed in bar 2."). **On the unit: as played** plays the recording back through the SamplePad; **Hear it right** plays it as written, for comparison. A long run is shown 2 bars (16ths) or 4 bars at a time, opening on the bars with most to look at. |
 | Free play | The pads laid out as on the unit's play view (pad 1, the kit, pad 2; pads 3 to 5; pads 6 to 8; Ext on top; hi-hat pedal and kick below), lighting with each hit's velocity; the kit number with ◀ ▶; As played / S+ / Full level. |
 | Metronome | Tempo (± 1, ± 5), the click on and off, accent, pulse and drop-out, the timing window. |
-| Progress | Minutes and good bars this week, minutes a day for 14 days, and per lesson the note values played, days, minutes, good bars and the tempo reached. |
+| Progress | Minutes and good bars this week, minutes a day for 14 days, per lesson the note values played, days, minutes, good bars and the tempo reached, and the recent runs with Replay. |
 | Settings | The coach's voice, tips on screen, how often (calm or more), AI suggestions in Jam, the break reminder (off, 12 or 20 minutes), which hand leads (swaps L and R in the lesson names), text size. |
 
 A session timer in the top bar suggests a short break every 12 minutes (Settings changes it).
@@ -86,7 +88,8 @@ A session timer in the top bar suggests a short break every 12 minutes (Settings
 | | |
 |---|---|
 | ![Today](img/web-today.png) Today: the plan, a suggestion to move on | ![Lessons](img/web-lessons.png) Lessons: pick, mode, notes, tempo |
-| ![Jam](img/web-jam.png) Jam: tempo, groove, one idea, Hear it | ![Free play](img/web-free.png) Free play: the pads light up |
+| ![Jam](img/web-jam.png) Jam: tempo, groove, one idea, Hear it | ![Jam feed](img/web-jam-feed.png) Jam feed: grooves, ideas and tips kept |
+| ![Replay](img/web-replay.png) Replay: each hit where it landed, a missed one ringed | ![Free play](img/web-free.png) Free play: the pads light up |
 | ![Metronome](img/web-metronome.png) Metronome | ![Progress](img/web-progress.png) Progress over two weeks |
 | ![Settings](img/web-settings.png) Settings | ![Offline](img/web-offline.png) The unit off USB: a calm banner |
 
@@ -125,6 +128,28 @@ Settings turns the voice off and sets how often (calm: at most a tip every 8 bar
   its receive channel (channel 10 when it takes all channels), each note the pad's own NOTE setting (read with `get
   pad`). The unit plays its pads from incoming notes. Hits during the playback are not analysed.
 
+## The feed and Replay
+
+`firmware/spadtake.py` keeps what is played as *takes*: a few bars of hits (ms from each bar's start, the pad, the
+velocity) next to the grid they were played against.
+
+- **Jam.** When the jam coach finds a groove that has repeated at least twice, the feed gets the groove with its last
+  bars as a take (2 bars of a 1-bar groove, else the phrase), and again every 12 bars while the same groove goes on.
+  The grid is the groove the coach heard; the "on time" window is a third of a 16th or so.
+- **Lessons.** Each hit of a run is kept by bar against the lesson (with NOTES applied) and the trainer's own timing
+  window at that bar; the last 32 finished bars go into the run's line in `--log`.
+- **Highlights.** Per bar, each written note is matched with the nearest hit on its pad (no further than half way to
+  that pad's next note): on time inside the window, else early or late; a note with no hit is missed; a hit with no
+  note is extra, unless it is a bounce within 60 ms of a matched one. The summary praises first and names at most two
+  things: a note early or late in at least half the bars it comes in ("kick a touch late on 3"), else the odd one by
+  bar, missed notes ("one snare missed in bar 2"), uneven force on a pad, a few extra notes. It never says "wrong".
+- **On the unit.** A replay is sent as MIDI notes like Hear it: as played, each hit at its recorded time and velocity;
+  as written, each note on its step at the player's own average force for that pad. Hits during the playback are not
+  analysed.
+- **Kept.** Feed items are lines `{"type": "feed", ...}` in `--log` and come back after a restart; a new page gets the
+  last 100 when it connects, and the iPad keeps a copy. Clearing writes a `{"type": "feed_clear"}` line; nothing is
+  deleted from the log.
+
 ## Progress and the plan
 
 Each practice run is one JSON line in `--log`: the day, the lesson, its kind, NOTES and window, the start and top
@@ -137,11 +162,14 @@ well twice in Graduation; it only ever suggests the next value, the next lesson 
 
 | | |
 |---|---|
-| `GET /events` | Server-Sent Events, one JSON object per `data:` line with a `type`: `status`, `state`, `train`, `clock`, `hit`, `bar`, `run`, `run_end`, `tip`, `news`, `jam`, `kits`, `unit_lessons`, `settings`. A new page gets the latest of each kept kind first |
-| `GET /api/snapshot`, `/api/lessons`, `/api/progress`, `/api/plan` | the latest events, the parsed lesson files, the log, today's plan |
+| `GET /events` | Server-Sent Events, one JSON object per `data:` line with a `type`: `status`, `state`, `train`, `clock`, `hit`, `bar`, `run`, `run_end`, `tip`, `news`, `jam`, `feed` (the kept feed, first on connect; `"cleared": true` when cleared), `feed_item`, `kits`, `unit_lessons`, `settings`. A new page gets the latest of each kept kind first |
+| `GET /api/snapshot`, `/api/lessons`, `/api/progress`, `/api/plan` | the latest events, the parsed lesson files, the runs in the log (`"replay": true` when a recording is kept), today's plan |
+| `GET /api/feed`, `/api/take?id=ID` | the jam feed (each groove's take with its highlights); one recording (a feed item's or a run's id) with its highlights |
 | `POST /api/train/start` | `{"lesson": 12, "kind": "guided"\|"wait"\|"grad"\|"free", "notes": "as_written"\|"1/4"\|"1/8"\|"1/16", "bpm": 44}` (notes and bpm optional) |
 | `POST /api/train/stop`, `/api/notes`, `/api/window`, `/api/metro`, `/api/tempo`, `/api/boost`, `/api/kit`, `/api/help` | `{}`, `{"value": "1/8"}`, `{"value": "gentle"}`, `{"on": true}`, `{"bpm": 72}` or `{"step": 1}`, `{"value": "full"}`, `{"number": 5}` or `{"step": -1}`, `{"name": "dropout", "on": true}` |
 | `POST /api/jam/hear` | `{"rows": {"HH": "x-x-...", "SN": "...", "KK": "..."}, "bpm": 72, "bars": 2}` |
+| `POST /api/replay` | `{"id": ID, "which": "played"\|"right", "first": 0, "count": 2}`: plays bars first.. of a recording on the unit |
+| `POST /api/feed/clear` | `{"confirm": true}` |
 | `POST /api/coach` | `{"voice": false, "often": "calm"\|"more", "ai": true}` |
 
 Errors come back as `{"ok": false, "error": ...}`: 400 for bad input, 409 when the unit refuses (its reason), 503 while
@@ -149,8 +177,8 @@ the unit is offline.
 
 ## Security
 
-There is no login. Anyone who can reach the port can start lessons, change the tempo and the kit, and read the
-practice log. Run it on a home network only, bind it to the LAN address (`--bind`), and do not forward the port to the
+There is no login. Anyone who can reach the port can start lessons, change the tempo and the kit, read the
+practice log and the jam feed, and clear the feed. Run it on a home network only, bind it to the LAN address (`--bind`), and do not forward the port to the
 internet. It changes nothing on the card and nothing outside the unit's own settings.
 
 ## Tests

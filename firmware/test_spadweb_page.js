@@ -4,8 +4,9 @@
 //
 // Needs Playwright (require('playwright') and its Chromium). Checks, at an iPad's landscape size (1180 x 820): every
 // view renders, a hit lands on the practice grid and lights its pad, the buttons send their commands, the jam view
-// names a groove and offers an idea, "unit offline" and "box offline" are shown. With --shots it also writes
-// web-*.png of each view at device scale 2.
+// names a groove and offers an idea, the jam feed keeps what was found across a reload and clears only on a long press,
+// Replay animates a phrase or a lesson run with its highlights and asks the unit to play it, "unit offline" and "box
+// offline" are shown. With --shots it also writes web-*.png of each view at device scale 2.
 'use strict';
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -109,6 +110,16 @@ function seedLog(file) {
   await page.click('#prstop');
   await page.waitForTimeout(300);
   check('Stop posts train/stop', posts.some((p) => p[0] === 'api/train/stop'), posts.map((p) => p[0]));
+  await page.waitForFunction(() => window.spadweb.lastTake, null, { timeout: 5000 }).catch(() => {});
+  check('Practice: the run just played can be replayed', await S(() => !!window.spadweb.lastTake) &&
+    !(await page.getAttribute('#prreplay', 'class')).includes('dim'), await S(() => window.spadweb.lastTake));
+  await page.click('#prreplay');
+  await page.waitForTimeout(300);
+  check('Replay of the run: the lesson, its bars, a calm summary', (await page.textContent('#rptitle')) === 'Basic rock' &&
+    /on time|A good start/.test(await page.textContent('#rpsummary')), [await page.textContent('#rptitle'), await page.textContent('#rpsummary')]);
+  await page.click('#rpback');
+  await page.waitForTimeout(200);
+  check('Back from the replay to Practice', await S(() => window.spadweb.view) === 'practice', await S(() => window.spadweb.view));
 
   // Free play: a hit lights its pad
   await view('free');
@@ -140,7 +151,7 @@ function seedLog(file) {
   const metro = await S(() => window.spadweb.state.metro);
   if (metro) { await page.click('#mtoggle'); await page.waitForTimeout(300); }
   await view('jam');
-  say('jam 14 96');
+  say('jam 14 96 0.03');
   await page.waitForFunction(() => window.spadweb.jam && window.spadweb.jam.variation, null, { timeout: 45000 }).catch(() => {});
   const jam = await S(() => window.spadweb.jam && { bpm: window.spadweb.jam.bpm, name: window.spadweb.jam.groove && window.spadweb.jam.groove.name, v: !!window.spadweb.jam.variation });
   check('Jam: about 96 BPM, Rock beat, an idea offered', jam && Math.abs(jam.bpm - 96) <= 2 && jam.name === 'Rock beat' && jam.v, jam);
@@ -150,10 +161,71 @@ function seedLog(file) {
   check('Hear it posts the variation', lastPost('api/jam/hear') && !!lastPost('api/jam/hear').rows.KK, lastPost('api/jam/hear'));
   await snap('jam', 'jam');
 
+  // the feed: every groove, idea and tip kept, newest on top, still there after a reload
+  await page.click('#jamseg [data-jam="feed"]');
+  await page.waitForSelector('#feedlist .fitem.k-phrase', { timeout: 5000 }).catch(() => {});
+  const feedIds = await page.$$eval('#feedlist .fitem', (e) => e.map((x) => x.dataset.id));
+  const kinds = await page.$$eval('#feedlist .fitem', (e) => e.map((x) => x.className.replace('fitem k-', '')));
+  check('Feed: grooves, an idea and tips kept', kinds.includes('phrase') && kinds.includes('idea') && kinds.includes('tip'), kinds);
+  check('Feed: newest on top', feedIds[0] === (await S(() => window.spadweb.feed[window.spadweb.feed.length - 1].id)), feedIds.slice(0, 2));
+  await snap('jam', 'jam-feed', async () => { await shot.click('#jamseg [data-jam="feed"]'); });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#statustext').textContent.startsWith('Unit online'), null, { timeout: 8000 }).catch(() => {});
+  await page.click('#jamseg [data-jam="feed"]');
+  await page.waitForTimeout(400);
+  const after = await page.$$eval('#feedlist .fitem', (e) => e.map((x) => x.dataset.id));
+  check('Feed: the same items after a reload', feedIds.every((id) => after.includes(id)) && after.length >= feedIds.length, [feedIds.length, after.length]);
+  check('Feed: the page keeps a copy too', (await S(() => JSON.parse(localStorage.getItem('spadweb.feed')).length)) >= feedIds.length, null);
+
+  // Replay a phrase: the playhead moves at the recorded tempo, hits appear where they landed, the highlights and words
+  await page.click('#feedlist .fitem.k-phrase .btn');
+  await page.waitForTimeout(150);
+  check('Replay: opens from the feed', await S(() => window.spadweb.view) === 'replay', await S(() => window.spadweb.view));
+  const anim = async () => page.evaluate(() => {
+    const r = window.spadweb.replay, w = r.take.marks.windows[r.win];
+    const tv = takeView(r.take, w.first, w.count, false);
+    const at = performance.now() - r.t0;
+    return { at, dur: tv.dur, shown: tv.marks.filter((m) => m.at <= at).length, all: tv.marks.length,
+      rings: tv.marks.filter((m) => m.ring).length, missed: w.missed, extras: tv.marks.filter((m) => m.cls === 'extra').length,
+      ex: w.extras, off: tv.marks.filter((m) => m.cls === 'early' || m.cls === 'late').length, woff: w.off };
+  });
+  await page.waitForTimeout(1500);
+  const mid = await anim();
+  check('Replay: part way through, only the hits so far are shown', mid.at > 0 && mid.at < mid.dur && mid.shown > 0 && mid.shown < mid.all, mid);
+  check('Replay: about the recorded length (2 bars at 96 BPM, 5 s)', Math.abs(mid.dur - 5000) < 150, mid.dur);
+  check('Replay: missed notes as rings, extras small, early and late coloured, as classified',
+    mid.rings === mid.missed && mid.extras === mid.ex && mid.off === mid.woff, mid);
+  check('Replay: the words under it', /on time|A good start/.test(await page.textContent('#rpsummary')), await page.textContent('#rpsummary'));
+  await page.click('#rpunit');
+  await page.waitForTimeout(300);
+  check('Replay: "On the unit" posts the take as played', lastPost('api/replay') && lastPost('api/replay').which === 'played' &&
+    lastPost('api/replay').count === 2, lastPost('api/replay'));
+  await page.click('#rpright');
+  await page.waitForTimeout(300);
+  check('Replay: "Hear it right" posts it as written', lastPost('api/replay') && lastPost('api/replay').which === 'right', lastPost('api/replay'));
+  if (shot) {
+    await shot.evaluate(() => { const it = window.spadweb.feed.filter((x) => x.kind === 'phrase').pop(); openReplay(it.take, 'jam', it); });
+    await shot.waitForTimeout(5800);
+    await shot.screenshot({ path: path.join(SHOTS, 'web-replay.png') });
+    await shot.evaluate(() => { location.hash = 'today'; });
+  }
+  const rsmall = await page.$$eval('#v-replay button', (bs) => bs.filter((b) => b.offsetParent).map((b) => {
+    const r = b.getBoundingClientRect(); return [b.textContent.trim(), Math.round(Math.min(r.width, r.height))]; }).filter((x) => x[1] < 64));
+  check('Replay: big buttons, nothing off the screen', rsmall.length === 0 && await page.evaluate(() =>
+    document.querySelector('#v-replay').scrollHeight <= document.querySelector('#v-replay').clientHeight + 2), rsmall);
+  await page.click('#rpback');
+  await page.waitForTimeout(200);
+
   // Progress and Settings
   await view('progress');
   const rows = await page.$$eval('#pgtable tr', (e) => e.length);
   check('Progress: a row a lesson played', rows >= 3, rows);
+  check('Progress: the run played today listed with Replay', (await page.$$('#pgruns .runitem')).length === 1, (await page.$$('#pgruns .runitem')).length);
+  await page.click('#pgruns .runitem .btn');
+  await page.waitForTimeout(400);
+  check('Progress: Replay opens the run from the box', await S(() => window.spadweb.view === 'replay' && window.spadweb.replay.take.kind === 'run'), null);
+  await page.click('#rpback');
+  await page.waitForTimeout(200);
   await snap('progress', 'progress');
   await view('settings');
   await page.click('[data-pick="often"] [data-val="more"]');
@@ -178,6 +250,27 @@ function seedLog(file) {
   }
   check('nothing spills off the screen', overflow.length === 0, overflow);
 
+  // the feed clears only on a long press
+  await view('jam');
+  await page.click('#jamseg [data-jam="feed"]');
+  const nposts = posts.length;
+  await page.click('#feedclear');
+  await page.waitForTimeout(300);
+  check('Feed: a single tap does not clear it', posts.length === nposts && (await page.$$('#feedlist .fitem')).length > 0, posts.slice(nposts));
+  const bb = await page.$('#feedclear').then((e) => e.boundingBox());
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(1800);
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  check('Feed: holding the button clears it (confirmed)', lastPost('api/feed/clear') && lastPost('api/feed/clear').confirm === true &&
+    (await page.$$('#feedlist .fitem')).length === 0, lastPost('api/feed/clear'));
+  await page.reload();
+  await page.waitForTimeout(1500);
+  await page.click('#jamseg [data-jam="feed"]');
+  await page.waitForTimeout(300);
+  check('Feed: still clear after a reload', (await page.$$('#feedlist .fitem')).length === 0, (await page.$$('#feedlist .fitem')).length);
+
   // the unit leaves USB, comes back; then the box goes away
   await view('practice');
   say('unplug');
@@ -198,6 +291,10 @@ function seedLog(file) {
   await demo.waitForTimeout(1500);
   check('?demo: runs on made-up data with no box', /Unit online/.test(await demo.textContent('#statustext')) &&
     (await demo.textContent('#prname')) === 'Basic rock', await demo.textContent('#statustext'));
+  await demo.evaluate(() => { location.hash = 'jam'; });
+  await demo.click('#jamseg [data-jam="feed"]');
+  await demo.waitForTimeout(300);
+  check('?demo: a feed with a replay', (await demo.$$('#feedlist .fitem.k-phrase')).length >= 1, (await demo.$$('#feedlist .fitem')).length);
   check('no script errors', errors.length === 0, errors);
   await browser.close();
   console.log(fails ? fails + ' FAILED' : 'ALL PASS');

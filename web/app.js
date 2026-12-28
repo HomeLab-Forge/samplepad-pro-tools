@@ -11,7 +11,9 @@ const LOC_NAMES = ['', 'Crash', 'Ride', 'Tom 1', 'Tom 2', 'Floor tom', 'Kick pad
   'Ext 2', 'Kick', 'Hi-hat', 'Hi-hat', 'Hi-hat', 'Hi-hat pedal', 'Splash'];
 const KIND_NAMES = { guided: 'Guided', wait: 'Wait for me', grad: 'Graduation', free: 'Free' };
 const TITLES = { today: 'Today', lessons: 'Lessons', practice: 'Practice', jam: 'Jam', free: 'Free play',
-  metronome: 'Metronome', progress: 'Progress', settings: 'Settings' };
+  metronome: 'Metronome', progress: 'Progress', settings: 'Settings', replay: 'Replay' };
+const LANE_ALIAS = { KP: 'KK', E1A: 'E1', E1B: 'E1' };
+const WORDS = { CR: 'crash', RD: 'ride', HH: 'hi-hat', T1: 'tom 1', T2: 'tom 2', SN: 'snare', FT: 'floor tom', KK: 'kick' };
 
 const LS = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem('spadweb.' + k)); return v == null ? d : v; } catch (e) { return d; } },
@@ -23,6 +25,7 @@ const S = {
   lessons: [], run: null, lastBar: null, tip: null, jam: null, jamTip: null, settings: {}, plan: null, records: [],
   offset: null, hits: [], view: 'today', pick: { lesson: 1, kind: 'guided', notes: '1/4', bpm: null },
   planChoice: {}, planDone: {}, planRun: null, sessionStart: null, breakShown: false,
+  feed: [], feedClearedAt: 0, jamPane: 'now', lastTake: null, replay: null,
 };
 
 // --- talking to the box ---------------------------------------------------------------------------------------------
@@ -74,7 +77,9 @@ function on(ev) {
     case 'hit': onHit(ev); break;
     case 'bar': S.lastBar = ev; renderPractice(); break;
     case 'run': S.run = ev.active ? ev : null; renderPractice(); break;
-    case 'run_end': saveRecord(ev.record); break;
+    case 'run_end': saveRecord(ev.record); if (ev.take) { S.lastTake = ev.take; renderPractice(); } break;
+    case 'feed': onFeed(ev); break;
+    case 'feed_item': addFeed([ev.item]); break;
     case 'tip': S.tip = ev; if (ev.by === 'jam') S.jamTip = ev.text; renderTips(); break;
     case 'news': note(ev.text, '', null, 6000); break;
     case 'jam': S.jam = ev; if (ev.suggestion) S.jamTip = ev.suggestion.text; renderJam(); break;
@@ -109,7 +114,8 @@ function rr(g, x, y, w, h, r) {
 }
 
 // o: lanes [{role, name, cells}], start (step at the left edge), steps (visible), spb, spbeat, head (0..1 or null),
-// hits [{lane, pos, cls}], changed (Set of 'role:step'), label (false: no lane names)
+// hits [{lane, pos, cls, v, ring}], changed (Set of 'role:step'), label (false: no lane names). A position is a time in
+// steps: a note on time at step s has position s and is drawn in the middle of its cell, as is the playhead.
 function drawGrid(cv, o) {
   if (!cv.clientWidth) return;
   const [g, W, H] = fit(cv);
@@ -129,7 +135,7 @@ function drawGrid(cv, o) {
       const c = N ? ln.cells[((s % N) + N) % N] : '-';
       const note = c !== '-' && c !== '.';
       const pad = Math.min(8, sw * 0.12), top = i * lh + lh * 0.2, hh = lh * 0.6;
-      g.globalAlpha = headStep != null && s + 1 <= headStep ? 0.45 : 1;
+      g.globalAlpha = headStep != null && s + 0.5 <= headStep ? 0.45 : 1;
       g.fillStyle = !note ? '#1b2b45' : c === 'X' ? '#5b7fb6' : c === 'g' ? '#2c4166' : '#3a5784';
       rr(g, x(s) + pad, top, sw - 2 * pad, hh, Math.min(10, sw / 4)); g.fill();
       if ('oOhH'.includes(c) && note) { g.strokeStyle = C.glow; g.lineWidth = 3; g.stroke(); }
@@ -143,14 +149,21 @@ function drawGrid(cv, o) {
   });
   if (headStep != null) {
     g.shadowColor = 'rgba(255,255,255,.5)'; g.shadowBlur = 14; g.fillStyle = C.text;
-    g.fillRect(x(headStep) - 2, 0, 4, H); g.shadowBlur = 0;
+    g.fillRect(x(headStep + 0.5) - 2, 0, 4, H); g.shadowBlur = 0;
   }
+  const base = Math.max(5, Math.min(13, sw * 0.42));
   for (const h of o.hits || []) {
-    const cx = x(h.pos), cy = h.lane * lh + lh / 2;
-    if (cx < L + 6 || cx > W + 20) continue;
-    g.beginPath(); g.arc(cx, cy, 13, 0, Math.PI * 2);
-    g.fillStyle = h.cls === 'on' ? C.on : h.cls === 'near' ? C.near : C.loose; g.fill();
-    g.lineWidth = 3; g.strokeStyle = '#0e1726'; g.stroke();
+    const cx = x(h.pos + 0.5), cy = h.lane * lh + lh / 2;
+    if (cx < L + 4 || cx > W + 20) continue;
+    let rad = h.v != null ? base * (0.6 + 0.4 * Math.min(127, h.v) / 127) : base;   // a harder hit, a bigger dot
+    if (h.cls === 'extra') rad = Math.max(4, base * 0.45);
+    g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2);
+    if (h.ring) {                                              // a note not played: a hollow ring where it belongs
+      g.lineWidth = 3; g.strokeStyle = C.text; g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]);
+      continue;
+    }
+    g.fillStyle = { on: C.on, near: C.near, early: C.near, late: C.loose, extra: '#8090a8' }[h.cls] || C.loose; g.fill();
+    g.lineWidth = rad > 8 ? 3 : 2; g.strokeStyle = '#0e1726'; g.stroke();
   }
   g.restore();
   if (L) {
@@ -256,15 +269,18 @@ function onHit(ev) {
 
 function show(v) {
   if (!TITLES[v]) v = 'today';
+  if (v === 'replay' && !S.replay) v = 'jam';
   S.view = v;
   $$('.view').forEach((e) => e.classList.toggle('on', e.id === 'v-' + v));
-  $$('nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  $$('nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === v || (v === 'replay' && b.dataset.v === (S.replay || {}).from)));
   $('#title').textContent = TITLES[v];
+  $('#jamseg').hidden = v !== 'jam';
+  if (v === 'replay') startReplay();
   if (location.hash.slice(1) !== v) history.replaceState(null, '', location.pathname + location.search + '#' + v);
   if (v === 'today') loadPlan();
   if (v === 'progress') loadProgress();
   if (v === 'lessons') renderLessons();
-  if (v === 'jam') renderJam();
+  if (v === 'jam') { renderJam(); renderJamPane(); }
   if (v === 'practice') renderPractice();
   renderState();
 }
@@ -359,6 +375,7 @@ function renderPractice() {
   $('#easier').classList.toggle('dim', !run || !e);
   $('#slower').classList.toggle('dim', !run);
   $('#prstop').classList.toggle('dim', !t);
+  $('#prreplay').classList.toggle('dim', !S.lastTake);
   renderTips();
 }
 
@@ -372,6 +389,7 @@ function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.
 function frame() {
   requestAnimationFrame(frame);
   if (S.view === 'practice') drawPractice();
+  if (S.view === 'replay') drawReplay();
   if (S.view === 'practice' || S.view === 'metronome') drawBeats();
   tickTimer();
 }
@@ -390,7 +408,7 @@ function drawPractice() {
   let start = 0, head = null;
   const pos = t.kind !== 'wait' ? clockPos(serverNow()) : null;
   if (pos != null) { start = pos - 0.3 * visible; head = 0.3; }
-  else if (t.step != null) { start = Math.floor(t.step / spb) * spb; head = (t.step + 0.5 - start) / visible; }
+  else if (t.step != null) { start = Math.floor(t.step / spb) * spb; head = (t.step - start) / visible; }
   const idx = Object.fromEntries(lanes.map((l, i) => [l.role, i]));
   const hits = [];
   for (const x of S.hits) {
@@ -443,13 +461,7 @@ function renderJam() {
   drawGrid($('#jamnow'), g ? o(g.rows) : { lanes: [], start: 0, steps: 16, spb: 16, spbeat: 4, empty: 'Play a few bars' });
   const v = j.variation;
   if (v) {
-    const ch = new Set();
-    for (const [r, cells] of Object.entries(v.rows))
-      for (let i = 0; i < cells.length; i++) {
-        const was = g.rows[r] ? g.rows[r][i] : '-';
-        if ((was === '-') !== (cells[i] === '-')) ch.add(r + ':' + i);
-      }
-    drawGrid($('#jamtry'), o(v.rows, ch));
+    drawGrid($('#jamtry'), o(v.rows, changedCells(g.rows, v.rows)));
     $('#jtryname').textContent = v.text;
   } else {
     drawGrid($('#jamtry'), { lanes: [], start: 0, steps: 16, spb: 16, spbeat: 4, empty: 'An idea shows up here' });
@@ -605,6 +617,210 @@ function renderProgress() {
     tb.appendChild(tr);
   }
   $('#pgempty').hidden = recs.length > 0;
+  const runs = $('#pgruns'); runs.innerHTML = '';
+  const playable = recs.filter((r) => r.replay).slice(-30).reverse();
+  for (const r of playable) {
+    const el = h('div', 'runitem');
+    const d = h('div', 'grow');
+    d.appendChild(h('b', '', niceName(r.name)));
+    const when = new Date(r.start * 1000);
+    d.appendChild(h('small', '', (r.day === dayKey(new Date()) ? 'today ' : r.day.slice(5) + ' ') +
+      String(when.getHours()).padStart(2, '0') + ':' + String(when.getMinutes()).padStart(2, '0') + ' · ' + r.good_bars + ' good bars'));
+    el.appendChild(d);
+    const b = h('button', 'btn small', '↺ Replay');
+    b.addEventListener('click', () => openRun(r.id));
+    el.appendChild(b);
+    runs.appendChild(el);
+  }
+  $('#pgnoruns').hidden = playable.length > 0;
+}
+
+async function openRun(id) {
+  try {
+    const j = await getJSON('api/take?id=' + encodeURIComponent(id));
+    if (j && j.take) return openReplay(j.take, 'progress');
+  } catch (e) { /* the box is away */ }
+  note('That replay is on the box', 'It opens when the box can be reached.', null, 5000);
+}
+
+// The jam feed: what the coach heard, kept (the box keeps it in its log, this iPad keeps a copy)
+function onFeed(ev) {
+  if (ev.cleared) { S.feed = []; S.feedClearedAt = ev.ts || Date.now(); LS.set('feedClearedAt', S.feedClearedAt); }
+  if (ev.cleared_at) { S.feedClearedAt = Math.max(S.feedClearedAt, ev.cleared_at); LS.set('feedClearedAt', S.feedClearedAt); }
+  addFeed(ev.items || [], true);
+}
+
+function addFeed(items, rebuild) {
+  const seen = new Map(S.feed.map((x) => [x.id, x]));
+  let fresh = false;
+  for (const it of items) { if (!seen.has(it.id)) fresh = true; seen.set(it.id, it); }
+  S.feed = [...seen.values()].filter((x) => x.ts > S.feedClearedAt).sort((a, b) => a.ts - b.ts).slice(-300);
+  LS.set('feed', S.feed.slice(-150));
+  if (rebuild || fresh) renderFeed(rebuild ? null : items);
+}
+
+function clock(ts) { const d = new Date(ts); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+
+function feedEl(it) {
+  const el = h('div', 'fitem k-' + it.kind);
+  el.dataset.id = it.id;
+  const when = h('div', 'fwhen'); when.appendChild(h('b', '', clock(it.ts))); when.appendChild(h('small', '', it.bpm ? it.bpm + ' BPM' : ''));
+  el.appendChild(when);
+  const body = h('div', 'grow'); body.style.minWidth = '0';
+  const act = h('div', 'fact');
+  if (it.kind === 'phrase') {
+    const t = h('div', 'ft', it.name + ' ');
+    t.appendChild(h('span', '', '· ' + it.phrase + '-bar groove, ' + it.steady + (it.like_lesson ? ' · like lesson ' + it.like_lesson : '')));
+    body.appendChild(t);
+    const m = it.take && it.take.marks;
+    if (m) body.appendChild(h('div', 'fs', m.windows[0].summary));
+    const cv = h('canvas', 'grid mini'); body.appendChild(cv); el._draw = () => drawTake(cv, it.take, 0, null, null);
+    const b = h('button', 'btn primary', '↺ Replay'); b.addEventListener('click', () => openReplay(it.take, 'jam', it)); act.appendChild(b);
+  } else if (it.kind === 'idea') {
+    const t = h('div', 'ft', 'Idea: ' + it.text + ' '); if (it.name) t.appendChild(h('span', '', '· for the ' + it.name.toLowerCase()));
+    body.appendChild(t);
+    const cv = h('canvas', 'grid mini'); body.appendChild(cv);
+    el._draw = () => drawGrid(cv, { lanes: lanesOf(it.rows), start: 0, steps: Object.values(it.rows)[0].length, spb: 16, spbeat: 4,
+      head: null, changed: changedCells(it.base, it.rows) });
+    const b = h('button', 'btn', '🔊 Hear it'); b.addEventListener('click', () => post('jam/hear', { rows: it.rows, bpm: it.bpm })); act.appendChild(b);
+  } else {
+    body.appendChild(h('div', 'ft', cap(it.text)));
+  }
+  el.appendChild(body);
+  if (act.children.length) el.appendChild(act);
+  return el;
+}
+
+function renderFeed(added) {
+  const list = $('#feedlist');
+  $('#feedn').textContent = S.feed.length ? String(S.feed.length) : '';
+  $('#feedinfo').textContent = S.feed.length ? S.feed.length + ' kept · newest on top · tap Replay to see and hear a groove again'
+    : 'Everything the coach hears stays here, newest on top. Play a little and it fills up.';
+  if (added) {
+    for (const it of added) { if (list.querySelector('[data-id="' + it.id + '"]')) continue; const el = feedEl(it); list.prepend(el); if (S.view === 'jam' && S.jamPane === 'feed' && el._draw) el._draw(); }
+    return;
+  }
+  list.innerHTML = '';
+  for (const it of [...S.feed].reverse()) list.appendChild(feedEl(it));
+  if (S.view === 'jam' && S.jamPane === 'feed') drawFeed();
+}
+function drawFeed() { for (const el of $$('#feedlist .fitem')) if (el._draw) el._draw(); }
+
+function renderJamPane() {
+  $('#jampane-now').hidden = S.jamPane !== 'now';
+  $('#jampane-feed').hidden = S.jamPane !== 'feed';
+  selectJamSeg();
+  if (S.jamPane === 'feed') drawFeed(); else renderJam();
+}
+function selectJamSeg() { for (const b of $$('#jamseg button')) b.classList.toggle('sel', b.dataset.jam === S.jamPane); }
+
+function changedCells(base, rows) {
+  const ch = new Set();
+  for (const [r, cells] of Object.entries(rows || {}))
+    for (let i = 0; i < cells.length; i++) {
+      const was = base && base[r] ? base[r][i] : '-';
+      if ((was === '-') !== (cells[i] === '-')) ch.add(r + ':' + i);
+    }
+  return ch;
+}
+
+// Replay: a take (bars as played, against the grid) drawn and animated at its own tempo, played on the unit if asked
+function laneIdx(lanes, r) {
+  const i = lanes.findIndex((l) => l.role === r);
+  if (i >= 0) return i;
+  const a = LANE_ALIAS[r] || r;
+  return lanes.findIndex((l) => (LANE_ALIAS[l.role] || l.role) === a);
+}
+
+function takeView(take, first, count, ideal) {
+  const spb = take.steps_per_bar, bars = take.bars.slice(first, first + count);
+  const lanes = lanesOf(take.rows).map((ln) => ({ role: ln.role, name: ln.name, cells: bars.map((b) => {
+    let s = ''; const N = ln.cells.length;
+    for (let j = 0; j < spb; j++) s += ln.cells[((b.lb || 0) * spb + j) % N];
+    return s;
+  }).join('') }));
+  const marks = [], edges = [];
+  let t0 = 0;
+  bars.forEach((bar, k) => {
+    const mk = take.marks.bars[first + k], step = bar.ms / spb;
+    edges.push(t0);
+    for (const n of mk.notes) {
+      const lane = laneIdx(lanes, n.r); if (lane < 0) continue;
+      if (ideal) marks.push({ lane, pos: k * spb + n.s, cls: 'on', v: n.v || 96, at: t0 + n.s * step });
+      else if (n.st === 'missed') marks.push({ lane, pos: k * spb + n.s, ring: true, at: t0 + n.s * step });
+      else marks.push({ lane, pos: k * spb + n.t / step, cls: n.st, v: n.v, at: t0 + n.t });
+    }
+    if (!ideal) for (const x of mk.extras) {
+      const lane = laneIdx(lanes, x.r); if (lane < 0) continue;
+      marks.push({ lane, pos: k * spb + x.t / step, cls: 'extra', v: x.v, at: t0 + x.t });
+    }
+    t0 += bar.ms;
+  });
+  edges.push(t0);
+  return { lanes, marks, dur: t0, edges, spb, steps: bars.length * spb, beats: take.beats || 4 };
+}
+
+function drawTake(cv, take, first, count, at, ideal) {
+  const w = take.marks.windows[0];
+  const tv = takeView(take, first || 0, count || (w ? w.count : take.bars.length), ideal);
+  let head = null, hits = tv.marks;
+  if (at != null && at < tv.dur) {
+    const k = tv.edges.findIndex((e, i) => at >= e && at < tv.edges[i + 1]);
+    const pos = (k + (at - tv.edges[k]) / (tv.edges[k + 1] - tv.edges[k])) * tv.spb;
+    head = pos / tv.steps;
+    hits = tv.marks.filter((m) => m.at <= at);
+  }
+  drawGrid(cv, { lanes: tv.lanes, start: 0, steps: tv.steps, spb: tv.spb, spbeat: tv.spb / tv.beats, head, hits });
+  return tv;
+}
+
+function openReplay(take, from, item) {
+  if (!take || !take.marks) return;
+  S.replay = { take, from: from || S.view, item, win: take.marks.show || 0, t0: null, ideal: false };
+  show('replay');
+}
+
+function startReplay(ideal) {
+  const r = S.replay; if (!r) return;
+  const tk = r.take, w = tk.marks.windows[r.win] || tk.marks.windows[0];
+  r.ideal = !!ideal;
+  r.t0 = performance.now() + 400;
+  $('#rptitle').textContent = tk.kind === 'run' ? niceName(tk.title) : tk.title;
+  $('#rpsub').textContent = (tk.kind === 'run' ? 'Lesson ' + (tk.lesson || '') + ' · ' + notesLabel(tk.notes) : 'Jam') + ' · ' +
+    (tk.bpm ? tk.bpm + ' BPM' : '') + (r.item ? ' · ' + clock(r.item.ts) : '');
+  const many = tk.marks.windows.length > 1;
+  $('#rpwin').textContent = w.count === 1 ? 'bar ' + (w.first + 1) : 'bars ' + (w.first + 1) + '–' + (w.first + w.count) +
+    (many ? ' of ' + tk.bars.length : '');
+  $('#rpprev').classList.toggle('dim', r.win === 0); $('#rpnext').classList.toggle('dim', r.win >= tk.marks.windows.length - 1);
+  $('#rpprev').hidden = $('#rpnext').hidden = !many;
+  $('#rpsummary').textContent = r.ideal ? 'This is how it is written: every note on its step.' : w.summary;
+  $('#rpunit').classList.toggle('dim', !S.online);
+  $('#rpright').classList.toggle('dim', !S.online);
+}
+
+function drawReplay() {
+  const r = S.replay; if (!r) return;
+  const w = r.take.marks.windows[r.win] || r.take.marks.windows[0];
+  const at = r.t0 == null ? null : performance.now() - r.t0;
+  drawTake($('#rpgrid'), r.take, w.first, w.count, at == null ? null : Math.max(0, at), r.ideal);
+}
+
+async function replayOnUnit(which) {
+  const r = S.replay; if (!r) return;
+  const w = r.take.marks.windows[r.win] || r.take.marks.windows[0];
+  const out = await post('replay', { id: r.take.id, which, first: w.first, count: w.count });
+  if (out.ok) startReplay(which === 'right');
+}
+
+function holdToClear(btn, ms, go) {
+  let timer = null;
+  const stop = () => { clearTimeout(timer); timer = null; btn.classList.remove('holding'); };
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); btn.classList.add('holding');
+    timer = setTimeout(() => { stop(); go(); }, ms);
+  });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) btn.addEventListener(ev, stop);
+  btn.addEventListener('click', () => { if (!timer) note('Hold the button to clear the feed', 'A single tap keeps everything.', null, 3500); });
 }
 
 // Settings
@@ -675,6 +891,18 @@ function wire() {
     if (t && e) startLesson({ lesson: t.lesson, kind: t.kind, notes: e, bpm: t.tempo });
   });
   $('#prstop').addEventListener('click', () => post('train/stop'));
+  $('#prreplay').addEventListener('click', () => { if (S.lastTake) openReplay(S.lastTake, 'practice'); });
+  for (const b of $$('#jamseg button')) b.addEventListener('click', () => { S.jamPane = b.dataset.jam; renderJamPane(); });
+  holdToClear($('#feedclear'), 1500, async () => {
+    const out = await post('feed/clear', { confirm: true });
+    if (out.ok) { onFeed({ cleared: true, items: [], ts: Date.now() }); note('The feed is cleared', 'New grooves and tips will fill it again.', null, 4000); }
+  });
+  $('#rpback').addEventListener('click', () => { const f = (S.replay || {}).from || 'jam'; show(f); });
+  $('#rpplay').addEventListener('click', () => startReplay(false));
+  $('#rpunit').addEventListener('click', () => replayOnUnit('played'));
+  $('#rpright').addEventListener('click', () => replayOnUnit('right'));
+  $('#rpprev').addEventListener('click', () => { const r = S.replay; if (r && r.win > 0) { r.win -= 1; startReplay(); } });
+  $('#rpnext').addEventListener('click', () => { const r = S.replay; if (r && r.win < r.take.marks.windows.length - 1) { r.win += 1; startReplay(); } });
   $('#hear').addEventListener('click', () => { const v = S.jam && S.jam.variation; if (v) post('jam/hear', { rows: v.rows, bpm: S.jam.bpm }); });
   $('#kitprev').addEventListener('click', () => post('kit', { step: -1 }));
   $('#kitnext').addEventListener('click', () => post('kit', { step: 1 }));
@@ -689,15 +917,18 @@ function wire() {
   $('#planstart').addEventListener('click', () => runStep(planSteps().find((s) => !s.done)));
   $('#homebtn').addEventListener('click', () => { $('#homehow').hidden = !$('#homehow').hidden; });
   window.addEventListener('hashchange', () => show(location.hash.slice(1)));
-  window.addEventListener('resize', () => { renderLessons(); renderJam(); });
+  window.addEventListener('resize', () => { renderLessons(); renderJam(); drawFeed(); });
 }
 
 async function boot() {
   colours();
   wire();
-  if (DEMO) await new Promise((ok) => { const s = document.createElement('script'); s.src = 'demo.js'; s.onload = ok; document.head.appendChild(s); });
+  for (const src of DEMO ? ['demo-feed.js', 'demo.js'] : [])
+    await new Promise((ok) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ok; document.head.appendChild(s); });
   try { const j = await getJSON('api/lessons'); S.lessons = j.lessons || []; } catch (e) { /* offline */ }
   mergeRecords(LS.get('runs', []));
+  S.feedClearedAt = LS.get('feedClearedAt', 0);
+  addFeed(LS.get('feed', []), true);
   connect();
   show(location.hash.slice(1) || 'today');
   renderSettings();

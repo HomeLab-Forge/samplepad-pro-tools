@@ -27,6 +27,7 @@
 </nav>
 <header>
   <h1 id="title">Today</h1>
+  <div class="seg" id="jamseg" hidden><button class="btn small" data-jam="now">Now</button><button class="btn small" data-jam="feed">Feed <span id="feedn"></span></button></div>
   <span class="pill" id="timer">⏱ <span id="timertext">ready when you are</span></span>
   <span class="pill off" id="status"><span class="dot"></span><span id="statustext">Connecting…</span></span>
 </header>
@@ -96,12 +97,14 @@
     <button class="btn" style="min-width:220px" id="slower">🐢 Slower <span class="muted">−4</span></button>
     <button class="btn" style="min-width:220px" id="easier">Easier <span class="muted" id="easierwhat"></span></button>
     <span class="grow"></span>
+    <button class="btn" style="min-width:200px" id="prreplay">↺ Replay</button>
     <button class="btn" style="min-width:200px" id="prstop">■ Stop</button>
   </div>
 </section>
 
 <!-- JAM -->
 <section class="view" id="v-jam">
+ <div id="jampane-now">
   <div class="row" style="gap:16px;margin-bottom:14px;align-items:stretch">
     <div class="card" style="width:300px;flex:none"><div class="label">Your tempo</div><div class="row" style="gap:10px;align-items:baseline">
       <span class="huge" id="jbpm">–</span><span class="big muted">BPM</span></div><div style="margin-top:8px" id="jsteady">play a few bars…</div>
@@ -125,6 +128,38 @@
       <button class="btn primary" style="min-height:84px" id="hear">🔊 Hear it</button>
       <div class="muted" style="font-size:17px;text-align:center" id="hearwhat">The unit plays it: 2 bars</div>
     </div>
+  </div>
+ </div>
+ <div id="jampane-feed" hidden>
+  <div class="row" style="margin-bottom:12px">
+    <div class="grow muted" id="feedinfo">Everything the coach hears stays here, newest on top.</div>
+    <button class="btn hold" id="feedclear"><i></i><span>Hold to clear the feed</span></button>
+  </div>
+  <div class="feed" id="feedlist"></div>
+ </div>
+</section>
+
+<!-- REPLAY -->
+<section class="view" id="v-replay">
+  <div class="row" style="margin-bottom:12px;gap:16px">
+    <button class="btn" id="rpback">← Back</button>
+    <div class="grow" style="min-width:0"><div class="label" id="rpsub"></div><div class="big" id="rptitle">–</div></div>
+    <button class="btn" id="rpprev">◀</button>
+    <div class="muted" id="rpwin" style="min-width:120px;text-align:center;font-size:19px"></div>
+    <button class="btn" id="rpnext">▶</button>
+  </div>
+  <canvas class="grid" id="rpgrid" style="height:270px;width:100%"></canvas>
+  <div class="row" style="margin-top:10px">
+    <div class="legend grow"><span style="--c:var(--on)">on time</span><span style="--c:var(--near)">early</span>
+      <span style="--c:var(--loose)">late</span><span class="ring">missed</span><span class="small" style="--c:#8090a8">extra</span>
+      <span class="muted">bigger dot: a harder hit</span></div>
+  </div>
+  <div class="card" style="margin-top:12px"><div class="label">How it went</div><div class="tip" id="rpsummary">–</div></div>
+  <div class="row" style="margin-top:14px">
+    <button class="btn primary" style="min-width:200px" id="rpplay">↺ Replay</button>
+    <span class="grow"></span>
+    <button class="btn" id="rpunit">🔊 On the unit: as played</button>
+    <button class="btn go" id="rpright">🔊 Hear it right</button>
   </div>
 </section>
 
@@ -191,10 +226,17 @@
     <div class="card" style="width:260px;flex:none"><div class="label">Good bars</div><div class="huge" style="color:var(--on)" id="pggood">0</div><div class="muted">this week</div></div>
     <div class="card grow"><div class="label">Minutes a day, last 14 days</div><div class="days" id="days"></div></div>
   </div>
-  <div class="card" style="margin-top:16px;max-height:470px;overflow:auto">
-    <table><thead><tr><th>Lesson</th><th>Notes</th><th>Days</th><th>Minutes</th><th>Good bars</th><th>Tempo reached</th></tr></thead>
+  <div class="row" style="margin-top:16px;gap:16px;align-items:stretch">
+  <div class="card grow" style="height:466px;overflow:auto;min-width:0">
+    <table><thead><tr><th>Lesson</th><th>Notes</th><th>Days</th><th>Min</th><th>Good bars</th><th>Tempo</th></tr></thead>
     <tbody id="pgtable"></tbody></table>
     <div class="muted" id="pgempty" style="padding:14px 10px" hidden>Nothing yet. Every lesson you play shows up here.</div>
+  </div>
+  <div class="card" style="width:300px;flex:none;height:466px;overflow:auto">
+    <div class="label" style="margin-bottom:6px">Replays</div>
+    <div id="pgruns"></div>
+    <div class="muted" id="pgnoruns" style="font-size:18px">Lessons you play from now on can be replayed here.</div>
+  </div>
   </div>
 </section>
 

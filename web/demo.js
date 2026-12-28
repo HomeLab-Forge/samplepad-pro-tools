@@ -22,7 +22,9 @@
     [6, 2, '1/4', 13, 34, 40, 50], [4, 5, '1/4', 8, 22, 40, 44], [3, 12, 'AS WRITTEN', 14, 40, 40, 48], [2, 5, '1/4', 11, 31, 40, 44],
     [1, 12, 'AS WRITTEN', 14, 36, 40, 52]].forEach(([k, n, notes, min, good, lo, hi], i) => records.push({
     id: 'demo-' + i, day: day(k), start: Date.now() / 1000 - k * 86400, file: n, lesson: n, name: NAMES[n - 1], kind: 'guided',
-    notes, seconds: min * 60, bars: Math.round(good / 0.8), good_bars: good, bpm_start: lo, bpm_top: hi }));
+    notes, seconds: min * 60, bars: Math.round(good / 0.8), good_bars: good, bpm_start: lo, bpm_top: hi, replay: k <= 3 }));
+  const FEED = window.DemoFeed || { items: [], run: null };
+  const feedItems = () => FEED.items.map((it) => Object.assign({}, it, { ts: Date.now() - it.ago * 1000 }));
 
   const st = { type: 'state', kit: 2, kit_name: 'DRSKIT', metro: 1, tempo: 46, beats: 4, boost: 2, window: 'GENTLE',
     notes: 'AS WRITTEN', card: 1, loading: 0, lock: 0, pulse: 1, accent: 1, dropout: 0, rx_channel: 16 };
@@ -77,6 +79,8 @@
           HH: 'x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-', SN: '----x-------x-------x-------x---', KK: 'x-------x-x-----x-------x-x-----' } },
         suggestion: { text: 'lovely steady groove. Let the hi-hat sit back a little on the &s', kind: 'tip' } });
       startRun(12, 'guided', 'as_written');
+      emit({ type: 'feed', items: feedItems(), cleared_at: 0 });
+      if (FEED.run && window.spadweb) window.spadweb.lastTake = FEED.run;
       setInterval(() => {                                   // play along: the next step's notes, a little off
         if (!train || !src) return;
         const L = lessons[train.lesson - 1], spb = train.steps_per_bar, stepMs = barMs() / spb;
@@ -111,6 +115,7 @@
     if (path === 'api/lessons') return { lessons };
     if (path === 'api/plan') return plan();
     if (path === 'api/progress') return { records };
+    if (path.startsWith('api/take')) return { ok: true, take: FEED.run };
     return {};
   }
 

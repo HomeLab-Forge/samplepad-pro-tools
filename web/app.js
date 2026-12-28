@@ -68,7 +68,7 @@ function on(ev) {
   if (ev.ts) { const d = Date.now() - ev.ts; S.offset = S.offset == null ? d : Math.min(S.offset, d); }
   S.box = true;
   switch (ev.type) {
-    case 'status': S.online = ev.online; S.why = ev.why; S.version = ev.version; renderStatus(); renderSettings(); break;
+    case 'status': S.online = ev.online; S.why = ev.why; S.version = ev.version; S.via = ev.via; renderStatus(); renderSettings(); break;
     case 'state': S.state = ev; renderState(); break;
     case 'train': S.train = ev.mode && ev.mode !== 'off' ? ev : null; renderPractice(); renderLessons(); break;
     case 'clock': S.clock = ev; break;
@@ -233,7 +233,8 @@ function renderStatus() {
     $('#bannertext').textContent = 'Card swap? That\'s fine. Everything picks up again when it\'s back.';
   } else {
     pill.classList.remove('off');
-    $('#statustext').textContent = 'Unit online' + (S.state.kit_name ? ' · ' + S.state.kit_name : '');
+    $('#statustext').textContent = ({ usb: 'Unit on USB', network: 'Unit over network' }[S.via] || 'Unit online') +
+      (S.state.kit_name ? ' · ' + S.state.kit_name : '');
     ban.hidden = true;
   }
 }
@@ -893,7 +894,8 @@ function renderSettings() {
   document.body.classList.toggle('larger', PREF.text === 'larger');
   $('#boxstate').textContent = !S.box ? 'Not reachable' : S.online ? 'Connected' : 'Waiting for the unit';
   $('#boxmore').innerHTML = '';
-  $('#boxmore').append(S.online ? 'SamplePad Pro · firmware ' + (S.version || '?') : (S.why || ''));
+  $('#boxmore').append(S.online ? 'SamplePad Pro · firmware ' + (S.version || '?') +
+    ({ usb: ' · on USB', network: ' · over the network' }[S.via] || '') : (S.why || ''));
   $('#boxmore').appendChild(h('br'));
   $('#boxmore').append((S.unitLessons.length || S.lessons.length) + ' lessons' + (S.unitLessons.length ? ' on the card' : ''));
   if (DEMO) { $('#boxmore').appendChild(h('br')); $('#boxmore').append('Demo: made-up data, no unit'); }

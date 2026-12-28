@@ -47,6 +47,9 @@ python3 firmware/spadweb.py --cert cert.pem --key key.pem              # HTTPS (
 | `--bind`, `--port` | `0.0.0.0`, `8765` | where to listen |
 | `-p`, `--midi-port` | the `amidi -l` line naming "SamplePad Pro" | the unit's port |
 | `--lessons DIR` | the repo's `lessons/` | the lesson files the card has in `KITS/TRAIN`, in the same order, to draw the grid |
+| `--source` | `auto` | where the unit is: `auto` (its USB port, else a sequencer port whose name has `--seq-match`), `raw` (USB only), `seq:NAME` (the sequencer port whose name has NAME); see "In another room" |
+| `--seq-match` | `SamplePad` | for `--source auto`: what the network port's name has |
+| `--no-seq` | off | no "SamplePad Forge" port for a DAW and no network source |
 | `--log FILE` | `spadweb-log.jsonl` | one JSON line per practice run (Progress and Today read it) |
 | `--cert`, `--key` | none | serve HTTPS |
 | `--coach` and its speech options | off | the practice coach inside, see below |
@@ -192,6 +195,43 @@ well twice in Graduation; it only ever suggests the next value, the next lesson 
 
 Errors come back as `{"ok": false, "error": ...}`: 400 for bad input, 409 when the unit refuses (its reason), 503 while
 the unit is offline.
+
+## Bitwig and other DAWs
+
+spadweb holds the unit's own MIDI port, so a DAW cannot open it at the same time. Instead spadweb offers an ALSA
+sequencer port, **"SamplePad Forge"** (client "SamplePad Forge"): in the DAW, pick it as the MIDI input (and output,
+to play the unit's pads from the DAW) instead of the SamplePad's own port.
+
+- Everything the unit sends goes through except SysEx: notes on and off, CC, aftertouch, program change, pitch bend,
+  clock. The firmware's SysEx (replies, state, the debug log) is left out, so the DAW sees plain MIDI. A thread of its
+  own forwards it as it comes, in order; the tests measure well under 2 ms added.
+- What the DAW sends to the port goes to the unit: notes, CC, program change, aftertouch, pitch bend; SysEx and clock
+  from the DAW are not passed on.
+- The port stays while the unit is off USB (a card swap), so the DAW keeps its connection; forwarding picks up when the
+  unit is back.
+- It needs libasound (`libasound.so.2`) and `/dev/snd/seq`; without them spadweb says so once and runs on without the
+  port. `--no-seq` leaves it out.
+
+## In another room
+
+The unit does not have to be on the box's USB. With the SamplePad on an iPad's USB (USB-B on the unit to USB-C on
+the iPad), a bridge app on the iPad (midimittr, for one) sends its MIDI over Wi-Fi as RTP-MIDI, and rtpmidid on the box
+shows that session as a sequencer port. spadweb then connects to that port and uses it both ways, SysEx included
+(SysEx split over several sequencer events is joined again):
+
+```
+python3 firmware/spadweb.py                          # auto: USB when the unit is there, else a port named *SamplePad*
+python3 firmware/spadweb.py --source seq:midimittr   # always that network port
+```
+
+With `auto`, spadweb looks again while it waits: if the unit leaves the box's USB and a matching network port is
+there, it goes on over the network, and back to USB when the unit returns. The top bar says which: "Unit on USB" or
+"Unit over network". The page and the voice stay on the iPad as usual, and "SamplePad Forge" works the same for a DAW.
+
+Expect a little Wi-Fi latency. What it changes: the trainer scores lessons on the unit itself, and for a counted hit
+(metronome on) the early or late shown on the page comes from the firmware's own count and surplus, so network jitter
+does not move those, nor the replay of a lesson run. What it does move: the playhead's place on the page and the jam
+coach (its feed and replays included), which go by when hits arrive at the box.
 
 ## Security
 

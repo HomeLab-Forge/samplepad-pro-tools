@@ -295,6 +295,7 @@ function seedLog(file) {
   await page.click('#feedclear');
   await page.waitForTimeout(300);
   check('Feed: a single tap does not clear it', posts.length === nposts && (await page.$$('#feedlist .fitem')).length > 0, posts.slice(nposts));
+  const oldIds = await S(() => JSON.parse(localStorage.getItem('spadweb.feed') || '[]').map((x) => x.id));
   const bb = await page.$('#feedclear').then((e) => e.boundingBox());
   await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
   await page.mouse.down();
@@ -307,7 +308,8 @@ function seedLog(file) {
   await page.waitForTimeout(1500);
   await page.click('#jamseg [data-jam="feed"]');
   await page.waitForTimeout(300);
-  check('Feed: still clear after a reload', (await page.$$('#feedlist .fitem')).length === 0, (await page.$$('#feedlist .fitem')).length);
+  const kept = await page.$$eval('#feedlist .fitem', (e) => e.map((x) => x.dataset.id));
+  check('Feed: still clear after a reload (only what came after the clear)', kept.every((id) => !feedIds.includes(id) && !oldIds.includes(id)), kept);
 
   // the unit leaves USB, comes back; then the box goes away
   await view('practice');

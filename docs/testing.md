@@ -217,3 +217,13 @@ spoken once in iPad mode, not at all in Box mode, the choice kept over a
 reload), the offline banner and `?demo`.
 `node firmware/test_spadweb_page.js --shots docs/img` also renders the
 screenshots `docs/img/web-*.png` at twice the resolution.
+
+`python3 firmware/test_spadseq.py` covers the "SamplePad Forge" port and the
+network source with a fake sequencer layer: the forwarding filter (SysEx
+dropped, running status written out, messages split across reads, clock
+passing inside a note), both directions and the added latency, the unit over a
+sequencer port (SysEx split over several events joined, the reader ending when
+the port goes), the choice of source (`auto`, `raw`, `seq:NAME`) and failover
+from USB to the network and back. Where libasound and `/dev/snd/seq` exist it
+also runs against the real ALSA sequencer with short-lived test clients; it
+never opens the unit's port. Elsewhere that part prints SKIP.

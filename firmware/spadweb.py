@@ -3,6 +3,7 @@
     python3 spadweb.py [--bind 0.0.0.0] [--port 8765] [-p hw:C,D] [--lessons DIR] [--log FILE]
     python3 spadweb.py --coach [--say CMD | --piper CMD --voice MODEL ...] [--coach-log FILE]
     python3 spadweb.py --cert FILE --key FILE      (HTTPS: the service worker and offline start need it)
+    python3 spadweb.py --source seq:NAME           (the unit over the network: an rtpmidid port, say)
 
 A browser on a tablet has no MIDI (Safari on iPad has no Web MIDI), so this program holds the unit's MIDI port (the
 ALSA rawmidi device, as `spadctl.py test` and `spadcoach.py` do) and serves the page in web/ to the tablet over the
@@ -17,6 +18,9 @@ as JSON lines in --log (default: spadweb-log.jsonl beside the program's working 
 with their last bars as played; the jam coach's grooves, ideas and tips are kept there too, as the page's feed, and
 any recording can be replayed on the page and on the unit (spadtake.py).
 
+A DAW gets the unit's MIDI (SysEx left out) on the sequencer port "SamplePad Forge", since the unit's own port is
+held here; and with --source the unit can be reached over the network instead of USB (spadseq.py).
+
 There is no login: anyone on the network who can reach the port can start lessons and change the tempo. Bind to the
 LAN only (docs/web.md). Python 3 standard library only.
 """
@@ -27,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spadctl as C
 import spadjam as J
 import spadtake as T
+import spadseq as Q
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -287,14 +292,10 @@ def scan_port():
     return None
 
 
-def port_opener(port=None):
-    """-> open(): a RawMidi transport on the port (given, or found), or None while there is none."""
-    def open_():
-        p = port or scan_port()
-        if not p or not os.path.exists(C.rawpath(p)):
-            return None
-        return C.RawMidi(p)
-    return open_
+def port_opener(port=None, source='auto', match='SamplePad', scan_seq=None, on_bytes=None):
+    """-> open(): the unit's transport, looked for at each call, or None while there is none: its rawmidi device
+    (given, or found in amidi -l), else (source auto or seq:NAME) a sequencer port by name (spadseq.make_opener)."""
+    return Q.make_opener(source, match, raw_port=port, scan_raw=scan_port, scan_seq=scan_seq, on_bytes=on_bytes)
 
 
 class Link:
@@ -302,8 +303,9 @@ class Link:
     the coach if there is one, and tells the hub. step() is one pass (the tests call it); run() loops in a thread."""
     TRAIN_EVERY, BEAT_EVERY, RETRY_EVERY = 0.2, 2.0, 2.0
 
-    def __init__(self, hub, opener, log=None, coach=None, out=print, lessons=(), jam=None, speak=None):
+    def __init__(self, hub, opener, log=None, coach=None, out=print, lessons=(), jam=None, speak=None, bridge=None):
         self.hub, self.opener, self.log, self.coach, self.out = hub, opener, log, coach, out
+        self.bridge = bridge                            # the DAW port (spadseq.Bridge), or None
         self.lessons = list(lessons)
         self.jam = jam if jam is not None else J.Jam(self.lessons)
         self.speak, self.voice, self.often = speak, True, 'calm'
@@ -326,7 +328,9 @@ class Link:
     # --- connecting
     def status(self, online, why=''):
         self.online = online
-        self.hub.publish('status', {'online': online, 'why': why, 'version': getattr(self, 'version', None)})
+        self.hub.publish('status', {'online': online, 'why': why, 'version': getattr(self, 'version', None),
+                                    'via': getattr(self.tr, 'via', None) if online else None,
+                                    'daw': bool(self.bridge)})
 
     def connect(self):
         """Try to open the unit once. -> True when it is ready."""
@@ -375,7 +379,10 @@ class Link:
             self.cursor = len(tr.inbox)
             self.t_train = self.t_beat = self.now()
         self.said_waiting = False
-        self.out('spadweb: unit online (%s)' % self.version)
+        if self.bridge:
+            self.bridge.set_unit(tr.send)
+        self.out('spadweb: unit online (%s%s)' % (self.version, {'usb': ', on USB', 'network': ', over the network'}.get(
+            getattr(tr, 'via', None), '')))
         self.status(True)
         self.publish_settings()
         return True
@@ -397,6 +404,8 @@ class Link:
                 except OSError:
                     pass
             self.tr = self.u = None
+        if self.bridge:
+            self.bridge.set_unit(None)
         self.end_run()
         if self.online or not self.said_waiting:
             self.out('spadweb: unit offline (%s)' % why)
@@ -1303,6 +1312,11 @@ def main(argv=None, opener=None):
     ap.add_argument('--lessons', default=os.path.join(ROOT, 'lessons'),
                     help='the lessons the card has in KITS/TRAIN, for the grid (default: the repo\'s lessons/)')
     ap.add_argument('--web', default=os.path.join(ROOT, 'web'), help='the page (default: the repo\'s web/)')
+    ap.add_argument('--source', default='auto',
+                    help='where the unit is: auto (USB, else a sequencer port matching --seq-match), raw (USB only), '
+                         'seq:NAME (the sequencer port whose name has NAME, e.g. an rtpmidid session)')
+    ap.add_argument('--seq-match', default='SamplePad', help='for --source auto: the network port\'s name has this')
+    ap.add_argument('--no-seq', action='store_true', help='no "SamplePad Forge" port for a DAW, no network source')
     ap.add_argument('--log', default='spadweb-log.jsonl', help='practice runs as JSON lines (default spadweb-log.jsonl)')
     ap.add_argument('--cert', help='serve HTTPS with this certificate (PEM)')
     ap.add_argument('--key', help='the certificate\'s private key (PEM)')
@@ -1326,6 +1340,10 @@ def main(argv=None, opener=None):
     a = ap.parse_args(argv)
     if a.ai and not (a.llm_url and a.llm_model):
         ap.error('--ai needs --llm-url and --llm-model')
+    if a.source not in ('auto', 'raw') and not a.source.startswith('seq:'):
+        ap.error('--source: auto, raw or seq:NAME')
+    if a.no_seq and a.source.startswith('seq:'):
+        ap.error('--source seq:NAME needs the sequencer (leave out --no-seq)')
     if bool(a.cert) != bool(a.key):
         ap.error('--cert and --key go together')
     lessons = load_lessons(a.lessons)
@@ -1349,8 +1367,12 @@ def main(argv=None, opener=None):
         ai = J.JamAI(K.make_ask(a.llm_url, a.llm_model, a.llm_api, a.ai_timeout, J.JAM_PROMPT, 200, 0.6), a.ai_timeout)
         print('spadweb: jam suggestions from %s via %s (%s)' % (a.llm_model, a.llm_url, a.llm_api), flush=True)
     jam = J.Jam(lessons, ai=ai, ai_every=a.ai_every, clean=lambda t, recent: K.clean_tip(t, recent))
-    link = Link(hub, opener or port_opener(a.midi_port), a.log, coach, out=lambda t: print(t, flush=True),
-                lessons=lessons, jam=jam, speak=speak)
+    say = lambda t: print(t, flush=True)
+    bridge = None if a.no_seq else Q.open_bridge(say)
+    scan_seq = None if a.no_seq or a.source == 'raw' else Q.seq_scanner(say)
+    link = Link(hub, opener or port_opener(a.midi_port, a.source, a.seq_match, scan_seq,
+                                           bridge.from_unit if bridge else None),
+                a.log, coach, out=say, lessons=lessons, jam=jam, speak=speak, bridge=bridge)
     app = App(hub, link, a.web, lessons, a.log)
     srv = serve(app, a.bind, a.port, a.cert, a.key, a.verbose)
     print('spadweb: serving %s on %s://%s:%d/' % (a.web, 'https' if a.cert else 'http', a.bind, srv.server_address[1]),
@@ -1364,6 +1386,8 @@ def main(argv=None, opener=None):
         print('spadweb: stopping', flush=True)
     finally:
         stop(srv, link, hub)
+        if bridge:
+            bridge.close()
         if speaker:
             speaker.close(2.0)
         if clog:

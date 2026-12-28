@@ -1,0 +1,6 @@
+# Lesson 10: the hi-hat alone, 8th notes with one hand. The first step towards a
+# beat: keep it steady and even before the other limbs join.
+NAME=HI-HAT 8THS
+BPM=40-90
+SIG=4/4 GRID=8
+HH : xxxxxxxx

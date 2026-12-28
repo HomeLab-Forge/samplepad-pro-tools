@@ -39,20 +39,39 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The 0.9 patch adds a play view, an adjustable hi-hat pedal, a sensitivity
+The patch (0.11) adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a kit lock with a start-up kit, a left/right pan mirror, the metronome
 count of each hit, pad backlights that follow hits, a training mode with
-lessons from the card, control over MIDI SysEx and a USB MIDI debug log.
+lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
+
+A practice coach on a computer listens to the hit stream and speaks short,
+encouraging tips into your headphones through the Aux In: [docs/coach.md](docs/coach.md).
+
+### Web companion (spadweb)
+
+`firmware/spadweb.py` serves a training screen for a tablet on a stand at the kit, made for players starting out or
+with limited fine motor control: [docs/web.md](docs/web.md).
+
+| | |
+|---|---|
+| ![Today](docs/img/web-today.png) Today's plan, one big Start | ![Practice](docs/img/web-practice.png) The lesson scrolling past the playhead, hits placed early or late |
+| ![Jam](docs/img/web-jam.png) Jam: the groove you play, named, with one idea to try | ![Free play](docs/img/web-free.png) The pads lighting up as you hit them |
+| ![Lessons](docs/img/web-lessons.png) Pick a lesson, notes and tempo | ![Progress](docs/img/web-progress.png) Minutes, good bars and tempo over the days |
 
 ### Screens
 
 | | |
 |---|---|
-| ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view |
+| ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view (0.12 layout) |
 | ![Loading](docs/img/loading.png)<br>Kit loading | ![Hits](docs/img/hits.png)<br>After hits |
-| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit | ![S+](docs/img/boost.png)<br>Sensitivity boost |
+| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost: a small wave (off: a flat dotted line); the kit number and name share the top line |
 | ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
+
+| | | | |
+|---|---|---|---|
+| ![3/4](docs/img/tile-kit-sig-3-4.png)<br>3/4 | ![4/4](docs/img/tile-kit-sig-4-4.png)<br>4/4 | ![7/8](docs/img/tile-kit-sig-7-8.png)<br>7/8 | ![9/16](docs/img/tile-kit-sig-9-16.png)<br>9/16 |
+| ![Icons](docs/img/tile-kit-marks.png)<br>Mirror, S+, lock on | ![Count-in](docs/img/tile-kit-count.png)<br>Lesson count-in | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed | ![Loading](docs/img/tile-kit-loading.png)<br>Kit loading |
 
 ### Animations
 
@@ -66,15 +85,42 @@ Details are in [docs/firmware.md](docs/firmware.md).
 
 | | |
 |---|---|
-| ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back |
+| ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back. NOTES (0.17): Right plays the lesson as 1/4, 1/8 or 1/16 notes |
 | ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash | ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads |
-| ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +5 BPM after 4 good bars, `PASS` at the goal |
-| ![Grid](docs/img/train-grid.png)<br>Target mark: training on; the bar's score replaces `BPM` | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 120 BPM |
+| ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +2 BPM after 4 good bars, never slower, `PASS` at the goal |
+| ![Grid](docs/img/train-grid.png)<br>Training on: target icon solid, `COUNT 4` in the count-in | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 90 BPM |
 
-Lessons are text files in `KITS/TRAIN/` ([format](docs/lessons.md)); starter
-lessons in [`lessons/`](lessons). The demo plays the groove at the goal tempo
+Lessons are text files in `KITS/TRAIN/` ([format](docs/lessons.md)); 24 starter
+lessons in [`lessons/`](lessons), one small step each, from snare rudiments (one step per stroke,
+played as 1/4, 1/8 or 1/16 with NOTES) at 40 BPM to a groove exam, and solo parts in [`lessons/advanced/`](lessons/advanced). The demo plays the groove at the goal tempo
 with the metronome off; the runs set the start tempo and turn the metronome on;
 leaving puts both back. Left + Down held again stops.
+
+### Metronome help (0.11)
+
+![Count-in, beat on the pads, drift](docs/img/anim-metronome-help.gif)<br>
+A lesson starts after one bar of count-in (`COUNT 1` .. `COUNT 4`); the pads blink on
+every beat, brighter on 1; after each bar the kit tile shows the score. The drift
+is in `spadctl.py state` (0.12 took it off the screen).
+
+| | |
+|---|---|
+| ![Goal](docs/img/tile-kit-goal.png)<br>Goal tempo reached in GENTLE or EASY: `GOAL`; `PASS` needs NORMAL | ![Settings](docs/img/train-settings.png)<br>Mode screen → `METRONOME HELP`: Up / Down a row, Right changes it |
+
+The settings: the timing window (GENTLE at power-on, 0.16: about ±200 ms at 60
+BPM, ±120 ms at 120; EASY half of that; NORMAL is the 0.4A window; TIGHT half of
+it), the beat on the pads, a louder 1, and a click that drops out every other bar
+(these three off at power-on). They are reset at power-on, and also set over SysEx
+(`spadctl.py set window gentle`).
+
+Training is forgiving for players starting out or with limited fine motor control
+(0.16): a quick second hit on the same pad (a bounce) is not counted against you,
+graduation goes up 2 BPM at a time and never slows down, and a hit off the beat
+does not flash the pad during a lesson.
+
+| | |
+|---|---|
+| ![Metronome menu](docs/img/menu-metro-help.png)<br>Metronome menu (Up + Right held): Down past TIME-SIG to the four settings | ![Window](docs/img/menu-metro-window.png)<br>Right / Left change the value, as on the stock items |
 
 ### Pad backlight
 
@@ -98,10 +144,11 @@ leaving puts both back. Left + Down held again stops.
 | Left / Right: switch kit | ![](docs/img/key-lr-before.png) | ![](docs/img/key-lr-after.png) |
 | Up + Right: metronome on/off (hold: metronome page) | ![](docs/img/key-ur-before.png) | ![](docs/img/key-ur-after.png) |
 | Up / Down: tempo ±1 (hold: repeat) | ![](docs/img/key-up-before.png) | ![](docs/img/key-up-after.png) |
-| Up + Down: sensitivity +3 | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
+| Up + Down: sensitivity +3 (small wave) | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
+| Up + Down again: full level, every hit plays and goes out at 127 (tall wave); a third press: off | ![](docs/img/key-ud-after.png) | ![](docs/img/key-ud-full.png) |
 | Up + Down, pad screen | ![](docs/img/key-ud-sens-off.png) | ![](docs/img/key-ud-sens-on.png) |
 | Left + Right short: pan mirror (left/right flipped, every kit) | ![](docs/img/key-lrmirror-before.png) | ![](docs/img/key-lrmirror-after.png) |
-| Left + Right held 1 s: kit lock (kit changes blocked) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
+| Left + Right held 1 s: kit lock (kit changes blocked, the arrows hidden) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
 | Left + Down held 1 s: training (lessons from `KITS/TRAIN`) | ![](docs/img/tile-kit.png) | ![](docs/img/tile-kit-train.png) |
 | Left + Right held 1 s, stock screen | ![](docs/img/key-lrlock-home-before.png) | ![](docs/img/key-lrlock-home-after.png) |
 
@@ -122,7 +169,7 @@ port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
 | `lock on\|off` | kit lock (also blocks Program Change) |
 | `metro on\|off`, `tempo 96`, `tempo +1`, `mpage` | metronome, tempo 30-280, its page |
 | `clock on\|off\|send`, `transport on\|off` | stock Ext. Clock (RECEIVE follows MIDI clock); FA/FC start/stop |
-| `boost on\|off`, `grid on\|off` | S+ and the play view |
+| `boost on\|off\|full`, `grid on\|off` | S+ (0.14: full = full level) and the play view |
 | `mirror on\|off\|toggle\|query` | pan mirror (0.8) |
 | `train list`, `train start 3 [guided\|wait\|grad\|free]`, `train stop`, `train state` | training mode: lessons, start a run, stop, progress, scores, passed (0.9, 0.9A) |
 | `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |
@@ -152,7 +199,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A and 0.10A (fixes from those runs, docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A, 0.10A (fixes from those runs), 0.10B (the same in less code) and 0.10C (the bar score shown steadily; docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and

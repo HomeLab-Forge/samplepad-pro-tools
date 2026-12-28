@@ -1,4 +1,4 @@
-# Free play: each hit gets a verdict letter on its slot for 2 s; the screenshot shows them.
+# Free play on lesson 1 (snare on 1 and 3): each hit gets a verdict letter on its slot for 2 s; the screenshot shows them.
 expect train.mode == off
 train start 1 free
 expect train.mode == run within 1000

@@ -151,6 +151,8 @@ def median(v):
 def literal(t):
     t = t.strip()
     low = t.lower()
+    if low == 'full':                     # 0.14: boost full
+        return 2
     if low in ('on', 'yes', 'true'):
         return 1
     if low in ('off', 'no', 'false', 'none'):
@@ -258,7 +260,7 @@ class Runner:
         """The time a training run's next bar starts, from the moment its step changes (polled)."""
         s0 = prev = None
         step_s = 60 * t['beats'] / (t['tempo'] * t['steps_per_bar'])
-        end = self.tr.now() + 60 * t['beats'] / t['tempo'] + 2 * step_s + 1     # a count-in bar, then a step
+        end = self.tr.now() + 2 * 60 * t['beats'] / t['tempo'] + 2 * step_s + 1  # count-in: rest of the bar + a bar (0.12), then a step
         while self.tr.now() < end:
             a = self.tr.now(); s = self.u.train()['step']; b = self.tr.now()
             mid = (a + b) / 2
@@ -273,7 +275,8 @@ class Runner:
     def perform(self, events, bar_s, t0, period, offset=0.0, tempo=120, stop=None):
         """Send hits at t0 + (bar + frac) x bar_s: events [(bar, frac, location, velocity)]. With the hit stream on,
         each hit the unit times against the metronome gives its error to the nearest step (period ms); the later
-        hits are moved by the median of the last 8 errors (as if uncorrected), within 40 % of a step and 150 ms.
+        hits are moved by the median of the last 8 errors (as if uncorrected; 0.11: less the offset asked for, which
+        0.10A's correction took back out), within 40 % of a step and 150 ms.
         A stream message is paired with the oldest hit sent at its location (counted or not: one message a hit), an
         error more than max(20 ms, period / 8) off the median is dropped, and 4 dropped in a row start it afresh.
         stop(msg) true for a message: no more hits from the next bar on (a graduation's tempo step)."""
@@ -301,7 +304,7 @@ class Runner:
                     continue
                 got = h['count'] * six_ms + h['surplus_ms']
                 e = (got - pf * bar_ms + period / 2) % period - period / 2
-                r = e - pc * 1000                          # as if not corrected
+                r = e - pc * 1000 - offset * 1000          # as if not corrected, against the offset asked for (0.11)
                 if len(raw) >= 3 and abs(r - median(raw[-8:])) > dev:
                     st['out'] += 1
                     if st['out'] >= 4:
@@ -457,8 +460,10 @@ class Runner:
                 u.tempo(int(a[1]))
             elif a[0] in SWITCHES:
                 u.onoff(a[0], C.onoff(a[1]))
+            elif a[0] in C.SETTINGS:
+                u.setting(a[0], a[1])          # 0.11: set window easy|normal|tight (0.16: gentle), set pulse|accent|dropout on|off
             else:
-                raise Fail('set tempo N | set %s on|off' % '|'.join(SWITCHES))
+                raise Fail('set tempo N | set %s on|off | set window gentle|easy|normal|tight | set pulse|accent|dropout on|off | set notes as_written|1/4|1/8|1/16' % '|'.join(SWITCHES))
         elif v == 'train':
             if a[0] == 'start':
                 k = a[2].lower() if len(a) > 2 else 'guided'
@@ -494,6 +499,8 @@ class Runner:
     def snapshot(self):
         self.saved = {k: self.u.onoff(k) for k in SWITCHES}
         self.saved['tempo'] = self.u.tempo()
+        g = C.decode_globals(self.u.ask('getglob'))     # 0.11: the metronome help settings (none on a unit before 0.11)
+        self.saved['settings'] = {k: g[k] for k in C.SETTINGS if k in g}
         return self.saved
 
     def put_back(self):
@@ -508,7 +515,13 @@ class Runner:
                 u.onoff(k, s[k])
         if u.tempo() != s['tempo']:
             u.tempo(s['tempo'])
+        for k, raw in s['settings'].items():
+            i = [g[0] for g in C.GLOBALS].index(k)
+            if C.decode_globals(u.ask('getglob'))[k] != raw:
+                u.ask('setglob', i + 1, *C.u14(raw))
+        g = C.decode_globals(u.ask('getglob'))
         changed = [k for k in SWITCHES if u.onoff(k) != s[k]] + (['tempo'] if u.tempo() != s['tempo'] else [])
+        changed += [k for k, raw in s['settings'].items() if g[k] != raw]
         if changed:
             raise Fail('not put back: ' + ', '.join(changed))
 
@@ -546,7 +559,7 @@ class Runner:
                     self.out('FAIL  %3d  restore: %s  -- %s' % (n, ' '.join(w), e))
             try:
                 self.put_back()
-                self.out('PASS       put back: keys, training, %s, tempo' % ', '.join(SWITCHES))
+                self.out('PASS       put back: keys, training, %s' % ', '.join(SWITCHES + ('tempo',) + tuple(self.saved['settings'])))
             except (C.SpadError, Fail) as e:
                 fails += 1
                 self.out('FAIL       put back: %s' % e)

@@ -50,8 +50,8 @@ def png(m, name, box=(0, 0, 239, 119)):
 
 # tiles: inclusive boxes with their outline
 def cellbox(i): x, y = CELL[i]; return (x, y, x + CW, y + CH)
-KITBOX = (KX, GY, KX + CW, GY + CH)
-TILE = {'ext1': (0, 0, 120, GY), 'ext2': (120, 0, 239, GY), 'hihat': (0, GY + 3 * CH, 120, 119), 'kick': (120, GY + 3 * CH, 239, 119)}
+KITBOX = (KX, B.KY, KX + CW, B.KY + B.KH)            # 0.12: two rows tall
+TILE = {'ext1': (0, 0, CW, CH), 'ext2': (2 * CW, 0, 239, CH), 'hihat': (0, 4 * CH, 120, 119), 'kick': (120, 4 * CH, 239, 119)}
 
 # ---- a demo kit ---------------------------------------------------------------------------------------------
 # card samples named <KIT>_<CODE>_<A|B>: the grid reads the role for CODE (ROLES in forge_patch.py)
@@ -167,6 +167,9 @@ for bpm in (B.TMIN, B.TMAX):
 m = demo(metro=1, bpm=96); T.draw(m); png(m, 'key-ud-before', KITBOX)
 T.keys(m, UP, DOWN); T.loop(m, 1); T.keys(m); assert T.sbon(m) == 1
 T.draw(m); png(m, 'key-ud-after', KITBOX)
+# 0.14: a second Up+Down: full level (every hit at 127), the full meter in S+'s slot; a third: off
+T.loop(m, B.SBHOLD + 1); T.keys(m, UP, DOWN); T.loop(m, 1); T.keys(m)   # no assert: test_same renders older builds too
+T.draw(m); png(m, 'key-ud-full', KITBOX)
 # ...and the stock home screen's SENS field (the stock routine, run for real), view off
 for on in (0, 1):
     m = T.on(T.M()); T.sample(m)
@@ -193,9 +196,14 @@ for lock in (0, 1):
 LESSONS = {}
 LDIR = os.path.join(HERE, '..', 'lessons')
 for fn in sorted(os.listdir(LDIR)):
-    LESSONS[fn.split('.')[0]] = open(os.path.join(LDIR, fn), 'rb').read()
+    if fn.upper().endswith('.TXT'):
+        LESSONS[fn.split('.')[0]] = open(os.path.join(LDIR, fn), 'rb').read()
+# the run pictures time their clicks at 60 BPM, so the lessons they use start there (the starter lessons start at 40)
+def at60(txt): return txt.replace(b'BPM=40-', b'BPM=60-')
 # for the guided pictures: the open hi-hat lesson with a kick pedal row added, so the Kick tile has notes to flash
-OHH = LESSONS['17OPENHH'] + b'KP : ------------X--- | ------------X---\n'
+OHH = at60(LESSONS['19OPENHH']) + b'KP : ------x- | ------x-\n'
+ROCK = at60(LESSONS['12ROCK'])
+KICK3 = at60(LESSONS['13KICK3A'])     # kick on 1, 3 and its and: the metronome-help pictures' groove
 # the kit laid out as the lesson roles expect: 1 crash, 2 ride, 3-5 toms, 6 kick, 7 snare, 8 hi-hat
 TRCODES = ['CRS', 'RID', 'TM1', 'TM2', 'FTM', 'KCK', 'SNR', 'HHC', 'CR2', 'CHN', 'TM3', 'KCK', 'HHO', 'HHO', 'HHC', 'HHC', 'HHO']
 def trdemo(lessons, metro=0, bpm=96):
@@ -211,21 +219,53 @@ def press(m, *ks):
     for k in ks: T.key(m, 1, k, 5)
 m = trdemo(LESSONS); T.thold(m); press(m, DOWN, DOWN, DOWN); T.draw(m); png(m, 'train-list')
 press(m, RIGHT, DOWN, DOWN); T.loop(m, 1); T.draw(m); png(m, 'train-mode')     # 0.9A: the demo plays meanwhile
-m = trdemo({'17OPENHH': OHH}); T.thold(m); press(m, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
+m = trdemo({'19OPENHH': OHH}); T.thold(m); press(m, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
 T.click(m, 100000, beat=0)
-for n in (1, 2, 3): T.click(m, 100000 + 2000 * n)
+for n in (1, 2, 3): T.click(m, 100000 + 2000 * n, beat=n)   # 0.12: the beat too, for the kit tile's circles
 T.at(m, 100000 + 6010); T.loop(m, 2); T.draw(m); png(m, 'train-grid'); png(m, 'tile-kit-train', KITBOX)
 # 0.9A free play: hits on time, early, late and on a pad with no note there, each pad's label shows the verdict
-m = trdemo({'14ROCK': LESSONS['14ROCK']}); T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, RIGHT); m.mu.mem_write(B.METRO, b'\1')
-for n in range(5): T.click(m, 100000 + 2000 * n, beat=0 if n == 0 else None)
+m = trdemo({'12ROCK': ROCK}); T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, RIGHT); m.mu.mem_write(B.METRO, b'\1')
+for n in range(5): T.click(m, 100000 + 2000 * n, beat=n % 4)
 b1 = 100000 + 8000
 for i, dt in ((5, 6), (7, -4), (6, 2000 + 140), (7, 1000 - 130), (2, 2000 + 10), (11, 3000 + 20)):
     T.at(m, b1 + dt); T.hit(m, i, 96); T.loop(m, 1)
 T.draw(m); png(m, 'train-free')
 # 0.9A graduation: the lesson passed at its goal tempo: PASS in the kit cell
-m = trdemo({'01BEAT': LESSONS['01BEAT']}); T.thold(m); press(m, RIGHT, DOWN, DOWN, RIGHT)
-m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.TR + B.T_PASS, b'\1')
+m = trdemo({'12ROCK': LESSONS['12ROCK']}); T.thold(m); press(m, RIGHT, DOWN, DOWN, RIGHT)
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 90)); m.mu.mem_write(B.TR + B.T_PASS, b'\1')
 T.loop(m, 2); T.draw(m); png(m, 'train-grad', ); png(m, 'tile-kit-pass', KITBOX)
+# 0.11 metronome help: the settings screen (the mode screen's METRONOME HELP), the drift in the kit cell after a
+# lesson's bar and in free play, and GOAL for a graduation that got there in EASY
+m = trdemo({'13KICK3A': KICK3}); T.sets(m, win=0, pulse=1); m.mu.mem_write(B.TEMPO, struct.pack('<H', 60))
+T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, DOWN, DOWN, RIGHT); T.loop(m, 2); T.draw(m); png(m, 'train-settings')
+m = trdemo({'13KICK3A': KICK3}); T.sets(m, win=0, pulse=1); T.thold(m); press(m, RIGHT, RIGHT)
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 60))
+m.mu.mem_write(B.TR + B.T_BEAT, struct.pack('<h', 5)); m.mu.mem_write(B.TR + B.T_RM, bytes([13, 13]))
+T.loop(m, 2)      # 0.12: no drift in the kit tile; tile-kit-drift*.png and tile-kit-free-drift.png stay as 0.11 drew them
+m.mu.mem_write(B.TR + B.T_WAIT, bytes([B.K_GRAD])); m.mu.mem_write(B.TR + B.T_PASS, b'\2'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
+T.at(m, T.tnow(m) + B.TRRES + 10); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-goal', KITBOX)
+# 0.12: the kit tile's beat circles, one per beat of the stock time signature, and the count-in
+for n, sig in ((3, '3-4'), (4, '4-4'), (7, '7-8'), (9, '9-16')):
+    m = demo(metro=1, bpm=120); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, bytes([n])); m.mu.mem_write(B.MBEAT, b'\1')
+    T.draw(m); png(m, f'tile-kit-sig-{sig}', KITBOX)
+    if n == 4: png(m, 'grid-metronome')
+m = trdemo({'13KICK3A': KICK3}); T.sets(m, win=0, pulse=1); T.thold(m); press(m, RIGHT, RIGHT)
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\4')
+T.click(m, 100000, beat=1); T.loop(m, 2); T.draw(m); png(m, 'tile-kit-count', KITBOX)
+# 0.13: the stock metronome menu (Up+Right held): its own page, then past TIME-SIG our page of the metronome help
+leg = T.M.legacy
+NOTE, LEVEL = 4, 80
+def mmshot(name, downs, rights=0):
+    m = T.mmenu()
+    m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(T.MMS + 0x69, bytes([4, NOTE]))   # 120 BPM, 4/4
+    m.mu.mem_write(0x100001E0, struct.pack('<I', 0xA0100000)); m.mu.mem_write(0xA0100000 + 0x7ED3, bytes([LEVEL]))
+    for _ in range(downs): T.mmpress(m, 0x34)
+    for _ in range(rights): m.run(T.mmh(m, 0x20))
+    m.mu.mem_write(T.MMS + 2, b'\1'); T.mmdraw(m, 0); png(m, name)
+mmshot('menu-metro-stock', 2)
+mmshot('menu-metro-help', 6)
+mmshot('menu-metro-window', 9, 1)
+T.M.legacy = leg
 
 # ---- animations: emulated time stepped through the main-loop hook, a frame drawn every so often ---------------
 # GIFs need Pillow; without it the stills above are still written.
@@ -400,7 +440,7 @@ if Image:
     #    level (GUIDE_PCT) a step ahead, a hit lights its pad full and fades (the stock LED routine, as a hit calls it);
     #    the hi-hat tile flashes the state each hi-hat note needs, pad 8 pulses for the open one, the Kick tile
     #    flashes for the pedal; the kit cell shows the bar's result
-    m = trdemo({'17OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, RIGHT)
+    m = trdemo({'19OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, RIGHT)
     m.mu.mem_write(B.METRO, b'\1')
     bt = 120000 // 60; s16 = bt // 4; t0 = 100000
     clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
@@ -421,7 +461,7 @@ if Image:
 
     # 8b. 0.9A free play, the same bar: no guide; each hit's label shows its verdict (G in time, E early, L late,
     #     X wrong: a tom 1 hit where the lesson has none), the kit cell the bar's result
-    m = trdemo({'17OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, RIGHT)
+    m = trdemo({'19OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, RIGHT)
     m.mu.mem_write(B.METRO, b'\1')
     clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
            for n in range(14)]
@@ -434,11 +474,24 @@ if Image:
     anims.append(('anim-train-free', trrun(m, t0 + 3 * bt, 7 * bt, clk + hs, every=100)))
 
     # 9. wait for me: no clock, each step waits for its pads; a wrong pad (tom 1) is counted and nothing moves
-    m = trdemo({'14ROCK': LESSONS['14ROCK']}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m)
+    m = trdemo({'12ROCK': ROCK}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m)
     press(m, RIGHT, DOWN, RIGHT); m.mu.mem_write(B.METRO, b'\1'); t0 = 120000
     seq = [5, 7, 7, 2, 6, 7, 7, 5, 7, 7, 6, 7]          # step 0 kick + hat, 2 hat, a wrong tom 1, 4 snare + hat ...
     hs = [(t0 + 600 + 700 * n, hp(m, i, i)) for n, i in enumerate(seq)]
     anims.append(('anim-train-wait', trrun(m, t0, 700 * len(seq) + 1400, hs, every=100)))
+
+    # 10. 0.11 metronome help: lesson 13 guided at 60 BPM, the window EASY, the pulse on: the count-in's beats big in the
+    #     kit cell, every pad pulsing on the beat (brighter on 1) where nothing else lights it, one bar played a little
+    #     late, then the bar's result and its drift (dragging, in ms) in the kit cell
+    m = trdemo({'13KICK3A': KICK3}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.sets(m, win=0, pulse=1)
+    T.thold(m); press(m, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
+    bt = 120000 // 60; t0 = 100000; b1 = t0 + 4 * bt
+    clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
+           for n in range(11)]
+    hs, late = [], (50, 36, 64, 44, 58, 40, 70, 48, 54, 62, 38, 46, 60)
+    for k, (i, st) in enumerate(sorted([(7, n) for n in range(8)] + [(6, 2), (6, 6), (5, 0), (5, 4), (5, 5)], key=lambda x: x[1])):
+        hs.append((b1 + st * bt // 2 + late[k], hp(m, i, i)))
+    anims.append(('anim-metronome-help', trrun(m, t0 - 200, 10 * bt + 200, clk + hs, every=80)))
 
     for name, fr in anims:
         p = gif(name, fr)

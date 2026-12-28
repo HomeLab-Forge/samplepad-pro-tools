@@ -1,0 +1,6 @@
+# Lesson 3: double strokes with a rest after each pair, one step per stroke:
+# L L . .  R R . .  Two even strokes from one hand, then time to change hands.
+NAME=DOUBLE LL..RR..
+BPM=40-80
+SIG=4/4 GRID=8
+SN : xx--xx--

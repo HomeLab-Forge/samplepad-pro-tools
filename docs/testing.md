@@ -1,4 +1,4 @@
-# Testing on the unit (0.10, 0.10A)
+# Testing on the unit (0.10, 0.10A, 0.11)
 
 Firmware 0.10 lets a host press the keys, play hits and read the screen over
 SysEx (commands `70`, `71`, `72`: [firmware.md, 0.10](firmware.md#010)).
@@ -55,16 +55,21 @@ every step passed and everything was put back. Screenshots go to
 | Scenario | Checks |
 |---|---|
 | `smoke` | reads only: version, state (waits up to 15 s for a kit load), training mode, keys, one screenshot |
-| `hotkeys` | Up + Down (S+), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off |
+| `hotkeys` | Up + Down three times (S+, full level, off), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off |
 | `training-menu` | Left + Down held opens the list, Down / Up move, Right opens the mode screen, GUIDED started by Right, Left + Down held stops it |
-| `guided` | `train start 1 guided`, 2 bars of lesson 1 played on time: hits scored, at least 20 on time, none wrong |
-| `graduation` | `train start 1 grad`, up to 8 bars on time: the tempo 5 BPM up, at least 4 bars done |
-| `free` | `train start 1 free`, three hits and a screenshot of the verdicts, then a bar of snare quarters |
+| `guided` | `train start 12 guided`, 2 bars of lesson 12 (basic rock) played on time: hits scored, at least 20 on time, none wrong |
+| `chords` | `train start 12 guided`, 2 bars of lesson 12 with each step's notes sent back to back (kick + hi-hat, snare + hi-hat): at least 24 hits scored and on time, none wrong, early or late |
+| `graduation` | `train start 12 grad`, up to 8 bars of lesson 12 on time: the tempo 2 BPM up (0.16; 5 before), at least 4 bars done |
+| `free` | `train start 1 free` (lesson 1, snare on 1 and 3), three hits and a screenshot of the verdicts, then a bar of snare quarters |
+| `metronome` | 0.11: the window EASY, `train start 12 guided`: a hit in the count-in taken but not scored; 2 bars played 80 ms late all on time in EASY with the run's drift 60 ms or more late; NORMAL: the same 2 bars late; then free play with the metronome on: a bar of snare quarters gives a drift in `state` |
+| `metro-menu` | 0.13: Up + Right held opens the metronome menu; Down past TIME-SIG to DROPOUT, PULSE, ACCENT, WINDOW; Right / Left step each and `state` follows, clamped at the ends (0.16: WINDOW Left past EASY to GENTLE); Down after WINDOW back to SWITCH. Ends on the metronome page |
+| `notes` | 0.17: `set notes 1/4`, `train start 12 guided`: `train state` shows 4 steps a bar and 2 bars or more; `1/16`: 16 steps a bar. NOTES put back |
 | `solo` | `patterns/solo.txt`, a 34 s solo at 132 BPM, with the play view on and the stream off: every hit answered and counted, each used location hit, the largest velocity 120, the mean 60 to 100, no NAK or drop, the view darker at the end than before (the velocity bars) |
 
 `guided` and `graduation` play the lesson the run is on from the file of the
 same position in `lessons/`, so the card's `KITS/TRAIN` must hold the same
-lessons; `play` checks the name, the grid and the bars before it starts.
+lessons (the 24 starter lessons, not `lessons/advanced/`); `play` checks the
+name, the grid and the bars before it starts.
 
 ## Steps
 
@@ -77,11 +82,13 @@ One step a line; `#` starts a comment.
 | `hit LOC VEL` | one hit; the reply must name the input asked |
 | `wait MS` | waits |
 | `set tempo N`, `set NAME on\|off` | NAME one of `metro lock boost grid mirror stream events` |
+| `set window gentle\|easy\|normal\|tight`, `set pulse\|accent\|dropout on\|off` | 0.11's metronome help (SysEx globals 18..21; 0.16: `gentle`, raw 3); the runner puts them back at the end |
+| `set notes as_written\|1/4\|1/8\|1/16` | 0.17: the training NOTES setting (global 22), put back at the end too |
 | `train start N [guided\|wait\|grad\|free]`, `train stop` | as `spadctl.py train` |
 | `metrics reset` | |
 | `mark [SRC ...]` | keeps the values of `state` and `train` (or the sources named) for `@SRC.FIELD` |
 | `expect SRC[.FIELD] OP VALUE [within MS]` | OP `== != < <= > >= in`; asked again every 50 ms until it holds or MS have passed |
-| `play LESSON\|current [BARS] [offset MS]` | the lesson's notes on time for BARS bars (default 1), from the run's next bar |
+| `play LESSON\|current [BARS] [offset MS]` | the lesson's notes on time for BARS bars (default 1), from the run's next bar; `offset` plays them that much late (or early, negative), and the latency correction keeps the offset (0.11; before, it took it back out) |
 | `beat LOC[,LOC] every DIV for N bars [vel V]` | DIV evenly spaced hits a bar; on a run's bars if one is going, else from now |
 | `pattern FILE [bpm N]` | a pattern file from `firmware/patterns/` on schedule from now, without waiting for each reply; then every hit must be answered and taken. Marks `@pattern.hits` |
 | `screenshot NAME` | `NAME.png` in the screenshots folder |
@@ -95,6 +102,17 @@ the switches `metro lock boost grid mirror stream events` (1 on, 0 off).
 VALUE is a number, `on` or `off`, a word (`list`, `guided`), another field
 (`train.bpm_start + 5`), or a marked one (`@train.lesson - 1`). `in` takes a
 comma-separated list (`train.mode in demo,mode`).
+
+0.11 adds to `state`: `window` (`EASY`, `NORMAL`, `TIGHT`; 0.16 `GENTLE`), `pulse`,
+`accent`, `dropout` (1 on), `settings_row`, `bar` (the metronome's bars
+since it started), `drift_hits` and `drift_ms` (free play's last bar: its
+hits and their mean error, negative early), `run_drift_hits` and
+`run_drift_ms` (a lesson run's last bar); and to `train`: `goal` (the goal
+tempo reached; `passed` is 1 only when the window was NORMAL or TIGHT).
+
+0.16 starts with the window GENTLE at power-on. The scenarios that depend on
+the window set it (`metronome`: EASY, then NORMAL; `metro-menu`: EASY first);
+`graduation` does not, so on the unit it runs in whatever window is set.
 
 **Playing in time.** `play` and `beat` find a training run's bars by asking
 `train state` until its step changes, then send each hit at its time. With
@@ -146,24 +164,45 @@ the card are never changed by the runner, and no step saves anything.
 
 SysEx is read in the main loop, not while a stock menu (Options, Save) is
 open, so a stock menu stops the runner: the next step gets no reply, and so
-does the restore. No scenario here opens one; a new scenario that does must
+does the restore. No scenario here opens one (`metro-menu` opens the metronome page, a page of the main loop; that SysEx answers there is not yet checked on the unit); a new scenario that does must
 close it with timed presses (a timed `70` press is released in the menu too).
 Hits sound on the unit as real ones do.
 
 ## Without the unit
 
-`test_forge_patch.py` runs every scenario whole on the emulated unit,
+`test_forge_patch.py` runs every scenario whole on the emulated unit (`guided`,
+`graduation`, `chords`, `notes`, `metronome` and `free` with the starter lessons of `lessons/` on its card),
 through a transport that feeds the USB ring and runs the main loop and the
 metronome's clicks as time passes, and checks that a failed step stops the
 run and everything is put back. The timed ones (`guided`, `graduation`,
 `free`, `solo`) get 4 ms of USB latency and +-3 ms of jitter on every
-message. `hotkeys` and `training-menu` run with a model of the stock's key
+message. `hotkeys`, `training-menu` and `metro-menu` run with a model of the stock's key
 events (the emulator does not run the stock scanner): in a scan the keys
 go in bit order, a press with no key held is type 0 and becomes the held
 key, a press with one held is type 2, a release is a click unless a second
-key came; the events are dispatched after the scan. Left + Down injected
+key came; the events are dispatched after the scan. For `metro-menu` it also
+queues type 4 for a combination held 1.2 s and calls the metronome page's own
+handlers for clicks. Left + Down injected
 together fails there as it does on the unit. `test_spadctl.py` checks the
 key names and ordered presses, the screen files and tearing, the hit reply
 check, the lesson and pattern parsers, that every scenario parses, `python3
 -I`, and the timing correction against a simulated clock with jitter,
 uncounted hits, lost stream messages, spikes and a jump in latency.
+
+## spadweb
+
+`python3 firmware/test_spadweb.py` runs the web companion against a fake unit
+that answers the SysEx commands, plays lessons and counts hits on a clock the
+test steps: the lesson parser and the grid, the SSE events for hits, bars and
+the trainer, that each `POST /api/...` sends the right SysEx, the practice log
+and the plan, the unit leaving USB and coming back, the coach inside, and the
+jam coach on synthetic hit streams (tempo with the metronome off, octave
+choice, phrases of 1, 2 and 4 bars, groove names, suggestions never repeating,
+variations with one change, Hear it sending notes).
+
+`node firmware/test_spadweb_page.js` needs Playwright and its Chromium. It
+starts `test_spadweb.py --serve` with the fake unit, opens the page at
+1180 × 820 and checks every view, a hit landing on the grid and the pads,
+the buttons posting commands, the offline banner and `?demo`.
+`node firmware/test_spadweb_page.js --shots docs/img` also renders the
+screenshots `docs/img/web-*.png` at twice the resolution.

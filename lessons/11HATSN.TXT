@@ -1,0 +1,7 @@
+# Lesson 11: the hi-hat 8ths of lesson 10, and the other hand on the snare on 2 and 4.
+# Hi-hat with one hand, snare with the other.
+NAME=HAT + SNARE
+BPM=40-90
+SIG=4/4 GRID=8
+HH : xxxxxxxx
+SN : --x---x-

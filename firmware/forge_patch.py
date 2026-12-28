@@ -119,11 +119,26 @@ reads (0x14F2E: keyscan), 71 a hit on any location at a given velocity through t
 it the velocity), 72 the framebuffer in 15 packed bands with a frame counter (the pushes). State at 0x20001674.
 0.10A (VER 0x04A1): a 72 dump sends every band from a copy of the framebuffer taken when it starts (0x200017D4), so
 all 15 carry one frame counter and make one picture even while the screen animates.
+0.10B (VER 0x04A2): the same behaviour in 1172 fewer bytes (22960): dead code dropped, role tables packed, a table
+dispatch for SysEx, cbz and narrow forms where the flags are dead, pools placed by dynamic programming, shared exits.
+0.10C (VER 0x04A3): during a run the kit cell keeps the last bar's result until the next bar's (it went back to
+'BPM: n' after 2 s, so the line switched between the two every bar); a passed graduation still shows PASS after 2 s.
+0.11 (VER 0x04B0): metronome help (docs/firmware.md, 0.11): the pads pulse on the beat (brighter on 1), the bar's
+first click louder, a full bar of count-in with its beat big in the kit cell, the bar's mean timing error (rushing
+or dragging, in ms) beside its score and, with no lesson, in place of 'BPM:', a timing window EASY / NORMAL / TIGHT
+(EASY at power-on; graduation's PASS needs NORMAL or TIGHT, EASY shows GOAL), and a click that drops out every other
+bar. The settings: the mode screen's METRONOME HELP, and SysEx globals 18..21.
+0.16 (VER 0x0500): forgiving training (docs/firmware.md, 0.16): a fourth window GENTLE, twice EASY, at power-on;
+graduation steps 2 BPM up and never down (GENTLE passes a bar at 70 % on time, 20 % wrong); a second hit on the same
+pad within min(60 ms, a third of the lesson's step) after a scored one is not scored; no out-of-time inversion of the
+cells while training.
+0.17 (VER 0x0510): NOTES on the mode screen (docs/firmware.md, 0.17): as written, 1/4, 1/8 or 1/16, each step of the
+lesson that note value at the tempo, the lesson looped to whole bars; SysEx global 22.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
 """
-import hashlib, io, os, re, struct, sys, zipfile
+import bisect, hashlib, io, os, re, struct, sys, zipfile
 import keystone, capstone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sppack
@@ -135,9 +150,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x04A1
+VER = 0x0510
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -291,27 +306,41 @@ LDSTATE = 0x10000370      # card sample stream state, 4 = reading chunks
 LDDONE = 0x10000350       # chunks of the current file read (0x1A5D2 shows DONE*100/TOTAL)
 PAGE = 0x100029C5         # current page, 0 = home
 NIN = 17                  # inputs: 8 pads, then the trigger inputs (the loader runs 0..16)
-# play view layout: a two-line strip on top (Ext1 | Ext2) and one at the bottom (Hi-Hat | Kick), between them
-# the 3 x 3 grid of 80 x 27 cells from y GY; the kit cell is the middle of the top row
-GX, GY, CW, CH = 0, 19, 80, 27
-KX = GX + CW                 # kit cell left line (80); its inside is x 81..159, y 20..45
-PBAR = 61                    # pad bar fill width at velocity 127 ('V:' then the bar on the cell's second line)
+# play view layout (0.12): five rows of 24 px. Row 1: Ext1 | the kit | Ext2, each 80 wide; the kit tile spans rows 1
+# and 2; then the 3 x 3 grid of 80 x 24 cells from y GY (pad 1, the kit's lower half, pad 2; pads 3..8); the bottom
+# row Hi-Hat | Kick, 120 wide each
+GX, GY, CW, CH = 0, 24, 80, 24
+KX, KY, KH = GX + CW, 0, 2 * CH  # kit tile left line (80), top line (0), height: its inside is x 81..159, y 1..47
+PBAR = 70                    # bar fill width at velocity 127 (0.12: no 'V:', the bar spans the tile)
+L1, L2 = 4, 14               # 0.12: a tile's two lines (text, bar) from its top line
 KBAR = 68                    # kit-wide load bar width when full
 # drum roles by the code in a card sample's name (<KIT>_<CODE>_<A|B>): 4-byte code, 12-byte role
 ROLES = [('CRS', 'Crash'), ('CR2', 'Crash 2'), ('RID', 'Ride'), ('RDB', 'Ride'), ('SNR', 'Snare'), ('KCK', 'Kick'),
          ('RTM', 'Rack Tom'), ('FTM', 'Floor Tom'), ('TM1', 'Tom 1'), ('TM2', 'Tom 2'), ('TM3', 'Tom 3'),
          ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('HCF', 'Hi-Hat'), ('HTM', 'High Tom'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
-         ('STK', 'Stick'), ('CLP', 'Clap')]
-ROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') for c, r in ROLES) + bytes(16)
-assert all(len(r) < 12 and len(c) <= 4 for c, r in ROLES)
-ROLES_ASM = '    .byte ' + ', '.join(str(b) for b in ROLES_BIN)
+         ('STK', 'Stick'), ('CLP', 'Clap'), ('RIM', 'Rim')]
 # 0.3U: built-in sample names (0x35088) -> role, the first pattern found anywhere in the name ('14AcHHOp', '22AcBd1')
 BROLES = [('HH', 'Hi-Hat'), ('Bd', 'Kick'), ('Sn', 'Snare'), ('Tm', 'Tom'), ('Tom', 'Tom'), ('Cr', 'Crash'), ('Rd', 'Ride'),
           ('Spl', 'Splash'), ('Chn', 'China')]
-BROLES_BIN = b''.join(c.encode().ljust(4, b'\0') + r.encode().ljust(12, b'\0') for c, r in BROLES) + bytes(16)
-BROLES_ASM = '    .byte ' + ', '.join(str(b) for b in BROLES_BIN)
+# 0.10B: both tables as words, the code (or pattern) in bytes 0-2 and in byte 3 where its role's name starts in
+# RNAMES_BIN, the names once each (a name that ends another one is that one's end: Tom in Rack Tom), NUL-terminated
+def rnames():
+    blob, at = b'', {}
+    for r in sorted({r for _, r in ROLES + BROLES}, key=lambda r: (-len(r), r)):
+        k = blob.find(r.encode() + b'\0')
+        if k < 0:
+            k = len(blob)
+            blob += r.encode() + b'\0'
+        at[r] = k
+    return blob, at
+RNAMES_BIN, RNAME_AT = rnames()
+assert all(0 < len(c) <= 3 for c, _ in ROLES + BROLES) and len(RNAMES_BIN) <= 256
+ROLES_BIN = b''.join(c.encode().ljust(3, b'\0') + bytes([RNAME_AT[r]]) for c, r in ROLES) + bytes(4)
+BROLES_BIN = b''.join(c.encode().ljust(3, b'\0') + bytes([RNAME_AT[r]]) for c, r in BROLES) + bytes(4)
+RNAMES_BIN += bytes(len(RNAMES_BIN) % 2)   # the code after the tables starts on a halfword
+ROLES_ASM, BROLES_ASM, RNAMES_ASM = ('    .byte ' + ', '.join(str(b) for b in t) for t in (ROLES_BIN, BROLES_BIN, RNAMES_BIN))
 # strip blocks in VS + 40.. order: (label, first input, inputs, left x, top line y, hi-hat)
-SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 120, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('Hi-Hat', 12, 5, 0, GY + 3 * CH, 1)]
+SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 2 * CW, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('Hi-Hat', 12, 5, 0, GY + 3 * CH, 1)]
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
 MAXKIT = 0x62             # Right stops at kit number 99 (0x158C0)
 TEXT = 0x10D0A            # draw a string (x, right edge, y, string); alignment at FONTST + 5
@@ -333,20 +362,19 @@ ABS = (READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ
 
 def mov32(reg, v):
     """A 32-bit constant into reg. Into r0..r7 it is a pc-relative load from a literal pool (litpools: 2 bytes, the
-    word shared by the loads before the same pool), else movw/movt (8 bytes). Neither changes the flags."""
+    word shared by the loads before the same pool), into r8..r12 and lr a wide one (4 bytes; 0.10B, was movw/movt,
+    8 bytes). Neither changes the flags."""
     if v < 0x10000:
         return f'movw {reg}, #{v}\n'
-    if reg in LOWREGS:
-        return f'ldr {reg}, ={v:#x}\n'
-    return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
+    return f'ldr {reg}, ={v:#x}\n'
 LOWREGS = {f'r{i}' for i in range(8)}
 REGNAMES = {f'r{i}' for i in range(16)} | {'sp', 'lr', 'pc', 'ip', 'sb', 'sl', 'fp'}
 REFLINE = re.compile(r'^\s+(b(?:eq|ne|lo|hs|hi|ls|lt|gt|ge|le|mi|pl|cs|cc|vs|vc)?(?:\.w|\.n)?|bl|cbn?z|adr(?:\.w)?|ldr(?:\.w)?)'
-                                   r'\s+(?:(r\d+|ip|lr|sb|sl|fp),\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*$')
+                                   r'\s+(?:(r\d+|ip|lr|sb|sl|fp),\s*)?([A-Za-z_][A-Za-z0-9_]*)(\s*[-+]\s*\d+)?\s*$')
 ITLINE = re.compile(r'^\s+(it[te]{0,3})\s')
 ABSLINE = re.compile(r'^\s+(bl)\s+()#(0x[0-9a-f]+)\s*$')
 
-LITLINE = re.compile(r'^(\s+)ldr\s+(r[0-7]),\s*=(0x[0-9a-f]+)\s*$')
+LITLINE = re.compile(r'^(\s+)ldr(\.w)?\s+(r\d+|ip|lr|sb|sl|fp),\s*=(0x[0-9a-f]+)\s*$')
 TERMLINE = re.compile(r'^\s+(?:b(?:\.w|\.n)?\s+[A-Za-z_]\w*|bx\s+\w+|pop(?:\.w)?\s+\{[^}]*\bpc\})\s*$')
 LABLINE = re.compile(r'^([A-Za-z_]\w*):')
 
@@ -373,12 +401,12 @@ def litpools(asm, flush=None):
         m = LITLINE.match(ln)
         st = ln.strip()
         if m:
-            v = int(m.group(3), 0)
+            v = int(m.group(4), 0)
             lab = pend.setdefault(v, f'zz_lp{npool}_{len(pend)}')
             if flush is None:
                 out.append(f'zz_ld{nld}_{v:#x}:')
             nld += 1
-            ln = f'{m.group(1)}ldr {m.group(2)}, {lab}'
+            ln = f"{m.group(1)}ldr{m.group(2) or ''} {m.group(3)}, {lab}"
         elif LABLINE.match(ln) and TERMLINE.match(last) and not it_left and k not in blocked:
             if flush is None:
                 out.append(f'zz_cp{ncp}:')
@@ -401,26 +429,39 @@ def litpools(asm, flush=None):
     assert not pend, 'constants after the last pool point'
     return '\n'.join(out)
 
-POOLREACH = 950   # bytes from a group's first load to its pool, measured with a pool at every point (more than there will be)
+POOLREACH = 980   # bytes from a group's first load to its pool, measured with a pool at every point (more than there will be)
 
 def poolplan(asm):
-    """Which pool points get a pool: as few as keep each load within POOLREACH of its pool, so the words are shared."""
+    """Which pool points get a pool: the fewest words (each pool holds its loads' values once) that keep each load
+    within POOLREACH of its pool. 0.10B: chosen by dynamic programming over the points (was greedy: 18 words more).
+    best[i]: the fewest bytes for the loads before point i with a pool at i; a pool costs its words and about one
+    byte of alignment."""
     _, addr = labels(litpools(asm))
     cps = sorted((a, int(l[5:])) for l, a in addr.items() if l.startswith('zz_cp'))
     lds = sorted((a, int(l.split('_')[2], 0)) for l, a in addr.items() if l.startswith('zz_ld'))
-    flush, j, grp = set(), 0, None       # grp: (first load's address, the values) of the loads waiting for a pool
-    for i, (pa, k) in enumerate(cps):
-        while j < len(lds) and lds[j][0] < pa:
-            grp = grp or (lds[j][0], set())
-            grp[1].add(lds[j][1])
-            j += 1
-        if not grp:
-            continue
-        nxt = cps[i + 1][0] if i + 1 < len(cps) else None
-        more = {v for a, v in lds[j:] if nxt is not None and a < nxt}
-        if nxt is None or nxt - grp[0] + 4 * len(grp[1] | more) + 8 > POOLREACH:
-            flush.add(k)
-            grp = None
+    la = [a for a, _ in lds]
+    upto = [bisect.bisect_left(la, pa) for pa, _ in cps]     # the loads before point i: lds[:upto[i]]
+    best, back = [None] * len(cps), [None] * len(cps)
+    for i, (pa, _) in enumerate(cps):
+        vals = set()
+        for j in range(i - 1, -2, -1):                       # the pool before is at point j (-1: none)
+            lo = upto[j] if j >= 0 else 0
+            vals.update(v for _, v in lds[lo:upto[j + 1] if j + 1 < i else upto[i]])
+            if lo < upto[i] and pa - lds[lo][0] + 4 * len(vals) + 8 > POOLREACH:
+                break
+            base = 0 if j < 0 else best[j]
+            if base is None:
+                continue
+            c = base + (4 * len(vals) + 1 if vals else 0)
+            if best[i] is None or c < best[i]:
+                best[i], back[i] = c, j
+    i = min((i for i in range(len(cps)) if upto[i] == len(lds) and best[i] is not None), key=lambda i: best[i])
+    flush = set()
+    while i >= 0:
+        j = back[i]
+        if upto[i] > (upto[j] if j >= 0 else 0):
+            flush.add(cps[i][1])
+        i = j
     return flush
 
 
@@ -428,6 +469,11 @@ def udiv(rd, rn, rm):
     """UDIV encoded by hand (keystone's Thumb mode lacks the divide feature)."""
     d, n, m = (int(r[1:]) for r in (rd, rn, rm))
     return f'.short {0xFBB0 | n:#06x}, {0xF0F0 | d << 8 | m:#06x}'
+
+def sdiv(rd, rn, rm):
+    """SDIV encoded by hand, as udiv (0.11)."""
+    d, n, m = (int(r[1:]) for r in (rd, rn, rm))
+    return f'.short {0xFB90 | n:#06x}, {0xF0F0 | d << 8 | m:#06x}'
 
 def FA(x, y, w, h):
     """Fill a rectangle at an absolute position."""
@@ -444,7 +490,7 @@ def FR(dx, dy, w, h):
 def pw(t):
     """Width ptext gives t: blank columns around each glyph dropped, 1 px between glyphs, 3 px per space."""
     x = last = 0
-    for ch in t.encode():
+    for ch in t.encode('latin-1'):
         if ch == 0x20:
             x += 3
             continue
@@ -631,18 +677,25 @@ TRWORDS_BIN = b''.join(w.encode().ljust(4, b'\0') for w in ROLES9 + KEYS9)
 CELLCH = '-.gxXcCoOhH'
 CELLCODE = [0, 0, 13, 14, 15, 30, 31, 22, 23, 26, 27]
 VEL9 = [0, 40, 96, 127]   # the demo's velocity for ghost, normal, accent
-MARK9 = [0x1C, 0x22, 0x49, 0x5D, 0x49, 0x22, 0x1C]   # 0.9: a target, 7x7: a ring and a 3 px cross at its centre
 E_NOLES, E_READ, E_SYNTAX, E_NAME, E_CELL, E_VALUE, E_ROWS, E_LONG, E_EMPTY = range(1, 10)
 ERRNAMES = ['NO LESSONS', 'READ FAILED', 'SYNTAX', 'UNKNOWN NAME', 'BAD CELL', 'BAD VALUE', 'ROWS DIFFER',
             'TOO LONG', 'NO ROWS']
+NOTEVALS = ['AS WRITTEN', '1/4', '1/8', '1/16']   # 0.17: S_NOTES 0..3; 1..3 are 1 << (n - 1) steps a beat
 TRSTR = [('t9z_title', 'TRAINING'), ('t9z_none', 'NO LESSONS IN KITS/TRAIN'),
          ('t9z_h1', 'UP/DOWN, RIGHT: CHOOSE.  HOLD LEFT+DOWN: EXIT'), ('t9z_h2', 'DEMO PLAYING.  LEFT: BACK  RIGHT: START'),
          ('t9z_h3', 'LEFT: BACK  RIGHT: START'), ('t9z_err', 'ERROR'), ('t9z_line', 'LINE'),
          ('t9z_bpm', 'BPM'), ('t9z_q', '/4'), ('t9z_bars', 'BARS OF'), ('t9z_g1', 'GUIDED'),
          ('t9z_g2', 'GUIDED, WAIT FOR ME'), ('t9z_g3', 'GRADUATION: TEMPO UP TO THE GOAL'),
          ('t9z_g4', 'FREE: NO GUIDE, EACH HIT MARKED'), ('t9z_g5', 'DEMO, AT THE GOAL TEMPO'),
-         ('t9z_dash', '-'), ('t9z_errs', '\0'.join(ERRNAMES))]
-TRDATA_BIN = (TRWORDS_BIN + CELLCH.encode() + bytes(CELLCODE) + bytes(VEL9) + bytes(MARK9) + b'\0'
+         ('t9z_g6', 'METRONOME HELP'),   # 0.11: the sixth entry, and the settings screen's title
+         ('t9z_g7', 'NOTES'),            # 0.17: the seventh entry, its value at x NOTEX
+         ('t9z_nv', 'AS WRITTEN\0' + '\0'.join(NOTEVALS[1:])),
+         ('t9z_dash', '-'), ('t9z_errs', '\0'.join(ERRNAMES)),
+         # 0.11: the settings screen: the rows, the values (EASY NORMAL TIGHT ON OFF; 0.16: GENTLE after TIGHT), the window line, the keys
+         ('t9z_s1', 'WINDOW'), ('t9z_s2', 'BEAT ON THE PADS'), ('t9z_s3', 'LOUDER 1'), ('t9z_s4', 'CLICK EVERY OTHER BAR'),
+         ('t9z_vals', 'EASY\0NORMAL\0TIGHT\0GENTLE\0ON\0OFF'), ('t9z_wat', 'WINDOW AT'), ('t9z_wbpm', 'BPM: +-'), ('t9z_ms', 'MS'),
+         ('t9z_h4', 'UP/DOWN, RIGHT: CHANGE.  LEFT: BACK')]
+TRDATA_BIN = (TRWORDS_BIN + CELLCH.encode() + bytes(CELLCODE) + bytes(VEL9)
               + b''.join(s.encode() + b'\0' for _, s in TRSTR))
 C_TLIST, C_TSTART, C_TSTOP, C_TSTATE = 0x60, 0x61, 0x62, 0x63
 ST_BAD = 7                # 0.9: the lesson file was rejected (train state has the error and its line)
@@ -661,13 +714,15 @@ T_STRK, T_LOW, T_NHIT, T_DOFF, T_FVT, T_FVN, T_FV = 960, 961, 962, 964, 968, 972
 K_GUIDED, K_WAIT, K_GRAD, K_FREE, MDEMO = range(5)    # T_WAIT is the kind of run; the mode screen's entries, DEMO last
 KINDS = ['guided', 'wait', 'grad', 'free']
 DEMO_BARS = 4             # the demo: at least this many bars and twice through the lesson
-GRAD_PASS, GRAD_WRONG, GRAD_LOW = 90, 10, 60          # % of the bar's notes: on time to pass, wrong at most, under: low
-GRAD_UP, GRAD_DN, GRAD_STEP = 4, 2, 5                 # passing bars in a row: tempo up; low bars in a row: down; BPM
-assert GRAD_PASS % 10 == 0 and GRAD_LOW % 10 == 0 and GRAD_WRONG == 10
+GRAD_PASS, GRAD_WRONG = 90, 10                        # % of the bar's notes: on time to pass, wrong at most
+GRAD_PASS_G, GRAD_WRONG_G = 70, 20                    # 0.16: the same in the window GENTLE
+GRAD_UP, GRAD_STEP = 4, 2                             # passing bars in a row: tempo up, BPM (0.16: 2, was 5; never down)
+assert GRAD_PASS % 10 == 0 and GRAD_PASS_G % 10 == 0 and GRAD_WRONG == 10 and GRAD_WRONG_G == 20
 TRVERD = 4000             # ticks free play's verdict marks stay after the last hit (2 s)
-VERDS = ['V:', 'G', 'E', 'L', 'X']   # the label: none, in time, early, late, wrong
+VERDS = ['', 'G', 'E', 'L', 'X']   # the verdict: none (0.12: nothing; was 'V:'), in time, early, late, wrong
 VLAB_BIN = b''.join(v.encode().ljust(4, b'\0') for v in VERDS)
 TRDATA_BIN = TRWORDS_BIN + VLAB_BIN + TRDATA_BIN[len(TRWORDS_BIN):]   # t9vlab sits after t9words
+TRDATA_BIN += b'\0' * (len(TRDATA_BIN) & 1)   # 0.16: GENTLE made it odd
 assert len(TRDATA_BIN) % 2 == 0   # the code after it must start on a halfword (the build's disassembly skips the table)
 ABS = ABS + (LEDSET,)
 # ---- 0.10: test hooks over SysEx: key inject, hit inject, screen dump -------------------------------------------------
@@ -692,35 +747,95 @@ XRING = (XBAND + 2) * 171 // 512 + EVMIN    # reply-ring packets a band needs, w
 C_KEYS, C_HIT, C_SCREEN = 0x70, 0x71, 0x72
 EVFIELDS = EVFIELDS + ['keys']
 ABS = ABS + (KEYSCAN,)
+# ---- 0.11: metronome help: the beat on the pads, a louder 1, a count-in, the drift, the window, the click drop-out ---
+# Settings and state in the training state's free bytes after the folder list (TR + 984..1007, not in TRCLR: trget's
+# fresh state clears them too). The settings read 0 as their default, and since 0.13 trget sets the pulse and accent
+# off flags, so a fresh state is EASY, pulse off, accent off, drop-out off; they are not kept over a power cycle.
+T_DR = 984                # a lesson run's drift: +0 the sum of the bar's errors in ms (s32), +4 its hits, +5 the hits of
+T_FR = 992                #   the last bar closed, +6 that bar's mean error in ms (s16); T_FR the same for free play (0.4A)
+S_WIN, S_NOPULSE, S_NOACC, S_DROP, S_CUR, T_BAR = 1000, 1001, 1002, 1003, 1004, 1005
+#   the window (0 EASY, 1 NORMAL, 2 TIGHT), the pulse off, the accent off, the drop-out on, the settings screen's row,
+#   the metronome's bars since it started (0 its first; 0xFF from a run's start until the next bar)
+TRCLR11 = 1016            # trget's fresh state also clears T_DR .. here (0.14: up to the full velocity's bytes)
+FV_ON = 1008              # 0.14: full level on (with SBON: fvon); cleared with a fresh state, so off at power-on
+S_NOTES, W_GRID = 1009, 1010   # 0.17: the NOTES setting (0 as written, 1/4, 1/8, 1/16), the lesson's own GRID (trnotes)
+EXTV = 1006               # 0.12A: TR + 1006, 1007: the last velocity of Ext1, Ext2 as hit (not faded), for their tiles
+assert TRCLR11 <= T_CELLS and T_DR >= T_FV + 11 and FV_ON < S_NOTES < W_GRID < TRCLR11
+WINS = ['EASY', 'NORMAL', 'TIGHT', 'GENTLE']   # S_WIN 0..3 (0.16: GENTLE is 3, so 0..2 keep their SysEx values)
+W_GENTLE = 3              # 0.16: the window at power-on (trget); the settings screen cycles 3, 0, 1, 2 (wide to tight)
+EASY_A, EASY_MIN = 420, 40   # EASY: (EASY_A - 2 x BPM) / 3 ms, at least EASY_MIN: 60 BPM 100 ms, 120 60, 150 and up 40
+def tol_ms(bpm, win=1):
+    n = min(TOL_MAX_MS, (TOL_PCT * 150 + bpm // 2) // bpm)
+    e = max(EASY_MIN, (EASY_A - 2 * bpm) // 3)
+    return n if win == 1 else n // 2 if win == 2 else 2 * e if win == W_GENTLE else e
+DBL_MS = 60               # 0.16: a second hit on a pad within min(DBL_MS, a third of the lesson's step) of a scored
+                          # one is a double (a bounce or a shake of the hand), not scored
+T_DBLF = 6                # 0.16: the hit ring entry's byte set when the scorer took it as a double (it was spare)
+ACCENT = 40               # the bar's first beat this much louder (velocity, at most 127); the other clicks at most 127 - it
+PULSE_T, PULSE1, PULSE0 = 160, 12, 4   # the beat pulse: ticks (80 ms) after a beat click, its level on beat 1 and on the others
+MGAP = 8000               # ticks between beat clicks after which the bar count starts again (the metronome was off)
+MSET, MHELP = 5, 5        # the settings screen's mode, and its entry on the mode screen (after DEMO)
+MNOTES = 6                # 0.17: the NOTES entry, the last; the entries 11 px apart from y MY0 (0.9A to 0.16: 13 from 30)
+MY0, MDY, NOTEX = 28, 11, 80
+assert MY0 + MDY * MNOTES + 9 < 107
+MOUTB = [0x2C796, 0x2C7D4, 0x2C830, 0x2C868, 0x2C8A8, 0x2C8FE]   # the click callback's beat sends: ldr r3, [r3]; blx r3
+MOUTS = [0x2C808, 0x2C8D4]                                       # and its sends of a click between the beats
+GLOB = GLOB + [('window', 0, 0, 0, 3, TR + S_WIN), ('pulse', 0, 0, 0, 1, TR + S_NOPULSE), ('accent', 0, 0, 0, 1, TR + S_NOACC),
+               ('dropout', 0, 0, 0, 1, TR + S_DROP)]   # 0.11: over SysEx 42 / 43 (pulse and accent: 0 on, 1 off)
+GLOB = GLOB + [('notes', 0, 0, 0, 3, TR + S_NOTES)]     # 0.17: global 22
+NGLOB = len(GLOB)
+GLOBTAB_BIN = b'GLBT' + b''.join(struct.pack('<BBBBI', k, a, lo, hi, ad) for _, k, a, lo, hi, ad in GLOB)
 
 def border_seg():
-    """0.3P: a grid line between two inverted cells (the kit cell, a flashed pad or strip) is inverted too, so
-    the two stay apart. Cells: 'k' the kit cell (inverted whenever a kit is there), else the group whose flag 2
-    says flashed. -> (cell a, cell b, x, y, w, h) per line segment"""
-    Y = [GY + r * CH for r in range(4)]
+    """0.3P: a grid line between two inverted cells (the kit tile, a flashed pad or strip) is inverted too, so
+    the two stay apart. Cells: 'k' the kit tile (inverted whenever a kit is there), else the group whose flag 2
+    says flashed (0..7 pads, 8 Ext1, 9 Ext2, 10 Kick; the hi-hat pedal tile never flashes). 0.12: five rows of 24 px
+    -> (cell a, cell b, x, y, w, h) per line segment"""
+    rows = [[8, 'k', 9], [0, 'k', 1], [2, 3, 4], [5, 6, 7]]
     col = [(1, 79), (81, 79), (161, 78)]
-    cells = [[0, 'k', 1], [2, 3, 4], [5, 6, 7]]          # pad groups by row and column
     seg = []
-    for r in range(3):                                  # vertical lines x = 80, 160
+    for r in range(4):                                  # vertical lines x = 80, 160
         for c, x in ((0, 80), (1, 160)):
-            seg.append((cells[r][c], cells[r][c + 1], x, Y[r] + 1, 1, CH - 1))
-    for r in range(2):                                  # horizontal lines between rows
+            seg.append((rows[r][c], rows[r][c + 1], x, r * CH + 1, 1, CH - 1))
+    for r in range(3):                                  # horizontal lines between rows (none inside the kit tile)
         for c in range(3):
-            seg.append((cells[r][c], cells[r + 1][c], col[c][0], Y[r + 1], col[c][1], 1))
-    seg += [(8, 0, 1, GY, 79, 1), (8, 'k', 81, GY, 39, 1), (9, 'k', 121, GY, 39, 1), (9, 1, 161, GY, 78, 1),
-            (6, 10, 121, Y[3], 39, 1), (7, 10, 161, Y[3], 78, 1), (8, 9, 120, 1, 1, GY - 1)]
+            if rows[r][c] != rows[r + 1][c]:
+                seg.append((rows[r][c], rows[r + 1][c], col[c][0], (r + 1) * CH, col[c][1], 1))
+    seg += [(6, 10, 121, 4 * CH, 39, 1), (7, 10, 161, 4 * CH, 78, 1)]
     return seg
 # 0.9 clean: the segments as a table vborders walks (0.3P to 0.9 unrolled a test and a fill per segment); 0xFF = the kit
 BORDERS_BIN = b''.join(bytes(0xFF if c == 'k' else c for c in (a, b)) + bytes((x, y, w, h)) for a, b, x, y, w, h in border_seg())
-GRIDLINES = [(0, 0, 240, 1), (0, GY, 240, 1), (0, GY + CH, 240, 1), (0, GY + 2 * CH, 240, 1), (0, GY + 3 * CH, 240, 1),
-             (0, 119, 240, 1), (0, 0, 1, 120), (239, 0, 1, 120), (CW, GY, 1, 3 * CH), (2 * CW, GY, 1, 3 * CH),
-             (120, 0, 1, GY), (120, GY + 3 * CH, 1, 120 - GY - 3 * CH)]
+GRIDLINES = [(0, 0, 240, 1), (0, CH, CW + 1, 1), (2 * CW, CH, CW, 1), (0, 2 * CH, 240, 1), (0, 3 * CH, 240, 1),
+             (0, 4 * CH, 240, 1), (0, 119, 240, 1), (0, 0, 1, 120), (239, 0, 1, 120), (CW, 0, 1, 4 * CH),
+             (2 * CW, 0, 1, 4 * CH), (120, 4 * CH, 1, 120 - 4 * CH)]
 GRIDLINES_BIN = b'GRDL' + b''.join(bytes(r) for r in GRIDLINES)   # the play view's fixed lines (fills), x y w h each
 
+def vg_hsel_asm():
+    """0.15A: the pedal tile's word for a state inverted, shared by the stock state and trhh's (0.3R, 0.9)."""
+    LW = [pw(t) for t in HSTATES]
+    y0 = SIDES[3][4]
+    return f"""vg_hsel:
+    @ 0.15A, inside vgrid's VARIABLE pedal tile: (r1 the state: 0 open, 1 half, 2 closed) its word (OPN at r10, MID at
+    @ r6, CLS at r5) inverted, 2 px around it, rows y0 + L1 - 1..+8: xfill as the tail
+    movs r2, #{LW[1] + 4}
+    subs r0, r6, #2
+    cmp r1, #0
+    itt eq
+    subeq.w r0, r10, #2
+    moveq r2, #{LW[0] + 4}
+    cmp r1, #2
+    itt eq
+    subeq.w r0, r5, #2
+    moveq r2, #{LW[2] + 4}
+    movs r1, #{y0 + L1 - 1}
+    movs r3, #9
+    b xfill
+"""
+
 def side_asm():
-    """The four strip blocks, two lines each. Ext: the role of the input hit last and the hit tempo (metronome
-    on: the offset) right-aligned, then 'Ext1' / 'Ext2', 'V:' and a bar of the last velocity, fading; Kick:
-    'Kick' and the tempo, then 'Pedal', 'V:' and the bar. The bars start where the pedal tile's does. Hi-Hat, the pedal tile: 'Hi-Hat' and
+    """The four strip blocks, two lines each. Ext (0.12, as a pad tile): 'E1' / 'E2' and the role of the input hit
+    last, the hit tempo (metronome on: the offset) right-aligned, then a bar of the last velocity across the tile,
+    fading; Kick: 'Kick' and the tempo, then 'Pedal' and the bar, where the pedal tile's is. Hi-Hat, the pedal tile: 'Hi-Hat' and
     CLS MID OPN, the live pedal zone inverted; then 'Pedal' and a bar of the live pedal position, full when
     closed. While the group is still to load: '<label> LOADING...' and its progress."""
     SW = [pw(t) for t in STATES]
@@ -748,50 +863,54 @@ def side_asm():
             word = lambda k, reg: f"""    {mov32('r0', int.from_bytes(HSTATES[k].encode(), 'little'))}
     str r0, [sp]
     mov r0, {reg}
-    movs r1, #{y0 + 3}
+    movs r1, #{y0 + L1}
     mov r2, sp
     bl ptext
 """
-            ticks = ''.join(f"""    @ a tick where the stock switches: raw threshold {nm} (HHTHR + {k}), when inside the bar (0.3X: not in the
-    @ dead zone at rest, not at or past full)
-    {mov32('r0', HHTHR + k)}
-    ldrb r0, [r0]
+            ticks = f"""    @ a tick where the stock switches: raw thresholds open (HHTHR + 0) and closed (+ 1, r4 = 0, 1; 0.15A: a loop),
+    @ when inside the bar (0.3X: not in the dead zone at rest, not at or past full)
+    movs r4, #0
+vg_tk:
+    {mov32('r0', HHTHR)}
+    ldrb r0, [r0, r4]
     movs r1, #{hw}
     bl pfill
-    cmp r0, #0
-    beq vg_tk{k}
+    cbz r0, vg_tkn
     cmp r0, #{hw}
-    bhs vg_tk{k}
+    bhs vg_tkn
     add.w r0, r0, #{bx}
     push {{r0}}
-    movs r1, #{y0 + 12}
+    movs r1, #{y0 + L2 + 1}
     movs r2, #1
     movs r3, #5
     bl xfill
     pop {{r0}}
-    movs r1, #{y0 + 18}
+    movs r1, #{y0 + L2 + 7}
     movs r2, #1
     movs r3, #1
     bl fill
-vg_tk{k}:
-""" for k, nm in ((0, 'open'), (1, 'closed')))
+vg_tkn:
+    adds r4, #1
+    cmp r4, #2
+    blo vg_tk
+"""
             pedal = f"""    {mov32('r0', int.from_bytes(b'Peda', 'little'))}
     str r0, [sp]
     movs r0, #0x6c
     str r0, [sp, #4]
     movs r0, #{x0 + vx}
-    movs r1, #{y0 + 11}
+    movs r1, #{y0 + L2}
     mov r2, sp
     bl ptext
-    {FRAME(x0 + hb, y0 + 11, 117 - hb, 7)}
+    {FRAME(x0 + hb, y0 + L2, 117 - hb, 7)}
 """
             # 0.3S: while loading, the right field and the load bar where the pedal bar is (no ticks, no zones)
             lwidth, lfill = hw, bx
-            loading = f"""{pedal}"""
+            loading = ''                       # 0.15A: the pedal label and frame are drawn before the branch
             wat = lambda k, x: f"""    {mov32('r0', int.from_bytes(HSTATES[k].encode(), 'little'))}
     str r0, [sp]
     movs r0, #{x}
-    movs r1, #{y0 + 3}
+    movs r1, #{y0 + L1}
     mov r2, sp
     bl ptext
 """
@@ -809,7 +928,7 @@ vg_tk{k}:
     itt ne
     movne r0, #{hi - LW[2] - 2}
     movne r2, #{LW[2] + 4}
-    movs r1, #{y0 + 2}
+    movs r1, #{y0 + L1 - 1}
     movs r3, #9
     bl xfill
     @ 0.9: the hi-hat state a training note needs blinks inverted (trhh): OPN for open and half-open, CLS for closed
@@ -823,14 +942,14 @@ vg_tk{k}:
     ite eq
     moveq r2, #{LW[2] + 4}
     movne r2, #{LW[0] + 4}
-    movs r1, #{y0 + 2}
+    movs r1, #{y0 + L1 - 1}
     movs r3, #9
     bl xfill
 vg_ts{g}:
-{pedal}    cmp r7, #0
+    cmp r7, #0
     beq vg_sd{g}
     movs r0, #{bx}
-    movs r1, #{y0 + 13}
+    movs r1, #{y0 + L2 + 2}
     movs r2, #{hw}
     movs r3, #3
     bl xfill
@@ -881,50 +1000,27 @@ vg_hv{g}:
     movgt r10, r0
 {word(0, 'r10')}{word(1, 'r6')}{word(2, 'r5')}    bl hhptr
     ldrb r1, [r0]
-    sub.w r0, r6, #2
-    movs r2, #{LW[1] + 4}
-    cmp r1, #0
-    itt eq
-    subeq.w r0, r10, #2
-    moveq r2, #{LW[0] + 4}
-    cmp r1, #2
-    itt eq
-    subeq.w r0, r5, #2
-    moveq r2, #{LW[2] + 4}
-    movs r1, #{y0 + 2}
-    movs r3, #9
-    bl xfill
+    bl vg_hsel
     @ 0.9: the hi-hat state a training note needs, its word blinking inverted (trhh)
     bl trhh
     cmp r0, #3
     bhs vg_th{g}
     mov r1, r0
-    sub.w r0, r6, #2
-    movs r2, #{LW[1] + 4}
-    cmp r1, #0
-    itt eq
-    subeq.w r0, r10, #2
-    moveq r2, #{LW[0] + 4}
-    cmp r1, #2
-    itt eq
-    subeq.w r0, r5, #2
-    moveq r2, #{LW[2] + 4}
-    movs r1, #{y0 + 2}
-    movs r3, #9
-    bl xfill
+    bl vg_hsel
 vg_th{g}:
-{pedal}{ticks}    ldrb.w r0, [r11, #33]
+{ticks}    ldrb.w r0, [r11, #33]
     movs r1, #{hw}
     bl pfill
     movs r2, r0
     beq vg_sd{g}
     movs r0, #{bx}
-    movs r1, #{y0 + 13}
+    movs r1, #{y0 + L2 + 2}
     movs r3, #3
     bl xfill
 """
         else:
             grp = {8: 8, 10: 9, 11: 10}[first]
+            kick = first == 11
             inp = f"""    {mov32('r0', VS2 + 55)}
     ldrb r0, [r0]
     cmp r0, #9
@@ -932,81 +1028,92 @@ vg_th{g}:
     movne r0, #8
 """ if first == 8 else f"""    movs r0, #{first}
 """
-            l2 = b'Pedal' if first == 11 else lb.rstrip(b'\0')   # line 2 label: Ext1 / Ext2, the kick's Pedal
-            l2 = l2.ljust(8, b'\0')
-            vx2 = SX[0] - pw('V:') - 3                          # 'V:' just before the bar, which starts where the pedal bar does
-            pbar2 = 113 - SX[0]
+            # 0.12: Ext like a pad tile (80 wide): 'E1 <role>' and the right field to x0 + 77, the bar across the tile;
+            # Kick (120 wide): 'Kick' and the right field to x0 + 115, then 'Pedal' and the bar where the hi-hat's is
+            hb = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5
+            bx0, bw = (hb, 113 - hb) if kick else (3, PBAR)
+            rx = x0 + (115 if kick else 77)
+            ex = f"""    {mov32('r0', int.from_bytes(b'E' + lab[3:].encode(), 'little'))}
+    str r0, [sp]
+    movs r0, #{x0 + 3}
+    movs r1, #{y0 + L1}
+    mov r2, sp
+    bl ptext
+    add.w r10, r0, #4
+"""
             line1 = f"""    @ 'Kick' at x0 + 3
     {mov32('r0', int.from_bytes(b'Kick', 'little'))}
     str r0, [sp]
     movs r0, #0
     str r0, [sp, #4]
     movs r0, #{x0 + 3}
-    movs r1, #{y0 + 3}
+    movs r1, #{y0 + L1}
     mov r2, sp
     bl ptext
-""" if first == 11 else f"""    mov r1, r0
-{inp}    movs r2, #{y0 + 3}
-    movw r3, #{(x0 + 3) | 0x400}
+""" if kick else f"""    mov r1, r0
+{inp}    movs r2, #{y0 + L1}
+    orr r3, r10, #0x400
     bl prole
     cbnz r0, vg_rn{g}
-    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
+    {mov32('r0', int.from_bytes(b'N/A', 'little'))}
     str r0, [sp]
-    movs r0, #0
-    str r0, [sp, #4]
-    movs r0, #{x0 + 3}
-    movs r1, #{y0 + 3}
+    mov r0, r10
+    movs r1, #{y0 + L1}
     mov r2, sp
     bl ptext
 vg_rn{g}:
 """
-            lwidth, lfill = pbar2, x0 + SX[0] + 2
+            pedal2 = f"""    {mov32('r0', int.from_bytes(b'Peda', 'little'))}
+    str r0, [sp]
+    movs r0, #0x6c
+    str r0, [sp, #4]
+    movs r0, #{x0 + 3}
+    movs r1, #{y0 + L2}
+    mov r2, sp
+    bl ptext
+""" if kick else ''
+            lwidth, lfill = bw, x0 + bx0 + 2
             loading = None
-            loaded = f"""    @ line 1: the role of the input hit last at x0 + 3 (Kick: the label; Ext: the label when the role is not
-    @ known), the hit tempo or offset right-aligned to x0 + 115 (0.3S: while loading 'A...' / 'B...' / '...');
-    @ line 2: the label (Kick: Pedal), 'V:' and the bar, aligned with the pedal tile's: the velocity, or
-    @ while loading the group's progress
-    cmp.w r9, #0
+            # 0.12A: Ext: the last velocity as hit (TR + EXTV), with the role of the zone hit last: 'E1 Snare 96', 'E1 Rim 40'
+            vnum = f"""    movs r0, #{grp}
+""" if kick else f"""    {mov32('r0', TR + EXTV + g)}
+    ldrb r0, [r0]
+"""
+            loaded = f"""    @ line 1: Ext 'E1' / 'E2' and the role of the input hit last ('N/A' when it has no sample; Kick: the label),
+    @ right-aligned Ext's last velocity (0.12A), Kick's hit tempo or offset (0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'):
+    @ the bar (Kick: after 'Pedal'), the velocity or while loading the group's progress, then free play's verdict
+{'' if kick else ex}    cmp.w r9, #0
     bne vg_sl{g}
-    movs r0, #{grp}
-    movs r1, #{x0 + 115}
-    movs r2, #{y0 + 3}
-    bl pbpm
+{vnum}    movs r1, #{rx}
+    movs r2, #{y0 + L1}
+    bl {'pbpm' if kick else 'pvel'}
     b vg_sr{g}
 vg_sl{g}:
     movs r0, #{first}
     movs r1, #{n}
-    movs r2, #{x0 + 115}
-    movs r3, #{y0 + 3}
+    movs r2, #{rx}
+    movs r3, #{y0 + L1}
     bl ldfld
 vg_sr{g}:
-{line1}    {mov32('r0', int.from_bytes(l2[:4], 'little'))}
-    str r0, [sp]
-    {mov32('r0', int.from_bytes(l2[4:], 'little'))}
-    str r0, [sp, #4]
-    movs r0, #{x0 + 3}
-    movs r1, #{y0 + 11}
-    mov r2, sp
-    bl ptext
-    @ 'V:' (0.9A: free play's verdict, trvtxt)
-    movs r0, #{grp}
-    movs r1, #{x0 + vx2}
-    movs r2, #{y0 + 11}
-    bl trvtxt
-    {FRAME(x0 + SX[0], y0 + 11, 117 - SX[0], 7)}
+{line1}{pedal2}    {FRAME(x0 + bx0, y0 + L2, bw + 4, 7)}
     movs r2, r8
-    beq vg_sd{g}
-    movs r0, #{x0 + SX[0] + 2}
-    movs r1, #{y0 + 13}
+    beq vg_bd{g}
+    movs r0, #{x0 + bx0 + 2}
+    movs r1, #{y0 + L2 + 2}
     movs r3, #3
     bl fill
+vg_bd{g}:
+    @ 0.9A: free play's verdict (trvtxt), over the bar's left end
+    movs r0, #{grp}
+    movs r1, #{x0 + bx0 + 2}
+    movs r2, #{y0 + L2}
+    bl trvtxt
 """
         flash = '' if hat else f"""    @ 0.9: out of time, or a training hit due (trflash)
     movs r0, #{grp - 8}
     bl trflash
-    cmp r0, #0
-    beq vg_nf{g}
-    {FA(x0 + 1, y0 + 1, 119 if x0 == 0 else 118, 18).replace('bl fill', 'bl xfill')}
+    cbz r0, vg_nf{g}
+    {FA(x0 + 1, y0 + 1, {0: 79, 160: 78}.get(x0, 118), CH - 1).replace('bl fill', 'bl xfill')}
 vg_nf{g}:
 """
         label = f"""    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
@@ -1014,11 +1121,112 @@ vg_nf{g}:
     {mov32('r0', int.from_bytes(lb[4:], 'little'))}
     str r0, [sp, #4]
     movs r0, #{x0 + 3}
-    movs r1, #{y0 + 3}
+    movs r1, #{y0 + L1}
     mov r2, sp
     bl ptext
     adds r7, r0, #4
 """
+        if not hat and first != 11:
+            # 0.15A: Ext1 and Ext2 are one loop (they differ only in constants that follow from g); emitted for g 0
+            assert (first, n, x0, y0, grp) == (8 + 2 * g, 2 - g, 160 * g, 0, 8 + g)
+            if g == 0:
+                out.append(f"""    @ Ext1, Ext2 (0.15A: one loop): r4 = g (0 Ext1, 1 Ext2), r5 = x0 (0, 160), r6 = the first input (8, 10),
+    @ its inputs 2 - g
+    movs r4, #0
+vg_ext:
+    movs r5, #160
+    muls r5, r4, r5
+    lsls r6, r4, #1
+    adds r6, #8
+    @ 0.3S: the same two lines loading or loaded: r8 = the bar (the group's load progress while any of it is
+    @ still to load, else the velocity), r9 = 1 while loading
+    mov r0, r6
+    rsb r1, r4, #2
+    add.w r2, r11, r4
+    ldrb r2, [r2, #40]
+    movs r3, #{lwidth}
+    bl sidelvl
+    mov r8, r0
+    mov r9, r1
+    @ line 1: 'E1' / 'E2' and the role of the input hit last ('N/A' when it has no sample), right-aligned the last
+    @ velocity (0.12A; 0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'): the bar, the velocity or
+    @ while loading the group's progress, then free play's verdict
+    movw r0, #{int.from_bytes(b'E1', 'little')}
+    add.w r0, r0, r4, lsl #8
+    str r0, [sp]
+    adds r0, r5, #3
+    movs r1, #{L1}
+    mov r2, sp
+    bl ptext
+    add.w r10, r0, #4
+    cmp.w r9, #0
+    bne vg_el
+    {mov32('r0', TR + EXTV)}
+    ldrb r0, [r0, r4]
+    add.w r1, r5, #77
+    movs r2, #{L1}
+    bl pvel
+    b vg_er
+vg_el:
+    mov r0, r6
+    rsb r1, r4, #2
+    add.w r2, r5, #77
+    movs r3, #{L1}
+    bl ldfld
+vg_er:
+    mov r1, r0
+    @ Ext1: the zone hit last (VS2 + 55: 9 the rim, else 8); Ext2: 10
+    movs r0, #10
+    cbnz r4, vg_e2
+    {mov32('r0', VS2 + 55)}
+    ldrb r0, [r0]
+    cmp r0, #9
+    it ne
+    movne r0, #8
+vg_e2:
+    movs r2, #{L1}
+    orr r3, r10, #0x400
+    bl prole
+    cbnz r0, vg_ern
+    {mov32('r0', int.from_bytes(b'N/A', 'little'))}
+    str r0, [sp]
+    mov r0, r10
+    movs r1, #{L1}
+    mov r2, sp
+    bl ptext
+vg_ern:
+    adds r0, r5, #3
+    movs r1, #{L2}
+    movs r2, #{PBAR + 4}
+    movs r3, #7
+    bl frame
+    movs r2, r8
+    beq vg_ebd
+    adds r0, r5, #5
+    movs r1, #{L2 + 2}
+    movs r3, #3
+    bl fill
+vg_ebd:
+    @ 0.9A: free play's verdict (trvtxt), over the bar's left end
+    adds r0, r4, #8
+    adds r1, r5, #5
+    movs r2, #{L2}
+    bl trvtxt
+    @ 0.9: out of time, or a training hit due (trflash): the tile inverted, 79 wide (Ext2: 78, the right border)
+    mov r0, r4
+    bl trflash
+    cbz r0, vg_enf
+    adds r0, r5, #1
+    movs r1, #1
+    rsb r2, r4, #79
+    movs r3, #{CH - 1}
+    bl xfill
+vg_enf:
+    adds r4, #1
+    cmp r4, #2
+    blo vg_ext
+""")
+            continue
         if hat:
             body = f"""    cmp.w r9, #0
     beq vg_sv{g}
@@ -1026,12 +1234,12 @@ vg_nf{g}:
     movs r0, #{first}
     movs r1, #{n}
     movs r2, #{x0 + 115}
-    movs r3, #{y0 + 3}
+    movs r3, #{y0 + L1}
     bl ldfld
 {loading}    movs r2, r8
     beq vg_sd{g}
     movs r0, #{lfill}
-    movs r1, #{y0 + 13}
+    movs r1, #{y0 + L2 + 2}
     movs r3, #3
     bl fill
     b vg_sd{g}
@@ -1041,7 +1249,8 @@ vg_sv{g}:
             body = loaded
         out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
 {label if hat else ''}    @ 0.3S: the same two lines loading or loaded: r8 = the bar (the group's load progress while any of it is
-    @ still to load, else the velocity), r9 = 1 while loading
+    @ still to load, else the velocity), r9 = 1 while loading. Hi-Hat (0.15A): 'Pedal' and the bar's frame first, the
+    @ same in all three of its forms (loading, SWITCH, VARIABLE) and apart from everything else drawn on line 1
     movs r0, #{first}
     movs r1, #{n}
     {'movs r2, #0' if hat else f'ldrb.w r2, [r11, #{40 + g}]'}
@@ -1049,10 +1258,38 @@ vg_sv{g}:
     bl sidelvl
     mov r8, r0
     mov r9, r1
-{body}vg_sd{g}:
+{pedal if hat else ''}{body}vg_sd{g}:
 {'' if hat else flash}""")
     return ''.join(out)
 
+# 0.12: the kit tile's beat circles, byte columns (bit 0 the top row): 7 px outlined, 7 px filled, 5 px outlined, 5 px filled
+# 0.15: the kit tile's beat circles, byte columns (bit 0 the top row): 6 px outlined, 6 px filled
+CIRCLES = [0x0C, 0x12, 0x21, 0x21, 0x12, 0x0C, 0x0C, 0x1E, 0x3F, 0x3F, 0x1E, 0x0C]
+# 0.15: the kit tile's 11x11 icons (the user's design): the pan mirror, the sensitivity off / boost / full level,
+# the lock, the training target. Off: every other pixel along straight runs, pixels with no straight neighbour kept
+# (I11OFF overrides it for the mirror)
+I11 = {
+ 'mirror': ["...........", "........#..", ".........#.", "###########", "...........", "...........", "...........", "###########", ".#.........", "..#........", "..........."],
+ 'w0':     ["...........", "...........", "...........", "...........", "...........", "###########", "...........", "...........", "...........", "...........", "..........."],
+ 'w1':     ["...........", "...........", "...........", "...#.......", "..#.#......", "##...#..###", "......#.#..", ".......#...", "...........", "...........", "..........."],
+ 'w2':     ["...#.......", "..#.#......", "..#.#......", ".#...#.....", ".#...#.....", "#.....#...#", "......#..#.", "......#..#.", ".......#.#.", ".......#.#.", "........#.."],
+ 'lock':   ["...#####...", "..##...##..", "..#.....#..", "..#.....#..", "###########", "#####.#####", "####...####", "#####.#####", "#####.#####", "###########", "###########"],
+ 'target': ["...#####...", "..#.....#..", ".#...#...#.", "#....#....#", "#...###...#", "#.#######.#", "#...###...#", "#....#....#", ".#...#...#.", "..#.....#..", "...#####..."]}
+I11OFF = {'mirror': ["...........", "........#..", ".........#.", "#.#.#.#.#.#", "...........", "...........", "...........", "#.#.#.#.#.#", ".#.........", "..#........", "..........."]}
+def i11off(name):
+    rows = I11[name]
+    if name in I11OFF: return I11OFF[name]
+    lit = lambda r, c: 0 <= r < 11 and 0 <= c < 11 and rows[r][c] == '#'
+    return [''.join('#' if lit(r, c) and (not any(lit(r + a, c + b) for a, b in ((0, 1), (0, -1), (1, 0), (-1, 0))) or (r + c) % 2 == 0)
+                    else '.' for c in range(11)) for r in range(11)]
+# 0.15A: only the bitmaps the tile shows, in this order: each slot's off then on, the sensitivity slot w0 off (S+ off),
+# w1 on (S+), w2 on (full level), so its index is 2 + the level (0.15 held all twelve, three never drawn)
+I11USED = [('mirror', 0), ('mirror', 1), ('w0', 0), ('w1', 1), ('w2', 1), ('lock', 0), ('lock', 1), ('target', 0), ('target', 1)]
+def i11cols(rows): return bytes(sum(1 << r for r in range(8) if rows[r][c] == '#') for c in range(11)) + bytes(sum(1 << (r - 8) for r in range(8, 11) if rows[r][c] == '#') for c in range(11))
+ICONS_BIN = b''.join(i11cols(I11[n] if on else i11off(n)) for n, on in I11USED)
+ICON11_X = [KX + 7, KX + 25, KX + 44, KX + 62]
+ICON11_Y = KY + 34
+KAL, KAR, KAY = KX + 1, KX + CW - 2, KY + 6   # the kit arrows' tips (0.14 at the sides; 0.15 at the edges, mid the one line)
 # 5x7 font for 0x20..0x5F, five columns per character, bit 0 = top row
 FONT = bytes.fromhex(
     '0000000000' '00005f0000' '0007000700' '147f147f14' '242a7f2a12' '2313086462' '3649562050' '0008070300'
@@ -1070,19 +1307,21 @@ FONT += bytes.fromhex(
     '7f08040478' '00447d4000' '4080847d00' '7f10284400' '00417f4000' '7c04180478' '7c08040478' '3844444438'
     'fc24242418' '18242424fc' '7c08040408' '4854545420' '043f444020' '3c4040207c' '1c2040201c' '3c4030403c'
     '4428102844' '1ca0a0a07c' '4464544c44' '0008364100' '00007f0000' '0041360800' '1008081008' '0000000000')
-assert len(FONT) == 96 * 5
+FONT += bytes.fromhex('081c3e7f00' '7f3e1c0800')   # 0.11: 0x80 a left arrow (rushing), 0x81 a right arrow (dragging), ptext only
+assert len(FONT) == 98 * 5
 LFW = max(pw('A.....'), pw('B.....'))   # 0.3T: the loading field's fixed width
 def lit(reg, v): return mov32(reg, v)
-def tabaddr(reg, v):
-    """A table's address, known only after the first pass: movw/movt, 8 bytes in both passes."""
-    return f'movw {reg}, #{v & 0xffff}\n    movt {reg}, #{v >> 16}\n'
+def mx_asm():
+    """The 0.6 code. 0.6 to 0.9 forced every branch here to the wide form; check_refs now checks that each branch
+    reaches its label, so keystone picks the size. 0.10B: padtab and globtab sit in it, so an adr.w reaches them
+    (they were at the end, loaded by movw/movt with addresses from a first pass)."""
+    return mx_asm0()
 
-def mx_asm(padtab, globtab):
-    """The 0.6 code, with the two tables' addresses (known after a first pass). 0.6 to 0.9 forced every branch here
-    to the wide form; check_refs now checks that each branch reaches its label, so keystone picks the size."""
-    return mx_asm0(padtab, globtab)
+XCMD = [('C_HELLO', 'x_hello'), ('C_STATE', 'x_state'), ('C_KITS', 'x_kits'), ('C_KIT', 'x_kit'), ('C_KITNAME', 'x_kitname'), ('C_KITNEXT', 'x_kitstep'), ('C_KITPREV', 'x_kitstep'), ('C_LOCK', 'x_lock'), ('C_METRO', 'x_metro'), ('C_TEMPO', 'x_tempo'), ('C_TSTEP', 'x_tstep'), ('C_MPAGE', 'x_mpage'), ('C_TRANSPORT', 'x_transport'), ('C_BOOST', 'x_boost'), ('C_GRID', 'x_grid'), ('C_MIRROR', 'x_mirror'), ('C_GETPAD', 'x_getpad'), ('C_SETPAD', 'x_setpad'), ('C_GETGLOB', 'x_getglob'), ('C_SETGLOB', 'x_setglob'), ('C_SAVE', 'x_save'), ('C_METRICS', 'x_metrics'), ('C_MRESET', 'x_mreset'), ('C_STREAM', 'x_stream'), ('C_EVENTS', 'x_events'), ('C_TLIST', 'x_tlist'), ('C_TSTART', 'x_tstart'), ('C_TSTOP', 'x_tstop'), ('C_TSTATE', 'x_tstate'), ('C_KEYS', 'x_keys'), ('C_HIT', 'x_hit'), ('C_SCREEN', 'x_screen')]   # 0.10B: mxexec's commands and their handlers
 
-def mx_asm0(padtab, globtab):
+def mx_asm0():
+    XTAB = '\n'.join(f'    .short ({l} - dat_xtab) / 2' for _, l in XCMD)
+    XCMDS = ', '.join(str(globals()[c]) for c, _ in XCMD)
     vers = ''.join(f'    movs r0, #{ord(c)}\n    bl rbyte\n' for c in VERSION[:6])
     return f"""
 mxget:
@@ -1140,8 +1379,7 @@ remit:
 re_go:
     ldrh r6, [r7, #8]
 re_loop:
-    cmp r5, #0
-    beq re_done
+    cbz r5, re_done
     bl mkpk
     add.w r0, r7, #{MXRING - MX}
     str.w r2, [r0, r6, lsl #2]
@@ -1201,8 +1439,7 @@ dinout:
     blo do_out
     {lit('r4', DINOUT)}
 do_l:
-    cmp r1, #0
-    beq do_st
+    cbz r1, do_st
     ldrb r5, [r0], #1
     strb r5, [r4, r3]
     adds r3, #1
@@ -1238,7 +1475,6 @@ rstart:
 
 rbyte:
     @ 0.6: (v): appends v & 0x7F (r0..r2 change)
-    push {{r4, lr}}
     {lit('r1', MXRBUF)}
     ldrb.w r2, [r1, #{MXRLEN - MXRBUF}]
     cmp r2, #{RBMAX}
@@ -1248,7 +1484,14 @@ rbyte:
     adds r2, #1
     strb.w r2, [r1, #{MXRLEN - MXRBUF}]
 rb_out:
-    pop {{r4, pc}}
+    bx lr
+
+evbyte:
+    @ 0.10B: (field) its value (evval) as one reply byte
+    push {{lr}}
+    bl evval
+    bl rbyte
+    pop {{pc}}
 
 r14:
     @ 0.6: (v): two bytes, bits 7-13 then 0-6
@@ -1289,10 +1532,8 @@ rnamen:
     movs r5, #0
     movs r6, #0
 rn_l:
-    cmp r4, #0
-    beq rn_z
-    cmp r6, #0
-    bne rn_z
+    cbz r4, rn_z
+    cbnz r6, rn_z
     ldrb r0, [r4, r5]
     cmp r0, #0
     it eq
@@ -1329,6 +1570,10 @@ rs_usb:
 rs_out:
     pop {{r4, pc}}
 
+rackok:
+    @ 0.10B: rack(r5, OK), for the command handlers (r5 the command)
+    mov r0, r5
+    movs r1, #{ST_OK}
 rack:
     @ 0.6: (command, status): starts the reply 'r' command status; a status other than OK or ITEM counts as a NAK
     push {{r4, r5, r6, lr}}
@@ -1340,8 +1585,7 @@ rack:
     bl rbyte
     mov r0, r5
     bl rbyte
-    cmp r5, #{ST_OK}
-    beq ra_out
+    cbz r5, ra_out
     cmp r5, #{ST_ITEM}
     beq ra_out
     bl mxget
@@ -1360,23 +1604,20 @@ nakmsg:
 
 kitcount:
     @ 0.6: r0 = kits there are: the 10 built-in ones and, with a card, its kits (to kit 99)
-    push {{r4, lr}}
     movs r0, #10
     {lit('r1', CARDIN)}
     ldrb r1, [r1]
-    cmp r1, #0
-    beq kc_out
+    cbz r1, kc_out
     {lit('r1', DIRCTX)}
     ldr.w r1, [r1, #0x218]
-    cmp r1, #0
-    beq kc_out
+    cbz r1, kc_out
     ldrh.w r1, [r1, #0x108]
     cmp r1, #89
     it hi
     movhi r1, #89
     add r0, r1
 kc_out:
-    pop {{r4, pc}}
+    bx lr
 
 kitname:
     @ 0.6: (kit number, 0-based) -> r0 its name (a built-in kit's from the stock table 0x34688 + 256 x n + 4, a card
@@ -1393,8 +1634,7 @@ kn_card:
     subs r5, r0, #10
     {lit('r0', DIRCTX)}
     ldr.w r4, [r0, #0x218]
-    cmp r4, #0
-    beq kn_none
+    cbz r4, kn_none
     ldrh.w r1, [r4, #0x108]
     cmp r5, r1
     bhs kn_none
@@ -1431,16 +1671,14 @@ kitsel:
     bhs ks_range
     {lit('r5', KITP)}
     ldr r5, [r5]
-    cmp r5, #0
-    beq ks_busy
+    cbz r5, ks_busy
     add.w r0, r5, #0x7000
     ldrb.w r0, [r0, #0xec4]
     cmp r0, r4
     beq ks_ok
     {lit('r6', KREQ)}
     ldrb r0, [r6]
-    cmp r0, #0
-    bne ks_busy
+    cbnz r0, ks_busy
     mov r0, r4
     bl #{KITREQ:#x}
     ldrb r0, [r6]
@@ -1483,7 +1721,7 @@ padrd:
     adds r2, #0x12
     rsb r3, r4, r4, lsl #3
     add.w r6, r2, r3, lsl #1
-    {tabaddr('r2', padtab + 4 - 12)}
+    adr.w r2, padtab - 8
     movs r3, #12
     mla r2, r5, r3, r2
     ldrb r1, [r2, #8]
@@ -1515,8 +1753,7 @@ pd_vel:
     ldr r2, [r2]
     ldr r2, [r2, #4]
     movs r0, #0
-    cmp r2, #0
-    beq pd_out
+    cbz r2, pd_out
     adds r2, #0x26
     add.w r2, r2, r4, lsl #2
     subs r1, r5, #9
@@ -1534,7 +1771,7 @@ padstep:
     mov r4, r0
     mov r5, r1
     mov r6, r2
-    {tabaddr('r7', padtab + 4 - 12)}
+    adr.w r7, padtab - 8
     movs r0, #12
     mla r7, r5, r0, r7
     movs r0, #{TIMER1}
@@ -1589,7 +1826,6 @@ ps_q:
 qfix:
     @ 0.6: (page, saved queue index): the stock handler just called queued a redraw of that page; drop it unless that
     @ page is the one shown (command n draws page n's fields whatever is on screen)
-    push {{r4, lr}}
     {lit('r2', PAGE)}
     ldrb r2, [r2]
     cmp r2, r0
@@ -1597,7 +1833,7 @@ qfix:
     {lit('r2', SCRQ)}
     strb r1, [r2]
 qf_out:
-    pop {{r4, pc}}
+    bx lr
 
 settempo:
     @ 0.6: (BPM 30..280): through the stock tempo step (TEMPOUP from BPM - 1, or TEMPODN from 31), which clamps,
@@ -1628,8 +1864,7 @@ st_q:
 
 globaddr:
     @ 0.6: (id 1..NGLOB) -> r0 the byte's address (0 when there is none), r1 the table entry
-    push {{r4, lr}}
-    {tabaddr('r1', globtab + 4 - 8)}
+    adr.w r1, globtab - 4
     add.w r1, r1, r0, lsl #3
     ldrb r2, [r1]
     ldr r0, [r1, #4]
@@ -1651,7 +1886,7 @@ ga_2:
     it ne
     movne r0, #0
 ga_out:
-    pop {{r4, pc}}
+    bx lr
 
 globrd:
     @ 0.6: (id) -> r0 the setting (0x3FFF when it cannot be read)
@@ -1701,7 +1936,7 @@ gs_b:
     ldrb r0, [r7, #1]
     cmp r0, #7
     bne gs_n7
-    sub r1, r5, #1
+    subs r1, r5, #1
     tst r1, r5
     bne gs_range
 gs_n7:
@@ -1793,15 +2028,17 @@ evval:
 ev_2:
     cmp r4, #2
     bne ev_3
-    bl lkget
-    ldrb r0, [r0]
-    and r0, r0, #1
+    bl lklocked
     b ev_out
 ev_3:
     cmp r4, #3
     bne ev_4
+    @ 0.14: 0 off, 1 the boost, 2 full level
+    bl fvon
+    mov r1, r0
     {lit('r0', SBON)}
     ldrb r0, [r0]
+    add r0, r1
     b ev_out
 ev_4:
     cmp r4, #4
@@ -1981,12 +2218,10 @@ mxpoll:
     movs r0, #0
     strb r0, [r4, #6]
     ldrb r0, [r4, #5]
-    cmp r0, #0
-    beq mp_load
+    cbz r0, mp_load
     {lit('r1', KREQ)}
     ldrb r1, [r1]
-    cmp r1, #0
-    beq mp_byp
+    cbz r1, mp_byp
     cmp r1, #4
     bne mp_load
 mp_byp:
@@ -1995,8 +2230,7 @@ mp_byp:
 mp_load:
     {lit('r5', KITP)}
     ldr r5, [r5]
-    cmp r5, #0
-    beq mp_ev
+    cbz r5, mp_ev
     ldrb r6, [r5, #8]
     ldrb r7, [r4, #14]
     cmp r6, r7
@@ -2032,8 +2266,7 @@ mp_ev:
     it eq
     moveq r8, #1
     ldrb r0, [r4, #15]
-    cmp r0, #0
-    bne mp_e1
+    cbnz r0, mp_e1
     movs r0, #1
     strb r0, [r4, #15]
     movs r8, #1
@@ -2339,8 +2572,7 @@ mxbyte:
     beq mb_out
     {lit('r1', PAGE)}
     ldrb r1, [r1]
-    cmp r1, #0
-    beq mb_tp
+    cbz r1, mb_tp
     cmp r1, #{MPAGE}
     bne mb_out
 mb_tp:
@@ -2375,8 +2607,7 @@ mb_nrt:
     strb r1, [r4, #1]
     b mb_out
 mb_nf0:
-    cmp r0, #0
-    beq mb_out
+    cbz r0, mb_out
     cmp r5, #0xf7
     beq mb_end
     tst r5, #0x80
@@ -2441,121 +2672,57 @@ mb_abort:
 mb_out:
     pop {{r4, r5, r6, r7, pc}}
 
+    @ 0.10B: the field tables, 1-based: entry n at padtab + 4 + 12 x (n - 1), globtab + 4 + 8 x (n - 1)
+    .align 2
+padtab:
+    .byte {', '.join(str(b) for b in PADTAB_BIN)}
+    .align 2
+globtab:
+    .byte {', '.join(str(b) for b in GLOBTAB_BIN)}
 mxexec:
     @ 0.6: runs the command in the record r0 (+1 its length, +4 7D 43 cmd args); every command gets a reply
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     mov r4, r0
     ldrb r5, [r4, #6]
-    add.w r6, r4, #7
+    adds r6, r4, #7
     ldrb r7, [r4, #1]
     subs r7, #3
     ldrb r8, [r6]
     cmp r7, #0
     it eq
     moveq r8, #{QUERY}
-    cmp r5, #{C_HELLO}
-    beq x_hello
-    cmp r5, #{C_STATE}
-    beq x_state
-    cmp r5, #{C_KITS}
-    beq x_kits
-    cmp r5, #{C_KIT}
-    beq x_kit
-    cmp r5, #{C_KITNAME}
-    beq x_kitname
-    cmp r5, #{C_KITNEXT}
-    beq x_kitstep
-    cmp r5, #{C_KITPREV}
-    beq x_kitstep
-    cmp r5, #{C_LOCK}
-    beq x_lock
-    cmp r5, #{C_METRO}
-    beq x_metro
-    cmp r5, #{C_TEMPO}
-    beq x_tempo
-    cmp r5, #{C_TSTEP}
-    beq x_tstep
-    cmp r5, #{C_MPAGE}
-    beq x_mpage
-    cmp r5, #{C_TRANSPORT}
-    beq x_transport
-    cmp r5, #{C_BOOST}
-    beq x_boost
-    cmp r5, #{C_GRID}
-    beq x_grid
-    cmp r5, #{C_MIRROR}
-    beq x_mirror
-    cmp r5, #{C_GETPAD}
-    beq x_getpad
-    cmp r5, #{C_SETPAD}
-    beq x_setpad
-    cmp r5, #{C_GETGLOB}
-    beq x_getglob
-    cmp r5, #{C_SETGLOB}
-    beq x_setglob
-    cmp r5, #{C_SAVE}
-    beq x_save
-    cmp r5, #{C_METRICS}
-    beq x_metrics
-    cmp r5, #{C_MRESET}
-    beq x_mreset
-    cmp r5, #{C_STREAM}
-    beq x_stream
-    cmp r5, #{C_EVENTS}
-    beq x_events
-    cmp r5, #{C_TLIST}
-    beq x_tlist
-    cmp r5, #{C_TSTART}
-    beq x_tstart
-    cmp r5, #{C_TSTOP}
-    beq x_tstop
-    cmp r5, #{C_TSTATE}
-    beq x_tstate
-    cmp r5, #{C_KEYS}
-    beq x_keys
-    cmp r5, #{C_HIT}
-    beq x_hit
-    cmp r5, #{C_SCREEN}
-    beq x_screen
+    @ 0.10B: the handler from the table: xcmds the command bytes (0 ends it), dat_xtab the handlers in the same order
+    adr r0, xcmds
+    movs r1, #0
+x_find:
+    ldrb r2, [r0, r1]
+    cbz r2, x_unk
+    cmp r2, r5
+    beq x_go
+    adds r1, #1
+    b x_find
+x_go:
+    tbh [pc, r1, lsl #1]
+dat_xtab:
+{XTAB}
+xcmds:
+    .byte {XCMDS}, 0
+    .align 1
+dat_xtab_end:
+x_unk:
     movs r1, #{ST_UNKNOWN}
-x_nak:
-    mov r0, r5
-    bl nakmsg
-    b x_out
-x_len:
-    movs r1, #{ST_LEN}
     b x_nak
-x_range:
-    movs r1, #{ST_RANGE}
-    b x_nak
-x_busy:
-    movs r1, #{ST_BUSY}
-    b x_nak
-x_ack1:
-    @ an OK reply with one byte, r9
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
-    mov r0, r9
-    bl rbyte
-    bl rsend
-    b x_out
 
 x_hello:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     movs r0, #{PROTO}
     bl rbyte
     movw r0, #{VER}
     bl r14
-{vers}    bl rsend
-    b x_out
+{vers}    b x_send
 
 x_state:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     {lit('r9', KITP)}
     ldr r9, [r9]
     movs r10, #0
@@ -2564,8 +2731,7 @@ x_state:
     add.w r10, r9, #0x7000
 xs_nokit:
     movs r0, #1
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #0
     cmp r10, #0
     beq xs_nc
@@ -2573,38 +2739,23 @@ xs_nokit:
 xs_nc:
     bl rbyte
     movs r0, #2
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #3
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #4
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #5
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #6
     bl evval
     bl r14
     @ beats in the bar as hitbpm reads them
-    {lit('r0', MSTATE)}
-    ldrb r1, [r0, #3]
-    ldrb r0, [r0, #6]
-    cmp r1, #0
-    it ne
-    movne r0, #4
-    subs r1, r0, #1
-    cmp r1, #9
-    it hs
-    movhs r0, #4
+    bl nbeats
     bl rbyte
     movs r0, #7
-    bl evval
-    bl rbyte
+    bl evbyte
     movs r0, #8
-    bl evval
-    bl rbyte
+    bl evbyte
     {lit('r0', PSTATE)}
     ldrb r0, [r0]
     bl rbyte
@@ -2627,8 +2778,7 @@ xs_ld:
     beq xs_li
     {lit('r0', PADP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq xs_li
+    cbz r0, xs_li
     ldrb.w r0, [r0, #0x20c]
 xs_li:
     bl rbyte
@@ -2637,12 +2787,11 @@ xs_li:
     beq xs_lp
     {lit('r1', LDTOT)}
     ldr r1, [r1]
-    cmp r1, #0
-    beq xs_lp
+    cbz r1, xs_lp
     {lit('r0', LDDONE)}
     ldr r0, [r0]
     movs r2, #100
-    mul r0, r0, r2
+    muls r0, r0, r2
     {udiv('r0', 'r0', 'r1')}
     cmp r0, #100
     it hi
@@ -2689,20 +2838,39 @@ xs_sk:
     bl rname
     @ 0.8: the pan mirror, after the names
     movs r0, #9
-    bl evval
+    bl evbyte
+    @ 0.11: the window, pulse off, accent off, drop-out, the settings row, the bar count; then free play's drift and
+    @ the run's: the last bar's hits and its mean error in ms + 8192 (u14)
+    bl trget
+    add.w r9, r0, #{S_WIN}
+    movs r10, #0
+xs_m:
+    ldrb.w r0, [r9, r10]
     bl rbyte
-    bl rsend
-    b x_out
+    add.w r10, r10, #1
+    cmp.w r10, #6
+    blo xs_m
+    sub.w r9, r9, #{S_WIN - T_FR}
+xs_d:
+    ldrb.w r0, [r9, #5]
+    bl rbyte
+    ldrsh.w r0, [r9, #6]
+    add.w r0, r0, #8192
+    bl r14
+    sub.w r9, r9, #{T_FR - T_DR}
+    subs.w r10, r10, #3
+    bhi xs_d
+    b x_send
 
 x_kits:
     cmp r7, #2
-    bne x_len
+    bne xe_len1
     bl kitcount
     mov r10, r0
     cmp r8, #0
-    beq x_range
+    beq xe_range2
     cmp r8, r10
-    bhi x_range
+    bhi xe_range2
     ldrb r9, [r6, #1]
     sub r0, r10, r8
     adds r0, #1
@@ -2712,9 +2880,7 @@ x_kits:
     cmp r9, #16
     it hi
     movhi r9, #16
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r10
     bl rbyte
     mov r0, r8
@@ -2744,9 +2910,9 @@ xk_l:
 
 x_kit:
     cmp r7, #1
-    bne x_len
+    bne xe_len1
     cmp r8, #0
-    beq x_range
+    beq xe_range2
     subs r0, r8, #1
     mov r9, r8
 xk_sel:
@@ -2758,19 +2924,28 @@ xk_nak:
     mov r1, r0
     b x_nak
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_len1:
+    b x_len
+xe_range2:
+    b x_range
+xe_busy3:
+    b x_busy
+xe_ack4:
+    b x_ack1
 x_kitstep:
     cmp r7, #0
-    bne x_len
+    bne xe_len1
     {lit('r0', KITP)}
     ldr r0, [r0]
     cmp r0, #0
-    beq x_busy
+    beq xe_busy3
     add.w r0, r0, #0x7000
     ldrb.w r0, [r0, #0xec4]
     cmp r5, #{C_KITNEXT}
     beq xk_next
     cmp r0, #0
-    beq x_range
+    beq xe_range2
     subs r0, #1
     b xk_go
 xk_next:
@@ -2781,9 +2956,9 @@ xk_go:
 
 x_kitname:
     cmp r7, #0
-    beq x_len
+    beq xe_len1
     cmp r7, #12
-    bhi x_len
+    bhi xe_len1
     bl kitcount
     mov r10, r0
     movs r9, #0
@@ -2792,8 +2967,7 @@ xn_l:
     bhs xn_none
     mov r0, r9
     bl kitname
-    cmp r0, #0
-    beq xn_next
+    cbz r0, xn_next
     movs r2, #0
 xn_c:
     ldrb r1, [r6, r2]
@@ -2814,8 +2988,7 @@ xn_c:
     cmp r2, #12
     beq xn_hit
     ldrb r3, [r0, r2]
-    cmp r3, #0
-    beq xn_hit
+    cbz r3, xn_hit
 xn_next:
     adds r9, #1
     b xn_l
@@ -2833,11 +3006,11 @@ x_lock:
     ldrb r9, [r10]
     and r9, r9, #1
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack4
     cmp r8, #1
-    bhi x_range
+    bhi xe_range2
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack4
     ldrb r0, [r10]
     eor r0, r0, #1
     strb r0, [r10]
@@ -2851,11 +3024,11 @@ x_lock:
     bl vsget
     ldrb r0, [r0, #4]
     cmp r0, #1
-    beq x_ack1
+    beq xe_ack5
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_ack1
+    bne xe_ack5
     bl #{KITLINE:#x}
     b x_ack1
 
@@ -2867,18 +3040,17 @@ x_metro:
     moveq r9, #1
     movne r9, #0
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack5
     cmp r8, #1
-    bhi x_range
+    bhi xe_range6
     {lit('r0', PAGE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    beq xm_ok
+    cbz r0, xm_ok
     cmp r0, #{MPAGE}
-    bne x_busy
+    bne xe_busy7
 xm_ok:
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack5
     mov r9, r8
     cmp r8, #1
     bne xm_stop
@@ -2889,32 +3061,36 @@ xm_stop:
     b x_ack1
 
 x_tempo:
-    cmp r7, #0
-    beq xt_rep
+    cbz r7, xt_rep
     cmp r7, #2
-    bne x_len
+    bne xe_len8
     ldrb r0, [r6, #1]
     orr r0, r0, r8, lsl #7
     cmp r0, #{TMIN}
-    blo x_range
+    blo xe_range6
     cmp r0, #{TMAX}
-    bhi x_range
+    bhi xe_range6
     bl settempo
 xt_rep:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     {lit('r0', TEMPO)}
     ldrh r0, [r0]
-    bl r14
-    bl rsend
-    b x_out
+    b x_r14end
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_ack5:
+    b x_ack1
+xe_range6:
+    b x_range
+xe_busy7:
+    b x_busy
+xe_len8:
+    b x_len
 x_tstep:
     cmp r7, #1
-    bne x_len
+    bne xe_len8
     cmp r8, #1
-    bhi x_range
+    bhi xe_range6
     {lit('r0', SCRQ)}
     ldrb r10, [r0]
     cmp r8, #1
@@ -2936,11 +3112,11 @@ x_mpage:
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_busy
+    bne xe_busy7
     {lit('r0', 0x10002AA4)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_busy
+    bne xe_busy7
     bl vsget
     movs r1, #1
     strb r1, [r0, #7]
@@ -2961,9 +3137,9 @@ xf_flag:
     movne r9, #1
     moveq r9, #0
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack5
     cmp r8, #1
-    bhi x_range
+    bhi xe_range6
     mov r9, r8
     ldrb r0, [r11, #4]
     bic r0, r0, r10
@@ -2980,28 +3156,39 @@ x_events:
     b xf_flag
 
 x_boost:
+    @ 0.14: 0 off, 1 the boost, 2 full level (the boost on as well)
     {lit('r10', SBON)}
     ldrb r9, [r10]
     cmp r9, #0
     it ne
     movne r9, #1
+    bl fvon
+    add r9, r0
     cmp r8, #{QUERY}
-    beq x_ack1
-    cmp r8, #1
-    bhi x_range
+    beq xe_ack9
+    cmp r8, #2
+    bhi xe_range10
     cmp r8, r9
-    beq x_ack1
-    strb r8, [r10]
+    beq xe_ack9
     mov r9, r8
+    cmp r8, #0
+    it ne
+    movne r8, #1
+    strb r8, [r10]
+    bl trget
+    cmp r9, #2
+    ite eq
+    moveq r1, #1
+    movne r1, #0
+    strb.w r1, [r0, #{FV_ON}]
     bl sbsync
     bl vsget
     ldrb r0, [r0, #4]
     cmp r0, #1
-    beq x_ack1
+    beq xe_ack9
     {lit('r0', PAGE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne x_ack1
+    cbnz r0, xe_ack9
     bl #{SENSDRAW:#x}
     b x_ack1
 
@@ -3010,13 +3197,10 @@ x_tlist:
     bl trget
     mov r10, r0
     ldrb r0, [r10, #{T_MODE}]
-    cmp r0, #0
-    bne xtl_go
+    cbnz r0, xtl_go
     bl trscan
 xtl_go:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     ldrb r9, [r10, #{T_N}]
     mov r0, r9
     bl rbyte
@@ -3043,6 +3227,11 @@ xtl_l:
     adds r8, #1
     b xtl_l
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_ack9:
+    b x_ack1
+xe_range10:
+    b x_range
 x_tstart:
     @ 0.9: (lesson 1.., [the kind: 0 guided, 1 wait for me; 0.9A: 2 graduation, 3 free]) training on (if off), the
     @ lesson read and its run started
@@ -3060,8 +3249,7 @@ xts_1:
     bl trget
     mov r10, r0
     ldrb r0, [r10, #{T_MODE}]
-    cmp r0, #0
-    bne xts_2
+    cbnz r0, xts_2
     bl trenter
 xts_2:
     ldrb r0, [r10, #{T_N}]
@@ -3072,8 +3260,7 @@ xts_2:
     subs r0, r8, #1
     strb r0, [r10, #{T_CUR}]
     bl trload
-    cmp r0, #0
-    bne xts_bad
+    cbnz r0, xts_bad
     mov r0, r9
     bl trstart
     mov r9, r8
@@ -3081,16 +3268,42 @@ xts_2:
 xts_nf:
     movs r1, #{ST_NOTFOUND}
     b x_nak
+    @ 0.10B: the exits, in the middle of the handlers so that their branches reach
 xts_bad:
     movs r1, #{ST_BAD}
+x_nak:
+    mov r0, r5
+    bl nakmsg
+    b x_out
+x_len:
+    movs r1, #{ST_LEN}
     b x_nak
+x_range:
+    movs r1, #{ST_RANGE}
+    b x_nak
+x_busy:
+    movs r1, #{ST_BUSY}
+    b x_nak
+x_ack1:
+    @ an OK reply with one byte, r9
+    bl rackok
+    mov r0, r9
+x_rbend:
+    @ 0.10B: the handlers' shared ends: a last byte (x_rbend) or 14-bit value (x_r14end), then the reply is sent
+    bl rbyte
+    b x_send
+x_r14end:
+    bl r14
+x_send:
+    bl rsend
+x_out:
+    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 
 x_tstop:
     @ 0.9: training off (the tempo and metronome back) -> 0
     bl trget
     ldrb r0, [r0, #{T_MODE}]
-    cmp r0, #0
-    beq xtp_0
+    cbz r0, xtp_0
     bl trexit
 xtp_0:
     movs r9, #0
@@ -3102,9 +3315,7 @@ x_tstate:
     @ late, wrong, expected), this bar's counters (on time, early, late, wrong), the lesson's name (16)
     bl trget
     mov r10, r0
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     ldrb r0, [r10, #{T_MODE}]
     bl rbyte
     ldrb r0, [r10, #{T_CUR}]
@@ -3173,20 +3384,18 @@ xst_b:
     ldrb.w r0, [r10, #{T_LOW}]
     bl rbyte
     ldrh.w r0, [r10, #{T_NHIT}]
-    bl r14
-    bl rsend
-    b x_out
+    b x_r14end
 
 x_mirror:
     @ 0.8: the pan mirror, as the short Left+Right press switches it
     bl pmon
     mov r9, r0
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack11
     cmp r8, #1
-    bhi x_range
+    bhi xe_range12
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack11
     mov r9, r8
     movs r0, #1
     bl pmswitch
@@ -3201,11 +3410,11 @@ x_grid:
     moveq r9, #1
     movne r9, #0
     cmp r8, #{QUERY}
-    beq x_ack1
+    beq xe_ack11
     cmp r8, #1
-    bhi x_range
+    bhi xe_range12
     cmp r8, r9
-    beq x_ack1
+    beq xe_ack11
     mov r9, r8
     movs r0, #1
     cmp r8, #0
@@ -3219,24 +3428,31 @@ xg_off:
     strb r0, [r10, #4]
     b x_ack1
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_ack11:
+    b x_ack1
+xe_range12:
+    b x_range
+xe_len13:
+    b x_len
+xe_busy14:
+    b x_busy
 x_getpad:
     cmp r7, #1
-    bne x_len
+    bne xe_len13
     cmp r8, #0
-    beq x_range
+    beq xe_range12
     cmp r8, #{NIN}
-    bhi x_range
+    bhi xe_range12
     {lit('r0', KITP)}
     ldr r0, [r0]
     cmp r0, #0
-    beq x_busy
+    beq xe_busy14
     ldr r0, [r0]
     cmp r0, #0
-    beq x_busy
+    beq xe_busy14
     sub r9, r8, #1
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r8
     bl rbyte
     movs r10, #1
@@ -3262,41 +3478,39 @@ xg_l:
     rsb r1, r9, r9, lsl #3
     add.w r0, r0, r1, lsl #1
     ldrb r0, [r0, #0xd]
-    bl rbyte
-    bl rsend
-    b x_out
+    b x_rbend
 
 x_setpad:
     cmp r7, #3
-    bne x_len
+    bne xe_len13
     cmp r8, #0
-    beq x_range
+    beq xe_range12
     cmp r8, #{NIN}
-    bhi x_range
+    bhi xe_range12
     sub r9, r8, #1
     ldrb r10, [r6, #1]
     ldrb r11, [r6, #2]
     cmp r10, #0
-    beq x_range
+    beq xe_range12
     cmp r10, #12
-    bhi x_range
+    bhi xe_range12
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_busy
+    bne xe_busy14
     bl kloading
     cmp r0, #0
-    bne x_busy
+    bne xe_busy14
     {lit('r0', KITP)}
     ldr r0, [r0]
     cmp r0, #0
-    beq x_busy
+    beq xe_busy14
     ldr r1, [r0]
     cmp r1, #0
-    beq x_busy
+    beq xe_busy15
     cmp r10, #9
     bhs xp_vel
-    {tabaddr('r2', padtab + 4 - 12)}
+    adr.w r2, padtab - 8
     movs r3, #12
     mla r2, r10, r3, r2
     ldrb r3, [r2, #11]
@@ -3305,16 +3519,16 @@ x_setpad:
     subne r11, r11, #64
     ldrsb r3, [r2, #9]
     cmp r11, r3
-    blt x_range
+    blt xe_range16
     ldrsb r3, [r2, #10]
     cmp r11, r3
-    bgt x_range
+    bgt xe_range16
     mov r0, r9
     mov r1, r10
     mov r2, r11
     bl padstep
     cmp r0, r11
-    bne x_busy
+    bne xe_busy15
     b xp_rep
 xp_vel:
     @ velocity ranges: card samples only, each layer's min not above its max
@@ -3325,10 +3539,9 @@ xp_vel:
     cmp r1, #1
     bne xp_unsup
     ldr r0, [r0, #4]
-    cmp r0, #0
-    beq xp_unsup
+    cbz r0, xp_unsup
     cmp r11, #127
-    bhi x_range
+    bhi xe_range16
     adds r0, #0x26
     add.w r0, r0, r9, lsl #2
     sub r1, r10, #9
@@ -3336,21 +3549,19 @@ xp_vel:
     tst r1, #1
     bne xp_max
     ldrb r3, [r0, r2]
-    add r3, r2, #1
+    adds r3, r2, #1
     ldrb r3, [r0, r3]
     cmp r11, r3
-    bhi x_range
+    bhi xe_range16
     b xp_wr
 xp_max:
     ldrb r3, [r0, r2]
     cmp r11, r3
-    blo x_range
+    blo xe_range16
 xp_wr:
     strb r11, [r0, r1]
 xp_rep:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r8
     bl rbyte
     mov r0, r10
@@ -3364,17 +3575,20 @@ xp_rep:
     cmp r10, #4
     it eq
     addeq r0, #64
-    bl rbyte
-    bl rsend
-    b x_out
+    b x_rbend
 xp_unsup:
     movs r1, #{ST_UNSUP}
     b x_nak
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_busy15:
+    b x_busy
+xe_range16:
+    b x_range
+xe_len17:
+    b x_len
 x_getglob:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     movs r0, #{NGLOB}
     bl rbyte
     movs r9, #1
@@ -3385,16 +3599,15 @@ xgg_l:
     adds r9, #1
     cmp r9, #{NGLOB + 1}
     blo xgg_l
-    bl rsend
-    b x_out
+    b x_send
 
 x_setglob:
     cmp r7, #3
-    bne x_len
+    bne xe_len17
     cmp r8, #0
-    beq x_range
+    beq xe_range16
     cmp r8, #{NGLOB}
-    bhi x_range
+    bhi xe_range16
     ldrb r1, [r6, #1]
     ldrb r0, [r6, #2]
     orr r1, r0, r1, lsl #7
@@ -3402,29 +3615,25 @@ x_setglob:
     bl globset
     cmp r0, #{ST_OK}
     bne xk_nak
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     mov r0, r8
     bl rbyte
     mov r0, r8
     bl globrd
-    bl r14
-    bl rsend
-    b x_out
+    b x_r14end
 
 x_save:
     cmp r7, #1
-    bne x_len
+    bne xe_len17
     cmp r8, #1
     bne xsv_no
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne x_busy
+    bne xe_busy15
     bl kloading
     cmp r0, #0
-    bne x_busy
+    bne xe_busy15
     bl #{GSAVE:#x}
     movs r9, #1
     b x_ack1
@@ -3435,9 +3644,7 @@ xsv_no:
 x_metrics:
     bl mxget
     mov r10, r0
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     ldrh r0, [r10, #0x18]
     bl r21
     ldr r0, [r10, #0x14]
@@ -3507,15 +3714,14 @@ x_keys:
     @ released (0: held until 70 00). The keys are OR'ed into what the key scanner reads, as if held
     bl xget
     mov r10, r0
-    cmp r7, #0
-    beq xj_q
+    cbz r7, xj_q
     cmp r7, #1
     beq xj_1
     cmp r7, #3
-    bne x_len
+    bne xe_len18
 xj_1:
     cmp r8, #16
-    bhs x_range
+    bhs xe_range19
     movs r9, #0
     cmp r7, #3
     bne xj_set
@@ -3536,15 +3742,12 @@ xj_set:
     movs r0, #1
     strb r0, [r10, #{X_DLON}]
 xj_q:
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     ldrb r0, [r10, #{X_INJ}]
     bl rbyte
     movs r9, #0
     ldrb r0, [r10, #{X_DLON}]
-    cmp r0, #0
-    beq xj_r
+    cbz r0, xj_r
     bl now
     ldr r1, [r10, #{X_DL}]
     subs r0, r1, r0
@@ -3553,10 +3756,15 @@ xj_q:
     lsrs r9, r0, #1
 xj_r:
     mov r0, r9
-    bl r14
-    bl rsend
-    b x_out
+    b x_r14end
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_len18:
+    b x_len
+xe_range19:
+    b x_range
+xe_busy20:
+    b x_busy
 x_hit:
     @ 0.10: (location 1..17, velocity 1..127): a hit as the trigger scan delivers one, to the page's input handler
     @ (INHAND) with timer 1 held off, and velhook giving it this velocity -> location, velocity, the input the
@@ -3564,18 +3772,18 @@ x_hit:
     @ (1..12), 0x0C with the pedal state 0..2 at +0x19 (13..15, the hi-hat open, half, closed), 0x0F (16 the pedal
     @ chick, 17 the splash: SPLASH set for the call, then as it was); +0x12 the raw reading. No handler: busy
     cmp r7, #2
-    bne x_len
+    bne xe_len18
     sub r9, r8, #1
     cmp r9, #{NIN}
-    bhs x_range
+    bhs xe_range19
     ldrb r10, [r6, #1]
     sub r0, r10, #1
     cmp r0, #127
-    bhs x_range
+    bhs xe_range19
     {lit('r0', INHAND)}
     ldr r11, [r0]
     cmp r11, #0
-    beq x_busy
+    beq xe_busy20
     bl xget
     mov r4, r0
     add.w r6, r4, #{X_EV}
@@ -3613,9 +3821,7 @@ xh_ev:
     ldrb.w r11, [r0, #0x20c]
     movs r0, #{TIMER1}
     bl #{IRQON:#x}
-    mov r0, r5
-    movs r1, #{ST_OK}
-    bl rack
+    bl rackok
     add.w r0, r9, #1
     bl rbyte
     mov r0, r10
@@ -3623,21 +3829,22 @@ xh_ev:
     add.w r0, r11, #1
     bl rbyte
     lsrs r0, r10, #7
-    bl rbyte
-    bl rsend
-    b x_out
+    b x_rbend
 
+    @ 0.10B: error exits within reach of the handlers around them
+xe_range21:
+    b x_range
 x_screen:
     @ 0.10: [band 0..14] -> that band of the framebuffer, else all 15 in turn, each its own reply (xband): the first
     @ now if there is room, the rest from mxpoll. A new request replaces one still running
     cmp r7, #1
-    bhi x_len
+    bhi xe_len18
     movs r9, #0
     movs r10, #15
     cmp r8, #{QUERY}
     beq xsc_go
     cmp r8, #15
-    bhs x_range
+    bhs xe_range21
     mov r9, r8
     movs r10, #1
 xsc_go:
@@ -3660,9 +3867,6 @@ xsc_cp:
     strb r1, [r0, #{X_DSRC}]
     bl xpoll
     b x_out
-
-x_out:
-    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 """
 
 FONT_ASM = '\n'.join('    .byte ' + ', '.join(f'{b:#04x}' for b in FONT[i:i + 20]) for i in range(0, len(FONT), 20))
@@ -3687,9 +3891,19 @@ t9g_z:
     str r1, [r0, r2]
     adds r2, #4
     cmp r2, #{TRCLR}
+    it eq
+    moveq r2, #{T_DR}
+    cmp r2, #{TRCLR11}
     blo t9g_z
     movs r1, #0xFF
     strb r1, [r0, #{T_LES}]
+    @ 0.13: the beat pulse and the louder 1 off at power-on (their off flags set), as the drop-out. 0.16: the window
+    @ GENTLE (0.11 to 0.15: EASY)
+    movs r1, #1
+    strb.w r1, [r0, #{S_NOPULSE}]
+    strb.w r1, [r0, #{S_NOACC}]
+    movs r1, #{W_GENTLE}
+    strb.w r1, [r0, #{S_WIN}]
 t9g_out:
     pop {{r1, r2, pc}}
 
@@ -3731,8 +3945,7 @@ t9p_held:
     orr r1, r1, #4
     strb r1, [r4, #{T_HOLD}]
     ldrb r0, [r4, #{T_MODE}]
-    cmp r0, #0
-    beq t9p_in
+    cbz r0, t9p_in
     bl trexit
     b t9p_out
 t9p_in:
@@ -3762,8 +3975,7 @@ trmet:
     movne r0, #0
     cmp r0, r4
     beq t9m_out
-    cmp r4, #0
-    beq t9m_stop
+    cbz r4, t9m_stop
     bl #{METROSTART:#x}
     b t9m_out
 t9m_stop:
@@ -3788,10 +4000,10 @@ trenter:
     strh r0, [r4, #{T_STEMPO}]
     movs r0, #1
     strb r0, [r4, #{T_MODE}]
-    @ 0.9A: its fields after the list (not in the cleared state) from zero
+    @ 0.9A: its fields after the list (not in the cleared state) from zero (0.11: up to its own, which stay)
     add.w r1, r4, #{T_STRK}
     movs r0, #0
-    movs r2, #{(1024 - T_STRK) // 4}
+    movs r2, #{(T_DR - T_STRK) // 4}
 t9e_z:
     str r0, [r1], #4
     subs r2, #1
@@ -3855,11 +4067,12 @@ trkey:
 t9k_ui:
     cmp r1, #1
     bne t9k_sw
+    cmp r5, #{MSET}
+    beq t9k_set
     cmp r5, #1
     bne t9k_m2
     ldrb r0, [r4, #{T_CUR}]
-    cmp r2, #{K_UP}
-    bne t9k_l1
+    cbnz r2, t9k_l1
     cmp r0, #0
     beq t9k_sw
     subs r0, #1
@@ -3897,15 +4110,31 @@ t9k_m2r:
     cmp r2, #{K_RIGHT}
     bne t9k_m3u
     cmp r0, #{MDEMO}
+    beq t9k_dm
+    @ 0.17: NOTES: the next value (as written, 1/4, 1/8, 1/16, as written), the demo again in it (trdemo, trnotes)
+    cmp r0, #{MNOTES}
+    bne t9k_nh
+    ldrb.w r0, [r4, #{S_NOTES}]
+    adds r0, #1
+    and r0, r0, #3
+    strb.w r0, [r4, #{S_NOTES}]
+    b t9k_dm
+t9k_nh:
+    @ 0.11: METRONOME HELP: the settings screen (the demo stops, the metronome stays off)
+    cmp r0, #{MHELP}
     bne t9k_st
+    bl troff
+    movs r0, #{MSET}
+    strb r0, [r4, #{T_MODE}]
+    b t9k_sw
+t9k_dm:
     bl trdemo
     b t9k_sw
 t9k_st:
     bl trstart
     b t9k_sw
 t9k_m3u:
-    cmp r2, #{K_UP}
-    bne t9k_m3d
+    cbnz r2, t9k_m3d
     cmp r0, #0
     beq t9k_sw
     subs r0, #1
@@ -3913,7 +4142,7 @@ t9k_m3u:
 t9k_m3d:
     cmp r2, #{K_DOWN}
     bne t9k_sw
-    cmp r0, #{MDEMO}
+    cmp r0, #{MNOTES}
     bhs t9k_sw
     adds r0, #1
 t9k_mset:
@@ -3922,6 +4151,45 @@ t9k_sw:
     movs r0, #1
 t9k_out:
     pop {{r1, r2, r3, r4, r5, pc}}
+t9k_set:
+    @ 0.11: the settings screen: Up / Down the row (S_CUR), Right its next value (the window EASY, NORMAL, TIGHT;
+    @ the others off and on), Left back to the mode screen. 0.16: the window cycles 0..3, so GENTLE (3) to EASY
+    add.w r3, r4, #{S_WIN}
+    ldrb r0, [r3, #{S_CUR - S_WIN}]
+    cmp r2, #{K_LEFT}
+    beq t9k_sbk
+    cbnz r2, t9k_s1
+    cmp r0, #0
+    beq t9k_sw
+    subs r0, #1
+    b t9k_scur
+t9k_s1:
+    cmp r2, #{K_DOWN}
+    bne t9k_s2
+    cmp r0, #3
+    bhs t9k_sw
+    adds r0, #1
+t9k_scur:
+    strb r0, [r3, #{S_CUR - S_WIN}]
+    b t9k_sw
+t9k_s2:
+    cmp r2, #{K_RIGHT}
+    bne t9k_sw
+    ldrb r1, [r3, r0]
+    adds r1, #1
+    cmp r0, #0
+    ite eq
+    moveq r2, #{len(WINS)}
+    movne r2, #2
+    cmp r1, r2
+    it hs
+    movhs r1, #0
+    strb r1, [r3, r0]
+    b t9k_sw
+t9k_sbk:
+    movs r0, #3
+    strb r0, [r4, #{T_MODE}]
+    b t9k_sw
 
 trpick:
     @ 0.9: Right on the list: the lesson is read; good, the mode screen and its demo (0.9A), else its error shows
@@ -3933,8 +4201,7 @@ trpick:
     cmp r0, r1
     bhs t9pk_out
     bl trload
-    cmp r0, #0
-    bne t9pk_err
+    cbnz r0, t9pk_err
     bl trdemo
     ldrb r2, [r4, #{T_CUR}]
     adds r2, #1
@@ -3955,6 +4222,7 @@ trdemo:
     @ clock from now (trtick)
     push {{r4, lr}}
     bl troff
+    bl trnotes
     bl trget
     mov r4, r0
     movs r0, #0
@@ -3990,8 +4258,10 @@ trstart:
     pop {{r4, pc}}
 
 trgo:
-    @ 0.9: the lesson's start tempo, the metronome on, the clock and counters from the start
+    @ 0.9: the lesson's start tempo, the metronome on, the clock and counters from the start. 0.17: the steps as
+    @ NOTES has them (trnotes)
     push {{r4, lr}}
+    bl trnotes
     bl trget
     mov r4, r0
     ldrh.w r0, [r4, #{T_BPMLO}]
@@ -4020,11 +4290,72 @@ trgo:
     str.w r0, [r4, #{T_FVN}]
     str.w r0, [r4, #{T_FVN + 4}]
     str.w r0, [r4, #{T_FVN + 8}]
+    add.w r1, r4, #{T_DR}
+    str r0, [r1]
+    str r0, [r1, #4]
     movs r0, #255
     strb r0, [r4, #{T_WPOS}]
+    @ 0.11: the bar count from the next bar (the count-in's bar is 0, the lesson's first 1)
+    strb.w r0, [r4, #{T_BAR}]
     ldrb r0, [r4, #{T_HW}]
     strb r0, [r4, #{T_HR}]
     pop {{r4, pc}}
+
+trnotes:
+    @ 0.17: the lesson's steps as the NOTES setting (S_NOTES) has them: as written (0) its GRID (W_GRID) a bar; 1/4,
+    @ 1/8, 1/16 (1..3) 1, 2, 4 steps a beat, so beats << (n - 1) a bar. T_GRID and T_SPB from that; T_NBARS the bars
+    @ until the lesson and the bar line start together again: T_NSTEPS / gcd(T_NSTEPS, T_GRID) (as written: the
+    @ lesson's bars). Nothing without a lesson. r0..r3 change
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    ldrb.w r0, [r4, #{T_NSTEPS}]
+    cbz r0, t9q_out
+    ldrb.w r1, [r4, #{W_GRID}]
+    ldrb.w r2, [r4, #{T_BEATS}]
+    ldrb.w r3, [r4, #{S_NOTES}]
+    cbz r3, t9n_g
+    subs r3, #1
+    lsl.w r1, r2, r3
+t9n_g:
+    strb.w r1, [r4, #{T_GRID}]
+    {udiv('r3', 'r1', 'r2')}
+    strb.w r3, [r4, #{T_SPB}]
+    mov r3, r0
+t9n_gcd:
+    {udiv('r2', 'r3', 'r1')}
+    mls r2, r2, r1, r3
+    mov r3, r1
+    movs r1, r2
+    bne t9n_gcd
+    {udiv('r0', 'r0', 'r3')}
+    strb.w r0, [r4, #{T_NBARS}]
+t9q_out:
+    pop {{r4, pc}}
+
+trexp:
+    @ 0.17: (bar, 0-based) -> r0 the notes it expects: the roles with a note on each of its T_GRID steps, the lesson
+    @ looped (tridx). 0.9 to 0.16 counted them at load into T_BEXP, which a bar of another length cannot use.
+    @ r1..r3 change
+    push {{r4, r5, r6, r7, lr}}
+    {mov32('r4', TR)}
+    ldrb.w r5, [r4, #{T_GRID}]
+    mul r6, r0, r5
+    add r5, r6
+    movs r7, #0
+t9x_l:
+    mov r0, r6
+    bl tridx
+    bl trmsk
+t9x_c:
+    lsrs r0, r0, #1
+    adc r7, r7, #0
+    bne t9x_c
+    adds r6, #1
+    cmp r6, r5
+    blo t9x_l
+    mov r0, r7
+    pop {{r4, r5, r6, r7, pc}}
 
 trhit:
     @ 0.9: from velhook in the timer 1 interrupt (input, velocity): while a lesson runs, the hit and its time go into
@@ -4183,15 +4514,12 @@ trnote:
     mov r5, r1
     {mov32('r0', LDSTATE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne t9n_out
+    cbnz r0, t9n_out
     bl kloading
-    cmp r0, #0
-    bne t9n_out
+    cbnz r0, t9n_out
     {mov32('r0', LDBUSY)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne t9n_out
+    cbnz r0, t9n_out
     bl trget
     ldr.w r1, [r0, #{T_DOFF}]
     movs r2, #1
@@ -4257,8 +4585,9 @@ trbar:
     ldrb r0, [r4, #{T_WAIT}]
     cmp r0, #{K_WAIT}
     beq t9b_clr
-    adds r1, r4, r5
-    ldrb.w r1, [r1, #{T_BEXP}]
+    mov r0, r5
+    bl trexp
+    mov r1, r0
     ldrb r0, [r4, #{T_BM}]
     cmp r0, r1
     it hi
@@ -4293,6 +4622,9 @@ t9b_t:
     movs r1, #5
     movs r0, #{TRTAG}
     bl log
+    @ 0.11: the bar's drift for the kit cell
+    add.w r0, r4, #{T_DR}
+    bl drclose
     bl trgrad
 t9b_clr:
     movs r0, #0
@@ -4301,9 +4633,10 @@ t9b_clr:
 
 trgrad:
     @ 0.9A graduation (kind 2), at a bar's end (its result in T_RM / T_RE, its wrong hits in T_BWR): the bar passes
-    @ with at least GRAD_PASS % of its notes on time and wrong hits at most GRAD_WRONG % of them. GRAD_UP passing
-    @ bars in a row: the tempo GRAD_STEP up, to the goal; there, the lesson passed (T_PASS, t(7, lesson)). GRAD_DN
-    @ bars in a row under GRAD_LOW %: GRAD_STEP down, not below the start. A tempo step logs t(8, tempo)
+    @ with at least GRAD_PASS % of its notes on time and wrong hits at most GRAD_WRONG % of them (0.16: GENTLE
+    @ GRAD_PASS_G %, GRAD_WRONG_G %). GRAD_UP passing bars in a row: the tempo GRAD_STEP up, to the goal; there, the
+    @ lesson passed (T_PASS, t(7, lesson)). A tempo step logs t(8, tempo). 0.16: a bar that fails only starts the
+    @ count again: the tempo never goes down (0.9A to 0.15: 2 bars under 60 %, 5 BPM down), T_LOW stays 0
     push {{r4, r5, r6, lr}}
     bl trget
     mov r4, r0
@@ -4313,17 +4646,20 @@ trgrad:
     ldrb r5, [r4, #{T_RE}]
     ldrb r6, [r4, #{T_RM}]
     movs r0, #10
-    mul r6, r6, r0
+    muls r6, r6, r0
     ldrb r1, [r4, #{T_BWR}]
-    mul r1, r1, r0
+    ldrb.w r2, [r4, #{S_WIN}]
+    movs r3, #{GRAD_PASS // 10}
+    cmp r2, #{W_GENTLE}
+    itt eq
+    moveq r0, #{100 // GRAD_WRONG_G}
+    moveq r3, #{GRAD_PASS_G // 10}
+    muls r1, r1, r0
     cmp r1, r5
     bhi t9r_fail
-    movs r0, #{GRAD_PASS // 10}
-    mul r0, r5, r0
-    cmp r6, r0
+    muls r3, r5, r3
+    cmp r6, r3
     blo t9r_fail
-    movs r0, #0
-    strb.w r0, [r4, #{T_LOW}]
     ldrb.w r0, [r4, #{T_STRK}]
     adds r0, #1
     strb.w r0, [r4, #{T_STRK}]
@@ -4336,42 +4672,30 @@ trgrad:
     ldrh.w r1, [r4, #{T_BPMHI}]
     cmp r0, r1
     blo t9r_up
+    @ 0.11: passed (1) with the window NORMAL or TIGHT, t(7, lesson); the goal reached in EASY (2), t(9, lesson).
+    @ 0.16: GENTLE as EASY
     ldrb.w r0, [r4, #{T_PASS}]
-    cbnz r0, t9r_out
-    movs r0, #1
-    strb.w r0, [r4, #{T_PASS}]
+    cmp r0, #1
+    beq t9r_out
+    ldrb.w r1, [r4, #{S_WIN}]
+    subs r1, #1
+    movs r2, #1
+    cmp r1, #2
+    it hs
+    movhs r2, #2
+    cmp r0, r2
+    beq t9r_out
+    strb.w r2, [r4, #{T_PASS}]
+    lsls r1, r2, #1
+    adds r1, #5
     ldrb r2, [r4, #{T_CUR}]
     adds r2, #1
-    movs r1, #7
     b t9r_log
 t9r_up:
     adds r0, #{GRAD_STEP}
     cmp r0, r1
     it hi
     movhi r0, r1
-    b t9r_set
-t9r_fail:
-    movs r0, #0
-    strb.w r0, [r4, #{T_STRK}]
-    movs r0, #{GRAD_LOW // 10}
-    mul r0, r5, r0
-    cmp r6, r0
-    bhs t9r_ok
-    ldrb.w r0, [r4, #{T_LOW}]
-    adds r0, #1
-    cmp r0, #{GRAD_DN}
-    blo t9r_lset
-    movs r0, #0
-    strb.w r0, [r4, #{T_LOW}]
-    {mov32('r2', TEMPO)}
-    ldrh r2, [r2]
-    ldrh.w r1, [r4, #{T_BPMLO}]
-    subs r0, r2, #{GRAD_STEP}
-    cmp r0, r1
-    it lt
-    movlt r0, r1
-    cmp r0, r2
-    bhs t9r_out
 t9r_set:
     mov r5, r0
     bl settempo
@@ -4381,10 +4705,9 @@ t9r_log:
     movs r0, #{TRTAG}
     bl log
     b t9r_out
-t9r_ok:
+t9r_fail:
     movs r0, #0
-t9r_lset:
-    strb.w r0, [r4, #{T_LOW}]
+    strb.w r0, [r4, #{T_STRK}]
 t9r_out:
     pop {{r4, r5, r6, pc}}
 
@@ -4450,25 +4773,19 @@ t9t_clk:
     beq t9t_nc
     str r0, [r4, #{T_CLK}]
     add.w r0, r6, #0x8000
-    cmp r0, #0
-    bne t9t_inc
+    cbnz r0, t9t_inc
     @ the first click: the metronome's beat in its bar (its beats when it accents and is 1..9, else 4), the beat
-    @ that many before the lesson's first (a count-in to the metronome's next bar)
-    {mov32('r0', MSTATE)}
-    ldrb r2, [r0, #3]
-    ldrb r0, [r0, #6]
-    cmp r2, #0
-    it ne
-    movne r0, #4
-    subs r2, r0, #1
-    cmp r2, #9
-    it hs
-    movhs r0, #4
+    @ that many before the lesson's first (a count-in to the metronome's next bar). 0.11: off the bar's first beat,
+    @ a whole bar more, so the count-in has a full bar. 0.12: in the metronome's beats (0.11 took the lesson's, so with
+    @ another time signature the lesson did not start on the metronome's 1, and in 9/16 from beat 9 had no count-in)
+    bl nbeats
     {mov32('r2', MBEAT)}
     ldrb r2, [r2]
     {udiv('r1', 'r2', 'r0')}
     mls r2, r1, r0, r2
-    sub.w r6, r2, r8
+    subs r6, r2, r0
+    cbz r2, t9t_setb
+    subs r6, r6, r0
     b t9t_setb
 t9t_inc:
     adds r0, r6, #1
@@ -4483,8 +4800,7 @@ t9t_inc:
     blt t9t_setb
     {udiv('r1', 'r0', 'r8')}
     mls r1, r1, r8, r0
-    cmp r1, #0
-    bne t9t_setb
+    cbnz r1, t9t_setb
     ldrsh.w r0, [r4, #{T_BEAT}]
     {udiv('r0', 'r0', 'r8')}
     bl trbar
@@ -4497,8 +4813,7 @@ t9t_nc:
     {mov32('r1', 120000)}
     {udiv('r11', 'r1', 'r0')}
     add.w r0, r6, #0x8000
-    cmp r0, #0
-    beq t9t_hits
+    cbz r0, t9t_hits
     bl now
     ldr r1, [r4, #{T_CLK}]
     subs r0, r0, r1
@@ -4534,6 +4849,13 @@ t9t_hits:
     movs r0, #7
 t9t_role:
     mov r8, r0
+    @ 0.16: a double hit (trdbl) is taken, not scored: no wrong, no extra note, no verdict, no drift
+    mov r0, r2
+    mov r1, r11
+    mov r2, r9
+    bl trdbl
+    cmp r0, #0
+    bne t9t_hits
     ldrb r1, [r4, #{T_WAIT}]
     cmp r1, #{K_WAIT}
     beq t9t_hwait
@@ -4554,6 +4876,37 @@ t9t_role:
     {udiv('r1', 'r1', 'r2')}
     mls r7, r1, r11, r7
     subs r1, r1, r0
+    @ 0.12A: a hit nearest the next bar's first step, before that bar's first click (early, by up to half a step),
+    @ waits in the ring for the click, so it counts in its own bar: 0.9 to 0.12 counted it in the bar before (capped
+    @ there), and its bar lost it (a bar's first notes played early: 11/13, so graduation never stepped). Not past 2
+    @ beats after the last click (the metronome stopped)
+    cmp r1, r9
+    blt t9t_nd
+    cmp r6, #0
+    blt t9t_nd
+    push {{r1}}
+    adds r0, r6, #1
+    ldrb.w r1, [r4, #{T_BEATS}]
+    {udiv('r2', 'r0', 'r1')}
+    mls r0, r2, r1, r0
+    cbnz r0, t9t_ndp
+    bl now
+    ldr r1, [r4, #{T_CLK}]
+    subs r0, r0, r1
+    cmp.w r0, r11, lsl #1
+    bhs t9t_ndp
+    pop {{r1}}
+    ldrb r0, [r4, #{T_HR}]
+    subs r0, #1
+    and r0, r0, #7
+    strb r0, [r4, #{T_HR}]
+    ldrh.w r0, [r4, #{T_NHIT}]
+    subs r0, #1
+    strh.w r0, [r4, #{T_NHIT}]
+    b t9t_step
+t9t_ndp:
+    pop {{r1}}
+t9t_nd:
     mla r0, r6, r9, r1
     cmp r0, #0
     blt t9t_hits
@@ -4561,19 +4914,14 @@ t9t_role:
     add.w r0, r0, r8, lsl #7
     add r0, r4
     ldrb.w r0, [r0, #{T_CELLS}]
-    cmp r0, #0
-    beq t9t_wrong
-    @ in time within min(TOL_MAX_MS, TOL_PCT % of a 16th), as 0.4A; else early or late
-    {mov32('r1', TEMPO)}
-    ldrh r1, [r1]
-    movw r2, #{TOL_PCT * 150}
-    add.w r2, r2, r1, lsr #1
-    {udiv('r2', 'r2', 'r1')}
-    cmp r2, #{TOL_MAX_MS}
-    it hi
-    movhi r2, #{TOL_MAX_MS}
-    lsls r2, r2, #1
+    cbz r0, t9t_wrong
+    @ in time within the window, as 0.4A (0.11: tolms, by the setting); else early or late. 0.11: into the drift
+    {mov32('r0', TEMPO)}
+    ldrh r0, [r0]
+    bl tolms
+    lsls r2, r0, #1
     mul r2, r2, r9
+    bl trdrift
     cmp r7, #0
     ite lt
     rsblt r0, r7, #0
@@ -4622,8 +4970,7 @@ t9t_cnt:
     b t9t_hits
 t9t_step:
     add.w r0, r6, #0x8000
-    cmp r0, #0
-    beq t9t_guide
+    cbz r0, t9t_guide
     ldrsh.w r0, [r4, #{T_LASTP}]
     cmp r0, r10
     beq t9t_guide
@@ -4642,8 +4989,7 @@ t9t_fl:
     bhs t9t_disp
     bl trmsk
     bl trfmap
-    cmp r0, #0
-    beq t9t_guide
+    cbz r0, t9t_guide
     strb r0, [r4, #{T_FM}]
     bl now
     str r0, [r4, #{T_FT}]
@@ -4656,8 +5002,7 @@ t9t_guide:
     bhi t9t_disp
     @ timed: the first step with notes after this one, up to a beat ahead
     add.w r0, r6, #0x8000
-    cmp r0, #0
-    beq t9t_g0
+    cbz r0, t9t_g0
     movs r7, #1
 t9t_la:
     add.w r0, r10, r7
@@ -4665,8 +5010,7 @@ t9t_la:
     blt t9t_lan
     bl tridx
     bl trmsk
-    cmp r0, #0
-    bne t9t_gset
+    cbnz r0, t9t_gset
 t9t_lan:
     adds r7, #1
     cmp r7, r9
@@ -4678,8 +5022,7 @@ t9t_gset:
     bl trguide
     @ a due Kick / Ext tile stays inverted TRFLT ticks
     ldrb r0, [r4, #{T_FM}]
-    cmp r0, #0
-    beq t9t_disp
+    cbz r0, t9t_disp
     bl now
     ldr r1, [r4, #{T_FT}]
     subs r0, r0, r1
@@ -4691,8 +5034,7 @@ t9t_gset:
 t9t_wait:
     @ wait for me: the step whose hits are all in moves on to the next step with notes
     ldrh r0, [r4, #{T_WMASK}]
-    cmp r0, #0
-    bne t9t_wg
+    cbnz r0, t9t_wg
     ldrb r7, [r4, #{T_WPOS}]
     ldrb.w r8, [r4, #{T_NSTEPS}]
     mov r6, r8
@@ -4703,8 +5045,7 @@ t9t_wn:
     movhs r7, #0
     mov r0, r7
     bl trmsk
-    cmp r0, #0
-    bne t9t_wset
+    cbnz r0, t9t_wset
     subs r6, #1
     bne t9t_wn
 t9t_wset:
@@ -4761,21 +5102,30 @@ t9t_disp:
     orrlo r6, r6, #0x80000000
 t9t_nofv:
     ldrb r1, [r4, #{T_HQ}]
-    cmp r1, #0
-    beq t9t_noph
+    cbz r1, t9t_noph
 t9t_ph:
     and r1, r7, #0x200
     orr r6, r6, r1, lsl #18
 t9t_noph:
     ldrb r1, [r4, #{T_RE}]
-    cmp r1, #0
-    beq t9t_nores
+    cbz r1, t9t_nores
     ldr r1, [r4, #{T_RT}]
     subs r1, r7, r1
     cmp r1, #{TRRES}
     it lo
     orrlo r6, r6, #0x40000000
 t9t_nores:
+    @ 0.11: the count-in's beat, the settings and the settings screen's row
+    ldrsh.w r1, [r4, #{T_BEAT}]
+    cmp r1, #0
+    it lt
+    eorlt r6, r6, r1, lsl #22
+    ldr.w r1, [r4, #{S_WIN}]
+    eors r6, r1
+    ldrb.w r1, [r4, #{S_NOTES}]
+    eor r6, r6, r1, lsl #13
+    ldrb.w r1, [r4, #{S_CUR}]
+    eor r6, r6, r1, lsl #5
     ldr r1, [r4, #{T_DSIG}]
     cmp r1, r6
     beq t9t_out
@@ -4785,6 +5135,59 @@ t9t_nores:
     strb r1, [r0, #7]
 t9t_out:
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+trdbl:
+    @ 0.16: (the ring entry being scored, beat ticks, steps per beat) -> r0 1 when it is a double: another entry the
+    @ scorer took and scored (T_DBLF clear) on the same role, at most min(DBL_MS, a third of the lesson's step)
+    @ before it. The entry's T_DBLF is set to the answer. Entries not read yet are later (the difference wraps past
+    @ the limit), and the ring writer (trhit) never writes T_DBLF. r1..r3 change
+    push {{r4, r5, r6, r7, lr}}
+    mov r4, r0
+    add.w r2, r2, r2, lsl #1
+    {udiv('r6', 'r1', 'r2')}
+    cmp r6, #{2 * DBL_MS}
+    it hi
+    movhi r6, #{2 * DBL_MS}
+    ldrb r0, [r4, #4]
+    bl trrole
+    mov r7, r0
+    {mov32('r5', TR + T_HITS)}
+    add.w r3, r5, #64
+    movs r1, #0
+t9d_l:
+    cmp r5, r4
+    beq t9d_n
+    ldrb r0, [r5, #{T_DBLF}]
+    cbnz r0, t9d_n
+    ldrb r0, [r5, #4]
+    bl trrole
+    cmp r0, r7
+    bne t9d_n
+    ldr r0, [r4]
+    ldr r2, [r5]
+    subs r0, r0, r2
+    cmp r0, r6
+    it ls
+    movls r1, #1
+t9d_n:
+    adds r5, #8
+    cmp r5, r3
+    blo t9d_l
+    strb r1, [r4, #{T_DBLF}]
+    mov r0, r1
+    pop {{r4, r5, r6, r7, pc}}
+
+trrole:
+    @ 0.16: (input) -> r0 its training role as trtick takes it: inputs 0..11 themselves, the hi-hat 12..14 HH (7),
+    @ the pedal and the splash 0xFF. Only r0 changes
+    cmp r0, #12
+    blo t9o_out
+    cmp r0, #15
+    ite lo
+    movlo r0, #7
+    movhs r0, #0xFF
+t9o_out:
+    bx lr
 
 trglev:
     @ 0.9: from ledtick (level r0, pad r3) -> r0 the larger of it and the pad's guide level. r1..r3 kept
@@ -4796,16 +5199,21 @@ trglev:
     cmp r0, r1
     it lo
     movlo r0, r1
+    @ 0.11: a pad neither a hit nor the guide lights: the beat pulse
+    cbnz r0, t9gl_out
+    bl mpulse
+t9gl_out:
     pop {{r1, r2, r3, pc}}
 
 trflash:
     @ 0.9: (strip 0 Ext1, 1 Ext2, 2 Kick) -> r0 non-zero when its tile is inverted: out of time (VS2 + 44 + 8 + strip,
-    @ flag 2) or a training hit due (T_FM)
+    @ flag 2; 0.16: not in a lesson, oot) or a training hit due (T_FM)
     push {{r4, lr}}
     mov r4, r0
     {mov32('r1', VS2 + 52)}
-    ldrb r1, [r1, r0]
-    and r1, r1, #2
+    ldrb r0, [r1, r0]
+    bl oot
+    mov r1, r0
     bl trget
     ldrb r0, [r0, #{T_FM}]
     lsrs r0, r4
@@ -4881,8 +5289,8 @@ trdec2:
     pop {{pc}}
 
 trvtxt:
-    @ 0.9A: (slot, x, y) the 'V:' label of a pad cell (slot = pad) or an Ext / Kick strip (8, 9, 10); in free play,
-    @ for TRVERD ticks after the scorer's last verdict, the slot's last verdict instead, inverted (9 x 9): G in time,
+    @ 0.9A: (slot, x, y) for a pad cell (slot = pad) or an Ext / Kick strip (8, 9, 10), in free play, for TRVERD
+    @ ticks after the scorer's last verdict, the slot's last verdict, inverted (9 x 9): G in time,
     @ E early, L late, X wrong
     push {{r4, r5, r6, r7, lr}}
     sub sp, #12
@@ -4897,7 +5305,7 @@ trvtxt:
     ldrb r1, [r0, #{T_WAIT}]
     cmp r1, #{K_FREE}
     bne t9v_d
-    add r1, r0, r4
+    adds r1, r0, r4
     ldrb.w r7, [r1, #{T_FV}]
     ldr.w r4, [r0, #{T_FVT}]
     bl now
@@ -4906,6 +5314,18 @@ trvtxt:
     it hs
     movhs r7, #0
 t9v_d:
+    @ 0.12: no 'V:' when there is no verdict; the verdict's box is cleared first, as it sits over the bar
+    cbz r7, t9v_out
+    subs r0, r5, #2
+    subs r1, r6, #1
+    movs r2, #9
+    movs r3, #9
+    bl fill
+    subs r0, r5, #2
+    subs r1, r6, #1
+    movs r2, #9
+    movs r3, #9
+    bl xfill
     adr r1, t9vlab
     add.w r1, r1, r7, lsl #2
     ldr r0, [r1]
@@ -4914,7 +5334,6 @@ t9v_d:
     mov r1, r6
     mov r2, sp
     bl ptext
-    cbz r7, t9v_out
     subs r0, r5, #2
     subs r1, r6, #1
     movs r2, #9
@@ -4932,23 +5351,37 @@ trtxt:
     pop {{pc}}
 
 bpmpre:
-    @ 0.9: (buffer) the kit cell's tempo line before the number -> r0 its length: 'BPM: ', or while a lesson runs
-    @ and for TRRES ticks after a bar, its result 'matched/expected '
+    @ 0.9: (buffer) the right part of the kit tile's stat line while a lesson runs, NUL-terminated: 0.12: 'COUNT n' in
+    @ the count-in (trcnt); once a bar has ended, its result 'matched/expected' (0.10C: until the next one); 'PASS' once
+    @ graduation passed the lesson (0.11: 'GOAL' when it got there in EASY), after TRRES ticks of the bar that passed;
+    @ else nothing. 0.12: no drift (0.11 drew the bar's drift after the result, and free play's in place of 'BPM: ')
     push {{r4, r5, lr}}
     mov r4, r0
+    bl trcnt
+    cbz r0, t9bp_nc
+    adds r0, #0x30
+    {mov32('r1', int.from_bytes(b'COUN', 'little'))}
+    str r1, [r4]
+    movs r1, #0x54
+    strb r1, [r4, #4]
+    movs r1, #0x20
+    strb r1, [r4, #5]
+    strb r0, [r4, #6]
+    movs r0, #7
+    b t9bp_end
+t9bp_nc:
     bl trget
     mov r5, r0
-    ldrb r0, [r5, #{T_MODE}]
-    cmp r0, #4
-    bne t9bp_std
     ldrb r0, [r5, #{T_RE}]
-    cmp r0, #0
-    beq t9bp_std
+    cbz r0, t9bp_std
+    ldrb.w r0, [r5, #{T_PASS}]
+    cbz r0, t9bp_res
     bl now
     ldr r1, [r5, #{T_RT}]
     subs r0, r0, r1
     cmp r0, #{TRRES}
     bhs t9bp_std
+t9bp_res:
     ldrb r0, [r5, #{T_RM}]
     mov r1, r4
     bl trdec
@@ -4957,45 +5390,22 @@ bpmpre:
     mov r1, r0
     ldrb r0, [r5, #{T_RE}]
     bl trdec
-    movs r1, #0x20
-    strb r1, [r0], #1
     subs r0, r0, r4
-    pop {{r4, r5, pc}}
+    b t9bp_end
 t9bp_std:
-    @ 0.9A: 'PASS ' once graduation passed the lesson
-    {mov32('r0', 0x3A4D5042)}
-    ldrb r1, [r5, #{T_MODE}]
-    cmp r1, #4
-    bne t9bp_w
+    movs r0, #0
     ldrb.w r1, [r5, #{T_PASS}]
-    cbz r1, t9bp_w
+    cbz r1, t9bp_end
     {mov32('r0', int.from_bytes(b'PASS', 'little'))}
+    cmp r1, #1
+    beq t9bp_w
+    {mov32('r0', int.from_bytes(b'GOAL', 'little'))}
 t9bp_w:
     str r0, [r4]
-    movs r0, #0x20
-    strb r0, [r4, #4]
-    movs r0, #5
-    pop {{r4, r5, pc}}
-
-trmark:
-    @ 0.9: the target (a ring and a 3 px cross, 7x7) at the kit cell's top right (KX + 71..77, GY + 3..9) while a
-    @ lesson runs
-    push {{r4, r5, lr}}
-    bl trget
-    ldrb r0, [r0, #{T_MODE}]
-    cmp r0, #4
-    bne t9mm_out
-    adr r4, t9mark
-    movs r5, #0
-t9mm_l:
-    ldrb r2, [r4, r5]
-    add.w r0, r5, #{KX + CW - 9}
-    movs r1, #{GY + 3}
-    bl col
-    adds r5, #1
-    cmp r5, #{len(MARK9)}
-    blo t9mm_l
-t9mm_out:
+    movs r0, #4
+t9bp_end:
+    movs r1, #0
+    strb r1, [r4, r0]
     pop {{r4, r5, pc}}
 
 trscr:
@@ -5007,9 +5417,13 @@ trscr:
     mov r4, r0
     ldrb r5, [r4, #{T_MODE}]
     subs r0, r5, #1
-    cmp r0, #3
+    cmp r0, #{MSET}
     bhs t9s_no
+    cmp r0, #3
+    beq t9s_no
     {FA(0, 11, 240, 1)}{FA(0, 107, 240, 1)}
+    cmp r5, #{MSET}
+    beq t9s_set
     cmp r5, #2
     bhs t9s_mode
     adr r2, t9z_title
@@ -5055,8 +5469,7 @@ t9s_row:
     add.w r2, r4, #{T_LIST}
     add.w r2, r2, r8, lsl #5
     ldrb r0, [r2, #31]
-    cmp r0, #0
-    beq t9s_ok
+    cbz r0, t9s_ok
     @ a lesson the parser rejects: '!' before its name
     movs r0, #0x21
     str r0, [sp, #16]
@@ -5089,8 +5502,7 @@ t9s_none:
 t9s_hint:
     @ the bottom line: an error (code, name, line), or what the keys do
     ldrb r6, [r4, #{T_ERR}]
-    cmp r6, #0
-    beq t9s_h
+    cbz r6, t9s_h
     adr r2, t9z_err
     movs r0, #3
     movs r1, #110
@@ -5160,9 +5572,10 @@ t9s_mode:
     ldrb.w r2, [r4, #{T_GRID}]
     movs r1, #16
     bl trpnum
-    @ 0.9A: the entries (GUIDED, WAIT FOR ME, GRADUATION, FREE, DEMO) 13 px apart from y 30, the chosen one inverted
+    @ 0.9A: the entries (GUIDED, WAIT FOR ME, GRADUATION, FREE, DEMO) 13 px apart from y 30, the chosen one inverted.
+    @ 0.17: seven (NOTES last, its value at NOTEX), MDY px apart from MY0
     adr r6, t9z_g1
-    movs r7, #30
+    movs r7, #{MY0}
 t9s_me:
     mov r2, r6
     movs r0, #10
@@ -5172,13 +5585,27 @@ t9s_mz:
     ldrb r0, [r6], #1
     cmp r0, #0
     bne t9s_mz
-    adds r7, #13
-    cmp r7, #{30 + 13 * 5}
+    adds r7, #{MDY}
+    cmp r7, #{MY0 + MDY * (MNOTES + 1)}
     blo t9s_me
+    adr.w r2, t9z_nv
+    ldrb.w r0, [r4, #{S_NOTES}]
+t9s_nn:
+    cbz r0, t9s_nd
+t9s_nz:
+    ldrb r1, [r2], #1
+    cmp r1, #0
+    bne t9s_nz
+    subs r0, #1
+    b t9s_nn
+t9s_nd:
+    movs r0, #{NOTEX}
+    movs r1, #{MY0 + MDY * MNOTES}
+    bl ptext
     ldrb r0, [r4, #{T_MCUR}]
-    movs r1, #13
-    mul r1, r0, r1
-    adds r1, #28
+    movs r1, #{MDY}
+    muls r1, r0, r1
+    adds r1, #{MY0 - 2}
     movs r0, #0
     movs r2, #240
     movs r3, #11
@@ -5194,6 +5621,88 @@ t9s_ht:
 t9s_yes:
     movs r0, #1
     b t9s_out
+t9s_set:
+    @ 0.11: the settings screen: the title, four rows 13 px apart from y 30 (the name at x 10, the value at x 150),
+    @ the chosen one inverted, the window in ms at the tempo, the keys
+    adr r2, t9z_g6
+    movs r0, #3
+    movs r1, #2
+    bl trtxt
+    adr r6, t9z_s1
+    movs r7, #0
+    mov.w r8, #30
+t9s_sr:
+    mov r2, r6
+    movs r0, #10
+    mov r1, r8
+    bl ptext
+t9s_sz:
+    ldrb r0, [r6], #1
+    cmp r0, #0
+    bne t9s_sz
+    @ the value's string: the window 0..3 (0.16: GENTLE 3); the pulse and the accent (kept as off) ON, OFF; the
+    @ drop-out OFF, ON
+    add.w r0, r4, #{S_WIN}
+    ldrb r0, [r0, r7]
+    cbz r7, t9s_sv
+    adds r0, #{len(WINS)}
+    cmp r7, #3
+    it eq
+    rsbeq r0, r0, #{2 * len(WINS) + 1}
+t9s_sv:
+    adr r2, t9z_vals
+t9s_vs:
+    cbz r0, t9s_vd
+t9s_vz:
+    ldrb r1, [r2], #1
+    cmp r1, #0
+    bne t9s_vz
+    subs r0, #1
+    b t9s_vs
+t9s_vd:
+    movs r0, #150
+    mov r1, r8
+    bl ptext
+    add.w r8, r8, #13
+    adds r7, #1
+    cmp r7, #4
+    blo t9s_sr
+    ldrb.w r0, [r4, #{S_CUR}]
+    movs r1, #13
+    muls r1, r0, r1
+    adds r1, #28
+    movs r0, #0
+    movs r2, #240
+    movs r3, #11
+    bl xfill
+    @ 'WINDOW AT 96 BPM: +-77 MS'
+    adr r2, t9z_wat
+    movs r0, #10
+    movs r1, #84
+    bl trtxt
+    {mov32('r2', TEMPO)}
+    ldrh r2, [r2]
+    mov r9, r2
+    movs r1, #84
+    bl trpnum
+    adr r2, t9z_wbpm
+    movs r1, #84
+    bl trtxt
+    mov r8, r0
+    mov r0, r9
+    bl tolms
+    mov r2, r0
+    mov r0, r8
+    movs r1, #84
+    bl trpnum
+    adr r2, t9z_ms
+    movs r1, #84
+    bl ptext
+    adr r2, t9z_h4
+    movs r0, #3
+    movs r1, #110
+    bl ptext
+    b t9s_yes
 t9s_no:
     movs r0, #0
 t9s_out:
@@ -5224,8 +5733,7 @@ t9c_rd:
     add r2, r6
     mov.w r3, #512
     bl #{READ:#x}
-    cmp r0, #0
-    bne t9c_got
+    cbnz r0, t9c_got
     add.w r6, r6, #512
     cmp r6, #{TRDIRB}
     blo t9c_rd
@@ -5236,8 +5744,7 @@ t9c_ent:
     cmp r7, r8
     bhs t9c_sort
     ldrb r0, [r7]
-    cmp r0, #0
-    beq t9c_sort
+    cbz r0, t9c_sort
     cmp r0, #0xE5
     beq t9c_next
     ldrb r0, [r7, #11]
@@ -5275,8 +5782,7 @@ t9c_i:
     bhs t9c_sorted
     mov r7, r6
 t9c_j:
-    cmp r7, #0
-    beq t9c_in
+    cbz r7, t9c_in
     add.w r0, r4, #{T_LIST}
     add.w r0, r0, r7, lsl #5
     sub.w r1, r0, #32
@@ -5543,16 +6049,14 @@ t9l_ne:
     b t9l_skip
 t9l_bpm:
     bl trnum
-    cmp r1, #0
-    beq t9l_val
+    cbz r1, t9l_val
     strh.w r0, [r4, #{T_BPMLO}]
     ldrb r0, [r7]
     cmp r0, #0x2D
     bne t9l_more
     adds r7, #1
     bl trnum
-    cmp r1, #0
-    beq t9l_val
+    cbz r1, t9l_val
     strh.w r0, [r4, #{T_BPMHI}]
     b t9l_more
 t9l_sig:
@@ -5568,8 +6072,7 @@ t9l_sig:
     b t9l_more
 t9l_grid:
     bl trnum
-    cmp r1, #0
-    beq t9l_val
+    cbz r1, t9l_val
     strb.w r0, [r4, #{T_GRID}]
 t9l_more:
     bl trsp
@@ -5693,40 +6196,20 @@ t9l_rn:
     adds r3, #1
     cmp r3, #{MAXR}
     blo t9l_rl
-    cmp r0, #0
-    bne t9l_have
+    cbnz r0, t9l_have
     movs r0, #{E_EMPTY}
     b t9l_err
 t9l_have:
     {udiv('r2', 'r0', 'r1')}
     mls r3, r2, r1, r0
-    cmp r3, #0
-    bne t9l_rows
+    cbnz r3, t9l_rows
     cmp r2, #{MAXBARS}
     bhi t9l_long
     strb.w r0, [r4, #{T_NSTEPS}]
     strb.w r2, [r4, #{T_NBARS}]
-    @ the notes each bar expects
-    movs r2, #0
-    str.w r2, [r4, #{T_BEXP}]
-t9l_e:
-    mov r0, r2
-    bl trmsk
-    movs r3, #0
-t9l_ec:
-    lsrs r0, r0, #1
-    adc r3, r3, #0
-    bne t9l_ec
-    ldrb.w r1, [r4, #{T_GRID}]
-    {udiv('r0', 'r2', 'r1')}
-    add r0, r4
-    ldrb.w ip, [r0, #{T_BEXP}]
-    add ip, r3
-    strb.w ip, [r0, #{T_BEXP}]
-    adds r2, #1
-    ldrb.w r0, [r4, #{T_NSTEPS}]
-    cmp r2, r0
-    blo t9l_e
+    @ 0.17: the lesson's own GRID, for trnotes (the notes each bar expects: trexp at the bar's end; 0.9 to 0.16
+    @ counted them here into T_BEXP)
+    strb.w r1, [r4, #{W_GRID}]
     ldr r0, [sp, #4]
     strb r0, [r4, #{T_LES}]
     movs r0, #0
@@ -5763,8 +6246,6 @@ t9cell:
     .byte {', '.join(str(b) for b in CELLCH.encode() + bytes(CELLCODE))}
 t9vel:
     .byte {', '.join(str(b) for b in VEL9)}
-t9mark:
-    .byte {', '.join(str(b) for b in MARK9 + [0])}
 {labels}    .align 2
 """
 
@@ -5797,8 +6278,14 @@ ASM0 = f"""
     b.w pan6
     b.w pan5
     b.w keyscan
+    b.w moutb
+    b.w mouts
+    b.w mmenter
+    b.w mmfull
+    b.w mmcur
 {{MXCODE}}
 {{TRCODE}}
+{{MMCODE}}
 
 capture:
     cmp r5, #3
@@ -5942,16 +6429,14 @@ fl_booted:
     tst r0, #2
     beq fl_log
     bl orderread
-    cmp r0, #0
-    bne fl_log
+    cbnz r0, fl_log
     ldrb r0, [r7, #10]
     bic r0, r0, #2
     strb r0, [r7, #10]
 fl_log:
     {mov32('r0', BUSY)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne fl_out
+    cbnz r0, fl_out
     ldrh r4, [r7, #6]
     ldrh r5, [r7, #4]
 fl_send:
@@ -5962,13 +6447,11 @@ fl_send:
     bl mxget
     mov r8, r0
     ldrb r0, [r8, #0x3e]
-    cmp r0, #0
-    beq fl_copy
+    cbz r0, fl_copy
     movs r0, #1
     bl rrcopy
     ldrb r0, [r8, #0x3e]
-    cmp r0, #0
-    bne fl_go
+    cbnz r0, fl_go
 fl_copy:
     cmp r4, r5
     beq fl_rr
@@ -5988,8 +6471,7 @@ fl_rr:
     bl rrcopy
 fl_go:
     strh r4, [r7, #6]
-    cmp r3, #0
-    beq fl_out
+    cbz r3, fl_out
     mov r5, r3
     {mov32('r0', BUSY)}
     movs r1, #1
@@ -6106,8 +6588,7 @@ emit:
 em_go:
     ldrh r6, [r7, #4]
 em_loop:
-    cmp r5, #0
-    beq em_done
+    cbz r5, em_done
     bl mkpk
     {mov32('r0', RING)}
     str.w r2, [r0, r6, lsl #2]
@@ -6170,8 +6651,7 @@ s_rec:
     movs r1, #0x31
     strb r1, [r0, #12]
     ldr r6, [r0, #8]
-    cmp r6, #0
-    bne s_have
+    cbnz r6, s_have
     movs r1, #0
     str r1, [r0]
     b s_out
@@ -6216,11 +6696,9 @@ s_tried:
     strb r1, [r0, r6]
     {mov32('r0', DIRCTX)}
     ldr.w r4, [r0, #0x218]
-    cmp r4, #0
-    beq s_out
+    cbz r4, s_out
     ldrh.w r5, [r4, #0x108]
-    cmp r5, #0
-    beq s_out
+    cbz r5, s_out
     cmp r5, #256
     bhi s_out
     bl lsget
@@ -6341,8 +6819,7 @@ skp_cmp:
     ldrb r2, [r5, r3]
     cmp r3, #12
     beq skp_kend
-    cmp r1, #0
-    beq skp_kend
+    cbz r1, skp_kend
     cmp r1, #0x2e
     beq skp_kend
     sub.w r6, r1, #0x61
@@ -6585,6 +7062,15 @@ velhook:
     strb r3, [r1]
     and r4, r2, #0x7f
 vh_inj:
+    @ 0.14: full velocity: the sound, MIDI out, the bars and the layer get 127 (r6); the hit tempo, metrics, the
+    @ stream and training keep the velocity as hit (r4)
+    mov r6, r4
+    bl fvon
+    cbz r0, vh_nf
+    cmp r4, #0
+    it ne
+    movne r6, #127
+vh_nf:
     bl vsget
     {mov32('r1', KITP)}
     ldr r1, [r1]
@@ -6599,7 +7085,7 @@ vh_kit:
     cmp r1, #{NIN}
     bhs vh_out
     push {{r0, r1}}
-    mov r2, r4
+    mov r2, r6
     bl lyset
     ldr r0, [sp, #4]
     bl hitbpm
@@ -6613,7 +7099,7 @@ vh_kit:
     cmp r1, #8
     bhs vh_grp
     adds r0, #8
-    strb r4, [r0, r1]
+    strb r6, [r0, r1]
     b vh_out
 vh_grp:
     @ inputs 8, 9 Ext 1; 10 Ext 2; 11 Kick; 12..16 Hi-Hat -> VS + 40 + 0..3
@@ -6628,12 +7114,18 @@ vh_grp:
     it ne
     subne r1, #1
     adds r0, #40
-    strb r4, [r0, r1]
+    strb r6, [r0, r1]
+    @ 0.12A: Ext1, Ext2: the velocity as hit, for the tile's number (VS + 40.. fades with the bar)
+    cmp r1, #2
+    bhs vh_nx
+    {mov32('r2', TR + EXTV)}
+    strb r6, [r2, r1]
+vh_nx:
     mov r0, r5
-    mov r1, r4
+    mov r1, r6
     bl hatpad
 vh_out:
-    mov r0, r4
+    mov r0, r6
     pop {{r4, r5, r6, pc}}
 
 hatpad:
@@ -6668,7 +7160,6 @@ hp_out:
 
 now:
     @ () -> timer ticks since power-on: 0x10006030 x 2000 + 0x1000602C (about 0.5 ms each)
-    push {{lr}}
     {mov32('r1', SECS)}
     ldr r1, [r1]
     {mov32('r0', TICK)}
@@ -6678,7 +7169,7 @@ now:
     {mov32('r1', IRQTICK)}
     ldr r1, [r1]
     add r0, r1
-    pop {{pc}}
+    bx lr
 
 hitbpm:
     @ (input): the hit of its group (pads 0..7, Ext1 8 for inputs 8 and 9, Ext2 9, Kick 10; the hi-hat none).
@@ -6737,31 +7228,22 @@ hb_g:
     movge r12, r0
     add r12, r2
     {udiv('r12', 'r12', 'r1')}
-    @ the limit: min(TOL_MAX_MS, TOL_PCT % of a 16th) = TOL_PCT x 150 / BPM ms, rounded
-    movw r1, #{TOL_PCT * 150}
-    add.w r1, r1, r2, lsr #1
-    {udiv('r1', 'r1', 'r2')}
-    cmp r1, #{TOL_MAX_MS}
-    it hi
-    movhi r1, #{TOL_MAX_MS}
-    cmp r12, r1
+    @ the limit: the window (0.11: tolms, by the setting; NORMAL is 0.4A's min(TOL_MAX_MS, TOL_PCT % of a 16th))
+    mov r1, r0
+    mov r0, r2
+    bl tolms
+    cmp r12, r0
+    mov r0, r1
     mov.w r1, #13
     it hi
     orrhi r1, r1, #2
     cmp r0, #0
     it lt
     rsblt r12, r12, #0
+    @ 0.11: into free play's drift of the bar
+    bl frdrift
     @ the bar's beats: MSTATE + 6 when it accents (MSTATE + 3 clear) and is 1..9, else 4
-    {mov32('r0', MSTATE)}
-    ldrb r2, [r0, #3]
-    ldrb r0, [r0, #6]
-    cmp r2, #0
-    it ne
-    movne r0, #4
-    subs r2, r0, #1
-    cmp r2, #9
-    it hs
-    movhs r0, #4
+    bl nbeats
     @ the count: (the click's beat mod beats) x 4 + k, its beat taken mod the beats again (the next bar)
     {mov32('r2', MBEAT)}
     ldrb r2, [r2]
@@ -6788,8 +7270,7 @@ hb_bpm:
     bne hb_first
     subs r1, r0, r1
     uxth r1, r1
-    cmp r1, #0
-    beq hb_first
+    cbz r1, hb_first
     tst r3, #1
     beq hb_start
     add.w r0, r5, #22
@@ -6863,7 +7344,6 @@ ha_next:
 bpmof:
     @ (group) -> r0 the value its first line shows on the right (0.4A: a count and surplus as stored; a mean interval becomes
     @ 120000 / mean BPM, 0 outside 30..300), r1 its flags (bit 0 clear: show '0')
-    push {{r4, lr}}
     {mov32('r2', VS2)}
     add.w r3, r2, #44
     ldrb r1, [r3, r0]
@@ -6873,11 +7353,10 @@ bpmof:
     tst r1, #4
     beq bo_bpm
     ldrh.w r0, [r2, r0, lsl #1]
-    pop {{r4, pc}}
+    bx lr
 bo_bpm:
     ldrh.w r0, [r2, r0, lsl #1]
-    cmp r0, #0
-    beq bo_none
+    cbz r0, bo_none
     {mov32('r2', 120000)}
     {udiv('r0', 'r2', 'r0')}
     cmp r0, #30
@@ -6885,12 +7364,20 @@ bo_bpm:
     movw r2, #300
     cmp r0, r2
     bhi bo_none
-    pop {{r4, pc}}
+    bx lr
 bo_none:
     movs r0, #0
     movs r1, #0
-    pop {{r4, pc}}
+    bx lr
 
+pvel:
+    @ 0.12A: (value 0..999, right x, y) the number right-aligned as pbpm draws it -> r0 as pbpm
+    push {{r4, r5, r6, lr}}
+    sub sp, #8
+    mov r5, r1
+    mov r6, r2
+    movs r3, #0
+    b pb_num
 pbpm:
     @ (group, right x, y): its hit tempo (or, 0.4A, its count and surplus) right-aligned to the right x -> r0 = the right x left for the role
     @ (4 px before the number); '0' when it has none (0.3P)
@@ -6964,12 +7451,12 @@ pb_u:
     movs r1, #200
     mov r2, sp
     bl ptext
-    sub.w r4, r5, r0
+    subs r4, r5, r0
     adds r0, r4, #1
     mov r1, r6
     mov r2, sp
     bl ptext
-    sub.w r0, r4, #3
+    subs r0, r4, #3
     add sp, #8
     pop {{r4, r5, r6, pc}}
 
@@ -6994,7 +7481,7 @@ ledisr:
     cbnz r2, li_copy
     movs r3, #0
 li_dith:
-    add.w r4, r0, r3
+    adds r4, r0, r3
     ldrb r1, [r4, #16]
     ldrb r2, [r4, #24]
     add r1, r2
@@ -7145,7 +7632,7 @@ padfade:
     movs r1, #{VSTEP}
     mul r6, r0, r1
     movs r1, #127
-    mul r6, r6, r1
+    muls r6, r6, r1
     {mov32('r4', VS + 8)}
     {mov32('r5', LB)}
     ldr r0, [r5]
@@ -7299,15 +7786,15 @@ lk_len:
     b lk_set
 lk_fade:
     subs r1, r0, r1
-    mul r1, r1, r1
+    muls r1, r1, r1
     lsls r1, r1, #5
-    mul r0, r0, r0
+    muls r0, r0, r0
     add r1, r0
     subs r1, #1
     {udiv('r0', 'r1', 'r0')}
 lk_set:
     bl trglev
-    add.w r1, r4, r3
+    adds r1, r4, r3
     strb r0, [r1, #16]
     adds r3, #1
     cmp r3, #8
@@ -7335,7 +7822,7 @@ hhcal:
     push {{r0, r2, r3, lr}}
     {mov32('r3', HHOFF)}
     {mov32('r0', 0x10000600)}
-    sub.w r0, r1, r0
+    subs r0, r1, r0
     strh r0, [r3]
     ldrb r0, [r3, #-1]
     and r0, r0, #0xE0
@@ -7429,7 +7916,7 @@ hr_low:
     strb r1, [r3]
     bx lr
 hr_nottop:
-    add.w r3, r0, #6
+    adds r3, r0, #6
     cmp r3, ip
     bhs hr_press
     sub.w r3, ip, ip, lsr #3
@@ -7708,8 +8195,7 @@ mcheck:
     ldrb r0, [r6, #0x13]
     cbz r0, mc_pos
     ldrb r0, [r5, #4]
-    cmp r0, #0
-    bne mc_out
+    cbnz r0, mc_out
     movs r3, #0
     b mc_hit
 mc_pos:
@@ -7718,12 +8204,10 @@ mc_pos:
     ldr r2, [r6, #8]
     mla r0, r0, r1, r2
     ldrh r1, [r4, #4]
-    cmp r1, #0
-    beq mc_out
+    cbz r1, mc_out
     {udiv('r2', 'r0', 'r1')}
     mls r0, r2, r1, r0
-    cmp r0, #0
-    bne mc_out
+    cbnz r0, mc_out
     ldrb r0, [r5, #3]
     cbz r0, mc_acc
     {mov32('r3', MBEAT)}
@@ -7742,6 +8226,7 @@ mc_hit:
     {mov32('r0', MBEAT)}
     strb r3, [r0]
     bl now
+    bl mbar
     {mov32('r4', VS2)}
     str r0, [r4, #56]
     b mc_cnt
@@ -7766,11 +8251,9 @@ lyset:
     movs r4, #0
     {mov32('r0', KITP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq ly_set
+    cbz r0, ly_set
     ldr r1, [r0]
-    cmp r1, #0
-    beq ly_set
+    cbz r1, ly_set
     adds r1, #0x12
     rsb r2, r6, r6, lsl #3
     add.w r1, r1, r2, lsl #1
@@ -7778,16 +8261,14 @@ lyset:
     cmp r1, #1
     bne ly_set
     ldr r0, [r0, #4]
-    cmp r0, #0
-    beq ly_set
+    cbz r0, ly_set
     add.w r1, r0, #0x26
     add.w r1, r1, r6, lsl #2
     movs r2, #0x88
     mla r0, r6, r2, r0
     adds r0, #0x6c
     ldrb r2, [r0, #0x1e]
-    cmp r2, #0
-    bne ly_b
+    cbnz r2, ly_b
     ldrb r2, [r0, #0x1d]
     cmp r2, #1
     bne ly_b
@@ -7799,8 +8280,7 @@ lyset:
     bge ly_set
 ly_b:
     ldrb.w r2, [r0, #0x62]
-    cmp r2, #0
-    bne ly_set
+    cbnz r2, ly_set
     ldrb.w r2, [r0, #0x61]
     cmp r2, #1
     bne ly_set
@@ -7839,6 +8319,14 @@ lkget:
     strh ip, [r0]
     bx lr
 
+lklocked:
+    @ 0.10B: r0 = 1 while the kit is locked, else 0. Only r0 and ip change
+    push {{lr}}
+    bl lkget
+    ldrb r0, [r0]
+    and r0, r0, #1
+    pop {{pc}}
+
 kloading:
     @ 0.4: r0 = 1 while the current kit loads (its flag *kit + 8 is 2), else 0. Only r0 changes
     {mov32('r0', KITP)}
@@ -7851,6 +8339,46 @@ kloading:
     movne r0, #0
 kl_out:
     bx lr
+
+sbcycle:
+    @ 0.14: Up+Down: off -> the boost (0.3V) -> full level (the boost stays on: soft hits register) -> off.
+    @ Full level is SBON and TR + FV_ON both set (fvon). Changes r0..r2
+    push {{r3, lr}}
+    bl trget
+    {mov32('r1', SBON)}
+    ldrb r2, [r1]
+    cbz r2, sc_boost
+    ldrb.w r3, [r0, #{FV_ON}]
+    cbnz r3, sc_off
+    movs r3, #1
+    strb.w r3, [r0, #{FV_ON}]
+    pop {{r3, pc}}
+sc_off:
+    movs r3, #0
+    strb r3, [r1]
+    strb.w r3, [r0, #{FV_ON}]
+    pop {{r3, pc}}
+sc_boost:
+    movs r3, #1
+    strb r3, [r1]
+    movs r3, #0
+    strb.w r3, [r0, #{FV_ON}]
+    pop {{r3, pc}}
+
+fvon:
+    @ 0.14: -> r0 1 when full level is on (the boost on and TR + FV_ON set), else 0. Changes r0, r1
+    push {{r2, lr}}
+    {mov32('r1', SBON)}
+    ldrb r2, [r1]
+    cbz r2, fo_0
+    bl trget
+    ldrb.w r2, [r0, #{FV_ON}]
+    cmp r2, #0
+    it ne
+    movne r2, #1
+fo_0:
+    mov r0, r2
+    pop {{r2, pc}}
 
 lkpoll:
     @ 0.8: once a vloop pass. Left+Right physically down (KEYS bits 2 and 3), after they were seen not both down since
@@ -7894,11 +8422,9 @@ lp_both:
     tst r1, #8
     bne lp_held
     ldrb r2, [r4, #1]
-    cmp r2, #0
-    bne lp_hold
+    cbnz r2, lp_hold
     bl kloading
-    cmp r0, #0
-    beq lp_new
+    cbz r0, lp_new
     orr r1, r1, #4
     strb r1, [r4]
     b lp_out
@@ -8026,18 +8552,15 @@ pmsend:
     bl pmget
     mov r4, r0
     ldrb r0, [r4, #5]
-    cmp r0, #0
-    beq ps_out
+    cbz r0, ps_out
     {mov32('r6', KITP)}
     ldr r6, [r6]
-    cmp r6, #0
-    beq ps_out
+    cbz r6, ps_out
     ldrb r0, [r6, #8]
     cmp r0, #2
     beq ps_out
     ldr r6, [r6]
-    cmp r6, #0
-    beq ps_out
+    cbz r6, ps_out
     adds r6, #0x12
     movs r0, #0
     strb r0, [r4, #5]
@@ -8067,82 +8590,19 @@ ps_in:
 ps_out:
     pop {{r4, r5, r6, r7, r8, pc}}
 
-mirmark:
-    @ 0.8: a 7x7 mirror mark, top left at (r0, r1): an arrow to the right on row 1 over one to the left on row 5
-    push {{r4, r5, lr}}
-    mov r4, r0
-    mov r5, r1
-    adds r1, r5, #1
-    movs r2, #7
-    movs r3, #1
-    bl fill
-    mov r0, r4
-    adds r1, r5, #5
-    movs r2, #7
-    movs r3, #1
-    bl fill
-    adds r0, r4, #5
-    mov r1, r5
-    movs r2, #1
-    movs r3, #3
-    bl fill
-    adds r0, r4, #1
-    adds r1, r5, #4
-    movs r2, #1
-    movs r3, #3
-    bl fill
-    pop {{r4, r5, pc}}
-
-sbmark:
-    @ 0.8: the S+ mark, top left at (r0, r1), 9x7: three 1 px bars 2, 3 and 4 high (bottoms on row 6), then an up arrow,
-    @ 1 px apart; 0.8A: the arrow filled and narrower (was an outlined 5-wide one): a 1 px shaft 7 high, a 3-wide head on row 1
-    push {{r4, r5, lr}}
-    mov r4, r0
-    mov r5, r1
-    add.w r0, r4, #0
-    add.w r1, r5, #5
-    movs r2, #1
-    movs r3, #2
-    bl fill
-    add.w r0, r4, #2
-    add.w r1, r5, #4
-    movs r2, #1
-    movs r3, #3
-    bl fill
-    add.w r0, r4, #4
-    add.w r1, r5, #3
-    movs r2, #1
-    movs r3, #4
-    bl fill
-    add.w r0, r4, #7
-    add.w r1, r5, #0
-    movs r2, #1
-    movs r3, #7
-    bl fill
-    add.w r0, r4, #6
-    add.w r1, r5, #1
-    movs r2, #3
-    movs r3, #1
-    bl fill
-    pop {{r4, r5, pc}}
-
 kgnext:
     @ 0.4: the kit request state machine's and a page handler's calls of the stock kit steps: nothing while locked
     push {{r4, lr}}
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    bne kg_n
+    bl lklocked
+    cbnz r0, kg_n
     bl #{KITNEXT:#x}
 kg_n:
     pop {{r4, pc}}
 
 kgprev:
     push {{r4, lr}}
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    bne kg_p
+    bl lklocked
+    cbnz r0, kg_p
     bl #{KITPREV:#x}
 kg_p:
     pop {{r4, pc}}
@@ -8151,10 +8611,8 @@ kgsel:
     @ 0.6: while locked, only the kit a SysEx select asked for (MXBYP = its number + 1) passes; it is cleared then
     push {{r4, lr}}
     mov r4, r0
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    beq kg_go
+    bl lklocked
+    cbz r0, kg_go
     bl mxget
     ldrb r1, [r0, #5]
     adds r2, r4, #1
@@ -8193,10 +8651,8 @@ lbtext:
     push {{r4, r5, lr}}
     sub sp, #4
     bl #{TEXT:#x}
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    beq lb_out
+    bl lklocked
+    cbz r0, lb_out
     {mov32('r4', FONTST)}
     ldrh r5, [r4, #4]
     movw r0, #0x0201
@@ -8213,38 +8669,6 @@ lb_out:
     add sp, #4
     pop {{r4, r5, pc}}
 
-padlock:
-    @ 0.4: a 7x7 padlock, top left at (r0, r1): a 3-wide shackle on two 2-high legs, a 7x4 body with a 1x2 keyhole
-    push {{r4, r5, lr}}
-    mov r4, r0
-    mov r5, r1
-    adds r0, r4, #2
-    mov r1, r5
-    movs r2, #3
-    movs r3, #1
-    bl fill
-    adds r0, r4, #1
-    adds r1, r5, #1
-    movs r2, #1
-    movs r3, #2
-    bl fill
-    adds r0, r4, #5
-    adds r1, r5, #1
-    movs r2, #1
-    movs r3, #2
-    bl fill
-    mov r0, r4
-    adds r1, r5, #3
-    movs r2, #7
-    movs r3, #4
-    bl fill
-    adds r0, r4, #3
-    adds r1, r5, #4
-    movs r2, #1
-    movs r3, #2
-    bl xfill
-    pop {{r4, r5, pc}}
-
 vkey:
     push {{r4, r5, r6, lr}}
     bl vsget
@@ -8256,17 +8680,15 @@ vkey:
     @ latch: after a toggle, events are swallowed while a key is still held; once none
     @ is held it is over (the firmware queues no click after a combination, 0x100001A5)
     ldrb r6, [r5, #5]
-    cmp r6, #0
-    beq vk_main
+    cbz r6, vk_main
     cmp r3, #{NOKEY}
-    bne vk_swallow
+    bne vk_swa
     movs r6, #0
     strb r6, [r5, #5]
 vk_main:
     @ 0.9: the training screens take every key; while a lesson runs, Left + Down
     bl trkey
-    cmp r0, #0
-    bne vk_swallow
+    cbnz r0, vk_swa
     @ 0.3X: Up+Down is read from the scanner's raw key bits (KEYS, bit k = key k down), not from
     @ HELD: on home Up/Down need not be "held" keys, so the stock queues no combination event for
     @ them (0.3V armed on one and never fired on the unit). The boost is switched in vloop on the
@@ -8275,13 +8697,12 @@ vk_main:
     bhi vk_nud
     {mov32('r0', SBARM)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne vk_swallow
+    cbnz r0, vk_swa
     {mov32('r0', KEYS)}
     ldrb r0, [r0]
     and r0, r0, #3
     cmp r0, #3
-    beq vk_swallow
+    beq vk_swa
 vk_nud:
     @ 0.4 kit lock: Left+Right, read from the raw key bits like Up+Down; vloop switches it. Every Left/Right event
     @ is swallowed while both are down and until LKARM has run out, unless the press came while a kit loaded
@@ -8296,8 +8717,7 @@ vk_nud:
     tst r6, #4
     bne vk_nlr
     ldrb r0, [r0, #1]
-    cmp r0, #0
-    bne vk_swallow
+    cbnz r0, vk_swa
     tst r6, #2
     beq vk_nlr
     {mov32('r0', KEYS)}
@@ -8306,8 +8726,8 @@ vk_nud:
     cmp r0, #0xC
     bne vk_lkblk
     bl kloading
-    cmp r0, #0
-    bne vk_nlr
+    cbnz r0, vk_nlr
+vk_swa:                   @ 0.10B: vk_swa, vk_swb: a b vk_swallow in narrow reach of the branches before it
     b vk_swallow
 vk_lkblk:
     @ locked: a Left/Right click (or repeat) that would change the kit does nothing. With the view on, on home,
@@ -8322,8 +8742,7 @@ vk_lkblk:
     bne vk_lktab
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    beq vk_swallow
+    cbz r0, vk_swb
 vk_lktab:
     {mov32('r0', HTAB)}
     cmp r2, #{K_RIGHT}
@@ -8332,10 +8751,10 @@ vk_lktab:
     ldrne r0, [r0, #0x24]
     {mov32('r6', KITNEXT | 1)}
     cmp r0, r6
-    beq vk_swallow
+    beq vk_swb
     {mov32('r6', KITPREV | 1)}
     cmp r0, r6
-    beq vk_swallow
+    beq vk_swb
 vk_nlr:
     @ Up+Right on home, view on or off (0.3M; the stock has no such shortcut: it arrives as type 2, the
     @ second key while the other is held, and the pages ignore it). Short: armed here, the metronome is
@@ -8348,23 +8767,21 @@ vk_nlr:
 vk_ur:
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne vk_nur
-    cmp r2, #{K_UP}
-    bne vk_ur1
+    cbnz r0, vk_nur
+    cbnz r2, vk_ur1
     cmp r3, #{K_RIGHT}
     beq vk_urok
     b vk_nur
 vk_ur1:
     cmp r2, #{K_RIGHT}
     bne vk_nur
-    cmp r3, #{K_UP}
-    bne vk_nur
+    cbnz r3, vk_nur
 vk_urok:
     cmp r1, #4
     beq vk_urlong
     movs r0, #1
     strb r0, [r5, #32]
+vk_swb:
     b vk_swallow
 vk_urlong:
     movs r0, #0
@@ -8419,8 +8836,7 @@ vk_other:
 vk_one:
     cmp r2, #2
     bhs vk_lr
-    cmp r1, #0
-    beq vk_swallow
+    cbz r1, vk_swallow
     @ 0.3Z: a click after our own repeat stepped (the release, or a stock repeat while held) is swallowed, no step
     {mov32('r0', RPTS)}
     ldrb r6, [r0]
@@ -8436,8 +8852,7 @@ vk_norpt:
     ldrb r0, [r0]
     cmp r0, #1
     bne vk_swallow
-    cmp r2, #0
-    bne vk_dn
+    cbnz r2, vk_dn
     bl #{TEMPOUP:#x}
     b vk_tlog
 vk_dn:
@@ -8454,12 +8869,10 @@ vk_lr:
     bne vk_out
     {mov32('r0', FIELD)}
     ldrb r6, [r0]
-    cmp r6, #0
-    beq vk_out
+    cbz r6, vk_out
     {mov32('r6', KITP)}
     ldr r6, [r6]
-    cmp r6, #0
-    beq vk_out
+    cbz r6, vk_out
     ldrb r6, [r6, #8]
     cmp r6, #2
     beq vk_out
@@ -8521,8 +8934,7 @@ vl_nolatch:
     strb r0, [r4, #32]
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
-    cmp r0, #0
-    bne vl_nour
+    cbnz r0, vl_nour
     {mov32('r0', METRO)}
     ldrb r0, [r0]
     cmp r0, #1
@@ -8532,7 +8944,8 @@ vl_nolatch:
 vl_stop:
     bl #{METROSTOP:#x}
 vl_nour:
-    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): switch the boost once (0.3V to 0.9 logged A), and hold
+    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): switch the boost once (0.3V to 0.9 logged A; 0.14: the
+    @ next of off, boost, full level: sbcycle), and hold
     @ SBARM at SBHOLD; it counts down only once both keys are up, so one press is one switch and the
     @ release clicks the scanner queues are still swallowed by vkey
     {mov32('r0', SBARM)}
@@ -8545,9 +8958,7 @@ vl_nour:
     movs r2, #{SBHOLD}
     strb r2, [r0]
     cbnz r1, vl_nosb
-    ldrb r1, [r0, #1]
-    eor r1, r1, #1
-    strb r1, [r0, #1]
+    bl sbcycle
     @ 0.3Z: on the home screen with the view off, the SENS field again, so it shows the switch at once
     ldrb r0, [r4, #4]
     cbnz r0, vl_nosb
@@ -8587,7 +8998,7 @@ vl_nosb:
     blo vl_nofade
     movs r3, #{VSTEP}
     {udiv('r2', 'r2', 'r3')}
-    mul r3, r2, r3
+    muls r3, r2, r3
     add r1, r3
     movw r3, #2001
     cmp r1, r3
@@ -8650,8 +9061,7 @@ vl_nosec:
     @ (L), the input being loaded (M), the clicks (Q), the Position Settings (Y) and a view heartbeat (W, X)
     {mov32('r0', KITP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq vl_noload
+    cbz r0, vl_noload
     add.w r0, r0, #0x7000
     ldrb.w r1, [r0, #0xec3]
     ldrb.w r2, [r0, #0xec4]
@@ -8682,17 +9092,14 @@ vl_noload:
     ldrb r0, [r4, #4]
     cmp r0, #1
     bne vl_chkexit
-    cmp r1, #0
-    bne vl_out
-    cmp r2, #0
-    beq vl_go
+    cbnz r1, vl_out
+    cbz r2, vl_go
     movs r0, #1
     strb r0, [r4, #7]
     b vl_go
 vl_chkexit:
     ldrb r0, [r4, #6]
-    cmp r0, #0
-    beq vl_out
+    cbz r0, vl_out
 vl_go:
     bl vdraw
 vl_out:
@@ -8709,7 +9116,7 @@ vstage:
     strb r1, [r0, #7]
 vst_go:
     pop.w {{r4, lr}}
-    b.w vdraw
+    @ and on into vdraw (0.10B: a b.w to the next instruction was here)
 
 vdraw:
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
@@ -8726,8 +9133,7 @@ vdraw:
     strb r1, [r11, #5]
 vd_latch:
     ldrb r1, [r11, #6]
-    cmp r1, #0
-    beq vd_noexit
+    cbz r1, vd_noexit
     movs r1, #0
     strb r1, [r11, #6]
     bl fbclear
@@ -8742,13 +9148,11 @@ vd_noexit:
     bne vd_push
     {mov32('r1', PAGE)}
     ldrb r1, [r1]
-    cmp r1, #0
-    bne vd_push
+    cbnz r1, vd_push
     mov r0, r11
     bl vsig
     ldrb r1, [r11, #7]
-    cmp r1, #0
-    bne vd_draw
+    cbnz r1, vd_draw
     ldr r1, [r11, #16]
     cmp r0, r1
     beq vd_push
@@ -8757,8 +9161,7 @@ vd_draw:
     strb r1, [r11, #7]
     bl fbclear
     bl trscr
-    cmp r0, #0
-    bne vd_tr
+    cbnz r0, vd_tr
     mov r0, r11
     bl vgrid
     bl vborders
@@ -8813,9 +9216,15 @@ vsig:
     {mov32('r1', METRO)}
     ldrb r1, [r1]
     add.w r4, r1, r4, ror #27
+    @ 0.12: the beat of the last beat click, for the kit tile's circles
+    {mov32('r1', MBEAT)}
+    ldrb r1, [r1]
+    add.w r4, r1, r4, ror #27
     {mov32('r1', SBON)}
     ldrb r1, [r1]
     add.w r4, r1, r4, ror #27
+    bl fvon
+    add.w r4, r0, r4, ror #27
     bl lkget
     ldrb r1, [r0]
     and r1, r1, #1
@@ -8834,8 +9243,7 @@ vs_sens:
     {mov32('r2', KITP)}
     ldr r2, [r2]
     eors r4, r2
-    cmp r2, #0
-    beq vs_fb
+    cbz r2, vs_fb
     add.w r2, r2, #0x7000
     ldrb.w r1, [r2, #0xec4]
     add.w r4, r1, r4, ror #27
@@ -8846,8 +9254,7 @@ vs_fb:
 vs_name:
     mov r0, r5
     bl sname
-    cmp r0, #0
-    beq vs_nnext
+    cbz r0, vs_nnext
     movs r3, #0
 vs_nb:
     ldrb r1, [r0, r3]
@@ -8871,8 +9278,7 @@ vs_nnext:
     add.w r4, r0, r4, ror #27
     {mov32('r0', KITP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq vs_nw
+    cbz r0, vs_nw
     ldrb r0, [r0, #8]
     cmp r0, #2
     bne vs_nw
@@ -8929,14 +9335,28 @@ vb_n:
     bne vb_l
     pop {{r4, r5, r6, r7, pc}}
 vbcell:
-    @ (cell) -> r0 non-zero when it is inverted (r4 = VS2 + 44, r5 = the kit)
+    @ (cell) -> r0 non-zero when it is inverted (r4 = VS2 + 44, r5 = the kit). 0.16: a group's flag through oot
     cmp r0, #0xFF
-    ittt ne
-    ldrbne r0, [r4, r0]
-    andne r0, r0, #2
-    bxne lr
+    beq vbc_kit
+    ldrb r0, [r4, r0]
+    b oot
+vbc_kit:
     mov r0, r5
     bx lr
+
+oot:
+    @ 0.16: (a group's hit flags) -> r0 its out-of-time flag (2) for the screen: 0 while a lesson runs (training
+    @ mode 4), so no cell or strip is inverted for a hit off the beat there (the scorer counts it; the metrics and
+    @ the hit stream still read the flag itself). Only r0 changes
+    push {{r1, lr}}
+    and r1, r0, #2
+    bl trget
+    ldrb r0, [r0, #{T_MODE}]
+    cmp r0, #4
+    ite eq
+    moveq r0, #0
+    movne r0, r1
+    pop {{r1, pc}}
 
 frame:
     @ (x, y, w, h): a 1 px rectangle outline: top, bottom, left, right
@@ -9007,9 +9427,10 @@ dirtyall:
     strh r1, [r0]
     bx lr
 
+{vg_hsel_asm()}
 vgrid:
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
-    sub sp, #16
+    sub sp, #20
     mov r11, r0
     adr r0, gridlines
     movs r1, #{len(GRIDLINES)}
@@ -9040,15 +9461,15 @@ vg_pad:
     mov r0, r4
     movs r1, #1
     add.w r2, r5, #77
-    add.w r3, r6, #5
+    adds r3, r6, #{L1}
     bl ldfld
     b vg_role
 vg_norm:
     @ the drum role at x + 3 and the hit tempo right-aligned to x + 77 on the first line ('P1' when no
-    @ role), 'V:' and the bar on the second
+    @ role), the bar on the second
     mov r0, r4
     add.w r1, r5, #77
-    add.w r2, r6, #5
+    adds r2, r6, #{L1}
     bl pbpm
 vg_role:
     mov r1, r0
@@ -9063,26 +9484,20 @@ vg_role:
     movne r0, r4
     it eq
     lsreq r0, r0, #4
-    add.w r2, r6, #5
-    add.w r3, r5, #3
+    adds r2, r6, #{L1}
+    adds r3, r5, #3
     orr r3, r3, #0x400
     bl prole
-    cmp r0, #0
-    bne vg_named
+    cbnz r0, vg_named
     movs r0, #0x50
     add.w r1, r4, #0x31
     orr r0, r0, r1, lsl #8
     str r0, [sp]
-    add.w r0, r5, #3
-    add.w r1, r6, #5
+    adds r0, r5, #3
+    adds r1, r6, #{L1}
     mov r2, sp
     bl ptext
 vg_named:
-    @ 'V:' (0.9A: free play's verdict, trvtxt)
-    mov r0, r4
-    add.w r1, r5, #3
-    add.w r2, r6, #15
-    bl trvtxt
     adds r0, r7, #1
     bne vg_bar
     add.w r0, r11, #8
@@ -9091,26 +9506,36 @@ vg_named:
     it hi
     movhi r7, #127
     movs r0, #{PBAR}
-    mul r7, r7, r0
+    muls r7, r7, r0
     movs r0, #127
     {udiv('r7', 'r7', 'r0')}
 vg_bar:
-    {FR(12, 15, PBAR + 4, 1)}{FR(12, 21, PBAR + 4, 1)}{FR(12, 15, 1, 7)}{FR(PBAR + 15, 15, 1, 7)}
+    @ 0.12: no 'V:', the bar across the tile
+    adds r0, r5, #3
+    add.w r1, r6, #{L2}
+    movs r2, #{PBAR + 4}
+    movs r3, #7
+    bl frame
     mov r2, r7
-    cmp r2, #0
-    beq vg_bard
-    add.w r0, r5, #14
-    add.w r1, r6, #17
+    cbz r2, vg_bard
+    adds r0, r5, #5
+    add.w r1, r6, #{L2 + 2}
     movs r3, #3
     bl fill
 vg_bard:
-    @ 0.3P: a hit out of time inverts the cell for FLASH ticks
+    @ 0.9A: free play's verdict (trvtxt), over the bar's left end
+    mov r0, r4
+    adds r1, r5, #5
+    add.w r2, r6, #{L2}
+    bl trvtxt
+    @ 0.3P: a hit out of time inverts the cell for FLASH ticks (0.16: not while a lesson runs, oot)
     {mov32('r0', VS2 + 44)}
     ldrb r0, [r0, r4]
-    tst r0, #2
+    bl oot
+    cmp r0, #0
     beq vg_nofl
-    add.w r0, r5, #1
-    add.w r1, r6, #1
+    adds r0, r5, #1
+    adds r1, r6, #1
     movs r2, #79
     cmp r5, #160
     it hs
@@ -9123,8 +9548,9 @@ vg_nofl:
     bhs vg_kit
     b vg_pad
 vg_kit:
-    @ kit cell, three 5x7 lines at y + 3, 11, 19: the number (with the Left / Right arrows once loaded), the name,
-    @ then 'BPM: 96' while the metronome is on, or (0.3S) the kit-wide load bar while the kit loads
+    @ the kit tile (0.12: two rows tall), five lines: at KY + 3 the number (with the Left / Right arrows once loaded),
+    @ at 11 the name, at 20 the stat line ('120 BPM' while the metronome is on, a lesson's bar result right-aligned,
+    @ or (0.3S) the kit-wide load bar while the kit loads), at 29 a circle per beat of the bar, at 39 the four icons
     bl kitprog
     mov r10, r0
     {mov32('r0', KITP)}
@@ -9133,77 +9559,58 @@ vg_kit:
     beq vg_out
     add.w r0, r7, #0x7000
     ldrb.w r1, [r0, #0xec3]
-    cmp r1, #0
-    beq vg_int
+    cbz r1, vg_int
     movw r6, #0x7ec6
     add r6, r7
     b vg_nm
 vg_int:
     movs r6, #0
     ldr r0, [r7]
-    cmp r0, #0
-    beq vg_nm
+    cbz r0, vg_nm
     ldr r6, [r0, #4]
 vg_nm:
-    movs r5, #0
-    cmp r6, #0
-    beq vg_lend
-vg_len:
-    ldrb r0, [r6, r5]
-    cmp r0, #0
-    beq vg_lend
-    adds r5, #1
-    cmp r5, #8
-    blo vg_len
-vg_lend:
+    @ 0.15: the number and the name on one line, '15 SALAMNDR' (one 3 px space), centred, rows KY + 3..9
     add.w r0, r7, #0x7000
     ldrb.w r0, [r0, #0xec4]
     adds r0, #1
-    movs r1, #10
-    {udiv('r2', 'r0', 'r1')}
-    mls r9, r2, r1, r0
-    {udiv('r3', 'r2', 'r1')}
-    mls r8, r3, r1, r2
-    add.w r2, r8, #0x30
-    movs r0, #{KX + 34}
-    movs r1, #{GY + 3}
-    movs r3, #1
-    bl glyph
-    add.w r2, r9, #0x30
-    movs r0, #{KX + 40}
-    movs r1, #{GY + 3}
-    movs r3, #1
-    bl glyph
-    @ 0.4: locked: both arrows point in at the number, >12<, in the same columns as the outward ones
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    beq vg_arr
-    movs r0, #{KX + 27}
-    movs r1, #{GY + 6}
-    movs r2, #4
-    movs r3, #1
-    bl arrow
-    movs r0, #{KX + 52}
-    movs r1, #{GY + 6}
-    movs r2, #4
+    mov r1, sp
+    bl trdec
+    movs r1, #0x20
+    strb r1, [r0], #1
+    @ 0.15A: up to 8 letters of the name (r6, none when 0) copied until its NUL, in one loop (0.15 measured it first)
+    movs r2, #0
+    cbz r6, vg_ncd
+vg_nc:
+    ldrb r3, [r6, r2]
+    cbz r3, vg_ncd
+    strb r3, [r0, r2]
+    adds r2, #1
+    cmp r2, #8
+    blo vg_nc
+vg_ncd:
     movs r3, #0
-    bl arrow
-    b vg_nor
-vg_arr:
+    strb r3, [r0, r2]
+    mov r0, sp
+    movs r1, #{KY + 3}
+    movs r2, #0
+    movw r3, #{(KX + 1) | (CW - 1) << 8}
+    bl pcentre
+    @ 0.14: locked: no arrows (the lock icon shows it; 0.4 to 0.13 pointed them in, >12<)
+    bl lklocked
+    cbnz r0, vg_nor
     cmp r10, #0
     bge vg_nor
-    @ arrows where Left / Right can switch: Left while the number is above 1, Right while
-    @ a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
+    @ arrows where Left / Right can switch, at the tile's sides (0.14) level with the number and the name: Left while
+    @ the number is above 1, Right while a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's handlers)
     add.w r0, r7, #0x7000
     ldrb.w r8, [r0, #0xec4]
     cmp r8, #0
     beq vg_nol
-    movs r0, #{KX + 24}
-    movs r1, #{GY + 6}
-    movs r2, #4
-    movs r3, #0
-    bl arrow
+    movs r0, #{KAL}
+    movs r1, #{KAY - 3}
+    adr.w r2, font + {(0x80 - 0x20) * 5}
+    movs r3, #4
+    bl bmp
 vg_nol:
     cmp r8, #9
     blo vg_r
@@ -9211,149 +9618,207 @@ vg_nol:
     bhs vg_nor
     {mov32('r0', CARDIN)}
     ldrb r0, [r0]
-    cmp r0, #0
-    beq vg_nor
+    cbz r0, vg_nor
     {mov32('r0', DIRCTX)}
     ldr.w r0, [r0, #0x218]
-    cmp r0, #0
-    beq vg_nor
+    cbz r0, vg_nor
     ldrh.w r0, [r0, #0x108]
     adds r0, #9
     cmp r8, r0
     bhs vg_nor
 vg_r:
-    movs r0, #{KX + 55}
-    movs r1, #{GY + 6}
-    movs r2, #4
-    movs r3, #1
-    bl arrow
+    movs r0, #{KAR - 3}
+    movs r1, #{KAY - 3}
+    adr.w r2, font + {(0x81 - 0x20) * 5}
+    movs r3, #4
+    bl bmp
 vg_nor:
-    cmp r5, #0
-    beq vg_bpm
-    movs r0, #6
-    mul r0, r5, r0
-    rsb r0, r0, #{CW + 1}
-    asrs r0, r0, #1
-    adds r0, #{KX}
-    movs r1, #{GY + 11}
-    mov r2, r6
-    mov r3, r5
-    bl text
 vg_bpm:
     cmp r10, #0
     bge vg_kbar
-    @ metronome on: "BPM: 120" on the third line, an up arrow below 280 and a down arrow above 30
     {mov32('r0', METRO)}
     ldrb r0, [r0]
     cmp r0, #1
     bne vg_out
-    @ 0.9: 'BPM: ', or a training bar's result (bpmpre)
-    mov r0, sp
-    bl bpmpre
-    mov r3, r0
+    @ metronome on: '120 BPM' (0.12, was 'BPM: 120')
     {mov32('r0', TEMPO)}
-    ldrh r7, [r0]
+    ldrh r0, [r0]
     mov r1, sp
-    movs r2, #10
-    cmp r7, #100
-    blo vg_t2
-    movs r0, #100
-    {udiv('r6', 'r7', 'r0')}
-    mls r7, r6, r0, r7
-    adds r6, #0x30
-    strb r6, [r1, r3]
-    adds r3, #1
-    {udiv('r6', 'r7', 'r2')}
-    b vg_t1
-vg_t2:
-    {udiv('r6', 'r7', 'r2')}
-    cmp r6, #0
-    beq vg_t0
-vg_t1:
-    mls r7, r6, r2, r7
-    adds r6, #0x30
-    strb r6, [r1, r3]
-    adds r3, #1
-vg_t0:
-    adds r0, r7, #0x30
-    strb r0, [r1, r3]
-    adds r3, #1
-    movs r0, #0
-    strb r0, [r1, r3]
-    @ "BPM: 120" in proportional 5x7, centred with room for the arrows (2 px gap, 3 px)
+    bl trdec
+    mov r6, r0
+    {mov32('r1', int.from_bytes(b' BPM', 'little'))}
+    str r1, [r0]
+    movs r1, #0
+    strb r1, [r0, #4]
+    bl trget
+    ldrb r0, [r0, #{T_MODE}]
+    cmp r0, #4
+    beq vg_les
+    @ 0.15: centred, no up / down arrows, rows KY + 14..20
     mov r0, sp
-    movs r1, #{GY + 19}
-    movs r2, #5
+    movs r1, #{KY + 14}
+    movs r2, #0
     movw r3, #{(KX + 1) | (CW - 1) << 8}
     bl pcentre
-    add.w r8, r0, #3
-    {mov32('r0', TEMPO)}
-    ldrh r7, [r0]
-    cmp r7, #{TMAX}
-    bhs vg_noup
+    b vg_beats
+vg_les:
+    @ a lesson runs: the tempo at the left, the bar's result (bpmpre: 'matched/expected', PASS, GOAL, COUNT n) right-aligned;
+    @ ' BPM' is left out when the two would come closer than a space (only past 99 notes a bar or at 280 BPM in the count-in).
+    @ 0.17: with NOTES set, ' 1/4', ' 1/8' or ' 1/16' in place of ' BPM' (left out the same way); bpmpre's text at sp + 12
+    bl trget
+    ldrb.w r1, [r0, #{S_NOTES}]
+    cbz r1, vg_lb
+    {mov32('r2', int.from_bytes(b' 1/\0', 'little'))}
+    str r2, [r6]
+    movs r0, #2
+    lsls r0, r1
+    adds r1, r6, #3
+    bl trdec
+    movs r1, #0
+    strb r1, [r0]
+vg_lb:
+    add r0, sp, #12
+    bl bpmpre
+    movs r0, #0
+    movs r1, #200
+    add r2, sp, #12
+    bl ptext
+    rsb r8, r0, #{KX + CW - 2}
+    movs r0, #0
+    movs r1, #200
+    mov r2, sp
+    bl ptext
+    adds r0, #{KX + 3 + 3}
+    movs r1, #0
+    cmp r0, r8
+    it hi
+    strbhi r1, [r6]
+    movs r0, #{KX + 3}
+    movs r1, #{KY + 14}
+    mov r2, sp
+    bl ptext
     mov r0, r8
-    movs r1, #{GY + 20}
-    movs r2, #2
-    movs r3, #2
-    bl arrow
-vg_noup:
-    cmp r7, #{TMIN}
-    bls vg_out
-    mov r0, r8
-    movs r1, #{GY + 24}
-    movs r2, #2
-    movs r3, #3
-    bl arrow
+    movs r1, #{KY + 14}
+    add r2, sp, #12
+    bl ptext
+vg_beats:
+    @ 0.12: a circle per beat of the metronome's bar (nbeats: the stock time signature, 1..9), the beat of the last
+    @ beat click filled; 0.15: always 6 px circles 8 px apart, centred as 5 px ones (1..9: 5..69 px), rows KY + 24..29
+    bl nbeats
+    mov r6, r0
+    {mov32('r2', MBEAT)}
+    ldrb r2, [r2]
+    {udiv('r1', 'r2', 'r6')}
+    mls r7, r1, r6, r2
+    subs r0, r6, #1
+    lsls r0, r0, #3
+    adds r0, #5
+    lsrs r0, r0, #1
+    rsb r4, r0, #{KX + 40}
+vg_bl:
+    mov r0, r4
+    movs r1, #{KY + 24}
+    adr.w r2, circles
+    cmp r7, #0
+    it eq
+    addeq r2, #6
+    movs r3, #6
+    bl bmp
+    adds r4, #8
+    subs r7, #1
+    subs r6, #1
+    bne vg_bl
     b vg_out
 vg_kbar:
-    @ 0.3S: loading: the kit-wide bar on the third line, where 'BPM: 96' goes
-    {FRAME(KX + 4, GY + 19, KBAR + 4, 7)}
+    @ 0.3S: loading: the kit-wide bar on the stat line
+    {FRAME(KX + 4, KY + 14, KBAR + 4, 7)}
     mov r2, r10
-    cmp r2, #0
-    beq vg_out
+    cbz r2, vg_out
     movs r0, #{KX + 6}
-    movs r1, #{GY + 21}
+    movs r1, #{KY + 16}
     movs r3, #3
     bl fill
 vg_out:
-    @ 0.9: the target mark at the top right while a lesson runs
-    bl trmark
-    @ 0.8: the mirror mark at the top left while the pan mirror is on (the number line's free corner)
+    @ 0.15: four 11x11 icons along the bottom (rows KY + 34..44), each drawn from its own on or off bitmap (I11):
+    @ the pan mirror (0.8), the sensitivity (off, boost, full level: 0.14), the lock (0.4), the training target (0.9)
+    @ 0.15A: the table holds only the nine bitmaps shown (I11USED); pmon and lklocked give 0 or 1 as they are
     bl pmon
-    cbz r0, vg_nomr
-    movs r0, #{KX + 3}
-    movs r1, #{GY + 3}
-    bl mirmark
-vg_nomr:
-    @ 0.3V: S+ at the bottom left of the kit cell while the boost is on (not while the kit bar is there); 0.8: a
-    @ battery and '+' (sbmark) instead of the text
-    {mov32('r0', SBON)}
-    ldrb r0, [r0]
-    cbz r0, vg_nosb
-    cmp r10, #0
-    bge vg_nosb
-    movs r0, #{KX + 3}
-    movs r1, #{GY + 19}
-    bl sbmark
-vg_nosb:
-    @ 0.4: the padlock at the bottom right while locked (opposite 'S+'; not while the kit bar is on that line)
-    bl lkget
-    ldrb r0, [r0]
-    tst r0, #1
-    beq vg_nolk
-    cmp r10, #0
-    bge vg_nolk
-    movs r0, #{KX + CW - 9}
-    movs r1, #{GY + 19}
-    bl padlock
-vg_nolk:
+    mov r1, r0
+    movs r0, #{ICON11_X[0]}
+    bl icon11
+    bl fvon
+    {mov32('r1', SBON)}
+    ldrb r1, [r1]
+    cmp r1, #0
+    it ne
+    movne r1, #1
+    add r1, r0
+    adds r1, #{I11USED.index(('w0', 0))}
+    movs r0, #{ICON11_X[1]}
+    bl icon11
+    bl lklocked
+    adds r1, r0, #{I11USED.index(('lock', 0))}
+    movs r0, #{ICON11_X[2]}
+    bl icon11
+    bl trget
+    ldrb r0, [r0, #{T_MODE}]
+    subs r0, #4
+    clz r0, r0
+    lsrs r0, r0, #5
+    adds r1, r0, #{I11USED.index(('target', 0))}
+    movs r0, #{ICON11_X[3]}
+    bl icon11
     movs r0, #{KX + 1}
-    movs r1, #{GY + 1}
+    movs r1, #{KY + 1}
     movs r2, #{CW - 1}
-    movs r3, #{CH - 1}
+    movs r3, #{KH - 1}
     bl xfill
-    add sp, #16
+    add sp, #20
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+
+    .align 2
+circles:
+    .byte {', '.join(str(b) for b in CIRCLES)}
+icons11:
+    .byte {', '.join(str(b) for b in ICONS_BIN)}
+    .align 1
+
+icon11:
+    @ 0.15: (x, bitmap 0..8, I11USED) an 11x11 icon at rows KY + 34..44: its rows 0..7, then 8..10 (I11 tables)
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    adr.w r5, icons11
+    movs r2, #22
+    mla r5, r1, r2, r5
+    movs r1, #{ICON11_Y}
+    mov r2, r5
+    movs r3, #11
+    bl bmp
+    mov r0, r4
+    movs r1, #{ICON11_Y + 8}
+    add.w r2, r5, #11
+    movs r3, #11
+    bl bmp
+    pop {{r4, r5, r6, pc}}
+
+bmp:
+    @ 0.12: (x, y, columns, width 1..) a bitmap of byte columns (bit 0 the top row) through col. 0.15A: no dotted
+    @ flag (0x100; its last callers, the 7x7 and 9x7 icons, went in 0.15). The kit arrows (0.15A) are the font's
+    @ 0x80 / 0x81 glyphs drawn here, the same pixels as 0.15's arrow routine
+    push {{r4, r5, r6, r7, lr}}
+    mov r4, r0
+    mov r5, r1
+    mov r6, r2
+    mov r7, r3
+bm_l:
+    ldrb r2, [r6], #1
+    mov r0, r4
+    mov r1, r5
+    bl col
+    adds r4, #1
+    subs r7, #1
+    bne bm_l
+    pop {{r4, r5, r6, r7, pc}}
 
 sidelvl:
     @ (first input, inputs, last velocity, full width) -> r0 bar width, r1 1 while loading: while any of
@@ -9362,7 +9827,7 @@ sidelvl:
     push {{r4, r5, r6, r7, r8, r9, r10, lr}}
     sub sp, #8
     mov r4, r0
-    add.w r5, r0, r1
+    adds r5, r0, r1
     mov r6, r2
     mov r10, r3
     movs r7, #0
@@ -9420,11 +9885,9 @@ lweight:
     movs r4, #0
     {mov32('r1', KITP)}
     ldr r1, [r1]
-    cmp r1, #0
-    beq lw_out
+    cbz r1, lw_out
     ldr r1, [r1, #4]
-    cmp r1, #0
-    beq lw_out
+    cbz r1, lw_out
     movs r2, #0x88
     mla r1, r0, r2, r1
     adds r1, #0x6c
@@ -9453,8 +9916,7 @@ ldfld:
     mov r7, r0
     {mov32('r3', PADP)}
     ldr r3, [r3]
-    cmp r3, #0
-    beq lf_wait
+    cbz r3, lf_wait
     ldrb.w r4, [r3, #0x20c]
     cmp r4, r0
     blo lf_wait
@@ -9471,8 +9933,7 @@ ldfld:
     movs r1, #1
     movs r2, #0x2e
 lf_dot:
-    cmp r0, #0
-    beq lf_end
+    cbz r0, lf_end
     strb.w r2, [sp, r1]
     adds r1, #1
     subs r0, #1
@@ -9507,25 +9968,32 @@ lf_wait:
 
 ldots:
     @ () -> 0..5: a dot per 20 % of the file the loader streams (0x10000350 of 0x10000354 chunks while
-    @ 0x10000370 is 4; 0 otherwise)
+    @ 0x10000370 is 4; 0 otherwise). 0.15A: from ldchunk; r0..r2 change
+    push {{lr}}
+    bl ldchunk
+    add.w r0, r1, r1, lsl #2
+    {udiv('r0', 'r0', 'r2')}
+    pop {{pc}}
+
+ldchunk:
+    @ 0.15A (was written out in kitprog and lstate): -> r1 the chunks of the streaming file read (LDDONE, 0 unless
+    @ LDSTATE is 4, at most the total), r2 its chunks (LDTOTAL; 1, and r1 0, when that is 0). r0 changes
+    {mov32('r0', LDTOTAL)}
+    ldr r2, [r0]
+    {mov32('r0', LDDONE)}
+    ldr r1, [r0]
     {mov32('r0', LDSTATE)}
     ldrb r0, [r0]
     cmp r0, #4
-    bne ld_zero
-    {mov32('r0', LDTOTAL)}
-    ldr r1, [r0]
-    cmp r1, #0
-    beq ld_zero
-    {mov32('r0', LDDONE)}
-    ldr r0, [r0]
-    cmp r0, r1
+    it ne
+    movne r1, #0
+    cmp r2, #0
+    itt eq
+    moveq r2, #1
+    moveq r1, #0
+    cmp r1, r2
     it hi
-    movhi r0, r1
-    add.w r0, r0, r0, lsl #2
-    {udiv('r0', 'r0', 'r1')}
-    bx lr
-ld_zero:
-    movs r0, #0
+    movhi r1, r2
     bx lr
 
 wphase:
@@ -9610,20 +10078,17 @@ pr_cw:
 pr_cwd:
     cmp r1, #0
     beq pr_name
-    b pr_tab
 pr_tab:
     adr r0, roles
 pr_tl:
     ldr r1, [r0]
     cmp r1, #0
     beq pr_name
+    bic r1, r1, #0xff000000
     cmp r1, r2
-    beq pr_hit
-    adds r0, #16
+    beq pr_bhit
+    adds r0, #4
     b pr_tl
-pr_hit:
-    add.w r8, r0, #4
-    b pr_name
 pr_bi:
     @ 0.3U: a built-in name: the role of the first BROLES pattern found in it, else the name
     adr r0, broles
@@ -9636,6 +10101,8 @@ pr_bp:
     cbz r1, pr_bnext
     movs r3, #0
 pr_bc:
+    cmp r3, #3
+    bhs pr_bhit
     ldrb r1, [r0, r3]
     cbz r1, pr_bhit
     ldrb.w ip, [r2, r3]
@@ -9647,10 +10114,14 @@ pr_bmis:
     adds r2, #1
     b pr_bp
 pr_bnext:
-    adds r0, #16
+    adds r0, #4
     b pr_bl
 pr_bhit:
-    add.w r8, r0, #4
+    @ (card codes too) r0 at the table entry: its name in rnames
+    ldrb r1, [r0, #3]
+    adr r0, rnames
+    add r0, r1
+    mov r8, r0
 pr_bnone:
     movs r3, #0
 pr_name:
@@ -9658,8 +10129,7 @@ pr_name:
     cmp r3, #15
     bhs pr_tr
     ldrb.w r0, [r8, r3]
-    cmp r0, #0
-    beq pr_tr
+    cbz r0, pr_tr
     cmp r9, #0
     beq pr_st
     cmp r0, #0x5f
@@ -9669,8 +10139,7 @@ pr_st:
     adds r3, #1
     b pr_name
 pr_tr:
-    cmp r3, #0
-    beq pr_letter
+    cbz r3, pr_letter
     subs r0, r3, #1
     ldrb.w r0, [sp, r0]
     cmp r0, #0x20
@@ -9687,7 +10156,7 @@ pr_fit:
     movs r1, #200
     mov r2, sp
     bl ptext
-    sub.w r1, r5, r7
+    subs r1, r5, r7
     adds r1, #1
     cmp r0, r1
     bls pr_draw
@@ -9698,7 +10167,7 @@ pr_fit:
     strb.w r0, [sp, r9]
     b pr_fit
 pr_draw:
-    sub.w r0, r5, r0
+    subs r0, r5, r0
     adds r0, #1
     cmp.w r10, #0
     it ne
@@ -9715,25 +10184,6 @@ pr_out:
     pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
 
 
-dig3:
-    @ (value, buffer): three digits of min(value, 127)
-    push {{r4, lr}}
-    cmp r0, #127
-    it hi
-    movhi r0, #127
-    movs r3, #100
-    {udiv('r2', 'r0', 'r3')}
-    mls r0, r2, r3, r0
-    adds r2, #0x30
-    strb r2, [r1]
-    movs r3, #10
-    {udiv('r2', 'r0', 'r3')}
-    mls r0, r2, r3, r0
-    adds r2, #0x30
-    strb r2, [r1, #1]
-    adds r0, #0x30
-    strb r0, [r1, #2]
-    pop {{r4, pc}}
 
 kitprog:
     @ r0 = width (0..KBAR) of the kit-wide load bar while the kit loads, else -1. Only layers that
@@ -9749,15 +10199,13 @@ kitprog:
     bne kp_none
     {mov32('r0', PADP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq kp_none
+    cbz r0, kp_none
     ldrb.w r4, [r0, #0x20c]
     ldrb.w r6, [r0, #0x20d]
     cmp r4, #{NIN}
     bhs kp_full
     ldr r5, [r5, #4]
-    cmp r5, #0
-    beq kp_full
+    cbz r5, kp_full
     adds r5, #0x6c
     movs r7, #0                 @ layers present
     mov.w r8, #0                @ layers done
@@ -9766,13 +10214,12 @@ kp_in:
     movs r1, #0                 @ layer
 kp_ly:
     movs r2, #0x44
-    mul r2, r1, r2
+    muls r2, r1, r2
     movs r3, #0x88
     mla r2, r0, r3, r2
     add r2, r5
     ldrb r2, [r2, #0x1d]
-    cmp r2, #0
-    beq kp_next
+    cbz r2, kp_next
     adds r7, #1
     cmp r0, r4
     blo kp_done
@@ -9788,28 +10235,12 @@ kp_next:
     adds r0, #1
     cmp r0, #{NIN}
     blo kp_in
-    cmp r7, #0
-    beq kp_full
+    cbz r7, kp_full
     @ the current layer's part: chunks done / total while the file streams
-    {mov32('r0', LDTOTAL)}
-    ldr r2, [r0]
-    {mov32('r0', LDDONE)}
-    ldr r1, [r0]
-    {mov32('r0', LDSTATE)}
-    ldrb r0, [r0]
-    cmp r0, #4
-    it ne
-    movne r1, #0
-    cmp r2, #0
-    itt eq
-    moveq r2, #1
-    moveq r1, #0
-    cmp r1, r2
-    it hi
-    movhi r1, r2
+    bl ldchunk
     mla r0, r8, r2, r1          @ (done x total + chunks) x KBAR / (present x total)
     movs r3, #{KBAR}
-    mul r0, r0, r3
+    muls r0, r0, r3
     mul r1, r7, r2
     {udiv('r0', 'r0', 'r1')}
     cmp r0, #{KBAR}
@@ -9935,15 +10366,14 @@ ptext:
     mov r9, r0
 pt_ch:
     ldrb r0, [r6], #1
-    cmp r0, #0
-    beq pt_out
+    cbz r0, pt_out
     cmp r0, #0x20
     bne pt_g
     adds r4, #3
     b pt_ch
 pt_g:
     subs r0, #0x20
-    cmp r0, #0x60
+    cmp r0, #0x62
     it hs
     movhs r0, #0x1f
     add.w r0, r0, r0, lsl #2
@@ -9956,8 +10386,7 @@ pt_col:
     bhs pt_gend
     ldrb.w r2, [r7, r8]
     add.w r8, r8, #1
-    cmp r2, #0
-    bne pt_ink
+    cbnz r2, pt_ink
     cmp r10, #0
     beq pt_col
     adds r4, #1
@@ -10004,44 +10433,6 @@ pcentre:
 
     .align 2
 
-arrow:
-    @ triangle of r2 rows from its tip at (r0, r1); r3: 0 points left, 1 right, 2 up, 3 down
-    push {{r4, r5, r6, r7, r8, lr}}
-    mov r4, r0
-    mov r5, r1
-    mov r6, r2
-    mov r7, r3
-    mov.w r8, #0
-ar_loop:
-    cmp r8, r6
-    bhs ar_out
-    cmp r7, #2
-    bhs ar_v
-    cmp r7, #0
-    ite eq
-    addeq.w r0, r4, r8
-    subne.w r0, r4, r8
-    sub.w r1, r5, r8
-    movs r2, #1
-    lsl.w r3, r8, #1
-    adds r3, #1
-    b ar_f
-ar_v:
-    sub.w r0, r4, r8
-    cmp r7, #2
-    ite eq
-    addeq.w r1, r5, r8
-    subne.w r1, r5, r8
-    lsl.w r2, r8, #1
-    adds r2, #1
-    movs r3, #1
-ar_f:
-    bl fill
-    add.w r8, r8, #1
-    b ar_loop
-ar_out:
-    pop {{r4, r5, r6, r7, r8, pc}}
-
 lstate:
     @ pad r0 -> r0 = -1 when the pad is not waiting for its card sample; else
     @ r0 = loading bar width (0..PBAR), r1 = 1 loading now / 0 waiting, r2 = percent (0..99)
@@ -10049,15 +10440,13 @@ lstate:
     mov r4, r0
     {mov32('r0', KITP)}
     ldr r5, [r0]
-    cmp r5, #0
-    beq ls_none
+    cbz r5, ls_none
     ldrb r0, [r5, #8]
     cmp r0, #2
     bne ls_none
     {mov32('r0', PADP)}
     ldr r0, [r0]
-    cmp r0, #0
-    beq ls_none
+    cbz r0, ls_none
     ldrb.w r1, [r0, #0x20c]
     cmp r4, r1
     blo ls_none
@@ -10065,8 +10454,7 @@ lstate:
     ldrb.w r6, [r0, #0x20d]
     movs r7, #1
     ldr r0, [r5, #4]
-    cmp r0, #0
-    beq ls_nl
+    cbz r0, ls_nl
     movs r1, #0x88
     mla r0, r4, r1, r0
     ldrb.w r0, [r0, #0x6c + 0x44 + 0x1d]
@@ -10076,29 +10464,14 @@ lstate:
 ls_nl:
     cmp r6, r7
     bhs ls_full
-    {mov32('r0', LDTOTAL)}
-    ldr r2, [r0]
-    {mov32('r0', LDDONE)}
-    ldr r1, [r0]
-    {mov32('r0', LDSTATE)}
-    ldrb r0, [r0]
-    cmp r0, #4
-    it ne
-    movne r1, #0
-    cmp r2, #0
-    itt eq
-    moveq r2, #1
-    moveq r1, #0
-    cmp r1, r2
-    it hi
-    movhi r1, r2
+    bl ldchunk
     mla r1, r6, r2, r1
-    mul r2, r2, r7
+    muls r2, r2, r7
     movs r0, #100
     mul r3, r1, r0
     {udiv('r3', 'r3', 'r2')}
     movs r0, #{PBAR}
-    mul r1, r1, r0
+    muls r1, r1, r0
     {udiv('r0', 'r1', 'r2')}
     cmp r3, #99
     it hi
@@ -10127,17 +10500,14 @@ sname:
     mov r4, r0
     {mov32('r1', KITP)}
     ldr r1, [r1]
-    cmp r1, #0
-    beq sn_none
+    cbz r1, sn_none
     ldr r0, [r1]
-    cmp r0, #0
-    beq sn_none
+    cbz r0, sn_none
     adds r0, #0x12
     rsb r2, r4, r4, lsl #3
     add.w r0, r0, r2, lsl #1
     ldrb r2, [r0, #0xd]
-    cmp r2, #0
-    bne sn_card
+    cbnz r2, sn_card
     ldrh r0, [r0]
     cmp r0, #{NINT}
     bhs sn_none
@@ -10147,8 +10517,7 @@ sname:
     pop {{r4, pc}}
 sn_card:
     ldr r0, [r1, #4]
-    cmp r0, #0
-    beq sn_none
+    cbz r0, sn_none
     movs r2, #0x88
     mla r0, r4, r2, r0
     adds r0, #0x70
@@ -10224,8 +10593,7 @@ col:
     add.w r4, r4, r5, lsl #4
     add r4, r0
 c_loop:
-    cmp r2, #0
-    beq c_out
+    cbz r2, c_out
     cmp r3, #15
     bhs c_out
     ldrb r5, [r4]
@@ -10238,92 +10606,291 @@ c_loop:
 c_out:
     pop {{r4, r5, pc}}
 
-text:
-    @ (x, y, string, length), capitals only
-    push {{r4, r5, r6, r7, r8, lr}}
-    mov.w r8, #1
-    b t_go
 textl:
-    @ the same with lowercase kept
-    push {{r4, r5, r6, r7, r8, lr}}
-    mov.w r8, #0x11
-t_go:
+    @ (x, y, string, length 1..) in the 5x7 font at 6 px a character, lowercase kept: the start-up screen's Src line,
+    @ its one caller. 0.15A: glyph folded in (each glyph's five columns through bmp), no capitals-only entry (text,
+    @ no caller since 0.10B) and no clamp of characters past 0x7F (the line has none)
+    push {{r4, r5, r6, r7, lr}}
     mov r4, r0
     mov r5, r1
     mov r6, r2
     mov r7, r3
 t_loop:
-    cmp r7, #0
-    beq t_out
     ldrb r2, [r6], #1
+    subs r2, #0x20
+    add.w r2, r2, r2, lsl #2
+    adr r3, font
+    add r2, r3
     mov r0, r4
     mov r1, r5
-    mov r3, r8
-    bl glyph
+    movs r3, #5
+    bl bmp
     adds r4, #6
     subs r7, #1
-    b t_loop
-t_out:
-    pop {{r4, r5, r6, r7, r8, pc}}
+    bne t_loop
+    pop {{r4, r5, r6, r7, pc}}
 
-glyph:
-    push {{r4, r5, r6, r7, r8, r9, lr}}
-    mov r4, r0
-    mov r5, r1
-    and r8, r3, #0xf
-    tst r3, #0x10
-    bne g_case
-    sub.w r6, r2, #0x61
-    cmp r6, #25
-    it ls
-    subls r2, #0x20
-g_case:
-    subs r2, #0x20
-    cmp r2, #0x60
-    it hs
-    movhs r2, #0
-    add.w r2, r2, r2, lsl #2
-    adr r6, font
-    add r6, r2
-    movs r7, #0
-g_col:
-    cmp r7, #5
-    bhs g_out
-    ldrb r2, [r6, r7]
-    cmp r8, #2
-    bne g_one
-    movs r1, #0
-    movs r3, #0
-g_exp:
-    lsr.w r0, r2, r3
+nbeats:
+    @ 0.11: -> r0 the beats in the metronome's bar as 0.4A reads them: MSTATE + 6 when it accents (MSTATE + 3 clear)
+    @ and is 1..9, else 4. Only r0 and r2 change
+    {mov32('r0', MSTATE)}
+    ldrb r2, [r0, #3]
+    ldrb r0, [r0, #6]
+    cbnz r2, nb_4
+    subs r2, r0, #1
+    cmp r2, #9
+    it lo
+    bxlo lr
+nb_4:
+    movs r0, #4
+    bx lr
+
+mbeat1:
+    @ 0.11: -> r0 1 when the last beat click (MBEAT) is the bar's first beat, else 0. Only r0..r2 change
+    push {{lr}}
+    bl nbeats
+    {mov32('r2', MBEAT)}
+    ldrb r2, [r2]
+    {udiv('r1', 'r2', 'r0')}
+    mls r1, r1, r0, r2
+    movs r0, #0
+    cmp r1, #0
+    it eq
+    moveq r0, #1
+    pop {{pc}}
+
+tolms:
+    @ 0.11: (BPM) -> r0 the timing window in ms by the setting (S_WIN): NORMAL min(TOL_MAX_MS, TOL_PCT % of a 16th),
+    @ rounded, as 0.4A; TIGHT half of that; EASY (EASY_A - 2 x BPM) / 3, at least EASY_MIN. 0.16: GENTLE twice EASY.
+    @ r1..r3 kept
+    push {{r1, r2, r3, lr}}
+    mov r1, r0
+    bl trget
+    ldrb.w r2, [r0, #{S_WIN}]
+    movw r0, #{TOL_PCT * 150}
+    add.w r0, r0, r1, lsr #1
+    {udiv('r0', 'r0', 'r1')}
+    cmp r0, #{TOL_MAX_MS}
+    it hi
+    movhi r0, #{TOL_MAX_MS}
+    cmp r2, #1
+    beq tl_out
+    cmp r2, #2
+    beq tl_half
+    movs r0, #{EASY_MIN}
+    cmp r1, #{(EASY_A - 3 * EASY_MIN) // 2}
+    bhs tl_easy
+    movw r0, #{EASY_A}
+    sub.w r0, r0, r1, lsl #1
+    movs r3, #3
+    {udiv('r0', 'r0', 'r3')}
+tl_easy:
+    cmp r2, #{W_GENTLE}
+    it eq
+    lsleq r0, r0, #1
+    b tl_out
+tl_half:
+    lsrs r0, r0, #1
+tl_out:
+    pop {{r1, r2, r3, pc}}
+
+msil:
+    @ 0.11: (TR) -> r0 1 when the metronome's bar is a silent one of the drop-out (S_DROP): bars 2, 4, 6 ... (T_BAR),
+    @ else 0. r1 changes
+    ldrb.w r1, [r0, #{S_DROP}]
+    cbz r1, ms_no
+    ldrb.w r1, [r0, #{T_BAR}]
+    cbz r1, ms_no
+    mvns r0, r1
     and r0, r0, #1
-    add.w r0, r0, r0, lsl #1
-    lsl.w ip, r3, #1
-    lsl.w r0, r0, ip
-    orrs r1, r0
-    adds r3, #1
-    cmp r3, #8
-    blo g_exp
-    mov r9, r1
-    add.w r0, r4, r7, lsl #1
-    mov r1, r5
-    mov r2, r9
-    bl col
-    add.w r0, r4, r7, lsl #1
+    bx lr
+ms_no:
+    movs r0, #0
+    bx lr
+
+moutb:
+    @ 0.11: in place of the stock's `ldr r3, [r3]; blx r3` at the metronome callback's six beat sends (r0 0x91, r1 the
+    @ note, r2 the velocity, r3 the synth input's pointer; lr back after the blx): nothing in a silent bar of the
+    @ drop-out; with the accent on (S_NOACC clear), the bar's first beat ACCENT louder (at most 127) and every other
+    @ click at most 127 - ACCENT. A velocity of 0 (level 0) stays 0
+    push {{r0, r1, r2, r3, r4, lr}}
+    bl mbeat1
+    mov r4, r0
+    b mo_go
+mouts:
+    @ 0.11: the same at its two sends of a click between the beats
+    push {{r0, r1, r2, r3, r4, lr}}
+    movs r4, #0
+mo_go:
+    bl trget
+    bl msil
+    cbz r0, mo_snd
+    pop {{r0, r1, r2, r3, r4, pc}}
+mo_snd:
+    bl trget
+    ldrb.w r1, [r0, #{S_NOACC}]
+    ldr r2, [sp, #8]
+    cbnz r1, mo_send
+    cbz r2, mo_send
+    cbz r4, mo_low
+    adds r2, #{ACCENT}
+    cmp r2, #127
+    it hi
+    movhi r2, #127
+    b mo_set
+mo_low:
+    cmp r2, #{127 - ACCENT}
+    it hi
+    movhi r2, #{127 - ACCENT}
+mo_set:
+    str r2, [sp, #8]
+mo_send:
+    pop {{r0, r1, r2, r3, r4, lr}}
+    ldr r3, [r3]
+    bx r3
+
+mpulse:
+    @ 0.11: -> r0 the beat pulse's level for a pad nothing else lights: PULSE1 on the bar's first beat, PULSE0 on the
+    @ others, for PULSE_T ticks after the beat click, while the metronome runs, the pulse is on and the bar is not a
+    @ silent one of the drop-out; else 0
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    ldrb.w r0, [r4, #{S_NOPULSE}]
+    cbnz r0, mp_zero
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    bne mp_zero
+    mov r0, r4
+    bl msil
+    cbnz r0, mp_zero
+    bl now
+    {mov32('r1', VS2 + 56)}
+    ldr r1, [r1]
+    subs r0, r0, r1
+    cmp r0, #{PULSE_T}
+    bhs mp_zero
+    bl mbeat1
+    cmp r0, #0
+    ite ne
+    movne r0, #{PULSE1}
+    moveq r0, #{PULSE0}
+    pop {{r4, pc}}
+mp_zero:
+    movs r0, #0
+    pop {{r4, pc}}
+
+mbar:
+    @ 0.11: (now, r3 the beat) from mcheck at a beat click, before its time is noted. On the bar's first beat: the bar
+    @ count (T_BAR + 1, or 0 when the last beat click is MGAP ticks old: the metronome was off), free play's drift of
+    @ the bar that ended (drclose T_FR), and a redraw. r0 kept
+    push {{r0, r4, r5, lr}}
+    mov r5, r0
+    bl nbeats
+    {udiv('r1', 'r3', 'r0')}
+    mls r1, r1, r0, r3
+    cbnz r1, mbr_out
+    bl trget
+    mov r4, r0
+    {mov32('r1', VS2 + 56)}
+    ldr r1, [r1]
+    subs r1, r5, r1
+    ldrb.w r0, [r4, #{T_BAR}]
     adds r0, #1
-    mov r1, r5
-    mov r2, r9
-    bl col
-    b g_next
-g_one:
-    adds r0, r4, r7
-    mov r1, r5
-    bl col
-g_next:
-    adds r7, #1
-    b g_col
-g_out:
-    pop {{r4, r5, r6, r7, r8, r9, pc}}
+    cmp r1, #{MGAP}
+    it hs
+    movhs r0, #0
+    strb.w r0, [r4, #{T_BAR}]
+    add.w r0, r4, #{T_FR}
+    bl drclose
+    {mov32('r0', VS + 7)}
+    movs r1, #1
+    strb r1, [r0]
+mbr_out:
+    pop {{r0, r4, r5, pc}}
+
+frdrift:
+    @ 0.11: (ip the hit's surplus in ms) from hitbpm: into free play's drift record. r0..r3 kept
+    push {{r0, r1, r2, r3, r4, lr}}
+    bl trget
+    add.w r0, r0, #{T_FR}
+    mov r1, ip
+    bl dradd
+    pop {{r0, r1, r2, r3, r4, pc}}
+
+trdrift:
+    @ 0.11: from trtick, a hit on a note: its offset from the step (r7, ticks x steps per beat r9) into the run's
+    @ drift record in ms (r7 / 2 r9, toward 0). r0..r3 kept
+    push {{r0, r1, r2, r3, r4, lr}}
+    lsl.w r1, r9, #1
+    {sdiv('r1', 'r7', 'r1')}
+    bl trget
+    add.w r0, r0, #{T_DR}
+    bl dradd
+    pop {{r0, r1, r2, r3, r4, pc}}
+
+dradd:
+    @ 0.11: (drift record, ms) the sum + ms, its hits + 1 (at most 255), with interrupts held off (cpsid: no caller
+    @ runs with them off). r2 changes
+    cpsid i
+    ldr r2, [r0]
+    add r2, r1
+    str r2, [r0]
+    ldrb r2, [r0, #4]
+    cmp r2, #255
+    it lo
+    addlo r2, #1
+    strb r2, [r0, #4]
+    cpsie i
+    bx lr
+
+drclose:
+    @ 0.11: (drift record) a bar's end: its hits into +5 and their mean error (sum / hits, rounded half away from 0)
+    @ into +6, then the sum and hits from 0, with interrupts held off. r1, r2 change
+    cpsid i
+    ldr r1, [r0]
+    ldrb r2, [r0, #4]
+    strb r2, [r0, #5]
+    cbz r2, dc_set
+    lsls r1, r1, #1
+    cmp r1, #0
+    ite lt
+    sublt r1, r1, r2
+    addge r1, r1, r2
+    lsls r2, r2, #1
+    {sdiv('r1', 'r1', 'r2')}
+dc_set:
+    strh r1, [r0, #6]
+    movs r1, #0
+    str r1, [r0]
+    strb r1, [r0, #4]
+    cpsie i
+    bx lr
+
+trcnt:
+    push {{lr}}
+    @ 0.11: -> r0 during a lesson's count-in (the run on, T_BEAT below 0 after its first click) its beat, else 0. 0.12:
+    @ the metronome's beat, 1 .. its beats (nbeats; 0.11 counted the lesson's); the stat line reads 'COUNT n' (0.11 drew it big)
+    bl trget
+    ldrb r1, [r0, #{T_MODE}]
+    cmp r1, #4
+    bne tc_no
+    ldrsh.w r1, [r0, #{T_BEAT}]
+    cmp r1, #0
+    bge tc_no
+    cmn.w r1, #32768
+    beq tc_no
+    bl nbeats
+    adds.w r1, r1, r0, lsl #1
+    bmi tc_no
+    {udiv('r3', 'r1', 'r0')}
+    mls r1, r3, r0, r1
+    adds r0, r1, #1
+    pop {{pc}}
+tc_no:
+    movs r0, #0
+    pop {{pc}}
 
     .align 2
 font:
@@ -10333,15 +10900,11 @@ roles:
 {ROLES_ASM}
 broles:
 {BROLES_ASM}
+rnames:
+{RNAMES_ASM}
     .align 2
 na_text:
     .byte 0x4E, 0x2F, 0x41, 0, 0, 0, 0, 0
-    .align 2
-padtab:
-    .byte {', '.join(str(b) for b in PADTAB_BIN)}
-    .align 2
-globtab:
-    .byte {', '.join(str(b) for b in GLOBTAB_BIN)}
 """
 
 def bl(src, dst):
@@ -10382,14 +10945,292 @@ def disasm(code, skip):
         a = max(a, o + n)
     return ins
 
+# 0.13: the four metronome help settings as items of the stock metronome page (Options -> Metronome, Up+Right held).
+# The page (entry 0x1678A) has six items on one screen, its cursor at MMCUR (0..5, the one before at +1), Up / Down
+# (+0x30 / +0x34 of the handler table) moving it with a wrap, and 0x166BC installing the item's Left / Right (+0x24 /
+# +0x20). Its screen command 2 draws the page whole (0x1289E: the title, then a row per item, 12 px font at y 40, 56,
+# 72, 88, 104, the value at x 160 inverted under the cursor) or redraws two rows (0x128EA: the cursor and the one before).
+# Ours are cursor 6..9 on a second screen with the same title and rows: DROPOUT, PULSE, ACCENT, WINDOW
+MMCUR = 0x100001EC        # the metronome page's cursor (+1: the one before)
+MMST = 0x100029C4         # the page state: +0x20 Right, +0x24 Left, +0x30 Up, +0x34 Down
+MMQ = 0x10934             # queue a screen command (screen, kind, 0)
+MMSET = 0x166BC           # install the cursor item's Left / Right
+MMENTRY = 0x167B8         # the entry's bl MMQ (2, 0, 0), after its handlers are in
+MMFULLS, MMFULL0 = 0x129EA, 0x1289E   # screen 2, kind 0: the bl of the whole page
+MMCURS, MMCUR0 = 0x129F6, 0x128EA     # screen 2, kind 1: the bl of the cursor rows
+MMFIELDS = [0x120FA, 0x1217C, 0x121D8, 0x12280, 0x1237C, 0x123C2, 0x1241C]   # the stock rows (TIME-SIG in three parts)
+MMTITLE = 0x3341D         # 'METRONOME'
+FONTSET = 0x10B82         # the font of FONTST + 0 into the text state
+CLRBANDS = 0x108DC        # (first band, end band) cleared
+ABS = ABS + (MMQ, MMSET, MMFULL0, MMCUR0, FONTSET, CLRBANDS, *MMFIELDS)   # 0.13: the stock routines the menu items call
+MMLABELS = ['DROPOUT:', 'PULSE:', 'ACCENT:', 'WINDOW:']
+MMLW = 9                  # 0.15A: bytes a label (the longest and its NUL; 0.13 had 16)
+assert max(len(t) for t in MMLABELS) < MMLW
+MMVALS = ['OFF', 'ON', 'GENTLE', 'EASY', 'NORMAL', 'TIGHT']
+MMITEMS = [(S_DROP - 1000, 0, 1), (S_NOPULSE - 1000, 1, 1), (S_NOACC - 1000, 1, 1), (S_WIN - 1000, 1, 3)]
+# (TR + 1000 + n, k, max): the value shown is (byte + k) & max, so the off flags (k 1) show ON for 0, and the window
+# (0.16, k 1) shows GENTLE (3) first, then EASY, NORMAL, TIGHT (0..2); 0.13 to 0.15 had an off-flag bit in place of k
+assert all(mx in (1, 3) and k in (0, 1) for _, k, mx in MMITEMS) and len(MMVALS) == 2 + len(WINS)
+MMDATA_BIN = (bytes(b for n, inv, mx in MMITEMS for b in (n | inv << 4, mx)) + b''.join(t.encode().ljust(MMLW, b'\0') for t in MMLABELS)
+              + b''.join(t.encode().ljust(6).ljust(8, b'\0') for t in MMVALS))
+def mm_asm():
+    return f"""
+mmenter:
+    @ 0.13: (in place of the metronome page entry's draw request) our Up / Down, and the cursor back to the first
+    @ item when it was left on one of ours; then the request
+    push {{r0, r1, r2, lr}}
+    {mov32('r3', MMST)}
+    adr.w r0, mmup
+    adds r0, #1
+    str r0, [r3, #0x30]
+    adr.w r0, mmdown
+    adds r0, #1
+    str r0, [r3, #0x34]
+    {mov32('r3', MMCUR)}
+    ldrb r0, [r3]
+    cmp r0, #6
+    blo mme_go
+    movs r0, #0
+    strb r0, [r3]
+    strb r0, [r3, #1]
+    bl #{MMSET:#x}
+mme_go:
+    pop {{r0, r1, r2}}
+    bl #{MMQ:#x}
+    pop {{pc}}
+
+mmdown:
+    @ 0.13: Down: the next item, 0..5 the stock's, 6..9 ours, after 9 the first
+    push {{r4, lr}}
+    {mov32('r1', MMCUR)}
+    ldrb r0, [r1]
+    strb r0, [r1, #1]
+    adds r0, #1
+    cmp r0, #9
+    it hi
+    movhi r0, #0
+    b mm_mv
+mmup:
+    @ 0.13: Up: the item before, before the first our last
+    push {{r4, lr}}
+    {mov32('r1', MMCUR)}
+    ldrb r0, [r1]
+    strb r0, [r1, #1]
+    subs r0, #1
+    it mi
+    movmi r0, #9
+mm_mv:
+    strb r0, [r1]
+    bl mmkeys
+    movs r0, #2
+    movs r1, #1
+    movs r2, #0
+    bl #{MMQ:#x}
+    pop {{r4, pc}}
+
+mmkeys:
+    @ 0.13: the cursor item's Left / Right: the stock's (MMSET), or ours
+    push {{lr}}
+    {mov32('r1', MMCUR)}
+    ldrb r0, [r1]
+    cmp r0, #6
+    bhs mk_ours
+    bl #{MMSET:#x}
+    pop {{pc}}
+mk_ours:
+    {mov32('r3', MMST)}
+    adr.w r0, mminc
+    adds r0, #1
+    str r0, [r3, #0x20]
+    adr.w r0, mmdec
+    adds r0, #1
+    str r0, [r3, #0x24]
+    pop {{pc}}
+
+mminc:
+    @ 0.13: Right on one of ours: its next value (ON after OFF, NORMAL after EASY ...), Left the one before; they stop at
+    @ the ends, as the stock items do (0.16: the window GENTLE, EASY, NORMAL, TIGHT, in the order shown: mmitems' k). The same bytes as the METRONOME HELP screen and SysEx globals 18..21
+    movs r3, #1
+    b mm_step
+mmdec:
+    mov.w r3, #-1
+mm_step:
+    push {{r4, r5, lr}}
+    mov r5, r3
+    bl trget
+    {mov32('r1', MMCUR)}
+    ldrb r1, [r1]
+    subs r1, #6
+    adr.w r2, mmitems
+    add.w r2, r2, r1, lsl #1
+    ldrb r3, [r2]
+    ldrb r2, [r2, #1]
+    and r1, r3, #15
+    addw r1, r1, #1000
+    add r1, r0
+    ldrb r0, [r1]
+    add.w r0, r0, r3, lsr #4
+    ands r0, r2
+    adds r0, r0, r5
+    it mi
+    movmi r0, #0
+    cmp r0, r2
+    it gt
+    movgt r0, r2
+    sub.w r0, r0, r3, lsr #4
+    ands r0, r2
+    strb r0, [r1]
+    movs r0, #2
+    movs r1, #1
+    movs r2, #0
+    bl #{MMQ:#x}
+    pop {{r4, r5, pc}}
+
+mmrows:
+    @ 0.13: our four rows, as the stock's: the label at x 0, the value at x 160, inverted under the cursor
+    push {{r4, r5, r6, lr}}
+    movs r4, #0
+    {mov32('r5', FONTST)}
+mr_l:
+    movs r0, #1
+    strb r0, [r5]
+    bl #{FONTSET:#x}
+    movs r0, #0
+    strb r0, [r5, #4]
+    strb r0, [r5, #5]
+    adr.w r3, mmlab
+    add.w r3, r3, r4, lsl #3
+    add r3, r4
+    lsls r2, r4, #4
+    adds r2, #40
+    movs r1, #0xef
+    movs r0, #0
+    bl #{TEXT:#x}
+    {mov32('r1', MMCUR)}
+    ldrb r1, [r1]
+    subs r1, #6
+    cmp r1, r4
+    ite eq
+    moveq r0, #1
+    movne r0, #0
+    strb r0, [r5, #4]
+    bl trget
+    adr.w r2, mmitems
+    add.w r2, r2, r4, lsl #1
+    ldrb r3, [r2]
+    ldrb r2, [r2, #1]
+    and r1, r3, #15
+    addw r1, r1, #1000
+    ldrb r1, [r0, r1]
+    add.w r1, r1, r3, lsr #4
+    ands r1, r2
+    cmp r4, #3
+    it eq
+    addeq r1, #2
+    lsls r1, r1, #3
+    adr.w r3, mmvals
+    add r3, r1
+    lsls r2, r4, #4
+    adds r2, #40
+    movs r1, #0xef
+    movs r0, #0xa0
+    bl #{TEXT:#x}
+    adds r4, #1
+    cmp r4, #4
+    blo mr_l
+    {mov32('r0', DIRTY)}
+    ldrh r1, [r0]
+    orr r1, r1, #0x1FE0
+    strh r1, [r0]
+    pop {{r4, r5, r6, pc}}
+
+mmfull:
+    @ 0.13: the whole page (screen 2, kind 0): the stock's, or with the cursor on ours, the title as the stock draws
+    @ it and our rows
+    push {{r4, lr}}
+    {mov32('r0', MMCUR)}
+    ldrb r0, [r0]
+    cmp r0, #6
+    bhs mf_ours
+    bl #{MMFULL0:#x}
+    pop {{r4, pc}}
+mf_ours:
+    {mov32('r4', FONTST)}
+    movs r0, #2
+    strb r0, [r4]
+    bl #{FONTSET:#x}
+    movs r0, #0
+    strb r0, [r4, #4]
+    movs r0, #1
+    strb r0, [r4, #5]
+    {mov32('r3', MMTITLE)}
+    movs r2, #8
+    movs r1, #0xef
+    movs r0, #0
+    bl #{TEXT:#x}
+    {mov32('r0', DIRTY)}
+    ldrh r1, [r0]
+    orr r1, r1, #3
+    strh r1, [r0]
+    bl mmrows
+    pop {{r4, pc}}
+
+mmcur:
+    @ 0.13: the cursor moved (screen 2, kind 1): within the stock's items the stock's two rows; within ours our rows;
+    @ across, the rows' bands cleared and the other screen's rows drawn
+    push {{r4, lr}}
+    {mov32('r1', MMCUR)}
+    ldrb r0, [r1]
+    ldrb r2, [r1, #1]
+    cmp r0, #6
+    ite hs
+    movhs r3, #1
+    movlo r3, #0
+    cmp r2, #6
+    it hs
+    eorhs r3, r3, #1
+    cbnz r3, mc_page
+    cmp r0, #6
+    bhs mc_ours
+    bl #{MMCUR0:#x}
+    pop {{r4, pc}}
+mc_page:
+    movs r0, #5
+    movs r1, #15
+    bl #{CLRBANDS:#x}
+    {mov32('r0', DIRTY)}
+    ldrh r1, [r0]
+    movw r2, #0x7FE0
+    orrs r1, r2
+    strh r1, [r0]
+    {mov32('r0', MMCUR)}
+    ldrb r0, [r0]
+    cmp r0, #6
+    blo mc_stock
+mc_ours:
+    bl mmrows
+    pop {{r4, pc}}
+mc_stock:
+{''.join(f'    bl #{a:#x}\n' for a in MMFIELDS)}    pop {{r4, pc}}
+
+    .align 2
+mmitems:
+    .byte {', '.join(str(n | inv << 4) + ', ' + str(mx) for n, inv, mx in MMITEMS)}
+mmlab:
+    .byte {', '.join(str(b) for b in b''.join(t.encode().ljust(MMLW, b'\0') for t in MMLABELS))}
+mmvals:
+    .byte {', '.join(str(b) for b in b''.join(t.encode().ljust(6).ljust(8, b'\0') for t in MMVALS))}
+    .align 1
+"""
+
 ENTRY = {n: CODE + 4 * k for k, n in enumerate(   # the veneers at the start of the code, in this order (0.9 clean: kread gone)
     ['capture', 'post', 'inshook', 'flush', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal',
      'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx',
-     'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan'])}
-DATA = (FONT, ROLES_BIN, BROLES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN)   # tables in the code: skipped by the call checks
+     'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan', 'moutb', 'mouts', 'mmenter', 'mmfull', 'mmcur'])}
+DATA = (FONT, ROLES_BIN, BROLES_BIN, RNAMES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN, bytes(CIRCLES) + ICONS_BIN, MMDATA_BIN)   # tables in the code: skipped by the call checks
 
-def full_asm(padtab=CODE, globtab=CODE, flush=None):
-    a = ASM0.replace('{MXCODE}', mx_asm(padtab, globtab)).replace('{TRCODE}', tr_asm())
+def full_asm(flush=None):
+    a = ASM0.replace('{MXCODE}', mx_asm()).replace('{TRCODE}', tr_asm()).replace('{MMCODE}', mm_asm())
     return litpools(a, poolplan(a) if flush is None else flush)
 ASM = None                # the source as last assembled (assemble)
 
@@ -10418,13 +11259,14 @@ def check_refs(asm, code):
         inblk = isins and it_left > 0
         if m and m.group(3) not in REGNAMES:
             name = f'zz_ref{len(refs)}'
+            off = int(m.group(4).replace(' ', '')) if m.re is REFLINE and m.group(4) else 0   # adr.w r, label - n
             if inblk:
                 out.insert(it_idx, name + ':')
                 it_idx += 1
-                refs.append((name, it_k + 1, m.group(3), st))
+                refs.append((name, it_k + 1, m.group(3), st, off))
             else:
                 out.append(name + ':')
-                refs.append((name, 0, m.group(3), st))
+                refs.append((name, 0, m.group(3), st, off))
         if inblk:
             it_left -= 1
             it_k += 1
@@ -10437,7 +11279,7 @@ def check_refs(asm, code):
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
     bad = []
     calls = []
-    for name, k, lab, st in refs:
+    for name, k, lab, st, off in refs:
         a = addr[name]
         ins = list(md.disasm(code[a - CODE:a - CODE + 24], a))
         i = ins[k]
@@ -10446,6 +11288,7 @@ def check_refs(asm, code):
             calls.append((i.address, int(lab, 0)))
             continue
         t = addr.get(lab)
+        t = t if t is None else t + off
         ops = i.op_str
         if i.mnemonic.startswith('ldr'):
             q = ops.split('[pc, #')
@@ -10465,18 +11308,12 @@ def check_refs(asm, code):
 def assemble():
     global ASM, LABELS
     ks = keystone.Ks(keystone.KS_ARCH_ARM, keystone.KS_MODE_THUMB)
-    # 0.6: two passes, the second with the tables' addresses (tabaddr is always 8 bytes, so nothing moves)
-    plan = poolplan(ASM0.replace('{MXCODE}', mx_asm(CODE, CODE)).replace('{TRCODE}', tr_asm()))
-    ASM = full_asm(flush=plan)
+    ASM = full_asm()
     enc, _ = ks.asm(ASM, CODE)
-    first = bytes(enc)
-    pa, ga = (CODE + first.find(t) for t in (PADTAB_BIN, GLOBTAB_BIN))
-    ASM = full_asm(pa, ga, plan)
-    enc, _ = ks.asm(ASM, CODE)
-    assert len(enc) == len(first) and bytes(enc).find(PADTAB_BIN) == pa - CODE and bytes(enc).find(GLOBTAB_BIN) == ga - CODE
     LABELS, calls = check_refs(ASM, bytes(enc))
     code = fix_abs_calls(bytes(enc), calls)
     data = [(CODE + code.find(t), len(t)) for t in DATA]
+    data += [(a, LABELS[l + '_end'] - a) for l, a in LABELS.items() if l.startswith('dat_') and not l.endswith('_end')]   # 0.10B: tables made by the source
     assert all(o > CODE for o, _ in data)
     pools = [(a, 4) for l, a in LABELS.items() if l.startswith('zz_lp')]
     ins = disasm(code, data + pools)
@@ -10499,7 +11336,7 @@ def assemble():
             t = int(i.op_str.lstrip('#'), 0)
             if t in ABS:
                 continue
-            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'movw', 'add.w', 'lsrs', 'ldrb', 'ldr', 'adr', 'adr.w', 'movs', 'cmp'), ('bad call', hex(i.address), hex(t))
+            assert t in addrs and addrs[t].mnemonic in ('push', 'push.w', 'mov', 'movw', 'add.w', 'addw', 'lsrs', 'ldrb', 'ldrb.w', 'ldr', 'adr', 'adr.w', 'movs', 'cmp', 'cpsid'), ('bad call', hex(i.address), hex(t))
     return code, first
 
 HOOKS = [  # site, original target (None = the scanner type test), our entry
@@ -10530,6 +11367,9 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (USBSITE, USBPARSE, 'usbrx'),    # 0.6: USB MIDI bytes to the SysEx command parser, then the stock parser
     (DINSITE, DINPARSE, 'dinrx'),    # 0.6: 5-pin MIDI In: the stock parser, then the bytes it took to the SysEx parser
     (KEYSITE, KEYSCAN, 'keyscan'),   # 0.10: the key scanner reads the raw key byte OR the injected keys
+    (MMENTRY, MMQ, 'mmenter'),       # 0.13: the metronome page's entry, its draw request: our Up / Down first
+    (MMFULLS, MMFULL0, 'mmfull'),    # 0.13: the page's full draw: ours while the cursor is on our items
+    (MMCURS, MMCUR0, 'mmcur'),       # 0.13: the page's cursor redraw
 ]
 
 JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)
@@ -10583,6 +11423,10 @@ def build(official):
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
             assert i.mnemonic == 'b.w' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
+        for site in MOUTB + MOUTS:                 # 0.11: the click sends -> bl moutb / mouts
+            s = site - BASE
+            assert bytes(app[s:s + 4]) == bytes.fromhex('1b689847'), hex(site)   # ldr r3, [r3]; blx r3
+            app[s:s + 4] = bl(site, ENTRY['moutb' if site in MOUTB else 'mouts'])
         for site, ent in PANSITES:                 # 0.8: the stock's pan loads -> bl pan0 / pan6 / pan5
             s = site - BASE
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)

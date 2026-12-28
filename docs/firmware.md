@@ -1,4 +1,4 @@
-# Firmware notes and the patch (0.9)
+# Firmware notes and the patch (0.11)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
@@ -1978,7 +1978,7 @@ switch per press, the exit), the list, demo and mode keys, the metronome and
 tempo saved, set and restored (on and off before); the folder capture; the
 parser on a good file, the limits (4 bars of 32, 15-character names, 3/4 in
 12, a role continued) and 15 bad ones (each error and its line) and a failed
-read; all 24 starter lessons in `lessons/`, parsed by the firmware; demo notes,
+read; all 24 starter lessons in `lessons/` and the solo parts in `lessons/advanced/`, parsed by the firmware, every starter lesson starting at 40 to 60 BPM; demo notes,
 velocities, the hi-hat by pedal state and step timing against the clicks and
 count-in; the guide level and its lookahead, the hit lighting full over it,
 the pad 8 pulse; the hi-hat tile blink on SWITCH and VARIABLE; the Kick tile
@@ -2336,6 +2336,793 @@ run with 4 ms of USB latency and +-3 ms of jitter on every message. 48
 `71` commands in one main-loop pass are all run and answered in order.
 `test_same.py` against 0.10, with 0.10A built at VER `0x04A0`, is all
 identical.
+
+Not checked on the unit: everything above.
+
+### 0.10B
+
+The same firmware as 0.10A in less code. Nothing a user, a SysEx host or the
+log sees changes: the screens, keys, commands and replies, ORDER.TXT and
+lesson files, timing and scoring, and the log events are as in 0.10A. Only
+the version (`0x04A2`, `V0.10B` on the start-up screen and in the hello
+reply) differs.
+
+Code: 22960 bytes from `0x38F00` to `0x3E8B0`, 1172 fewer than 0.10A;
+5968 bytes left below `0x40000`. Where the bytes came from:
+
+| Change | Bytes |
+|---|---|
+| `cbz`/`cbnz` for 111 `cmp rN, #0` + `beq`/`bne` whose flags no path reads | 224 |
+| The role tables (`ROLES`, `BROLES`) as words, the code in bytes 0-2 and the name's offset in byte 3, each name stored once (`rnames`) | 248 |
+| The SysEx handlers: dispatch from a byte table through `tbh` (was 32 compares), the error exits and shared reply ends (`x_rbend`, `x_r14end`, `x_send`) in the middle of the handlers, with seven stations of `b` for the rest, `rackok` for the OK reply start | 320 |
+| Narrow `adds`/`subs`/`muls`/`movs` for 50 wide forms where the flags are dead | 100 |
+| Literal pools placed by dynamic programming over the pool points (236 words, was 254); 32-bit constants into high registers from the pools | 80 |
+| `dig3` (never called) and glyph's double-width path (no caller passes size 2) | 116 |
+| Smaller: `lklocked`, `evbyte`, the field tables next to their users (one assembly pass now), six leaf routines without push/pop, a branch to the next instruction, vkey's swallow branches | 84 |
+
+The flag checks are static: for every `cbz`/`cbnz` and every narrowed
+instruction, each path from it (branches followed to their labels) sets
+the flags before anything reads them, and no routine returns flags. All
+169 `cbz`/`cbnz` in the code pass it.
+
+How identity was shown: each step was built at VER `0x04A1` and
+`test_same.py` compared it with the 0.10A release build: the emulator
+suite, 77 pictures, 160 random play view states, the SysEx session (202
+replies, events, hits, the 5-pin queue, the peripheral SRAM) and the
+training session, all byte for byte. The compacted build at `0x04A1`
+(LDSP_UPD.DAT sha256 `64702480bcbef8ec...`) passes all of it. The build is
+reproducible: the role names had come in set order, now sorted.
+
+Tests added: every card role code and all 209 built-in sample names read
+their role as the Python model does; `test_same.py` also compares the
+training list with each error code (with and without a line) and with no
+lessons (31 screens). Coverage of the patch's instructions over the
+emulator tests and `test_same.py`, measured with unicorn block hooks: 98.0 %
+in 0.10A, 98.7 % in 0.10B. What is not reached is error branches the tests
+do not provoke (a busy card layer, some out-of-range SysEx arguments) and
+strings the disassembly reads as code.
+
+Not checked on the unit: everything above.
+
+### 0.10C
+
+VER `0x04A3` (`V0.10C`). Two reports from playing lesson 1 (`01BEAT`) on the
+unit.
+
+**The bar score switched on and off.** At the end of each bar the kit cell
+showed the bar's result (`0/13 60`) for 2 s (`TRRES`), then `BPM: 60` again
+until the next bar ended. At 60 BPM a 4/4 bar is 4 s, so the line changed
+between the two every 2 s, which reads as blinking. Now the last bar's result
+stays until the next bar's replaces it; before the first bar ends the line is
+`BPM: n` as before. Guided, graduation and free all draw it through `bpmpre`,
+so all three change. One exception is kept: once a graduation has passed, the
+line shows `PASS n` 2 s after each bar's result, as in 0.9A.
+
+**Two pads at once.** The report was that when two pads are due together
+(kick and hi-hat on 1, snare and hi-hat on 2 and 4) one of them does not
+count. No fault was found in the scorer. Each hit goes into the ring on its
+own (`trhit`), and `trtick` matches each one on its own to the nearest step
+and the cell of its own role: no note is used up by an earlier hit, and no
+state is shared between pads. The new test plays 01BEAT in every kind of run,
+with the two hits of a chord in one main-loop pass or in two, in either order,
+0 or 4 ms apart, the hi-hat as pad 8 or as location 14: 13 of 13 on time and
+none wrong in every case. On the unit, the `guided` scenario's injected chords
+(`71`, through the stock handler `0x2B9DA` and `velhook`) also all counted.
+The stock trigger scan (`0x287F2`) calls the input handler once for each
+pending event slot, so two real hits in one timer 1 interrupt each reach
+`velhook`, and `trhit` timestamps each one when it runs. The 0.4A count
+(`hitbpm`), the velocity bars and the metrics take each hit the same way.
+
+What is left, untested on the unit: a real hit the stock scan never delivers
+(nothing of ours sees it, and it does not sound either), or a hit of the pair
+outside the window (min(50 ms, 35 % of a 16th)), which the bar score does not
+count because it counts only hits on time. The metrics (`spadctl metrics`)
+count every hit `velhook` sees per pad, so comparing them with the hits played
+tells the two apart. `scenarios/chords.txt` is the new unit check for the
+injected path: lesson 1 guided, 2 bars with each chord's notes sent back to
+back, every hit on time and none wrong, early or late.
+
+Code: 22968 bytes (8 more), 5960 left below `0x40000`. `test_same.py`
+against 0.10B: with 0.10C built at VER `0x04A2` everything is the same; at
+`0x04A3` the start-up picture and the SysEx session differ (the version in the
+banner and the hello reply). The bar-score change is not in those pictures
+(none is drawn 2 s after a bar), so the emulator tests check it: the result
+steady past 2 s in guided, graduation (not passed) and free, and the next
+bar's result replacing it.
+
+Not checked on the unit: everything above.
+
+### 0.11
+
+VER `0x04B0` (`V0.11`). Metronome help, for a beginner's report: "I lose the
+1, drift off and can't get back, and can't fit in the 50 ms window".
+
+![Count-in, beat on the pads, drift](img/anim-metronome-help.gif)
+
+**The beat on the pads** (`mpulse`, from `trglev`). While the metronome runs,
+a pad that nothing else lights (no hit fading, no loop, no CLK, no guide
+glow) gets `PULSE1` = 12 of the 32 backlight levels for `PULSE_T` = 160 ticks
+(80 ms) after the bar's first beat click, and `PULSE0` = 4 after the other
+beat clicks. The click time is 0.4A's (`VS2 + 56`), the beat `MBEAT` taken
+mod the bar's beats (`nbeats`, the 0.4A rule, now one routine for its four
+readers). Hits and the guide win because the pulse only fills a level of 0.
+Off with the setting, and in a silent bar of the drop-out.
+
+**A louder 1** (`moutb`, `mouts`). How the stock clicks (0.3P, 0.4A): the
+callback `0x2C758` sends `0x91, note, velocity` through `*0x10000A3C`. The
+velocity is `0x34642[level]` (the Level 0..10 of the metronome page, kit
+`+ 0x7ED3`): the same for every click. The note: with the Sound `VOICE`
+(`MSTATE + 5` = 0) beat 1 is `0x15` and beats 2..9 are `0x16`..`0x1D` (the
+voice counting), the clicks between the beats `0x1E`..`0x22`; with the other
+sounds (`METRONOME`, `CLAVES`, `STICKS`, `COWBELL`, `BEEP`) the first click
+is `0x363FE[2 x sound + MSTATE + 3]` and the rest `0x363FE[2 x sound + 1]`, a
+pair per sound (`0x23`/`0x24` ...). So the stock already plays its own sample
+on 1 (accent on: `MSTATE + 3` clear, which every signature 1..9 gives), but
+at the same level. The time signature is the stock's (Options -> Metronome ->
+Time, 1/2 .. 9/16) and is kept; 0.11 adds no signature of its own.
+The callback's eight `ldr r3, [r3]; blx r3` sends (six beat sends: `0x2C796`,
+`0x2C7D4`, `0x2C830`, `0x2C868`, `0x2C8A8`, `0x2C8FE`; two between the beats:
+`0x2C808`, `0x2C8D4`) each become `bl moutb` / `bl mouts`, which change the
+velocity and then load and call the synth's input with the same registers and
+return address. With the accent on, the bar's first beat goes out `ACCENT` =
+40 louder (at most 127) and every other click at most 87, so beat 1 stands out
+at every level: level 6 sends 117 / 77, level 10 127 / 87 (the other clicks
+are quieter than the stock's from level 8 up). Level 0 stays silent. Whether
+the sound engine scales the click with the velocity is not checked on the unit;
+the stock's own level setting goes only through it, so it should.
+
+**The count-in** (`trtick`, `trcnt`). A run already waited for the
+metronome's next bar (0.9). Now it is always a full bar: started on the
+metronome's 1 (as a run that switches it on is), one bar; off the 1, the rest
+of the bar and one bar more. Hits in it are taken (`hits_scored`) and not
+scored. While it lasts, its beat (1 .. the lesson's beats) is drawn twice the
+size (10 x 14 px, the 5x7 font's digit through `fill`) in the kit cell in
+place of the number and the name; the BPM line stays. The beat is in the
+training redraw signature, so the cell changes on each click.
+
+**The drift** (`dradd`, `drclose`, `drtxt`). Two records of a sum of errors
+in ms and a hit count, closed at a bar's end into the bar's hits and mean
+(rounded half away from 0):
+
+- a run (`T_DR`): each hit on a note adds its offset from the step
+  (`trtick`, `r7 / 2 spb`, so the lesson's grid, not the 16th), closed in
+  `trbar`. The kit cell reads `13/13 ▶18 60`: the score, then the drift.
+- free play (`T_FR`): each hit the 0.4A count takes adds its surplus
+  (`hitbpm`); `mcheck` closes it at the bar's first beat click (`mbar`) and
+  asks for a redraw. With no lesson running, the kit cell reads `◀18 96` in
+  place of `BPM: 96` while the last bar had hits.
+
+`◀` (0x80) is early, rushing; `▶` (0x81) late, dragging; `=0` on the beat; at
+most 99. The two arrows are new 5x7 glyphs after the font's 96 (`ptext` takes
+them; `glyph`, which kit names go through, does not). The longest line,
+`128/128 ◀99 280`, fills the 16-byte buffer with its NUL. The records are
+updated with interrupts held off (`cpsid i`): the free one is written from the
+timer 1 interrupt (hits) and the sequencer's (the bar's end).
+
+| | |
+|---|---|
+| ![Late](img/tile-kit-drift.png) | ![Early](img/tile-kit-drift-early.png) |
+| ![Free play](img/tile-kit-free-drift.png) | ![Goal](img/tile-kit-goal.png) |
+
+**The window** (`tolms`, for both the 0.4A count and the training scorer).
+NORMAL is 0.4A's min(50 ms, 35 % of a 16th); TIGHT half of it; EASY
+(420 - 2 x BPM) / 3 ms, at least 40. EASY is the default:
+
+| BPM | 30 | 60 | 96 | 120 | 150 | 200 | 280 |
+|---|---|---|---|---|---|---|---|
+| EASY | 120 | 100 | 76 | 60 | 40 | 40 | 40 |
+| NORMAL | 50 | 50 | 50 | 44 | 35 | 26 | 19 |
+| TIGHT | 25 | 25 | 25 | 22 | 17 | 13 | 9 |
+
+The 0.4A count snaps to the nearest 16th, so where half a 16th is under the
+window (EASY from about 190 BPM) every counted hit is in time. Graduation
+steps the tempo with the window in use; at the goal its 4 passing bars pass
+the lesson (`T_PASS` 1, `PASS`, `t(7, lesson)`) only with NORMAL or TIGHT. In
+EASY they set `T_PASS` 2: `GOAL` in the kit cell, `t(9, lesson)`, event 10's
+bit 11; 4 passing bars at the goal in NORMAL later still pass it.
+
+**The drop-out.** With it on, the clicks of bars 2, 4, 6 ... after the
+metronome starts (`T_BAR`, counted at the bar's first beat click in `mbar`;
+0 after a gap of `MGAP` = 4 s between beat clicks, and from the next bar after a
+run starts) are not sent, and the pads do not pulse in them. So the first two
+bars click, then every other one. The clock, the scoring and the drift go on
+as usual.
+
+**Settings.** The mode screen has a sixth entry, `METRONOME HELP`; Right on it
+opens the settings screen (training mode 5): Up / Down a row, Right its next
+value, Left back to the mode screen. It also shows the window in ms at the
+current tempo. Over SysEx they are globals 18..21 (`42` / `43`, as 0.6's):
+`window` 0 EASY, 1 NORMAL, 2 TIGHT; `pulse` and `accent` 0 on, 1 off (they are
+kept as off flags so a cleared state is the default); `dropout` 0 off, 1 on.
+They live at `TR + 1000..1003` (after the training list, `T_DR` and `T_FR` at
+`TR + 984` and `992`, the settings row and the bar count at `+1004`, `+1005`),
+cleared with a fresh training state, so every power-on starts EASY, pulse on,
+accent on, drop-out off (0.13: pulse and accent off, see there). Keeping them on the card (a line like `@LOCK` in
+ORDER.TXT) was left out: it would need a second parse at start-up and a write
+path for the settings screen, for four values that take a few key presses.
+
+![Settings](img/train-settings.png)
+
+The state reply (`02`) ends with 12 more bytes: window, pulse off, accent
+off, drop-out, the settings row, the bar count, then free play's last bar
+(hits, mean + 8192 as u14) and the run's. `spadctl.py set window
+easy|normal|tight`, `set pulse|accent|dropout on|off`; `state` shows them and
+the drifts, `train state` a `goal` field. `spadtest` sets them (`set window
+easy`) and puts them back after a scenario; `play ... offset MS` keeps its
+offset through the latency correction (before, the correction took it back
+out). `scenarios/metronome.txt` checks the count-in, EASY against NORMAL with
+2 bars played 80 ms late, and the drifts.
+
+Code: 24180 bytes from `0x38F00` to `0x3ED74`, 1212 more than 0.10C; 4748
+bytes left below `0x40000`.
+
+Tests: the window's limits at 30 to 150 BPM in all three, in time at the limit
+and out 1 ms past it, both sides; 80 ms late at 60 BPM in EASY and NORMAL, 30
+ms in TIGHT; guided scoring in each window; the accent's velocities on beat 1,
+other beats, between the beats, a level of 0, the next bar's beat, and off;
+the drop-out on bars 0..4 and 255 and off; the bar count and its reset after a
+gap; free play's drift (mean, reset, redraw, the kit line `◀15 96`, `▶25`,
+`=0`, back to `BPM:` after a bar without hits); the pulse's levels and length,
+a hit over it, the guide winning, none with it off, the metronome off or a
+silent bar; the count-in on and off the metronome's 1, its digits and the
+lesson after it, a hit in it unscored; graduation in EASY (`GOAL`, `t(9)`)
+then NORMAL (`PASS`); the settings screen's keys and picture; SysEx globals
+18..21 and the state reply; a fresh state's defaults. The tests before 0.11
+run with the window NORMAL and the pulse off, as 0.10C behaves; their kit-line
+checks now include the drift.
+
+`test_same.py` against 0.10C, every difference:
+
+- start-up picture and the hello reply: the version;
+- `train-mode.png`, `anim-train-menu.gif`: the sixth entry;
+- `train-grid.png`, `tile-kit-train.png`, `anim-train-guided.gif`,
+  `anim-train-free.gif`: the count-in's big beat, then the drift after the
+  bar's score (all start in the count-in);
+- the six new pictures, which `render_docs.py` also makes from 0.10C (without
+  any of it): `anim-metronome-help.gif`, `train-settings.png`,
+  `tile-kit-drift.png`, `tile-kit-drift-early.png`, `tile-kit-free-drift.png`,
+  `tile-kit-goal.png`;
+- the SysEx session: the state replies 12 bytes longer, the globals reply 21
+  entries, global 18 (a range error before) now set, so one NAK fewer in the
+  metrics summary; with the longer replies, the 5-pin out queue and the 0.6
+  state in the peripheral SRAM (its reply ring and buffers); and the training
+  state's bytes 0.10C does not use (`TR + 992..1001`: free play's drift
+  record from the session's hits, and the pulse setting);
+- the training session: the state reply's 12 bytes; the training state's
+  window, pulse and bar bytes (`TR + 1000`, `1001`, `1005`), which 0.10C did not
+  use.
+
+The 160 random play view states and the 31 training list screens are the
+same. All other pictures are byte for byte the same.
+
+Not checked on the unit: everything above. In particular whether a louder
+velocity makes the click louder, whether the 80 ms pulse is visible at 12
+and 4 of 32 (try 16 and 6), and the first-click flag coming at every bar
+(0.4A); the bar count, the accent and the pulse take the beat mod the bar's
+beats either way.
+
+### 0.12
+
+VER `0x04C0` (`V0.12`). A new play view layout, designed on the user's drafts.
+
+![Play view](img/metronome.png)
+
+**Rows.** Five rows of 24 px (`GY` = `CH` = 24, `CW` = 80). Row 1: Ext1, the
+kit tile, Ext2, 80 wide each; the kit tile spans rows 1 and 2 (`KY` 0, `KH`
+48, inside x 81..159, y 1..47). Row 2: pad 1 and pad 2 either side of it; rows
+3 and 4 pads 3..8 as before; row 5 the hi-hat pedal and Kick, 120 wide each.
+`GRIDLINES` has no line across the kit tile, and `border_seg` the new
+neighbours (Ext1 and pad 1, the kit tile and pads 1, 2, 4).
+
+**Tiles.** Every tile has its text at `L1` = 4 and its bar at `L2` = 14 from
+its top line. No `V:` anywhere: a pad's bar runs from x + 3 to x + 76 (`PBAR`
+70, was 61), the Ext tiles' the same; Kick keeps `Pedal` and its bar where the
+hi-hat's is. Free play's verdict (0.9A, `trvtxt`) is drawn over the bar's left
+end, its 9 x 9 box cleared first. The Ext tiles read like pads: `E1` / `E2`,
+the role of the input hit last (`N/A` with no sample; 0.3S drew the label),
+the tempo or offset right-aligned to x + 77.
+
+**The kit tile**, top to bottom: the number and its arrows (`glyph`, as
+before, y 3), the name (`text`, y 11), the stat line (y 20), the beat circles
+(y 29) and the icons (y 39); inverted as before.
+
+- Stat line: with the metronome on, `120 BPM` (was `BPM: 120`) centred with
+  the up / down arrows. While a lesson runs, the tempo at the left and
+  `bpmpre`'s right part right-aligned: `COUNT n` in the count-in (0.11 drew
+  the beat 10 x 14 in place of the number and the name), the bar's
+  `matched/expected`, `PASS` or `GOAL`. ` BPM` is left out when the two would
+  come closer than a space: past 99 notes a bar at most tempos, or `COUNT n`
+  at 280. While a kit loads, the kit-wide bar is here, as before.
+- Beat circles: one per beat of the stock time signature (`nbeats`, 1..9),
+  the beat of the last beat click (`MBEAT` mod the beats) filled; up to 5
+  beats 7 px circles 12 px apart, 6..9 beats 5 px ones 8 px apart, centred.
+  `MBEAT` is in the redraw signature. Only with the metronome on.
+- Icons, always all four in fixed slots (each centred in a quarter of the
+  tile): the pan mirror (0.8), S+ (0.8A), the lock (0.4), the training target
+  (0.9). Solid when on, dotted (only the pixels whose x + y is even) when off.
+  One table of byte columns and `bmp` replace `mirmark`, `sbmark`, `padlock`
+  and `trmark`.
+
+| | | | |
+|---|---|---|---|
+| ![3/4](img/tile-kit-sig-3-4.png) | ![7/8](img/tile-kit-sig-7-8.png) | ![9/16](img/tile-kit-sig-9-16.png) | ![Icons on](img/tile-kit-marks.png) |
+| ![Count-in](img/tile-kit-count.png) | ![Pass](img/tile-kit-pass.png) | ![Loading](img/tile-kit-loading.png) | ![Off](img/tile-kit.png) |
+
+**The drift** (0.11) is no longer on the screen: the run's and free play's
+records, the state reply and `spadctl.py state` are unchanged. `drtxt` is gone.
+
+**The time signature.** The pulse (`mpulse`), the louder 1 (`moutb`) and the
+bar count already took the beat mod `nbeats`. The count-in did not: its start
+mixed the metronome's beat with the lesson's beats (`MBEAT mod n - SIG`), so
+with another signature the lesson did not start on the metronome's 1, and in
+9/16 from beat 9 there was no count-in at all. It now counts the metronome's
+beats: from its 1 one bar, off it the rest of the bar and one bar more; `trcnt`
+numbers the beats 1 .. `nbeats`. With a lesson in the same signature as the
+metronome nothing changes.
+
+Code: 24084 bytes from `0x38F00` to `0x3ED14`, 96 fewer than 0.11; 4844 bytes
+left below `0x40000`.
+
+Tests: the grid lines (none across the kit tile), the bars from the tile's
+edge, every strip tile's bar and labels, `E1` / `E2` with the role or `N/A`,
+no `V:` on three screens; the stat line in a lesson at its worst cases (280
+`255/255`, 200 `128/128`, 280 `COUNT 4`: ` BPM` left out, inside the tile),
+`PASS`, `GOAL`; circles for 1..9 beats at their first, middle and last beat,
+the redraw on a new beat, none with the metronome off; the four icons on and
+off, each change only in its slot; the count-in, the pulse and the louder 1 in
+3/4, 7/8 and 9/16.
+
+`test_same.py` against 0.11, every difference:
+
+- every picture of the play view (grid, tiles, hotkeys, training grids, all
+  animations but the backlight) and the start-up picture (the version);
+- the 160 random play view states;
+- the SysEx session: the version reply (twice), the same bytes in the 5-pin out
+  queue and the peripheral SRAM's reply copy.
+
+The training list, the mode and settings screens, the home screen's kit line
+and SENS field, the backlight animation and the training session are the same.
+
+Not checked on the unit: everything above.
+
+### 0.12A
+
+VER `0x04C1` (`V0.12A`). A scorer fix found on the unit, and the Ext tiles' number.
+
+**A bar's first notes played early counted in the bar before.** `trtick` reads
+the hit ring once a pass, after the click handling. A hit a few ms before a
+bar's first click (its nearest step the next bar's first) was read before the
+click: matched to the right step, but counted in the bar that was ending
+(capped there at the notes expected), and the next bar missed it. Lesson 1
+played on time with its downbeats a little early read 11/13 a bar, under
+graduation's 90 %, so on the unit (where about half the downbeats land early)
+the tempo never stepped. Free play's bar results had the same error; the
+emulator tests hit 2 ticks after each click, so they never saw it. Since 0.9.
+
+Now such a hit stays in the ring (and out of `hits_scored`) until the click
+comes, and is matched then, in its own bar. Only for the bar's first step,
+only once the run is past its count-in, and only up to 2 beats after the last
+click, so a stopped metronome cannot hold the ring.
+
+The emulator test that shows it: lesson 1 in graduation with the metronome
+started at several of its beats (4/4, 3/4, 7/8, 9/16), every hit 1.5 ms late,
+1.5 ms early and 20 ms early, events in time order. 0.12 scored the last bar
+11/13 with early hits and kept the tempo; 0.12A scores 13/13 every bar and
+steps 60 to 65. The 0.12 count-in change was not the cause: in 4/4 it counts
+as 0.11 did.
+
+**Ext tiles: the velocity.** For a dual-zone pad on Ext 1, the tile reads the
+role of the zone hit last and its velocity as hit: `E1 Snare 96`, then `E1 Rim
+40` once 1B is hit. The velocity is kept unfaded at `TR + 1006` (Ext1) and
+`1007` (Ext2), written by the velocity hook; the bar still fades. The roles
+come from the kit as the pads' do (`prole`, per input and layer); `RIM` is a
+new role code (`Rim`). Kick keeps the hit tempo or offset.
+
+Host: `spadtest.py`'s `sync` waits up to 2 bars + 2 steps + 1 s for the step
+to move, since the count-in can be the rest of a bar and a bar more.
+
+Code: 24212 bytes to `0x3ED94`, 128 more than 0.12; 4716 bytes left.
+
+`test_same.py` against 0.12: the pictures with Ext hits (`hits.png`,
+`tile-ext1-hit.png`, `anim-hits.gif`) and the start-up picture; the random
+play view states (their Ext numbers); in the SysEx session the version reply,
+one byte longer (`0.12A`), so the 5-pin out queue and the reply buffers after
+it are shifted. Everything else is the same.
+
+### 0.13
+
+VER `0x04D0` (`V0.13`). The metronome help's four settings in the stock
+metronome menu, and new power-on values.
+
+**In the menu.** The stock metronome page (Up + Right held, or Options →
+Metronome) has six items: SWITCH, SOUND, TEMPO, LEVEL and the two halves of
+TIME-SIG (cursor `0x100001EC` 0..5). Down past the last one now opens a second
+page with the same title and four more rows, drawn in the stock font at the
+stock positions (labels at x 0, values at x 160, y 40 + 16 per row, the value
+inverted under the cursor):
+
+| Item | Values | Same as |
+|---|---|---|
+| `DROPOUT:` | OFF, ON | METRONOME HELP's drop-out, global 21 |
+| `PULSE:` | OFF, ON | the beat on the pads, global 19 |
+| `ACCENT:` | OFF, ON | the louder 1, global 20 |
+| `WINDOW:` | EASY, NORMAL, TIGHT | the timing window, global 18 |
+
+Right steps a value up, Left down, stopping at the ends. Down after WINDOW goes
+back to SWITCH, Up from SWITCH to WINDOW. The bytes are the ones the training
+mode's METRONOME HELP screen and SysEx use (`TR + 1000..1003`), so the three
+always agree. Nothing is written to the card or the flash.
+
+How: the page's entry (`0x1678A`) ends with its draw request (`bl 0x10934` at
+`0x167B8`); `mmenter` takes that call, puts our Up / Down (`+0x30`, `+0x34`)
+in place of the stock's, and puts the cursor back on SWITCH when it was left
+on one of ours. Up / Down move the cursor 0..9; on 0..5 they install the stock
+item's Left / Right through `0x166BC` as before, on 6..9 ours. The screen
+handler's full draw (`bl 0x1289E` at `0x129EA`) and cursor redraw (`bl 0x128EA`
+at `0x129F6`) go through `mmfull` and `mmcur`, which call the stock routines on
+0..5 and draw our rows on 6..9; crossing between the pages clears the rows'
+bands and draws the other page whole.
+
+**Power-on.** A fresh training state (every power-on) now starts with the
+window EASY, pulse off, accent off and drop-out off: `trget` sets the pulse
+and accent off flags after clearing. Graduation still shows `GOAL` in EASY.
+
+| | |
+|---|---|
+| ![Stock page](img/menu-metro-stock.png) | ![Our page](img/menu-metro-help.png) |
+
+Host: a scenario, `metro-menu`, opens the menu by keys and steps each item
+(see testing.md). The emulator's key model now queues the stock's type 4 for
+a combination held 1.2 s and calls the metronome page's handlers for clicks,
+as `0x14D40` does, so the scenario runs whole there.
+
+Code: 24876 bytes to `0x3F02C`, 664 more than 0.12A; 4052 bytes left.
+
+`test_same.py` against 0.12A: the two pictures of our page (`menu-metro-help`,
+`menu-metro-window`) and the start-up picture; in the SysEx session the
+version reply, one byte shorter (`0.13`), so the 5-pin out queue and the
+buffers after it are shifted. A build of the same code named `0.12A` differs
+from 0.12A only in the two menu pictures. (The SysEx session and the pictures
+set their settings explicitly, so the new power-on values do not show there.)
+
+### 0.14
+
+VER `0x04E0` (`V0.14`). Up + Down gets a third state: full level.
+
+**The cycle.** Each Up + Down press (switched on the press, as since 0.3X)
+steps off → sensitivity boost → full level → off. Full level is the boost
+(`SBON`) with `TR + 1008` (`FV_ON`) set as well (`fvon` tests both, so a fresh
+view state that clears `SBON` also ends full level). The boost stays applied
+under full level, so soft hits still register; what they play at no longer
+depends on it. `TR + 1008` is cleared with a fresh training state
+(`TRCLR11` is now 1016), so full level is off at power-on, like the boost.
+
+**What full level changes.** `velhook` returns 127 for every hit with a
+velocity above 0, on every input (pads 1..8, Ext 1A/1B/2, kick, hi-hat open,
+mid, closed, pedal chick and splash). The stock uses that one value for all
+three sends that follow each velocity call (at `0x2C168`: `0x1C8F4` and
+`0x2DA2C` with `0x90 | channel`, then the sound), so the sample, USB MIDI and
+5-pin MIDI all get 127. The bars, the Ext tiles' numbers and the layer shown
+follow the 127. The hit tempo and the metronome count, the metrics
+(`vel_sum`, `vel_max`) and the hit stream keep the velocity as hit. Training
+scoring takes no velocity (`trhit` records only the input and the time).
+
+**The S+ slot.** The second icon is now a wave, 9x7 on the centre row: flat
+and dotted (off), small (the boost), full height (full level), solid when on.
+The other three icons and the slots are as in 0.12.
+
+| Off | Boost | Full level |
+|---|---|---|
+| ![](img/key-ud-before.png) | ![](img/key-ud-after.png) | ![](img/key-ud-full.png) |
+
+**Kit arrows.** The Left / Right arrows move from beside the number to the
+kit tile's sides: tips at `x + 3` (left) and `x + 76` (right), 4 columns by 7
+rows as before, centred on `y + 10`, between the number and the name. Each
+still shows only toward a kit that exists. While the kit is locked there are
+none (0.4 to 0.13 pointed them in, `>12<`); the padlock icon shows the lock.
+The number and the name stay centred on their lines.
+
+| Unlocked | Locked | First kit |
+|---|---|---|
+| ![](img/key-lr-after.png) | ![](img/key-lrlock-after.png) | ![](img/tile-kit-first.png) |
+
+**SysEx.** `30` (boost) takes and reports 0 off, 1 the boost, 2 full level;
+3 or more is out of range. The state reply's boost byte and event 3 report the
+same 0..2. `spadctl.py boost on|off|full`; scenario steps `set boost full` and
+`expect boost == full`. The runner already puts `boost` back as it was.
+
+Code: 25052 bytes to `0x3F0DC`, 176 more than 0.13; 3876 bytes left.
+
+`test_same.py` against 0.13: every picture with the kit tile (the S+ slot is a
+wave now, the arrows moved) and `start.png`; the random play view states for the same
+reason; in the SysEx session only the version (`0.14`, the same length as
+`0.13`, so nothing is shifted).
+
+### 0.15
+
+VER `0x04F0` (`V0.15`). The kit tile (80x48 at x 80, y 0) gets the user's
+layout; nothing outside it changes.
+
+| Rows (y +) | What |
+|---|---|
+| 3..9 | the number and the name on one line, `15 SALAMNDR` (one 3 px space), centred, in the proportional 5x7 font; the arrows at the edges |
+| 14..20 | with the metronome on: `120 BPM` centred, no up / down arrows; in a lesson `120 BPM` from x + 3 and the result, `COUNT n`, `PASS` or `GOAL` right-aligned to x + 77; while a kit loads, the kit bar |
+| 24..29 | a circle per beat of the stock time signature, current beat filled |
+| 34..44 | four 11x11 icons at x + 7, 25, 44, 62 |
+
+- **One line.** The number (no leading zero) and up to 8 letters of the name
+  are written into a buffer and centred with `pcentre`. The widest line the
+  tile can get, `99 ` and eight of the widest glyph, is checked against the
+  room between the arrows, so no name is ever cut or overlaps them.
+- **Arrows.** The same 4-column triangles, tips at x + 1 and x + 78, centred on
+  y + 6; only toward a kit that exists, none while locked (as 0.14).
+- **BPM line.** The up / down arrows are gone. A lesson's left part moved from
+  x + 2 to x + 3 and the right edge from x + 78 to x + 77, so ` BPM` is now
+  left out one case sooner: `120 COUNT 2` in a count-in at 120 BPM (it was
+  `120 BPM COUNT 2`).
+- **Circles.** Always 6 px circles 8 px apart, centred as in the mock
+  (`x + 40 - (8 (n - 1) + 5) / 2`), for 1 to 9 beats.
+- **Icons.** `icon11` draws an 11x11 bitmap as two byte-column strips (rows
+  0..7, 8..10). Each icon has an on and an off bitmap in the table (`I11`,
+  `i11off`): off keeps every other pixel along straight runs and every pixel
+  with no straight neighbour; the mirror has its own off picture. The
+  sensitivity slot shows `w0` (off), `w1` (boost) or `w2` (full level). The
+  7x7 and 9x7 icons and the `dotted` drawing they used are no longer drawn.
+
+| Idle | Metronome | Lesson |
+|---|---|---|
+| ![](img/tile-kit.png) | ![](img/tile-kit-metronome.png) | ![](img/tile-kit-train.png) |
+
+Code: 25116 bytes to `0x3F11C`, 64 more than 0.14; 3812 bytes left.
+
+`test_same.py` against 0.14: every picture with the kit tile, `start.png` and
+the random play view states; in the SysEx session only the version reply
+(`0.15`).
+
+### 0.15A
+
+The same firmware as 0.15 in less code. Nothing a user, a SysEx host or the
+log sees changes: the screens, keys, commands and replies, events, the hit
+stream, the state, metrics and training replies are as in 0.15. Only the
+version (`0x04F1`, `V0.15A` on the start-up screen and in the hello reply)
+differs.
+
+Code: 24436 bytes to `0x3EE74`, 680 fewer than 0.15; 4492 bytes left below
+`0x40000` (was 3812). Where the bytes came from (each step measured on the
+build before it, so pools and alignment make them approximate):
+
+| Change | Bytes |
+|---|---|
+| `arrow` gone: the kit arrows are the font's `0x80` / `0x81` glyphs (the same 4-column triangles) drawn with `bmp`. Its up / down code had no caller since 0.15 dropped the BPM arrows | 176 (with the next two) |
+| `bmp` without the dotted flag (`0x100`, no caller since the 7x7 and 9x7 icons went) | |
+| `glyph` folded into `textl` (its one caller, the start-up Src line), each glyph's five columns through `bmp`; the capitals-only `text` entry (no caller) and `glyph`'s clamp of characters past `0x7F` (the line has none) gone | |
+| The icon table holds the nine bitmaps the tile shows (`I11USED`), not twelve: w0 on, w1 off and w2 off were never drawn. The sensitivity slot's index is 2 + the level; no 0/1 normalising after `pmon` and `lklocked`, which give 0 or 1 | 88 |
+| Ext1 and Ext2 tiles in one loop (they differ only in constants that follow from the tile's number) | 128 |
+| The pedal tile's `Pedal` label and bar frame drawn once before its three forms (loading, SWITCH, VARIABLE), which drew it each; nothing else they draw touches those rows | 60 |
+| `ldchunk`: the streaming file's chunks read / total, written out twice (`kitprog`, `lstate`) and once more in `ldots` | 56 |
+| The pedal tile's two threshold ticks in a loop | 40 |
+| `vg_hsel`: the VARIABLE pedal tile's word inverted for a state, shared by the stock state and `trhh` | 24 |
+| The metronome menu's labels 9 bytes apart (16 in 0.13) | 28 |
+| The kit name copied in one loop (0.15 measured its length first) | 12 |
+| `cbz`/`cbnz` for about 35 more `cmp rN, #0` + `beq`/`bne` (the 0.10B flag check: no path reads the flags), 2 narrow forms | 76 |
+
+Considered and left: working out the off bitmaps at run time (the offpix
+rule) would now save only the lock's and the target's (44 bytes), about what
+the code to derive them costs; a cleaned-up lowercase font is not possible,
+as `ptext` draws a kit name's lowercase letters from it.
+
+How identity was shown: the compacted source built at 0.15's VER `0x04F0`
+passes `test_same.py` against the 0.15 build with no difference at all (90
+pictures, 160 random play view states, the SysEx session's 215 messages, the
+5-pin queue and the peripheral SRAM, the training session and list). At
+`0x04F1`, `test_same.py` against 0.15 differs only in `start.png` (the
+version line) and in the session's two hello replies (`0.15A`, a byte
+longer), which shifts what follows them in the 5-pin out queue and the reply
+ring in the peripheral SRAM. Coverage over `test_same.py` (unicorn block
+hooks): every new or changed routine runs; what is not reached is as before
+(error branches, strings the disassembly reads as code). The build is
+reproducible: two builds give the same bytes.
+
+Not checked on the unit: everything above.
+
+### 0.16
+
+VER `0x0500` (`V0.16`). Forgiving training, for players starting out or with
+limited fine motor control. Everything outside a lesson run is as in 0.15A,
+except the window's new default, which the 0.4A count outside training also
+uses.
+
+**The window GENTLE** (`tolms`). Twice EASY: 2 x max(40, (420 - 2 x BPM) / 3)
+ms, so at least 80 ms. It is `S_WIN` = 3 (`W_GENTLE`), after TIGHT, so EASY,
+NORMAL and TIGHT keep their SysEx values (global 18 now takes 0..3):
+
+| BPM | 30 | 60 | 96 | 120 | 150 | 200 | 280 |
+|---|---|---|---|---|---|---|---|
+| GENTLE | 240 | 200 | 152 | 120 | 80 | 80 | 80 |
+| EASY | 120 | 100 | 76 | 60 | 40 | 40 | 40 |
+
+The scorer matches a hit to the nearest step first, so the window that takes
+effect is never more than half a step (at 60 BPM: 125 ms for 16ths, 250 ms for
+8ths). The 0.4A count snaps to the nearest 16th, so from about 60 BPM every hit
+it counts is in time in GENTLE.
+
+- **Power-on.** `trget`'s fresh state sets `S_WIN` to 3 with the pulse and accent
+  off flags. Settings are still not stored: every power-on starts GENTLE.
+- **The metronome menu.** `WINDOW:` shows GENTLE, EASY, NORMAL, TIGHT, wide to
+  tight; Right steps toward TIGHT, Left toward GENTLE, stopping at the ends.
+  Each item's table byte now holds an offset `k` and the value shown is
+  `(byte + k) & max`: the off flags (`k` 1, max 1) show as before, the window
+  (`k` 1, max 3) shows byte 3 first. 0.13 had an off-flag bit there and the
+  window shown as stored.
+- **METRONOME HELP.** Right cycles the window 0, 1, 2, 3, 0 (EASY, NORMAL,
+  TIGHT, GENTLE, EASY), so from the power-on GENTLE it goes wide to tight as
+  well. The value strings gain `GENTLE`.
+
+| | |
+|---|---|
+| ![Our page](img/menu-metro-help.png) | ![WINDOW, Right once](img/menu-metro-window.png) |
+
+**Graduation** (`trgrad`). 4 passing bars in a row step the tempo `GRAD_STEP` =
+2 BPM up (was 5), capped at the goal. The tempo never goes down: 0.9A to 0.15A
+stepped it 5 down after 2 bars under 60 %, not below the start; now a bar that
+does not pass only starts the count of 4 again, at the same tempo, and `T_LOW`
+(the state reply's `low_streak`) stays 0. A bar passes with at least 90 % of its
+notes on time and at most 10 % wrong, or in GENTLE `GRAD_PASS_G` = 70 % and
+`GRAD_WRONG_G` = 20 %. 70 % takes 3 of 4 quarter notes, 10 of 13 notes of lesson
+1. At the goal, 4 passing bars set `PASS` with NORMAL or TIGHT and `GOAL` with
+GENTLE or EASY (the 0.11 rule, `S_WIN - 1 < 2`).
+
+**Double hits** (`trdbl`, `trrole`). A hand that shakes or bounces can land a
+second hit on the same pad a few tens of ms after the first. 0.15A scored it as
+another hit on the same step (on time, capped at the notes expected) or, past
+half a step, as a wrong one. Now, in every kind of run, a hit is not scored when
+an earlier hit on the same role was scored at most min(`DBL_MS` = 60 ms, a third
+of the lesson's step) before it. It is still taken (`hits_scored` counts it), and
+it is not wrong, not on time, early or late, not in the drift, and gets no free
+play verdict. Only scoring looks at it: the sound, the pad light, the hit tempo,
+the metrics and the hit stream are as before.
+
+The limit: a bounce or a shake of the hand lands within a few tens of ms, while
+a real second note on a pad is a whole step after the first (250 ms for 16ths
+at 60 BPM). How far apart doubles really come on the unit is not measured yet. A third of a
+step keeps fast notes scored where a step is short: 16ths at 200 BPM are 75 ms
+apart, so there the limit is 25 ms. A flam on one pad (grace then main within
+the limit) scores once. The hi-hat's three zones are one role (HH), as the
+scorer takes them.
+
+How: the hit ring's entries (`T_HITS`, 8 x 8 bytes) keep their spare byte 6
+(`T_DBLF`); the scorer sets it to 1 for a double and 0 for a hit it went on to
+score. `trdbl` looks at the other seven entries for one with `T_DBLF` 0, the same
+role and a time 0..limit ticks before. Entries not yet read are later, so their
+difference wraps past the limit; the writer (`trhit`) never touches byte 6. The
+limit is measured from the last scored hit, so in a run of three hits 40 ms
+apart the third (80 ms after the first) is scored. A hit the 0.12A rule leaves in
+the ring for the next click is checked again when it is read, with the same
+answer.
+
+**No out-of-time inversion in a lesson** (`oot`). The 0.3P flash inverts a pad
+cell or an Ext / Kick tile for 150 ms after a hit out of the window, whenever the
+metronome runs. During a lesson (training mode 4) that read as a failure flash on
+every hit off the beat, and it is the same inversion the guide uses for a Kick or
+Ext note that is due. `oot` gives the flag to the screen as 0 while a lesson
+runs; the three readers (`vgrid`'s pad cells, `trflash` for the strips,
+`vbcell` for the borders between inverted cells) go through it. The flag itself
+is set as before, so the metrics' out-of-time count and the hit stream are
+unchanged. Free play's verdict letters (`E`, `L`, `X`) stay: they are that mode's
+purpose. Missed notes never flashed anything; the bar's score has been steady
+since 0.10C (no blinking `0/13`), and a test now checks a missed bar's `1/6`
+across `TRRES`.
+
+**Host.** `spadctl.py set window gentle`, `state` shows `GENTLE`; `spadtest`
+takes `set window gentle`. `scenarios/graduation.txt` expects 2 BPM; `metro-menu`
+steps Left past EASY to GENTLE; `smoke` expects `0.16`.
+
+Code: 24532 bytes from `0x38F00` to `0x3EED4`, 96 more than 0.15A; 4396 bytes
+left below `0x40000`.
+
+Tests: the GENTLE model (30 to 280 BPM) and the 0.4A count at its limit; guided
+scoring in GENTLE at 60 BPM (200 ms early and late on time, 201 out) and 120 BPM
+(120 / 121), EASY 101 ms late; the settings screen's GENTLE and `+-152 MS` at 96
+BPM, Right to EASY; the menu's power-on GENTLE, Right to EASY, NORMAL, TIGHT and
+clamped, Left on GENTLE clamped; power-on globals 18..21 raw 3 1 1 0; graduation
+60 to 70 in 2 BPM steps (NORMAL, EASY, GENTLE), `PASS` / `GOAL`, missed bars at
+64 and at the goal keep the tempo, `T_LOW` 0; GENTLE passing 3 of 4 (75 %),
+failing 1 of 4, 5 notes with 1 wrong passing and 2 wrong failing, NORMAL with 1
+wrong failing; doubles at 59 / 61 ms, a triple, on a pad with no note, kick +
+snare together, the hi-hat's zones, at 200 BPM 20 / 30 ms, in wait for me, the
+velocity hook passing both hits on, the bar counting the kick once; out-of-time
+flags set in a lesson with no inversion of the pad or the Kick tile, and both
+inverted with training off; a missed bar's result steady. Older tests: the
+graduation ones now expect 2 BPM steps and no step down, the wait-for-me hits
+are 150 ms apart (5 ms apart was a double), the menu and settings tests start
+from GENTLE where they start from power-on.
+
+`test_same.py` against 0.15A: `start.png` (the version), `menu-metro-help.png`
+and `menu-metro-window.png` (they start from the power-on state: `WINDOW:
+GENTLE`, then EASY after one Right), `anim-train-free.gif` (free play's hits off
+the beat no longer invert their cells); in the SysEx session the version reply,
+one byte shorter (`0.16`), so the 5-pin out queue and the reply buffers after it
+are shifted. A build of the same code numbered `0x04F1` (`0.15A`) differs from
+0.15A only in those three pictures: the SysEx session, the training session and
+list and the 160 random play view states are the same (their settings are set
+explicitly, so the new power-on window does not show there).
+
+Not checked on the unit: everything above.
+
+### 0.17
+
+VER `0x0510` (`V0.17`). NOTES: a lesson's pattern played as quarters, 8ths or
+16ths, so a rudiment written once (one step per stroke) can be practised at
+each note value. The lesson format is unchanged; [lessons.md](lessons.md#notes-one-pattern-as-quarters-8ths-or-16ths-017)
+has an example.
+
+**The setting.** `S_NOTES` (`TR + 1009`): 0 as written, 1 `1/4`, 2 `1/8`, 3 `1/16`.
+It is cleared with a fresh training state, so every power-on starts as written.
+The mode screen has a seventh entry, `NOTES`, with its value at x 80; Right on
+it steps the value (wrapping) and starts the demo again. The entries are now 11
+px apart from y 28 (13 from 30 before), so seven fit above the hint line. Over
+SysEx it is global 22 (0..3), so the globals reply has 22 entries.
+
+![Mode screen](img/train-mode.png)
+
+**The steps** (`trnotes`, called by `trdemo` and `trgo`, so by every demo and
+run start, including `train start` over SysEx). The loader keeps the lesson's
+own GRID in `W_GRID` (`TR + 1010`). As written, `T_GRID` is that; otherwise
+`T_GRID` = beats << (n - 1) (1, 2 or 4 steps a beat). `T_SPB` = `T_GRID` /
+beats, and `T_NBARS` = `T_NSTEPS` / gcd(`T_NSTEPS`, `T_GRID`): the bars until the
+pattern and the bar line start together again (as written: the lesson's bars).
+Everything that times or scores a step already took `T_SPB`, `T_GRID`, `T_NBARS`
+and `tridx` (the step mod `T_NSTEPS`), so the demo, the guide (a beat ahead),
+the hi-hat and Kick / Ext cues, the scorer, the 0.12A early-downbeat rule, the
+count-in and graduation follow without change. The beat circles show the
+metronome's beats, which the bar keeps.
+
+| Lesson | As written | `1/4` | `1/8` | `1/16` |
+|---|---|---|---|---|
+| 4 steps, GRID 4 in 4/4 (a rudiment) | 4 a bar, 1 bar | 4, 1 | 8, 1 (twice) | 16, 1 (4 times) |
+| 16 steps, GRID 16 | 16, 1 | 4, 4 | 8, 2 | 16, 1 |
+| 12 steps, GRID 12 (triplets) | 12, 1 | 4, 3 | 8, 3 | 16, 3 |
+| 6 steps, GRID 6 in 3/4 | 6, 1 | 3, 2 | 6, 1 | 12, 1 |
+
+**A bar's notes** (`trexp`). 0.9 to 0.16 counted each bar's expected notes at
+load into `T_BEXP` (4 bytes, `MAXBARS`). A re-timed lesson can run to many more
+bars (two bars of 16ths at `1/4` are 8), so `trbar` now counts them at the bar's
+end: the roles with a note on each of its `T_GRID` steps, through `tridx`. As
+written that is the same count; the load-time loop is gone and `T_BEXP` is
+unused.
+
+**The kit tile.** While a run is on and NOTES is set, the stat line reads
+`60 1/8` in place of `60 BPM`, and leaves the value out where it leaves ` BPM`
+out (the result would come closer than a space). The tile's text buffer grew
+from 16 to 20 bytes so `280 1/16` and `128/128` both fit.
+
+**Host.** `spadctl.py set notes as_written|1/4|1/8|1/16` and `get globals`; the
+runner takes `set notes ...` and puts it back. `scenarios/notes.txt` starts
+lesson 1 at `1/4` and `1/16` and checks the steps a bar in `train state`.
+
+Code: 24744 bytes to `0x3EFA8`, 212 more than 0.16; 4184 bytes left below
+`0x40000`.
+
+Tests: steps a bar, a beat and bars for four lessons at each value; the step
+a beat and 1/4 or 3/4 into it at each value; scoring at `1/16` (16 / 16, every
+other 8 / 16) and `1/4` (4 / 4, 16ths off the beats early or late); each bar's
+expected notes for a lesson looped over 4 bars; the guide at `1/4`; the kit
+tile's `60 1/16`, `60 1/4`, `60 BPM` as written and the crowded case; the mode
+screen's NOTES entry, its values and the demo restarting in them; the demo at
+`1/4`; graduation at `1/4`; global 22 and `train start` applying it; the
+`notes` scenario; the 9 starter rudiments (lessons 1 to 9) at each value, every
+stroke played on its step until the pattern meets the bar line again (3 bars
+for the 6- and 12-stroke ones at 1/4, 1/8 and 1/16): every bar's notes on time,
+none wrong. Older tests: the globals reply has 22 entries, the mode
+screen's entries are 11 px apart, the runner's put-back list includes `notes`.
+
+`test_same.py` against 0.16: `start.png` (the version), `train-mode.png` and
+`anim-train-menu.gif` (the seventh entry, the entries 11 px apart); in the
+SysEx session the version reply (`0.17`, the same length) and the globals
+replies, one entry longer, so the 5-pin out queue and the reply buffers after
+them differ; in the training session the replies are the same and the training
+state differs only in its bytes: `T_BEXP` is no longer written and `W_GRID` is.
+The 160 random play view states and the 31 training list screens are the same.
 
 Not checked on the unit: everything above.
 

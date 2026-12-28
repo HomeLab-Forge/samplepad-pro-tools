@@ -1,0 +1,6 @@
+# Lesson 8: the five stroke roll, one step per stroke: L L R R L, then a rest of
+# three steps to fill the bar. Two doubles and a single to end on.
+NAME=FIVE LLRRL
+BPM=40-70
+SIG=4/4 GRID=8
+SN : xxxxx---

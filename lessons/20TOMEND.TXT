@@ -1,0 +1,11 @@
+# Lesson 20: the beat of lesson 13, the last 8th of each bar moved to a tom:
+# tom 1, tom 2, floor tom, then the snare.
+NAME=TOM ENDINGS
+BPM=40-90
+SIG=4/4 GRID=8
+HH : xxxxxxx- | xxxxxxx- | xxxxxxx- | xxxxxxx-
+SN : --x---x- | --x---x- | --x---x- | --x---xx
+T1 : -------x | -------- | -------- | --------
+T2 : -------- | -------x | -------- | --------
+FT : -------- | -------- | -------x | --------
+KK : x---xx-- | x---xx-- | x---xx-- | x---xx--

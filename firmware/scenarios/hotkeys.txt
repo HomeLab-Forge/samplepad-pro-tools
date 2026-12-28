@@ -5,9 +5,11 @@ set boost off
 set mirror off
 set lock off
 set grid off
-# Up + Down: S+ (sensitivity +3) on, and off again
+# Up + Down: S+ (sensitivity +3) on, then full level (0.14: every hit at 127), then off again
 press up+down
 expect boost == on within 500
+press up+down
+expect boost == full within 500
 press up+down
 expect boost == off within 500
 # Left + Right short: the pan mirror

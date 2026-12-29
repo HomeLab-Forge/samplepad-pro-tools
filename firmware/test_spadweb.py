@@ -441,8 +441,10 @@ def test_server():
     check('SSE: the kit list', k and [x['name'] for x in k['kits']][:3] + [len(k['kits'])], ['BIGRUSTY', 'DRSKIT', 'MULDJORD', 11])
     ul = ev.wait(lambda e: e['type'] == 'unit_lessons')
     check('SSE: the unit\'s lesson list', ul and (len(ul['lessons']), ul['lessons'][0]['name']), (24, 'SINGLES L . R .'))
-    check('connect: each pad\'s note read for "Hear it"', link.pad_notes,
-          {'CR': 49, 'RD': 51, 'T1': 48, 'T2': 45, 'FT': 43, 'KK': 36, 'SN': 38, 'HH': 42, 'E1': 60, 'E2': 62})
+    check('connect: each pad\'s note read for "Hear it", its role from the note (closed hat first)', link.pad_notes,
+          {'CR': 49, 'RD': 51, 'T1': 48, 'T2': 45, 'FT': 43, 'KK': 36, 'SN': 38, 'HH': 42})
+    check('connect: roles from the kit\'s notes, not from pad numbers', (link.loc_role[1], link.loc_role[6], link.loc_role[15]),
+          ('CR', 'KK', 'HH'))
     se = ev.wait(lambda e: e['type'] == 'settings')
     check('SSE: settings: voice on, calm, no speaker, no AI', se and (se['voice'], se['often'], se['speech'], se['ai_available']),
           (True, 'calm', False, False))
@@ -456,7 +458,7 @@ def test_server():
     def sent(path, body):
         u.raw.clear()
         code, out = post(port, path, body)
-        cmds = [r for r in u.raw if r[3] not in (C.CMD['state'], C.CMD['getglob'], C.CMD['tstate'])]
+        cmds = [r for r in u.raw if r[3] not in (C.CMD['state'], C.CMD['getglob'], C.CMD['tstate'], C.CMD['getpad'])]
         return code, out.get('ok'), [C.tohex(m) for m in cmds]
     H = lambda *a: C.tohex(C.build(*a))
     check('POST notes 1/8 -> set global 22 = 2', sent('/api/notes', {'value': '1/8'}), (200, True, [H('setglob', 22, 0, 2)]))

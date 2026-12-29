@@ -435,17 +435,26 @@ class Link:
             self.state['window'] = 'GENTLE'
         self.jam.set_metro(self.state['metro'], self.state['tempo'], self.state['beats'])
         self.publish_state()
+        if getattr(self, 'roles_kit', None) is not None and st['kit'] != self.roles_kit:
+            self.read_pad_notes()                          # a new kit: its layout may differ
         return st
 
     def read_pad_notes(self):
-        """The MIDI note each pad answers to (the home screen's NOTE field), for "Hear it"."""
-        self.pad_notes = {}
-        for role, loc in (('CR', 1), ('RD', 2), ('T1', 3), ('T2', 4), ('FT', 5), ('KK', 6), ('SN', 7), ('HH', 15),
-                          ('E1', 9), ('E2', 11)):
+        """The MIDI note of every location in the kit (the home screen's NOTE field). Each location's role follows
+        from its note (spadjam.NOTE_ROLE), so a layout change needs only the kit; "Hear it" plays each role on the
+        first location that has it, pads first."""
+        self.pad_notes, self.loc_role = {}, {}
+        for loc in (15, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11, 17):   # the closed hat first for HH
             try:
-                self.pad_notes[role] = C.decode_pad(self.u.ask('getpad', loc))['note']
+                note = C.decode_pad(self.u.ask('getpad', loc))['note']
             except C.SpadError:
-                pass
+                continue
+            role = J.NOTE_ROLE.get(note)
+            if role is None:
+                continue
+            self.loc_role[loc] = role
+            self.pad_notes.setdefault(role, note)
+        self.roles_kit = self.state.get('kit')
 
     def publish_settings(self):
         c = self.coach
@@ -732,14 +741,14 @@ class Link:
             self.coach.session.cursor -= n
 
     def on_hit(self, h, t):
-        role = LOC_ROLE.get(h['loc'])
+        role = getattr(self, 'loc_role', {}).get(h['loc']) or (LOC_ROLE.get(h['loc']) if not getattr(self, 'loc_role', None) else None)
         ev = {'loc': h['loc'], 'name': C.LOCS[h['loc'] - 1] if 0 < h['loc'] <= len(C.LOCS) else str(h['loc']),
               'role': role, 'vel': h['vel'], 'layer': h['layer'], 'counted': h['counted'],
               'out_of_time': h['out_of_time'], 'count': h['count'], 'count_name': C.count_name(h['count']),
               'surplus_ms': h['surplus_ms'], 't': self.ms(t)}
         tr = self.train
         if not (tr and tr['mode'] == 'run') and self.now() >= self.hear_until:
-            self.jam.hit(t, h['loc'], h['vel'], h['counted'], h['count'], h['surplus_ms'])
+            self.jam.hit(t, h['loc'], h['vel'], h['counted'], h['count'], h['surplus_ms'], role=role and role[:2])
         if h['counted'] and h['loc'] not in (16,):
             k = self.clock.hit(h, t)
             if tr and tr['mode'] == 'run' and tr['steps_per_bar'] and tr['kind'] != 'wait':

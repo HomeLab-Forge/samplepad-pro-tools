@@ -52,7 +52,7 @@ encouraging tips into your headphones through the Aux In: [docs/coach.md](docs/c
 
 `firmware/spadweb.py` serves a training screen for a tablet on a stand at the kit, made for players starting out or
 with limited fine motor control: [docs/web.md](docs/web.md). It also passes the unit's MIDI to a DAW on the
-sequencer port "SamplePad Forge", and can reach the unit over the network when it sits on an iPad in another room.
+sequencer port "SamplePad Forge" (and, with snd-virmidi, on a rawmidi port for DAWs that list only those), and can reach the unit over the network when it sits on an iPad in another room.
 
 | | |
 |---|---|

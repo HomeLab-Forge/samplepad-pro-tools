@@ -50,6 +50,7 @@ python3 firmware/spadweb.py --cert cert.pem --key key.pem              # HTTPS (
 | `--source` | `auto` | where the unit is: `auto` (its USB port, else a sequencer port whose name has `--seq-match`), `raw` (USB only), `seq:NAME` (the sequencer port whose name has NAME); see "In another room" |
 | `--seq-match` | `SamplePad` | for `--source auto`: what the network port's name has |
 | `--no-seq` | off | no "SamplePad Forge" port for a DAW and no network source |
+| `--daw-raw TEXT` | `VirMIDI` | keep "SamplePad Forge" linked both ways to the sequencer port whose name has TEXT (snd-virmidi's rawmidi device, for a DAW that opens only rawmidi devices); empty: no link |
 | `--log FILE` | `spadweb-log.jsonl` | one JSON line per practice run (Progress and Today read it) |
 | `--cert`, `--key` | none | serve HTTPS |
 | `--coach` and its speech options | off | the practice coach inside, see below |
@@ -201,6 +202,12 @@ the unit is offline.
 spadweb holds the unit's own MIDI port, so a DAW cannot open it at the same time. Instead spadweb offers an ALSA
 sequencer port, **"SamplePad Forge"** (client "SamplePad Forge"): in the DAW, pick it as the MIDI input (and output,
 to play the unit's pads from the DAW) instead of the SamplePad's own port.
+
+Some DAWs list only rawmidi devices, not sequencer ports: Bitwig on Linux is one, and shows the SamplePad's own port as
+busy. For them, load the kernel's virtual rawmidi module, `snd-virmidi` (`modprobe snd-virmidi midi_devs=1`, or at
+boot from `/etc/modules-load.d`). It adds a rawmidi device "VirMIDI N-0" whose other side is a sequencer port of the
+same name. spadweb finds that port, connects "SamplePad Forge" to it both ways, and looks again every 5 seconds, so a
+module loaded later is picked up. In the DAW, pick "VirMIDI N-0" as the input and output.
 
 - Everything the unit sends goes through except SysEx: notes on and off, CC, aftertouch, program change, pitch bend,
   clock. The firmware's SysEx (replies, state, the debug log) is left out, so the DAW sees plain MIDI. A thread of its

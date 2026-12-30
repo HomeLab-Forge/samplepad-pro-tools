@@ -1413,6 +1413,9 @@ def main(argv=None, opener=None):
                          'seq:NAME (the sequencer port whose name has NAME, e.g. an rtpmidid session)')
     ap.add_argument('--seq-match', default='SamplePad', help='for --source auto: the network port\'s name has this')
     ap.add_argument('--no-seq', action='store_true', help='no "SamplePad Forge" port for a DAW, no network source')
+    ap.add_argument('--daw-raw', default=Q.RAW_MATCH,
+                    help='keep the DAW port linked to the sequencer port whose name has this (snd-virmidi\'s "VirMIDI", '
+                         'which a DAW that opens only rawmidi devices can use); empty: no link')
     ap.add_argument('--log', default='spadweb-log.jsonl', help='practice runs as JSON lines (default spadweb-log.jsonl)')
     ap.add_argument('--cert', help='serve HTTPS with this certificate (PEM)')
     ap.add_argument('--key', help='the certificate\'s private key (PEM)')
@@ -1465,6 +1468,7 @@ def main(argv=None, opener=None):
     jam = J.Jam(lessons, ai=ai, ai_every=a.ai_every, clean=lambda t, recent: K.clean_tip(t, recent))
     say = lambda t: print(t, flush=True)
     bridge = None if a.no_seq else Q.open_bridge(say)
+    rawlink = Q.RawLinker(bridge.seq, a.daw_raw, say).start() if bridge and a.daw_raw else None
     scan_seq = None if a.no_seq or a.source == 'raw' else Q.seq_scanner(say)
     link = Link(hub, opener or port_opener(a.midi_port, a.source, a.seq_match, scan_seq,
                                            bridge.from_unit if bridge else None),
@@ -1482,6 +1486,8 @@ def main(argv=None, opener=None):
         print('spadweb: stopping', flush=True)
     finally:
         stop(srv, link, hub)
+        if rawlink:
+            rawlink.close()
         if bridge:
             bridge.close()
         if speaker:

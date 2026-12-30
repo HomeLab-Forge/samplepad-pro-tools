@@ -27,6 +27,12 @@ TAKE_BARS = 8                                         # a jam take: up to this m
 DOUBLE_S = 0.06                                       # the same pad again within this: a double, not a note
 ROLE = {1: 'CR', 2: 'RD', 3: 'T1', 4: 'T2', 5: 'FT', 6: 'KK', 7: 'SN', 8: 'HH', 9: 'E1', 10: 'E1', 11: 'E2',
         12: 'KK', 13: 'HH', 14: 'HH', 15: 'HH', 17: 'CR'}   # the hi-hat pedal (16) is not a note
+# A pad's role from the note its kit gives it: core16 bank B (52-67, the card kits) over General MIDI (35-51, the
+# factory kits). The stick click (56, sidestick) has none: it is not scored.
+NOTE_ROLE = {35: 'KK', 36: 'KK', 37: 'SN', 38: 'SN', 39: 'SN', 40: 'SN', 41: 'FT', 42: 'HH', 43: 'FT', 44: 'HH',
+             45: 'T2', 46: 'HH', 47: 'T2', 48: 'T1', 49: 'CR', 50: 'T1', 51: 'RD',
+             52: 'CR', 53: 'KK', 54: 'KK', 55: 'CR', 57: 'SN', 58: 'SN', 59: 'SN', 60: 'HH', 61: 'HH', 62: 'HH',
+             63: 'RD', 64: 'T1', 65: 'T2', 66: 'FT', 67: 'CR'}
 ROLE_ORDER = ['CR', 'RD', 'HH', 'T1', 'T2', 'SN', 'FT', 'KK', 'E1', 'E2']
 NAMES = {'CR': 'crash', 'RD': 'ride', 'HH': 'hi-hat', 'T1': 'tom 1', 'T2': 'tom 2', 'SN': 'snare', 'FT': 'floor tom',
          'KK': 'kick', 'E1': 'ext 1', 'E2': 'ext 2'}
@@ -358,8 +364,8 @@ class Jam:
     def set_metro(self, on, tempo=None, beats=4):
         self.metro = (tempo, beats) if on and tempo else None
 
-    def hit(self, t, loc, vel, counted=False, count=0, surplus_ms=0):
-        r = ROLE.get(loc)
+    def hit(self, t, loc, vel, counted=False, count=0, surplus_ms=0, role=None):
+        r = role if role is not None else ROLE.get(loc)
         if r is None:
             return
         for pt, pr, *_ in reversed(self.hits):       # a double: the same pad within 60 ms counts once

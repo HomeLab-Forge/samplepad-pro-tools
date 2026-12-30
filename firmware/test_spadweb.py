@@ -441,8 +441,10 @@ def test_server():
     check('SSE: the kit list', k and [x['name'] for x in k['kits']][:3] + [len(k['kits'])], ['BIGRUSTY', 'DRSKIT', 'MULDJORD', 11])
     ul = ev.wait(lambda e: e['type'] == 'unit_lessons')
     check('SSE: the unit\'s lesson list', ul and (len(ul['lessons']), ul['lessons'][0]['name']), (24, 'SINGLES L . R .'))
-    check('connect: each pad\'s note read for "Hear it"', link.pad_notes,
-          {'CR': 49, 'RD': 51, 'T1': 48, 'T2': 45, 'FT': 43, 'KK': 36, 'SN': 38, 'HH': 42, 'E1': 60, 'E2': 62})
+    check('connect: each pad\'s note read for "Hear it", its role from the note (closed hat first)', link.pad_notes,
+          {'CR': 49, 'RD': 51, 'T1': 48, 'T2': 45, 'FT': 43, 'KK': 36, 'SN': 38, 'HH': 42})
+    check('connect: roles from the kit\'s notes, not from pad numbers', (link.loc_role[1], link.loc_role[6], link.loc_role[15]),
+          ('CR', 'KK', 'HH'))
     se = ev.wait(lambda e: e['type'] == 'settings')
     check('SSE: settings: voice on, calm, no speaker, no AI', se and (se['voice'], se['often'], se['speech'], se['ai_available']),
           (True, 'calm', False, False))
@@ -456,7 +458,7 @@ def test_server():
     def sent(path, body):
         u.raw.clear()
         code, out = post(port, path, body)
-        cmds = [r for r in u.raw if r[3] not in (C.CMD['state'], C.CMD['getglob'], C.CMD['tstate'])]
+        cmds = [r for r in u.raw if r[3] not in (C.CMD['state'], C.CMD['getglob'], C.CMD['tstate'], C.CMD['getpad'])]
         return code, out.get('ok'), [C.tohex(m) for m in cmds]
     H = lambda *a: C.tohex(C.build(*a))
     check('POST notes 1/8 -> set global 22 = 2', sent('/api/notes', {'value': '1/8'}), (200, True, [H('setglob', 22, 0, 2)]))
@@ -1168,6 +1170,23 @@ def demo_feed(path):
                                                    separators=(',', ':')) + ';\n')
 
 
+def test_run_take_window_gap():
+    """A run longer than the take window whose window would start on a bar with no hits (the crash of 2026-12-29)."""
+    unit = FakeUnit()
+    hub, op, link, srv, port = setup([unit])
+    try:
+        link.tr = None
+        bar = {'ms': 1000.0, 'lb': 0, 'w': 100.0, 'hits': [[0.0, 'HH', 90]]}
+        last = 45
+        link.take_bars = {k: dict(bar, lb=k % 4) for k in range(3, last + 1) if k != last - T.MAX_RUN_BARS + 1}
+        link.run_geom = {'spb': 8, 'bars': 4, 'beats': 4, 'file': 1, 'kind': 'grad', 'window': 1, 'bpm': 60}
+        take = link.run_take({'id': 'gap', 'name': 'n', 'lesson': LESSONS[0]['name'], 'notes': []})
+        check('take after a gap at the window start', take is not None, True)
+        check('take starts on the first bar with hits', take and len(take['bars']), T.MAX_RUN_BARS - 1)
+    finally:
+        srv.shutdown()
+
+
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--demo-feed']:
         demo_feed(sys.argv[2])
@@ -1175,7 +1194,7 @@ if __name__ == '__main__':
     if sys.argv[1:2] == ['--serve']:
         serve(int(sys.argv[2]), sys.argv[4] if sys.argv[3:4] == ['--log'] else None)
         sys.exit(0)
-    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay, test_voice):
+    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay, test_voice, test_run_take_window_gap):
         t()
     print('ALL PASS' if not fails else '%d FAILED' % fails)
     sys.exit(1 if fails else 0)

@@ -73,12 +73,15 @@ check('pad: decode', C.decode_pad([1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127,
 check('pad values: pan L2, R4, C, tune -4, mode LOOP, level 9', [C.pad_value(f, v) for f, v in (('pan', 'L2'), ('pan', 'R4'), ('pan', 'C'), ('tune', '-4'), ('mode', 'loop'), ('level', '9'))],
       [62, 68, 64, 60, 2, 9])
 check('locations', (C.location('1'), C.location('kick'), C.location('HH_PEDAL')), (1, 12, 16))
-g = [22] + sum((C.u14(v) for v in [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1, 0, 1, 0, 1, 2]), [])
+g = [23] + sum((C.u14(v) for v in [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1, 0, 1, 0, 1, 2, 3]), [])
 gl = C.decode_globals(g)
 check('globals: decode', (gl['metro_sound'], gl['tempo'], gl['hh_open'], gl['rx_channel'], gl['auto_shutdown']), (2, 120, 100, 16, 1))
 check('globals: shown as the unit shows them', [C.show_global(i, gl[n]) for i, (n, _, _) in enumerate(C.GLOBALS)],
       ['CLAVES', '120', '7', '4', '4', 'NEXT KIT', 'PREV KIT', 'CLICK', '100', '20', 'ALL', '10', 'YES', 'NO', 'RECEIVE', '4', '15 MIN',
-       'EASY', 'OFF', 'ON', 'ON', '1/8'])
+       'EASY', 'OFF', 'ON', 'ON', '1/8', 'WEAK'])
+check('globals (0.18): the velocity curve from names: linear 0, soft 1, vsoft 2, weak 3, full 4 (global 23); a 0.17 reply has none',
+      ([C.global_value('vcurve', v) for v in ('linear', 'soft', 'vsoft', 'weak', 'full')], 'vcurve' in C.decode_globals([22] + [0] * 44)),
+      ([(23, 0), (23, 1), (23, 2), (23, 3), (23, 4)], False))
 check('globals (0.11): the metronome help from names: window tight, pulse off, accent on, dropout on; a 0.10 reply has none of them',
       ([C.global_value(n, v) for n, v in (('window', 'tight'), ('window', 'easy'), ('pulse', 'off'), ('accent', 'on'), ('dropout', 'on'))],
        'window' in C.decode_globals([17] + g[1:1 + 2 * 17]) or 17),
@@ -185,7 +188,7 @@ check('lesson files (0.10): every starter lesson parses, steps = grid x bars, ev
 VERBS = set(T.VERBS)
 sc = {n: T.parse(open(T.find(n)).read()) for n in T.names()}
 check('scenarios (0.10A, 0.10C chords, 0.11 metronome, 0.13 metro-menu, 0.17 notes): the eleven, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
-      (['chords', 'free', 'graduation', 'guided', 'hotkeys', 'metro-menu', 'metronome', 'notes', 'smoke', 'solo', 'training-menu'], []))
+      (['chords', 'ext1', 'free', 'graduation', 'guided', 'hotkeys', 'metro-menu', 'metronome', 'notes', 'smoke', 'solo', 'training-menu'], []))
 check('scenario text (0.10): comments, blank lines, the restore section', T.parse('# x\npress up\n\nwait 10  # ms\nrestore:\nset tempo 90\n'),
       ([(2, ['press', 'up']), (4, ['wait', '10'])], [(6, ['set', 'tempo', '90'])]))
 check('values (0.10): on/off as 1/0, numbers, words', [T.literal(x) for x in ('on', 'OFF', '-3', 'list', '0.10')], [1, 0, -3, 'list', '0.10'])

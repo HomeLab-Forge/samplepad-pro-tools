@@ -1,0 +1,17 @@
+# The Ext 1 tile (0.18). With a dual-zone pad on Ext 1 (head and rim on its two channels) the tile keeps the
+# head's role as its title, marks the zone hit last (H, R; a rimshot, both zones within 30 ms, both) and shows the
+# head's and the rim's velocities on two bars. With a single-zone input on Ext 1 it is the 0.17 tile. Compare the
+# screenshots with docs/img/tile-ext1-*.png. The runner puts the play view back as it was.
+expect train.mode == off
+set grid on
+metrics reset
+hit ext1a 96
+expect metrics.ext1a_hits == 1 within 500
+screenshot ext1-head
+hit ext1b 40
+expect metrics.ext1b_hits == 1 within 500
+screenshot ext1-rim
+beat ext1a,ext1b every 4 for 1 bars vel 100
+expect metrics.ext1a_hits >= 5 within 3000
+expect metrics.ext1b_hits >= 5 within 3000
+screenshot ext1-rimshot

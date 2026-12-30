@@ -55,7 +55,8 @@ every step passed and everything was put back. Screenshots go to
 | Scenario | Checks |
 |---|---|
 | `smoke` | reads only: version, state (waits up to 15 s for a kit load), training mode, keys, one screenshot |
-| `hotkeys` | Up + Down three times (S+, full level, off), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off |
+| `hotkeys` | Up + Down five times (0.18: the velocity curve round, Soft to Full and back to Linear), Up + Down held 1 s twice (S+ on, off), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off; the curve put back |
+| `ext1` | 0.18: a head hit, a rim hit and a bar of rimshots on Ext 1, each counted in `metrics`, a screenshot after each; with a dual-zone pad on Ext 1 the screenshots show the H / R markers and the two bars |
 | `training-menu` | Left + Down held opens the list, Down / Up move, Right opens the mode screen, GUIDED started by Right, Left + Down held stops it |
 | `guided` | `train start 12 guided`, 2 bars of lesson 12 (basic rock) played on time: hits scored, at least 20 on time, none wrong |
 | `chords` | `train start 12 guided`, 2 bars of lesson 12 with each step's notes sent back to back (kick + hi-hat, snare + hi-hat): at least 24 hits scored and on time, none wrong, early or late |
@@ -171,7 +172,7 @@ Hits sound on the unit as real ones do.
 ## Without the unit
 
 `test_forge_patch.py` runs every scenario whole on the emulated unit (`guided`,
-`graduation`, `chords`, `notes`, `metronome` and `free` with the starter lessons of `lessons/` on its card),
+`graduation`, `chords`, `notes`, `metronome`, `ext1` and `free` with the starter lessons of `lessons/` on its card),
 through a transport that feeds the USB ring and runs the main loop and the
 metronome's clicks as time passes, and checks that a failed step stops the
 run and everything is put back. The timed ones (`guided`, `graduation`,

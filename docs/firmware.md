@@ -3126,6 +3126,131 @@ The 160 random play view states and the 31 training list screens are the same.
 
 Not checked on the unit: everything above.
 
+### 0.18
+
+VER `0x0520` (`V0.18`). Up + Down gets two jobs: a short press steps a
+velocity curve, a long one switches S+. The kit tile's icons grow to 13x13
+and get a fifth slot for the curve. A dual-zone pad on Ext 1 gets its own
+tile.
+
+**The keys.** Up + Down is still read from the scanner's raw key bits (0.3X),
+and `SBARM` still swallows the release clicks. A press begins when both keys
+are down and `SBARM` has run out (`TR + UD_F` bit 0, `now()` in `UD_T`).
+
+- Held `UDLONG` ticks (1 s, as the kit lock): S+ switches, once a press, while
+  still held. On the home screen with the view off, the SENS field is redrawn
+  at once, as before.
+- Let go sooner (either key up): the curve steps, Linear → Soft → Very soft →
+  Weak → Full → Linear (`vcstep`).
+
+0.3X to 0.17 switched on the press itself. Both are off at power-on: S+ as
+before, the curve (`TR + VC`, 0.14's full-level byte) with a fresh training
+state (`TRCLR11` is now 1020).
+
+**The curves.** `velhook` gives the sound, both MIDI outs, the bars and the
+layer the curve's value, as 0.14's full level did; the hit tempo, metrics,
+the hit stream and training keep the velocity as hit. 0 stays 0. The shaped
+curves are the usual floor-and-exponent pad curve: `floor + (127 - floor) x (v / 127) ^
+exponent`, rounded, 1..127. They are precomputed into one 384-byte table
+(`VCTAB_BIN`, 128 bytes a curve).
+
+| Curve | Floor | Exponent | 1 → | 32 → | 64 → | 127 → |
+|---|---|---|---|---|---|---|
+| Linear | | | 1 | 32 | 64 | 127 |
+| Soft | 25 | 0.5 | 34 | 76 | 97 | 127 |
+| Very soft | 45 | 0.4 | 57 | 92 | 107 | 127 |
+| Weak | 60 | 0.35 | 72 | 101 | 113 | 127 |
+| Full | | | 127 | 127 | 127 | 127 |
+
+S+ is no longer a level of the same switch: it is the trigger scan's
+sensitivity, on or off, whatever the curve.
+
+**The icons.** Five 13x13 slots at x + 4, 19, 34, 49 and 64 (2 px apart, 3 px
+from the tile's lines), rows y + 33..45: the mirror, S+, the lock, the
+training target, the curve (`icon13`, `I13USED`). The first four have an on
+and an off (dotted) bitmap. S+ is rising bars with an arrow again. The curve
+slot shows the curve's shape filled under it. These shapes are drawn
+exaggerated so the five read apart; they are not the curves themselves. A
+pixel is lit when at least half of its 8x8 sub-samples lie under the shape.
+
+| Off | S+ on | Soft | Full |
+|---|---|---|---|
+| ![](img/key-ud-before.png) | ![](img/key-udhold-after.png) | ![](img/key-ud-after.png) | ![](img/key-ud-full.png) |
+
+**A dual-zone Ext 1** (the user's design). This applies when Ext 1's rim
+(input 9) plays a sample, the same test `prole` uses for `N/A` (`e1dual`), and
+the kit is loaded. Otherwise the tile is 0.17's.
+
+- Line 1 is the head's role (input 8) from x + 3, with no `E1`. It never
+  changes with the zone. The last hit's velocity is right-aligned, as 0.12A.
+- Line 2 has `H` and `R` at x + 4 and x + 14. Each is inverted in an 8x9 box
+  (rows 13..21) when that zone was hit last (`TR + EXM`). A zone hit `EXRS`
+  ticks (30 ms) or less after the other is a rimshot, and both are marked.
+- Then come two bars, x + 23..76, each 4 rows outlined with a 2-row fill, 1
+  row apart. The head's (rows 13..16) shows `VS + 40`, now the head alone. The
+  rim's (rows 18..21) shows `TR + RIMV`, which fades as the strips do.
+- Free play's verdict is drawn over the bars at x + 25.
+
+While the kit loads, the tile is the loading one (`E1` and the zone's role, as
+before). The rim's hits go to `RIMV`, not `VS + 40`, also for a single-zone
+input, where they play nothing anyway.
+
+| Head | Rim | Rimshot |
+|---|---|---|
+| ![](img/tile-ext1-head.png) | ![](img/tile-ext1-rim.png) | ![](img/tile-ext1-rimshot.png) |
+
+**SysEx.**
+
+- `30` (boost) takes and reports 0 or 1; 2, 0.14's full level, is out of range
+  now. Event 3 and the state reply's boost byte are 0 or 1.
+- The curve is global 23 (`vcurve`, 0..4), so the globals reply has 23
+  entries.
+- The state reply ends with the curve, one byte more.
+
+On the host: `spadctl.py boost on|off`, `set vcurve linear|soft|vsoft|weak|full`
+and `state` (its `vcurve`). The runner takes `set vcurve ...` and puts it back.
+Two scenarios cover it: `hotkeys` steps the curve round and holds Up + Down for
+S+, and `ext1` is new.
+
+Code: 25660 bytes to `0x3F33C`, 916 more than 0.17; 3268 bytes left below
+`0x40000`. `check_refs` now allows keystone's error on a firmware call up to
+4096 bytes (it was 2048). Keystone is that far out on calls past `0x3E800`;
+`fix_abs_calls` encodes every such call again by hand either way.
+
+**Tests:**
+
+- the three curve tables against the formula (rounded half up) at every velocity,
+  and Linear and Full;
+- every input at Full gives 127 to the stock, while the stream, metrics and
+  training keep the velocity as hit;
+- pad 3 at four velocities under each curve, the rim under Soft, and S+ alone
+  not touching the velocity;
+- Up + Down short in both orders, the curve wrapping, one tick short of 1 s,
+  held 1 s and held 3 s (one switch), the stale-HELD logs, and no event at all;
+- S+ held with the view off (the SENS field) and with the kit locked; the S+
+  event;
+- the five icon slots' places, every curve bitmap and its redraw;
+- the dual-zone tile: the markers after a head hit, a rim hit, a rimshot and a
+  rim alone after it, the bars' rows and widths, the title through it all, and
+  the single-zone fallback;
+- SysEx boost 0 / 1 / range, global 23 and the state reply's curve, and the
+  power-on state;
+- the `hotkeys` and `ext1` scenarios whole.
+
+`test_same.py` against 0.17 shows these differences:
+
+- every picture with the kit tile (the icons) and the Ext 1 pictures of a
+  dual-zone kit;
+- the random play view states;
+- in the SysEx session, the version, the state replies (one byte longer) and
+  the globals reply (one entry longer), so the 5-pin out queue and the reply
+  buffers after them;
+- in the training session, the replies after a state query.
+
+The training state and the training list screens are the same.
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

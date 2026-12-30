@@ -529,10 +529,10 @@ regs = m.run(ENT['vel'])
 check('vel: hi-hat input 12 returns the value, pads untouched', (regs[0], bytes(m.mu.mem_read(B.VS + 8, 8))), (50, bytes([127, 0, 0, 0, 0, 99, 0, 1])))
 for inp, v in ((8, 11), (9, 12), (10, 13), (11, 14), (13, 15), (16, 16)):
     m.vel_ret = v; m.mu.mem_write(P + 0x20C, bytes([inp])); m.run(ENT['vel'])
-check('vel: strip groups Ext1 (8, 9), Ext2 (10), Kick (11), HHat (12..16) at VS + 40..43, last hat input at + 44',
-      bytes(m.mu.mem_read(B.VS + 40, 5)), bytes([12, 13, 14, 16, 16]))
+check('vel: strip groups Ext1 (8; 0.18: 9, the rim, at TR + RIMV), Ext2 (10), Kick (11), HHat (12..16) at VS + 40..43, last hat input at + 44',
+      (bytes(m.mu.mem_read(B.VS + 40, 5)), m.mu.mem_read(B.TR + B.RIMV, 1)[0]), (bytes([11, 13, 14, 16, 16]), 12))
 m.vel_ret = 9; m.mu.mem_write(P + 0x20C, bytes([17])); m.run(ENT['vel'])
-check('vel: input 17+ stores nothing', bytes(m.mu.mem_read(B.VS + 40, 5)), bytes([12, 13, 14, 16, 16]))
+check('vel: input 17+ stores nothing', (bytes(m.mu.mem_read(B.VS + 40, 5)), m.mu.mem_read(B.TR + B.RIMV, 1)[0]), (bytes([11, 13, 14, 16, 16]), 12))
 
 # 10d. drawing
 def grid(vels=SAMPLE_VEL, sens=SAMPLE_SENS):
@@ -737,7 +737,7 @@ check('kit cell: the number is drawn clear ("16" at x 114..124, y + 3..9)', any(
 def line1(m): return [x for x in range(B.KAL + 4, B.KAR - 3) if any(not px(m, x, y) for y in range(KY + 3, KY + 10))]
 def oneline(t): w = pw(t); x0 = KX + 1 + (CW - 1 - w) // 2; return list(range(x0, x0 + w))
 check('kit cell (0.15): the number and the name on one line, "16 SMDRUMS" centred, rows y + 3..9', (min(line1(m)), max(line1(m))), (oneline('16 SMDRUMS')[0], oneline('16 SMDRUMS')[-1]))
-check('kit cell (0.15): metronome off -> nothing under the line down to the icons', all(px(m, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 11, B.ICON11_Y)), True)
+check('kit cell (0.15): metronome off -> nothing under the line down to the icons', all(px(m, x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 11, B.ICON13_Y)), True)
 check('kit cell: lines around it stay single', (px(m, KX, KY + 13), px(m, KX + CW, KY + 13), px(m, 120, KY), px(m, 120, KY + KTH)), (1, 1, 1, 1))
 check('kit cell: nothing outside it inverted', (px(m, KX - 1, KY + 13), px(m, KX + CW + 1, KY + 13), px(m, 120, KY + KTH + 1)), (0, 0, 0))
 # a kit switch redraws the number and name
@@ -868,7 +868,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -1021,7 +1021,13 @@ HB = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5; HW = 113 - HB
 STRIP = {'Ext1': (0, 0, 3, PB, 77), 'Ext2': (2 * CW, 0, 3, PB, 77), 'Kick': (120, 4 * CH, HB, HW, 115), 'HHat': (0, 4 * CH, HB, HW, 115)}
 SB = PB
 def sbar(m, k): x0, y0, bx, w, _ = STRIP[k]; return sum(px(m, x0 + bx + 2 + i, y0 + L2 + 3) for i in range(w))
-m = grid(); m.mu.mem_write(B.VS + 40, bytes([127, 0, 64, 127])); draw(m)
+def single(m):   # 0.18: Ext 1 single-zone: its rim (input 9) a card input with no layer (N/A), so the 0.17 tile
+    m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 9 + 0xd, b'\1')
+    m.mu.mem_write(KIT + 0x1000 + 0x88 * 9 + 0x6C + 0x1D, b'\0'); m.mu.mem_write(KIT + 0x1000 + 0x88 * 9 + 0x6C + 0x44 + 0x1D, b'\0')
+EZ, EZY = B.EZ, B.EZY
+def ezbars(m): return [sum(px(m, EZ[2] + 1 + i, EZY + 1 + 5 * k) for i in range(EZ[3] - EZ[2] - 1)) for k in (0, 1)]   # 0.18: head, rim
+def ezmarks(m): return [int(all(px(m, EZ[i] - 1 + dx, EZY + dy) for dx, dy in ((0, 0), (7, 0), (0, 8), (7, 8)))) for i in (0, 1)]
+m = grid(); single(m); m.mu.mem_write(B.VS + 40, bytes([127, 0, 64, 127])); draw(m)
 check('strips: bars Ext1 127 full, Ext2 0 empty, Kick 64', [sbar(m, k) for k in ('Ext1', 'Ext2', 'Kick')], [PB, 0, 64 * HW // 127])
 check('strips: bar outlines from x0 + 3 (Ext) or after Pedal to x0 + 76 (Ext) / x0 + 116, 7 rows',
       [(px(m, x0 + bx, y0 + L2 + 3), px(m, x0 + bx + w + 3, y0 + L2 + 3), px(m, x0 + bx + w + 3, y0 + L2), px(m, x0 + bx + w + 3, y0 + L2 + 6), px(m, x0 + bx + w + 3, y0 + L2 + 7))
@@ -1110,8 +1116,8 @@ check('strips while loading: the bar outlines where the loaded bars are', [(px(m
 check('strips while loading: the hi-hat tile has no OPN MID CLS and no ticks', (any(px(m, x, STRIP['HHat'][1] + L1 + y) for x in range(LO, 116 - LFW - 4) for y in range(7)), any(px(m, x, STRIP['HHat'][1] + L2 + 7) for x in range(HB + 1, 116))), (False, False))
 def l1left(m, k): x0, y0, *_ = STRIP[k]; return cols(m, x0 + 3, y0 + L1, 33)
 before = [l1left(m, k) for k in STRIP]
-m.mu.mem_write(KIT + 8, b'\3'); draw(m)
-check('strips while loading: line 1 left (role or label) the same as once loaded', ([any(c) for c in before], [l1left(m, k) for k in STRIP]), ([True] * 4, before))
+m.mu.mem_write(KIT + 8, b'\3'); single(m); draw(m)
+check('strips while loading: line 1 left (role or label) the same as once loaded (0.18: Ext 1 single-zone; a dual-zone one drops E1 once loaded)', ([any(c) for c in before], [l1left(m, k) for k in STRIP]), ([True] * 4, before))
 m.mu.mem_write(KIT + 8, b'\2'); draw(m)
 m = grid(); loading(m, 9, 1, 5, 10)
 for i in range(8, 17): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')
@@ -1122,7 +1128,9 @@ m = grid(); loading(m, 9, 0, 5, 10)
 m.mu.mem_write(KIT + 0x1000 + 0x88 * 9 + 0x6C + 0x1D, b'\1'); draw(m)
 check('strips while loading: an input with no layers does not count (8 empty, 9 A half) = 50 %', lbar(m, 'Ext1'), SB // 2)
 m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.VS + 40, bytes([127] * 4)); draw(m)
-check('strips: loaded -> the velocity bar in the same place, the tempo field back', (lbar(m, 'Ext1'), l1(m, 'Ext1', 'A..')), (SB, False))
+check('strips: loaded -> (0.18: a dual-zone Ext 1) its two bars, the head\'s full, the tempo field back', (ezbars(m), l1(m, 'Ext1', 'A..')), ([EZ[3] - EZ[2] - 1, 0], False))
+single(m); draw(m)
+check('strips: loaded, single-zone -> the velocity bar in the same place', lbar(m, 'Ext1'), SB)
 
 # 0.3K: the name shows the layer the last hit played (stock 0x2B518: a layer plays when present, not failed
 # and the velocity is within its range at *(kit + 4) + 0x26 + 4 x input: A min, A max, B min, B max);
@@ -1173,9 +1181,11 @@ check('tempo: HITWIN after the hit it reads 0 and the grid redraws', (tempo(m, 3
 m = grid(); named(m, 8, b'SM_CR2_A'); named(m, 9, b'SM_CHN_A')
 for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 9, 5000); hitat(m, 8, 6000); draw(m)
-check('tempo: Ext1 inputs 8 and 9 share one tempo; the role is the input hit last; the tile shows its velocity (0.12A: 80; was the tempo)', (tempo(m, 8), shows(m, 0, 'Crash 2', x0=0, right=77 - pw('80') - 4, left=EL, y=L1), right(m, 0, '80', x0=0, y=L1, r=77)), (120, drawn('Crash 2'), True))
+check('tempo: Ext1 inputs 8 and 9 share one tempo; the role is input 8\'s (0.18: dual-zone; 0.12A to 0.17: the input hit last); the tile shows its velocity (0.12A: 80; was the tempo)', (tempo(m, 8), shows(m, 0, 'Crash 2', x0=0, right=77 - pw('80') - 4, left=3, y=L1), right(m, 0, '80', x0=0, y=L1, r=77)), (120, drawn('Crash 2'), True))
 hitat(m, 9, 7000); draw(m)
-check('tempo: ...and follows input 9', (shows(m, 0, 'China', x0=0, right=77 - pw('80') - 4, left=EL, y=L1), rd(m.mu, B.VS2 + 55, '<B')), (drawn('China'), 9))
+check('tempo: ...and stays input 8\'s after input 9 (0.18: a dual-zone Ext 1\'s title never changes)', (shows(m, 0, 'Crash 2', x0=0, right=77 - pw('80') - 4, left=3, y=L1), rd(m.mu, B.VS2 + 55, '<B')), (drawn('Crash 2'), 9))
+single(m); hitat(m, 8, 7200); hitat(m, 9, 7300); draw(m)   # single-zone (input 9 N/A): the 0.12A tile, the role of the zone hit last
+check('tempo: single-zone Ext 1 (0.18): the role follows the input hit last, as 0.12A to 0.17', shows(m, 0, 'N/A', x0=0, right=77 - pw('80') - 4, left=EL, y=L1), drawn('N/A'))
 hitat(m, 10, 7000); hitat(m, 10, 8000); hitat(m, 11, 7000); hitat(m, 11, 7500)
 check('tempo: Ext2 group 9, Kick group 10', (tempo(m, 9), tempo(m, 10)), (120, 240))
 before = bytes(m.mu.mem_read(B.VS2, 64)); hitat(m, 12, 9000); hitat(m, 16, 9500)
@@ -1473,35 +1483,49 @@ check('boost off: the scan reads the table value (0x27E62: r6 for channel r2; 0x
 # whether or not the stock queues an event for it (on home it queued none: 0.3V never fired on the unit)
 def keys(m, *ks): m.mu.mem_write(B.KEYS, bytes([sum(1 << k for k in ks)]))
 def sbon(m): return m.mu.mem_read(B.SBON, 1)[0]
-def combo(m, first, second, typ=2, held=None, event=True):
+def vc(m): return m.mu.mem_read(B.TR + B.VC, 1)[0]
+def combo(m, first, second, typ=2, held=None, event=True, hold=None):
+    """0.18: one Up+Down press, short (no time passes) or held `hold` ticks: (the event as the stock gets it, S+ and the
+    curve while still held, S+ and the curve once let go, the release click, SBARM after it); time moves on"""
+    t0 = tnow(m)
     keys(m, first); loop(m, 1)
     keys(m, first, second)
     pressed = key(m, typ, second, first if held is None else held) if event else None
-    loop(m, 1); mid = sbon(m)
-    loop(m, 3); keys(m, first); loop(m, 2)
-    still = sbon(m)                                # held on, then one key up: no second switch
+    loop(m, 1)
+    if hold is not None: at(m, t0 + hold)
+    loop(m, 3); mid = (sbon(m), vc(m))
+    keys(m, first); loop(m, 2)
+    still = (sbon(m), vc(m))                       # one key up: let go (a short press steps the curve here)
     keys(m); m.mu.mem_write(B.HELD, bytes([5])); loop(m, 1)
     click = key(m, 1, first, 5)                    # the release click the scanner queues: swallowed
     loop(m, B.SBHOLD)
+    if hold is not None: at(m, t0 + hold + 50)
     return pressed, mid, still, click, m.mu.mem_read(B.SBARM, 1)[0]
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-check('boost: Down with Up held: swallowed, on at once, once per press, release click swallowed, re-armed after', combo(m, UP, DOWN), (bytes([2, 0xFF]), 1, 1, bytes([1, 0xFF]), 0))
+at(m, 20000); loop(m, 1)
+check('0.18 Up+Down short: Down with Up held: swallowed, nothing while held, the curve steps to Soft once let go, S+ untouched, release click swallowed, re-armed after',
+      combo(m, UP, DOWN), (bytes([2, 0xFF]), (0, 0), (0, 1), bytes([1, 0xFF]), 0))
+check('0.18 Up+Down short: Up with Down held (the other order): Very soft', combo(m, DOWN, UP)[2], (0, 2))
+check('0.18 Up+Down short: Weak, Full, then Linear again (wrapping)', [combo(m, UP, DOWN)[2][1] for _ in range(3)], [3, 4, 0])
+check('boost off: SARR still mirrors the table after the curve steps', sarr(m), TABV)
+check('0.18 Up+Down held 1 s (UDLONG): S+ on while still held, the curve untouched, once per press, release click swallowed, re-armed after',
+      combo(m, UP, DOWN, hold=B.UDLONG), (bytes([2, 0xFF]), (1, 0), (1, 0), bytes([1, 0xFF]), 0))
 check('boost on: +3 levels (6 raw), at most level 8 (28); values outside 14..28 untouched; the table unchanged',
       (sarr(m), [m.mu.mem_read(B.SENSTAB + 8 * ch + 1, 1)[0] for ch in range(17)]), ([boosted(v) for v in TABV], TABV))
 check('boost on: the scan reads the boosted value', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 3, 7)] + [scanread(m, 0x28462, 0x2846A, 7, 1, 1)], [20, 26, 28, 22])
-def sblvl(m): return sbon(m) + (sbon(m) and m.mu.mem_read(B.TR + B.FV_ON, 1)[0])   # 0.14: 0 off, 1 boost, 2 full level
-check('boost: Up with Down held (the other order): 0.14: full level, the boost stays on', combo(m, DOWN, UP) + (sblvl(m),), (bytes([2, 0xFF]), 1, 1, bytes([1, 0xFF]), 0, 2))
-check('boost: a third press: off (0.14: off -> boost -> full level -> off)', (combo(m, UP, DOWN)[1:3], sblvl(m)), ((0, 0), 0))
+check('0.18 Up+Down one tick short of 1 s: a short press (the curve steps), S+ stays on', combo(m, DOWN, UP, hold=B.UDLONG - 1)[1:3], ((1, 0), (1, 1)))
+check('0.18 Up+Down held 1 s again: S+ off, the curve stays Soft', combo(m, DOWN, UP, hold=B.UDLONG)[1:3], ((0, 1), (0, 1)))
 check('boost: off again, SARR back to the table', sarr(m), TABV)
-check('boost: a long hold (type 4) of Up+Down is swallowed too', combo(m, UP, DOWN, typ=4)[:2], (bytes([4, 0xFF]), 1))
+check('0.18 Up+Down held 3 s: S+ switches once only', combo(m, UP, DOWN, hold=3 * B.UDLONG)[2], (1, 1))
+combo(m, UP, DOWN, hold=B.UDLONG)   # S+ off
+check('boost: a long hold (type 4) of Up+Down is swallowed too', combo(m, UP, DOWN, typ=4)[:3], (bytes([4, 0xFF]), (0, 1), (0, 2)))
 # the unit's 0.3V log: 0x0102 (Down second) with HELD left at Left, 0x0002 (Up second) with HELD at Right; both keys
-# physically Up+Down must switch the boost, never the view (V) or the metronome (U)
+# physically Up+Down must step the curve, never the view (V) or the metronome (U)
 nv, nu = VS(m, 4), VS(m, 32)
-check('boost: log sequence 0x0102 with a stale HELD (Left): the boost (0.14: on to full level), not the view', combo(m, UP, DOWN, held=LEFT)[:3] + (VS(m, 4), sblvl(m)), (bytes([2, 0xFF]), 1, 1, nv, 2))
-combo(m, UP, DOWN)   # full level -> off
-check('boost: log sequence 0x0002 with a stale HELD (Right): the boost, not the metronome', combo(m, DOWN, UP, held=RIGHT)[:3] + (VS(m, 32),), (bytes([2, 0xFF]), 1, 1, nu))
-check('boost: no event at all (Up/Down not held keys on the page): still switched by the key bits (0.14: on to full level)', (combo(m, UP, DOWN, event=False)[1:3], sblvl(m)), ((1, 1), 2))
-combo(m, UP, DOWN, event=False); combo(m, UP, DOWN, event=False); keys(m)   # off, then back on for the kit-switch checks
+check('boost: log sequence 0x0102 with a stale HELD (Left): the curve (0.18), not the view', combo(m, UP, DOWN, held=LEFT)[:3] + (VS(m, 4),), (bytes([2, 0xFF]), (0, 2), (0, 3), nv))
+check('boost: log sequence 0x0002 with a stale HELD (Right): the curve, not the metronome', combo(m, DOWN, UP, held=RIGHT)[:3] + (VS(m, 32),), (bytes([2, 0xFF]), (0, 3), (0, 4), nu))
+check('boost: no event at all (Up/Down not held keys on the page): still read from the key bits (0.18: the curve wraps to Linear)', combo(m, UP, DOWN, event=False)[1:3], ((0, 4), (0, 0)))
+combo(m, UP, DOWN, event=False, hold=B.UDLONG); keys(m)   # S+ back on for the kit-switch checks
 check('boost: Down+Right (the stock Save, type 4) passes untouched; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
 m.mu.mem_write(B.HELD, bytes([5])); m.mu.mem_write(B.VS + 32, b'\0'); loop(m, 1)
 # a kit switch: the stock writes the new kit's values into the table; the boost stays on and follows them
@@ -1518,27 +1542,38 @@ m = M(); m.mu.mem_write(B.SBARM, b'\1\1'); settab(m); m.run(0x14206)
 check('boost: off at start-up, SARR filled from the table', (list(m.mu.mem_read(B.SBARM, 2)), sarr(m)), ([0, 0], TABV))
 m = M(); m.run(ENT['vdraw'])
 check('boost: a fresh view state starts with it off', list(m.mu.mem_read(B.SBARM, 2)), [0, 0])
-# 0.12: the kit tile's four icons in fixed slots on its bottom line (mirror, S+, lock, target), white on the inverted tile
-# when on, dotted (only the pixels whose x + y is even) when off
+m = M(); m.mu.mem_write(B.TR, b'\0' * 4); m.run(ENT['vdraw'])
+check('0.18: a fresh training state (power-on) starts Linear, no press on', (vc(m), m.mu.mem_read(B.TR + B.UD_F, 1)[0]), (0, 0))
+# 0.18: the kit tile's five 13x13 icons in fixed slots on its bottom line (mirror, S+, lock, target, the velocity curve),
+# white on the inverted tile when on, dotted when off (i13off); the curve slot shows the curve's own bitmap
 def kitcell(m): return [px(m, x, y) for y in range(KY + 1, KY + KTH) for x in range(KX + 1, KX + CW)]
-def icon_is(m, i, on, sens=None):
-    """0.15: slot i (mirror, sensitivity, lock, target) shows its 11x11 bitmap, on or off (I11, i11off), every pixel of
-    the 11x11 box: ink cleared in the inverted tile. The sensitivity slot: sens 0 / 1 / 2 (on means the boost)"""
-    name = ['mirror', 'w%d' % (sens if sens is not None else int(on)), 'lock', 'target'][i]
-    rows = B.I11[name] if (on or (i == 1 and sens)) else B.i11off(name)
-    return all(px(m, B.ICON11_X[i] + c, B.ICON11_Y + r) == (0 if rows[r][c] == '#' else 1) for r in range(11) for c in range(11))
-def iconbox(i): return {(x, y) for x in range(B.ICON11_X[i], B.ICON11_X[i] + 11) for y in range(B.ICON11_Y, B.ICON11_Y + 11)}
-check('icons (0.15): four 11x11 slots at x + 7, 25, 44, 62, rows y + 34..44 (3 px under them), 7..8 px apart',
-      ([x - KX for x in B.ICON11_X], B.ICON11_Y - KY, KY + KTH - (B.ICON11_Y + 11), [B.ICON11_X[i + 1] - B.ICON11_X[i] - 11 for i in range(3)]),
-      ([7, 25, 44, 62], 34, 3, [7, 8, 7]))
+def icon_is(m, i, on, curve=0):
+    """slot i (mirror, S+, lock, target, curve) shows its 13x13 bitmap, on or off, every pixel of the box: ink cleared
+    in the inverted tile. The curve slot: the curve's bitmap c0..c4, whatever `on` says"""
+    name = ['mirror', 'splus', 'lock', 'target', 'c%d' % curve][i]
+    rows = B.I13[name] if (on or i == 4) else B.i13off(name)
+    return all(px(m, B.ICON13_X[i] + c, B.ICON13_Y + r) == (0 if rows[r][c] == '#' else 1) for r in range(13) for c in range(13))
+def iconbox(i): return {(x, y) for x in range(B.ICON13_X[i], B.ICON13_X[i] + 13) for y in range(B.ICON13_Y, B.ICON13_Y + 13)}
+check('icons (0.18): five 13x13 slots at x + 4, 19, 34, 49, 64 (3 px from the lines), rows y + 33..45 (2 px under them), 2 px apart',
+      ([x - KX for x in B.ICON13_X], B.ICON13_Y - KY, KY + KTH - (B.ICON13_Y + 13), [B.ICON13_X[i + 1] - B.ICON13_X[i] - 13 for i in range(4)]),
+      ([4, 19, 34, 49, 64], 33, 2, [2, 2, 2, 2]))
+check('icons (0.18): the five curve bitmaps all differ, each wider at the bottom than the top (filled under the curve), Full all lit',
+      (len({tuple(B.I13['c%d' % n]) for n in range(5)}), all(B.I13['c%d' % n][12].count('#') >= B.I13['c%d' % n][0].count('#') for n in range(5)),
+       all(r == '#' * 13 for r in B.I13['c4'])), (5, True, True))
 m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); draw(m); off = kitcell(m)
-check('icons (0.12): all four off: each dotted', [icon_is(m, i, False) for i in range(4)], [True] * 4)
+check('icons (0.18): mirror, S+, lock and target off: each dotted; the curve slot Linear', [icon_is(m, i, False) for i in range(5)], [True] * 5)
 m.mu.mem_write(B.SBON, b'\1')
 check('S+: the boost redraws', draw(m), 0x7FFF)
 onc = kitcell(m)
 diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(off, onc)) if a != b}
-check('S+ (0.15): only its slot changes, the boost wave, the others still off',
-      (diff <= iconbox(1), len(diff) > 0, icon_is(m, 1, True), [icon_is(m, i, False) for i in (0, 2, 3)]), (True, True, True, [True] * 3))
+check('S+ (0.18): only its slot changes, solid, the others as they were',
+      (diff <= iconbox(1), len(diff) > 0, icon_is(m, 1, True), [icon_is(m, i, False) for i in (0, 2, 3, 4)]), (True, True, True, [True] * 4))
+m.mu.mem_write(B.SBON, b'\0'); draw(m)
+for n in range(1, 5):
+    m.mu.mem_write(B.TR + B.VC, bytes([n])); rd_ = draw(m)
+    check(f'curve (0.18): {B.VCURVES[n][0]} redraws, only its slot changes, its bitmap shown',
+          (rd_, {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(off, kitcell(m))) if a != b} <= iconbox(4), icon_is(m, 4, True, n)), (0x7FFF, True, True))
+m.mu.mem_write(B.TR + B.VC, b'\0'); draw(m)
 m2 = grid(); loading(m2, 3, 0, 5, 10); m2.mu.mem_write(B.SBON, b'\1'); draw(m2)
 check('S+ (0.12): drawn while the kit loads too, the kit bar on the BPM line (0.15) untouched', (icon_is(m2, 1, True), px(m2, KX + 4, KY + 15)), (True, 0))
 
@@ -1647,9 +1682,9 @@ check('SENS (0.3Z): ...and the drawn value follows the base: level 1 + 3', sensd
 # Up+Down on the home screen with the view off redraws the SENS field at once
 m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\0'); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(PADIDX, b'\2')
 ch = app[0x345ED - B.BASE + 2]; m.mu.mem_write(B.SENSTAB + 8 * ch + 1, b'\x10'); m.mu.mem_write(B.FIELD, b'\0')
-t = texts_of(m); keys(m, UP, DOWN); loop(m, 1); keys(m)
-check('SENS (0.3Z): Up+Down with the view off on home: the boost on and SENS redrawn boosted', (sbon(m), [x[2] for x in t]), (1, ['SENS: 05+']))
-m = grid(); m.mu.mem_write(B.PAGE, b'\0'); t = texts_of(m); keys(m, UP, DOWN); loop(m, 1); keys(m)
+t = texts_of(m); at(m, 20000); keys(m, UP, DOWN); loop(m, 1); at(m, 20000 + B.UDLONG); loop(m, 1); keys(m)
+check('SENS (0.3Z): Up+Down held 1 s (0.18) with the view off on home: the boost on and SENS redrawn boosted', (sbon(m), [x[2] for x in t]), (1, ['SENS: 05+']))
+m = grid(); m.mu.mem_write(B.PAGE, b'\0'); t = texts_of(m); at(m, 20000); keys(m, UP, DOWN); loop(m, 1); at(m, 20000 + B.UDLONG); loop(m, 1); keys(m)
 check('SENS (0.3Z): with the view on, no stock field is drawn over the grid', (sbon(m), [x for x in t if x[2].startswith('SENS')]), (1, []))
 
 # N/A: a card input with neither layer present (both +0x1D 0, the file's 0x80 / 0xA0 = ff ff)
@@ -1835,8 +1870,8 @@ m = locked()
 check('kit lock (0.4): Down+Right (Save, type 4) passes; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
 m.mu.mem_write(B.HELD, b'\5'); m.mu.mem_write(B.VS + 32, b'\0'); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 100))
 check('kit lock (0.4): Up click with the metronome on still steps the tempo', (key(m, 1, UP, 5), rd(m.mu, B.TEMPO)), (bytes([1, 0xFF]), 101))
-keys(m, UP, DOWN); loop(m, 1); keys(m); loop(m, B.SBHOLD + 1)
-check('kit lock (0.4): Up+Down still switches the boost, the lock stays', (sbon(m), lk(m)), (1, 1))
+t0 = tnow(m); keys(m, UP, DOWN); loop(m, 1); at(m, t0 + B.UDLONG); loop(m, 1); keys(m); loop(m, B.SBHOLD + 1)
+check('kit lock (0.4): Up+Down (0.18: held 1 s) still switches the boost, the lock stays', (sbon(m), lk(m)), (1, 1))
 m = lkm()
 check('kit lock (0.4): unlocked: Left / Right on the grid as in 0.3Z', kitkey(m, RIGHT, 6, NOH), (bytes([1, RIGHT]), 0, KH))
 def bl_target(site):
@@ -2365,8 +2400,8 @@ m.mu.mem_write(B.RXCH, b'\x10\x09'); m.mu.mem_write(B.SHUT, b'\1'); m.mu.mem_wri
 gl = one(m, B.C_GETGLOB)
 def u14(b): return [b[i] << 7 | b[i + 1] for i in range(0, len(b), 2)]
 check('0.6 globals: 17, sound CLAVES, 120, level 7, 4/4, footswitches NEXT/PREV/CLICK, hi-hat 100/20, ALL/10, PC yes/no, receive clock, curve 3, 15 min; '
-      '0.11: 21, window NORMAL, pulse off, accent on, drop-out off (as the tests before 0.11 run); 0.17: 22, notes as written',
-      (gl[2], u14(gl[3:])), (22, [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1, 1, 1, 0, 0, 0]))
+      '0.11: 21, window NORMAL, pulse off, accent on, drop-out off (as the tests before 0.11 run); 0.17: 22, notes as written; 0.18: 23, the curve Linear',
+      (gl[2], u14(gl[3:])), (23, [2, 120, 7, 4, 4, 1, 2, 4, 100, 20, 16, 9, 0, 1, 2, 3, 1, 1, 1, 0, 0, 0, 0]))
 def setg(m, i, v): return one(m, B.C_SETGLOB, i, v >> 7, v & 0x7F)
 del m.stub[:]
 check('0.6 set metro sound 5: written, the engine told (0x2D50A(0, 0, 5))', (setg(m, 1, 5), m.mu.mem_read(0x10009E00, 1)[0], [s[1:4] for s in m.stub if s[0] == B.MSEND]), ((B.C_SETGLOB, OKS, 1, 0, 5), 5, [(0, 0, 5)]))
@@ -2383,7 +2418,7 @@ n0 = len([c for c in m.calls if c[0] == 'handler'])
 check('0.6 auto-shutdown 60 min: written, the stock setter 0x15EFA called (the test machine stubs it: the key hook site)',
       (setg(m, 17, 2)[1], m.mu.mem_read(B.SHUT, 1)[0], len([c for c in m.calls if c[0] == 'handler']) - n0), (OKS, 2, 1))
 check('0.6 tempo through the global (id 2): 200', (setg(m, 2, 200), rd(m.mu, B.TEMPO)), ((B.C_SETGLOB, OKS, 2, 1, 72), 200))
-check('0.6 id 0, 23 (0.17; 0.11 22, before 18): range', (setg(m, 0, 1)[1], setg(m, 23, 1)[1]), (B.ST_RANGE, B.ST_RANGE))
+check('0.6 id 0, 24 (0.18; 0.17 23, 0.11 22, before 18): range', (setg(m, 0, 1)[1], setg(m, 24, 1)[1]), (B.ST_RANGE, B.ST_RANGE))
 m.mu.mem_write(B.MSOUNDP, struct.pack('<I', 0))
 check('0.6 the sound pointer unset: not supported, read 0x3FFF', (setg(m, 1, 1)[1], u14(one(m, B.C_GETGLOB)[3:5])), (B.ST_UNSUP, [0x3FFF]))
 del m.stub[:]
@@ -2430,9 +2465,9 @@ m = skm(); stubs(m, (B.KITLINE,)); loop(m, 3); replies(m)
 m.mu.mem_write(KIT + 0x7EC4, bytes([11])); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 1); m.mu.mem_write(KIT + 8, b'\3'); loop(m, 3)
 check('0.6 events: the @LOCK start-up kit: kit 12, then locked', evs(m), [(1, 12), (2, 1)])
 # the S+ hotkey (Up+Down) and the grid hotkey (Left+Down) as event sources
-m = mxm(view=0); combo(m, UP, DOWN); loop(m, 2)
+m = mxm(view=0); combo(m, UP, DOWN, hold=B.UDLONG); loop(m, 2)
 key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5'); loop(m, 2)
-check('0.6 events: S+ by Up+Down, the grid by Left+Down', evs(m), [(3, 1), (4, 1)])
+check('0.6 events: S+ by Up+Down (0.18: held 1 s), the grid by Left+Down', evs(m), [(3, 1), (4, 1)])
 m.mu.mem_write(B.MXRR, struct.pack('<H', (rd(m.mu, B.MXRW) + 2) & 511)); m.mu.mem_write(B.LOCK, b'\3'); loop(m, 2)
 check('0.6 events: the reply ring nearly full: the event waits (not lost)', rd(m.mu, B.MXEVL + 4), 0)
 m.mu.mem_write(B.MXRR, bytes(m.mu.mem_read(B.MXRW, 2))); loop(m, 1)
@@ -2586,7 +2621,7 @@ check('mirror SysEx (0.8): on again: no change, no event', (one(m, B.C_MIRROR, 1
 check('mirror SysEx (0.8): 2 is out of range', one(m, B.C_MIRROR, 2)[1], B.ST_RANGE)
 check('mirror SysEx (0.8): query: on', one(m, B.C_MIRROR, 0x7F), (B.C_MIRROR, OKS, 1))
 st = one(m, B.C_STATE)
-check('mirror SysEx (0.8): the state reply has the mirror after the two names (0.11: then 12 bytes of the metronome help)', (len(st), st[2 + 50]), (2 + 50 + 1 + 12, 1))
+check('mirror SysEx (0.8): the state reply has the mirror after the two names (0.11: then 12 bytes of the metronome help; 0.18: then the curve)', (len(st), st[2 + 50]), (2 + 50 + 1 + 12 + 1, 1))
 lrc(m, LEFT, RIGHT, hold=SHORT); loop(m, 2)
 check('mirror SysEx (0.8): event 9 off from the hotkey', [e for e in evs(m) if e[0] == 9], [(9, 0)])
 check('mirror SysEx (0.8): off', (one(m, B.C_MIRROR, 0x7F), one(m, B.C_STATE)[-1]), ((B.C_MIRROR, OKS, 0), 0))
@@ -3334,7 +3369,7 @@ def note(out, k): return next((l.rsplit('(', 1)[-1].rstrip(')') for l in out if 
 fails, out, d = scen('smoke')
 check('0.10 runner: smoke on the emulated unit: every step passes, the screenshot is a PNG, all put back',
       (fails, out[-2:], open(os.path.join(d, 'home.png'), 'rb').read()[:4] if os.path.isfile(os.path.join(d, 'home.png')) else out),
-      (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo, window, pulse, accent, dropout, notes', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
+      (0, ['PASS       put back: keys, training, metro, lock, boost, grid, mirror, stream, events, tempo, window, pulse, accent, dropout, notes, vcurve', 'smoke: PASS, 6 steps passed, 0 failed'], b'\x89PNG'))
 J = dict(lat=0.004, jit=0.003)      # 0.10A: 4 ms of USB latency, +-3 ms of jitter, on every message to the unit
 fails, out, d = scen('guided', starter=True, **J)
 check('0.10 runner: guided: lesson 12 of lessons/ on the card, play takes its file, syncs to the run\'s step and plays 2 bars, '
@@ -3351,8 +3386,11 @@ check('0.17 runner: notes: set notes 1/4, lesson 12 runs at 4 steps a bar over 2
 fails, out, d = scen('free', starter=True, **J)
 check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12).split(',')[0]), (0, 'hits 4'))
 fails, out, d = scen('hotkeys', every=2, keys=kev)
-check('0.10A runner: hotkeys whole, the stock key events modelled (kev): S+ (0.14: then full level), the mirror, the lock, and the play view by '
-      'left>down, each on and off again', (fails, out[-1]), (0, 'hotkeys: PASS, 25 steps passed, 0 failed'))
+check('0.10A runner: hotkeys whole, the stock key events modelled (kev): Up+Down short steps the curve round (0.18), held S+ on and off, the mirror, the lock, and the play view by '
+      'left>down, each on and off again', (fails, out[-1]), (0, 'hotkeys: PASS, 36 steps passed, 0 failed'))
+fails, out, d = scen('ext1', **J)
+check('0.18 runner: ext1 whole: a head hit, a rim hit, a bar of rimshots, each counted, three screenshots', (fails, out[-1].split(',')[0], sorted(f for f in os.listdir(d) if f.startswith('ext1'))),
+      (0, 'ext1: PASS', ['ext1-head.png', 'ext1-rim.png', 'ext1-rimshot.png']))
 fails, out, d = scen(text='set grid off\npress left+down\nexpect grid == on within 500\n', every=2, keys=kev)
 check('0.10A runner: Left + Down set in one scan reach the stock Down first: no play view (as on the unit)', fails, 1)
 fails, out, d = scen('training-menu', every=2, keys=kev)
@@ -3387,7 +3425,7 @@ m = sx(M()); m.mu.mem_write(TR, b'\xa5' * 4); m.mu.mem_write(TR + B.S_WIN, bytes
 gl = one(m, B.C_GETGLOB)
 check('0.16 power-on: garbage in the training state (no magic): the window GENTLE (0.13 to 0.15: EASY), pulse off, accent off, '
       'drop-out off (globals 18..21 raw 3 1 1 0: pulse and accent are off flags), the cursor and bar count 0',
-      (gl[2], u14(gl[3:])[17:21], list(m.mu.mem_read(TR + B.S_WIN, 6))), (22, [3, 1, 1, 0], [3, 1, 1, 0, 0, 0]))
+      (gl[2], u14(gl[3:])[17:21], list(m.mu.mem_read(TR + B.S_WIN, 6))), (23, [3, 1, 1, 0], [3, 1, 1, 0, 0, 0]))
 M.legacy = (1, 0, 1, 0)
 # the window: EASY (420 - 2 BPM) / 3 ms, at least 40; NORMAL 0.4A's; TIGHT half of it
 check('0.11 window: the Python model: EASY 120 100 76 60 40 40 40, NORMAL 50 50 50 44 35 26 19, TIGHT 25 25 25 22 17 13 9',
@@ -3556,7 +3594,7 @@ check('0.11 SysEx: set window TIGHT, pulse off, accent off, drop-out on (globals
 m.mu.mem_write(TR + B.T_BAR, b'\5'); m.mu.mem_write(TR + B.T_FR + 5, bytes([3]) + struct.pack('<h', -15)); m.mu.mem_write(TR + B.T_DR + 5, bytes([7]) + struct.pack('<h', 22))
 st = one(m, B.C_STATE)
 check('0.11 SysEx state: after the mirror the window, pulse off, accent off, drop-out, the settings row, the bar; free drift 3 hits -15 ms, '
-      'the run\'s 7 hits +22 ms (+ 8192, u14)', list(st[2 + 51:]), [2, 1, 1, 1, 0, 5, 3] + u14_(8192 - 15) + [7] + u14_(8192 + 22))
+      'the run\'s 7 hits +22 ms (+ 8192, u14); 0.18: then the curve (Linear)', list(st[2 + 51:]), [2, 1, 1, 1, 0, 5, 3] + u14_(8192 - 15) + [7] + u14_(8192 + 22) + [0])
 
 # 0.12: the new play view: the kit tile two rows tall, a stat line, beat circles, the icons; no 'V:' anywhere
 def colints(m):
@@ -3674,15 +3712,32 @@ check('0.12A graduation, metronome off its 1 (4/4, 3/4, 7/8, 9/16, several phase
 m = grid(); named(m, 8, b'SM_SNR_A'); named(m, 9, b'SM_RIM_A')
 for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 8, 5000, 96); draw(m)
-e1 = (shows(m, 0, 'Snare', x0=0, right=77 - pw('96') - 4, left=EL, y=L1), right(m, 0, '96', x0=0, y=L1, r=77))
+e1 = (shows(m, 0, 'Snare', x0=0, right=77 - pw('96') - 4, left=3, y=L1), right(m, 0, '96', x0=0, y=L1, r=77))
+z1 = (ezmarks(m), ezbars(m))
 hitat(m, 9, 5600, 40); draw(m)
-e2 = (shows(m, 0, 'Rim', x0=0, right=77 - pw('40') - 4, left=EL, y=L1), right(m, 0, '40', x0=0, y=L1, r=77))
+e2 = (shows(m, 0, 'Snare', x0=0, right=77 - pw('40') - 4, left=3, y=L1), right(m, 0, '40', x0=0, y=L1, r=77))
+z2 = (ezmarks(m), ezbars(m))
 at(m, 5600 + 2000); loop(m, 3); draw(m)
-e3 = (right(m, 0, '40', x0=0, y=L1, r=77), sbar(m, 'Ext1') < 40 * PB // 127)
+e3 = (right(m, 0, '40', x0=0, y=L1, r=77), ezbars(m)[1] < 40 * 52 // 127)
 hitat(m, 10, 7700, 127); draw(m)
-check('0.12A Ext tiles: E1 Snare 96 (1A), then E1 Rim 40 (1B, role RIM); a second on, the bar faded, the number stays; E2 its own (127)',
+check('0.12A Ext tiles: E1 Snare 96 (1A), then 40 from 1B (0.18: dual-zone, the title stays Snare); a second on, the rim bar faded, the number stays; E2 its own (127)',
       (e1, e2, e3, right(m, 0, '127', x0=2 * CW, y=L1, r=77), right(m, 0, '40', x0=0, y=L1, r=77)),
-      ((drawn('Snare'), True), (drawn('Rim'), True), (True, True), True, True))
+      ((drawn('Snare'), True), (drawn('Snare'), True), (True, True), True, True))
+check('0.18 dual-zone Ext 1: a head hit (96) marks H and fills the head bar (39 px); a rim hit (40) 600 ticks later marks R alone and fills the rim bar (16 px), the head bar as it was',
+      (z1, z2[0], z2[1][1], z2[1][0] <= z1[1][0]), (([1, 0], [96 * 52 // 127, 0]), [0, 1], 40 * 52 // 127, True))
+check('0.18 dual-zone Ext 1: H at x 4, two bars x 23..76 where the design has them: the head rows 13..16, a 1-row gap, the rim 18..21, each fill 2 rows',
+      (cols(m, EZ[0] + 1, L2, pw('H')) == render('H'), [px(m, EZ[3], EZY + r) for r in range(10)], [px(m, EZ[2] + 1, EZY + r) for r in range(10)]),
+      (True, [1, 1, 1, 1, 0, 1, 1, 1, 1, 0], [1, int(ezbars(m)[0] > 0), int(ezbars(m)[0] > 0), 1, 0, 1, int(ezbars(m)[1] > 0), int(ezbars(m)[1] > 0), 1, 0]))
+m = grid(); named(m, 8, b'SM_SNR_A'); named(m, 9, b'SM_RIM_A')
+for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
+m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 8, 5000, 110); hitat(m, 9, 5000 + B.EXRS, 90); draw(m)
+check('0.18 dual-zone Ext 1: a rimshot (the rim EXRS ticks after the head) marks both and fills both bars; the number the last zone\'s, the title Snare',
+      (ezmarks(m), ezbars(m), right(m, 0, '90', x0=0, y=L1, r=77), shows(m, 0, 'Snare', x0=0, right=77 - pw('90') - 4, left=3, y=L1)),
+      ([1, 1], [110 * 52 // 127, 90 * 52 // 127], True, drawn('Snare')))
+hitat(m, 9, 5000 + 2 * B.EXRS + 1, 70); draw(m)
+check('0.18 dual-zone Ext 1: the rim again more than EXRS ticks later: R alone', ezmarks(m), [0, 1])
+m = grid(); draw(m)
+check('0.18 dual-zone Ext 1: no hit yet: neither marked, both bars empty', (ezmarks(m), ezbars(m)), ([0, 0], [0, 0]))
 
 # ---- 0.13: the metronome help in the stock metronome menu ---------------------------------------------------------------
 MMS = 0x100029C4; MMC = 0x100001EC
@@ -3769,48 +3824,56 @@ fails, out, d = scen('metro-menu', every=2, keys=kevm)
 M.realmp = False; M.legacy = (1, 0, 1, 0)
 check('0.13 runner: metro-menu whole (the stock key events modelled): Up+Right held opens the menu, Down to each of our '
       'items, Right / Left step them and the globals follow, clamped; all put back', (fails, out[-1]), (0, 'metro-menu: PASS, %d steps passed, 0 failed' % (len(spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'metro-menu.txt')).read())[0]))))
-# ---- 0.14: full level, the third state of Up+Down (off -> boost -> full level -> off) --------------------------------
-def setfull(m, on=True): m.mu.mem_write(B.SBON, bytes([1 if on else 0])); m.mu.mem_write(B.TR + B.FV_ON, bytes([1 if on else 0]))
-m = mxm(); m.mu.mem_write(B.METRO, b'\0'); one(m, B.C_STREAM, 1); setfull(m)
+# ---- 0.18: the velocity curve (0.14 to 0.17: full level, the third state of Up+Down) ---------------------------------
+def setcurve(m, n): m.mu.mem_write(B.TR + B.VC, bytes([n]))
+def js(fl, ex, v):   # the floor-and-exponent curve as a DAW script rounds it (half up): floor + (127 - floor) * (v / 127) ^ exponent, 1..127, 0 kept
+    import math
+    return 0 if v == 0 else max(1, min(127, math.floor(fl + (127 - fl) * (v / 127.0) ** ex + 0.5)))
+check('0.18 curves: Soft, Very soft and Weak from the floor-and-exponent formula, rounded half up, every velocity 0..127',
+      [[B.vcurve(n, v) for v in range(128)] for n in (1, 2, 3)], [[js(fl, ex, v) for v in range(128)] for fl, ex in ((25, 0.5), (45, 0.4), (60, 0.35))])
+check('0.18 curves: Linear passes every velocity, Full gives 127 to all but 0; the table holds the three shaped curves',
+      ([B.vcurve(0, v) for v in range(128)] == list(range(128)), [B.vcurve(4, v) for v in (0, 1, 64, 127)], B.VCTAB_BIN == bytes(B.vcurve(n, v) for n in (1, 2, 3) for v in range(128))),
+      (True, [0, 127, 127, 127], True))
+check('0.18 curves: a few points (Soft 1 -> 34, 64 -> 97; Weak 1 -> 72)', (B.vcurve(1, 1), B.vcurve(1, 64), B.vcurve(3, 1)), (34, 97, 72))
+m = mxm(); m.mu.mem_write(B.METRO, b'\0'); one(m, B.C_STREAM, 1); setcurve(m, 4)
 rets = []
 for inp, v in ((2, 40), (0, 1), (8, 20), (9, 33), (10, 64), (11, 90), (12, 5), (15, 70), (16, 12)):
     mxhitv(m, inp, v, 10000); rets.append(m.mu.reg_read(UC_ARM_REG_R0))
-check('0.14 full level: every input (pads, Ext 1A/1B/2, kick, hi-hat, chick, splash) returns 127 to the stock (the sound, USB and 5-pin MIDI out)',
+check('0.18 Full: every input (pads, Ext 1A/1B/2, kick, hi-hat, chick, splash) returns 127 to the stock (the sound, USB and 5-pin MIDI out)',
       rets, [127] * 9)
 loop(m, 3); loop(m, 3); loop(m, 3); loop(m, 3); loop(m, 3)
 hs = hits(m)
-check('0.14 full level: the hit stream keeps the velocity as hit', [x[:2] for x in hs], [(3, 40), (1, 1), (9, 20), (10, 33), (11, 64), (12, 90), (13, 5), (16, 70), (17, 12)])
+check('0.18 Full: the hit stream keeps the velocity as hit', [x[:2] for x in hs], [(3, 40), (1, 1), (9, 20), (10, 33), (11, 64), (12, 90), (13, 5), (16, 70), (17, 12)])
 mt = r(m, B.C_METRICS)
 def mitem(x): b = x[3:]; return (x[2], b[0] << 14 | b[1] << 7 | b[2], b[3] << 21 | b[4] << 14 | b[5] << 7 | b[6], b[7])
-check('0.14 full level: metrics keep the velocity as hit (pad 3: sum 40, largest 40; kick 90)', (mitem(mt[3])[1:4], mitem(mt[12])[1:4]), ((1, 40, 40), (1, 90, 90)))
-check('0.14 full level: the bars full (pad 3, pad 1; Ext1, Ext2, kick, hi-hat groups); the Ext tile numbers 127',
-      (list(m.mu.mem_read(B.VS + 8, 3)), list(m.mu.mem_read(B.VS + 40, 4)), list(m.mu.mem_read(B.TR + B.EXTV, 2))), ([127, 0, 127], [127, 127, 127, 127], [127, 127]))
+check('0.18 Full: metrics keep the velocity as hit (pad 3: sum 40, largest 40; kick 90)', (mitem(mt[3])[1:4], mitem(mt[12])[1:4]), ((1, 40, 40), (1, 90, 90)))
+check('0.18 Full: the bars full (pad 3, pad 1; Ext1 head, Ext2, kick, hi-hat groups; the rim); the Ext tile numbers 127',
+      (list(m.mu.mem_read(B.VS + 8, 3)), list(m.mu.mem_read(B.VS + 40, 4)), m.mu.mem_read(B.TR + B.RIMV, 1)[0], list(m.mu.mem_read(B.TR + B.EXTV, 2))),
+      ([127, 0, 127], [127, 127, 127, 127], 127, [127, 127]))
 m.vel_ret = 0; m.mu.mem_write(0xA00D10D0 + 0x20C, b'\3'); m.run(ENT['vel'], regs={0: B.EVSLOT + 96, 1: 50})
-check('0.14 full level: a velocity of 0 stays 0', m.mu.reg_read(UC_ARM_REG_R0), 0)
-m.mu.mem_write(B.TR + B.FV_ON, b'\0'); mxhitv(m, 2, 40)
-check('0.14 the boost alone: the velocity as hit', m.mu.reg_read(UC_ARM_REG_R0), 40)
-m.mu.mem_write(B.SBON, b'\0'); m.mu.mem_write(B.TR + B.FV_ON, b'\1'); mxhitv(m, 2, 40)
-check('0.14 FV_ON without the boost (a fresh view state cleared SBON) is not full level', m.mu.reg_read(UC_ARM_REG_R0), 40)
-# SysEx: boost 0 / 1 / 2
-m = mxm()
-sx14 = [one(m, B.C_BOOST, v)[2] for v in (2, 0x7F)] + [m.mu.mem_read(B.SBON, 1)[0], m.mu.mem_read(B.TR + B.FV_ON, 1)[0]]
-sx14 += [one(m, B.C_BOOST, 1)[2], m.mu.mem_read(B.TR + B.FV_ON, 1)[0], one(m, B.C_BOOST, 0)[2], m.mu.mem_read(B.SBON, 1)[0], one(m, B.C_BOOST, 3)[1]]
-check('0.14 SysEx boost: 2 is full level (the boost on, FV_ON set; queried 2), 1 the boost alone, 0 off, 3 out of range', sx14, [2, 2, 1, 1, 1, 0, 0, 0, B.ST_RANGE])
-setfull(m); st = one(m, B.C_STATE)
-check('0.14 SysEx state: boost reads 2 at full level', st[2 + 3], 2)
-# the sensitivity slot (0.15: 11x11): off the flat wave (off bitmap), the boost the small wave, full level the tall one
+check('0.18 Full: a velocity of 0 stays 0', m.mu.reg_read(UC_ARM_REG_R0), 0)
 res = []
-for lv in (0, 1, 2):
-    m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.SBON, bytes([lv > 0])); m.mu.mem_write(B.TR + B.FV_ON, bytes([lv == 2])); draw(m)
-    res.append(([icon_is(m, 1, False, sens=k) for k in (0, 1, 2)], all(icon_is(m, i, False) for i in (0, 2, 3))))
-check('0.15 icons: sensitivity slot: off w0 (off bitmap), boost w1, full level w2 (the other three icons off)',
-      res, [([True, False, False], True), ([False, True, False], True), ([False, False, True], True)])
-m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.SBON, b'\1'); draw(m); a = fb(m)
-m.mu.mem_write(B.TR + B.FV_ON, b'\1'); draw(m)
-check('0.14 icons: going to full level redraws the grid (the redraw signature)', a != fb(m), True)
-# power-on: off
-m = M(); m.mu.mem_write(B.TR, b'\xa5' * 4); m.mu.mem_write(B.TR + B.FV_ON, b'\1'); m.mu.mem_write(B.SBON, b'\1'); sx(m); one(m, B.C_TSTATE)
-check('0.14 power-on: garbage in the training state: full level off', m.mu.mem_read(B.TR + B.FV_ON, 1)[0], 0)
+for n in range(5):
+    setcurve(m, n)
+    for v in (1, 20, 64, 127):
+        mxhitv(m, 2, v); res.append(m.mu.reg_read(UC_ARM_REG_R0) == B.vcurve(n, v))
+check('0.18 curves: pad 3 at velocities 1, 20, 64, 127 under each curve plays the curve\'s value', res, [True] * 20)
+setcurve(m, 1); mxhitv(m, 9, 64)
+check('0.18 Soft: the rim (Ext 1B) gets the curve too, its bar and the tile number the shaped value', (m.mu.reg_read(UC_ARM_REG_R0), m.mu.mem_read(B.TR + B.RIMV, 1)[0], m.mu.mem_read(B.TR + B.EXTV, 1)[0]), (97, 97, 97))
+setcurve(m, 0); m.mu.mem_write(B.SBON, b'\1'); mxhitv(m, 2, 40)
+check('0.18 S+ alone: the velocity as hit (S+ is the trigger scan\'s sensitivity, not the curve)', m.mu.reg_read(UC_ARM_REG_R0), 40)
+# SysEx: boost 0 / 1 (0.14 to 0.17: 2 full level); the curve is global 23
+m = mxm()
+sx18 = [one(m, B.C_BOOST, v)[1] for v in (2, 3)] + [one(m, B.C_BOOST, 1)[2], m.mu.mem_read(B.SBON, 1)[0], one(m, B.C_BOOST, 0x7F)[2], one(m, B.C_BOOST, 0)[2], m.mu.mem_read(B.SBON, 1)[0]]
+check('0.18 SysEx boost: 1 S+ on (queried 1), 0 off, 2 and 3 out of range', sx18, [B.ST_RANGE, B.ST_RANGE, 1, 1, 1, 0, 0])
+one(m, B.C_BOOST, 1); setcurve(m, 4); st = one(m, B.C_STATE)
+check('0.18 SysEx state: boost reads 1 with S+ on, whatever the curve', st[2 + 3], 1)
+m = sx(grid())
+check('0.18 SysEx: global 23 (vcurve) set 3 (Weak) and read back; 5 is a range error; 22 globals before it',
+      (setg(m, 23, 3)[1], u14(one(m, B.C_GETGLOB)[3:])[22], setg(m, 23, 5)[1], trb(m, B.VC), [g[0] for g in B.GLOB][21:]), (OKS, 3, B.ST_RANGE, 3, ['notes', 'vcurve']))
+# power-on: Linear
+m = M(); m.mu.mem_write(B.TR, b'\xa5' * 4); m.mu.mem_write(B.TR + B.VC, b'\4'); m.mu.mem_write(B.SBON, b'\1'); sx(m); one(m, B.C_TSTATE)
+check('0.18 power-on: garbage in the training state: the curve Linear', m.mu.mem_read(B.TR + B.VC, 1)[0], 0)
 
 # ---- 0.15: the kit tile layout ------------------------------------------------------------------------------------
 GL = [chr(c) for c in range(0x21, 0x60)]
@@ -3836,8 +3899,8 @@ def runs(r):
     for a, b in zip(r, r[1:] + [None]):
         if b != a + 1: out.append((st, a)); st = b
     return out
-check('0.15 metronome block: the line y + 3..9, BPM y + 14..20, circles y + 24..29, icons y + 34..44; gaps 4, 3, 4 and 3 at the bottom',
-      runs(rows), [(KY + 3, KY + 9), (KY + 14, KY + 20), (KY + 24, KY + 29), (KY + 34, KY + 44)])
+check('0.15 metronome block: the line y + 3..9, BPM y + 14..20, circles y + 24..29, icons y + 33..45 (0.18; 0.15 to 0.17 y + 34..44); gaps 4, 3, 3 and 2 at the bottom',
+      runs(rows), [(KY + 3, KY + 9), (KY + 14, KY + 20), (KY + 24, KY + 29), (KY + 33, KY + 45)])
 
 # ---- 0.16: forgiving training: GENTLE, graduation 2 BPM up and never down, doubles not scored, no out-of-time inversion
 M.legacy = (1, 0, 1, 0)

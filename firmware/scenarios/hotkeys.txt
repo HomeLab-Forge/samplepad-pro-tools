@@ -1,16 +1,28 @@
 # The patch's key combinations on the home page, injected with 70. Starts from S+, mirror,
-# lock and the play view off; the runner puts all four back as they were.
+# lock and the play view off and the velocity curve Linear; the runner puts them back as they were.
 expect train.mode == off
 set boost off
 set mirror off
 set lock off
 set grid off
-# Up + Down: S+ (sensitivity +3) on, then full level (0.14: every hit at 127), then off again
+set vcurve linear
+# Up + Down short (0.18): the velocity curve, Linear -> Soft -> Very soft -> Weak -> Full -> Linear; S+ untouched
 press up+down
+expect state.vcurve == SOFT within 500
+press up+down
+expect state.vcurve == VSOFT within 500
+press up+down
+expect state.vcurve == WEAK within 500
+press up+down
+expect state.vcurve == FULL within 500
+press up+down
+expect state.vcurve == LINEAR within 500
+expect boost == off
+# Up + Down held 1 s (0.18): S+ (sensitivity +3) on, then off again; the curve untouched
+hold up+down 1300
 expect boost == on within 500
-press up+down
-expect boost == full within 500
-press up+down
+expect state.vcurve == LINEAR
+hold up+down 1300
 expect boost == off within 500
 # Left + Right short: the pan mirror
 press left+right

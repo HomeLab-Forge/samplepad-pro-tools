@@ -24,7 +24,8 @@ What 0.8 does (details in docs/firmware.md):
   at the bottom.
   On once the home screen first draws; Left held then Down toggles it; with it on and the
   metronome on, Up/Down step the tempo (BPM line in the kit cell). Up+Right on home switches
-  the metronome on/off, held opens its page. Up+Down: a +3 sensitivity boost. Left+Right held 1 s: a kit lock
+  the metronome on/off, held opens its page. Up+Down: the velocity curve (0.18); held 1 s: a +3 sensitivity boost.
+  Left+Right held 1 s: a kit lock
   (every kit change blocked; arrows point in at the kit number and a padlock in the play view, an 'L'
   beside the card 'C' on the stock home screen; off at power-on). Left+Right short (0.8): the pan mirror,
   every location's pan negated on its way to the sound engine (the kit's bytes untouched; a mark at the kit
@@ -134,6 +135,9 @@ pad within min(60 ms, a third of the lesson's step) after a scored one is not sc
 cells while training.
 0.17 (VER 0x0510): NOTES on the mode screen (docs/firmware.md, 0.17): as written, 1/4, 1/8 or 1/16, each step of the
 lesson that note value at the tempo, the lesson looped to whole bars; SysEx global 22.
+0.18 (VER 0x0520): Up+Down short steps a velocity curve (Linear, Soft, Very soft, Weak, Full) for the sound and MIDI out,
+held 1 s switches S+; five 13x13 icons on the kit tile (the curve the fifth); a dual-zone Ext 1 tile with a fixed title,
+H / R markers for the zone hit last and a bar each for the head and the rim (docs/firmware.md, 0.18); SysEx global 23.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -150,9 +154,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0510
+VER = 0x0520
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -756,11 +760,32 @@ T_FR = 992                #   the last bar closed, +6 that bar's mean error in m
 S_WIN, S_NOPULSE, S_NOACC, S_DROP, S_CUR, T_BAR = 1000, 1001, 1002, 1003, 1004, 1005
 #   the window (0 EASY, 1 NORMAL, 2 TIGHT), the pulse off, the accent off, the drop-out on, the settings screen's row,
 #   the metronome's bars since it started (0 its first; 0xFF from a run's start until the next bar)
-TRCLR11 = 1016            # trget's fresh state also clears T_DR .. here (0.14: up to the full velocity's bytes)
-FV_ON = 1008              # 0.14: full level on (with SBON: fvon); cleared with a fresh state, so off at power-on
+TRCLR11 = 1020            # trget's fresh state also clears T_DR .. here (0.14: up to the full velocity's bytes; 0.18: to 1020, the
+                          # curve, the rim, Up+Down and the Ext 1 zones)
+VC = 1008                 # 0.18: the velocity curve, VCURVES[n] (0.14 to 0.17: full level on); cleared with a fresh state, so
+                          # Linear at power-on
 S_NOTES, W_GRID = 1009, 1010   # 0.17: the NOTES setting (0 as written, 1/4, 1/8, 1/16), the lesson's own GRID (trnotes)
+RIMV = 1011               # 0.18: Ext 1B's (the rim's) velocity, for the dual-zone tile's lower bar, fading as VS + 40..43 do
+UD_F, UD_T = 1012, 1014   # 0.18: Up+Down: flags (bit 0 a press is on, bit 1 it was held UDLONG: S+ switched), now() & 0xFFFF
+                          # when the press began (halfword)
+EXM, EXT = 1016, 1018     # 0.18: the Ext 1 zones hit last (bit 0 the head, 1 the rim; both for a rimshot), now() & 0xFFFF of the
+                          # last Ext 1 hit (halfword)
+EXRS = 60                 # 0.18: ticks (30 ms): a zone hit this soon after the other is a rimshot, and both are marked
+EZ = (3, 13, 23, 76)      # 0.18: the dual-zone tile's line 2: the 'H' and 'R' marker columns (each a box x - 1 .. x + 6), the bar's
+                          # left and right lines; the head's bar rows EZY .. EZY + 3, the rim's EZY + 5 .. EZY + 8 (the user's design)
+EZY = 13
+UDLONG = 2000             # 0.18: ticks (1 s) Up+Down must be held to switch S+; a shorter press steps the velocity curve
+# 0.18: the velocity curves Up+Down steps through: (name, floor, exponent); out = floor + (127 - floor) x (v / 127) ^ exponent,
+# rounded half up, 1..127, 0 kept (the usual floor-and-exponent pad curve). Linear passes the velocity, Full gives every hit 127
+VCURVES = [('LINEAR', None, None), ('SOFT', 25, 0.5), ('VSOFT', 45, 0.4), ('WEAK', 60, 0.35), ('FULL', 127, None)]
+def vcurve(n, v):
+    name, fl, ex = VCURVES[n]
+    if v == 0 or fl is None: return v
+    if ex is None: return 127
+    return max(1, min(127, int(fl + (127 - fl) * (v / 127.0) ** ex + 0.5)))
+VCTAB_BIN = bytes(vcurve(n, v) for n in (1, 2, 3) for v in range(128))   # the three shaped curves, 128 bytes each
 EXTV = 1006               # 0.12A: TR + 1006, 1007: the last velocity of Ext1, Ext2 as hit (not faded), for their tiles
-assert TRCLR11 <= T_CELLS and T_DR >= T_FV + 11 and FV_ON < S_NOTES < W_GRID < TRCLR11
+assert TRCLR11 <= T_CELLS and T_DR >= T_FV + 11 and VC < S_NOTES < W_GRID < RIMV < UD_F < UD_T < EXM < EXT and EXT + 2 <= TRCLR11 and UD_T % 2 == EXT % 2 == 0
 WINS = ['EASY', 'NORMAL', 'TIGHT', 'GENTLE']   # S_WIN 0..3 (0.16: GENTLE is 3, so 0..2 keep their SysEx values)
 W_GENTLE = 3              # 0.16: the window at power-on (trget); the settings screen cycles 3, 0, 1, 2 (wide to tight)
 EASY_A, EASY_MIN = 420, 40   # EASY: (EASY_A - 2 x BPM) / 3 ms, at least EASY_MIN: 60 BPM 100 ms, 120 60, 150 and up 40
@@ -783,6 +808,7 @@ MOUTS = [0x2C808, 0x2C8D4]                                       # and its sends
 GLOB = GLOB + [('window', 0, 0, 0, 3, TR + S_WIN), ('pulse', 0, 0, 0, 1, TR + S_NOPULSE), ('accent', 0, 0, 0, 1, TR + S_NOACC),
                ('dropout', 0, 0, 0, 1, TR + S_DROP)]   # 0.11: over SysEx 42 / 43 (pulse and accent: 0 on, 1 off)
 GLOB = GLOB + [('notes', 0, 0, 0, 3, TR + S_NOTES)]     # 0.17: global 22
+GLOB = GLOB + [('vcurve', 0, 0, 0, len(VCURVES) - 1, TR + VC)]   # 0.18: global 23, the velocity curve
 NGLOB = len(GLOB)
 GLOBTAB_BIN = b'GLBT' + b''.join(struct.pack('<BBBBI', k, a, lo, hi, ad) for _, k, a, lo, hi, ad in GLOB)
 
@@ -1151,6 +1177,11 @@ vg_ext:
     @ line 1: 'E1' / 'E2' and the role of the input hit last ('N/A' when it has no sample), right-aligned the last
     @ velocity (0.12A; 0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'): the bar, the velocity or
     @ while loading the group's progress, then free play's verdict
+    @ 0.18: a dual-zone Ext 1's title is the role alone, from x + 3 (the user's design: no 'E1')
+    orr.w r0, r4, r9
+    bl e1dual
+    mov.w r10, #3
+    cbnz r0, vg_ept
     movw r0, #{int.from_bytes(b'E1', 'little')}
     add.w r0, r0, r4, lsl #8
     str r0, [sp]
@@ -1159,6 +1190,7 @@ vg_ext:
     mov r2, sp
     bl ptext
     add.w r10, r0, #4
+vg_ept:
     cmp.w r9, #0
     bne vg_el
     {mov32('r0', TR + EXTV)}
@@ -1175,7 +1207,14 @@ vg_el:
     bl ldfld
 vg_er:
     mov r1, r0
-    @ Ext1: the zone hit last (VS2 + 55: 9 the rim, else 8); Ext2: 10
+    @ Ext1: the zone hit last (VS2 + 55: 9 the rim, else 8); Ext2: 10. 0.18: a dual-zone Ext 1 (e1dual) always 8,
+    @ so its title never changes with the zone
+    orr.w r0, r4, r9
+    bl e1dual
+    cbz r0, vg_e1t
+    movs r0, #8
+    b vg_e2
+vg_e1t:
     movs r0, #10
     cbnz r4, vg_e2
     {mov32('r0', VS2 + 55)}
@@ -1195,6 +1234,17 @@ vg_e2:
     mov r2, sp
     bl ptext
 vg_ern:
+    @ 0.18: a dual-zone Ext 1: the H / R markers and the split bar (e1zones), free play's verdict over the bar
+    orr.w r0, r4, r9
+    bl e1dual
+    cbz r0, vg_e1b
+    bl e1zones
+    movs r0, #8
+    movs r1, #{EZ[2] + 2}
+    movs r2, #{L2}
+    bl trvtxt
+    b vg_evd
+vg_e1b:
     adds r0, r5, #3
     movs r1, #{L2}
     movs r2, #{PBAR + 4}
@@ -1212,6 +1262,7 @@ vg_ebd:
     adds r1, r5, #5
     movs r2, #{L2}
     bl trvtxt
+vg_evd:
     @ 0.9: out of time, or a training hit due (trflash): the tile inverted, 79 wide (Ext2: 78, the right border)
     mov r0, r4
     bl trflash
@@ -1265,30 +1316,47 @@ vg_sv{g}:
 # 0.12: the kit tile's beat circles, byte columns (bit 0 the top row): 7 px outlined, 7 px filled, 5 px outlined, 5 px filled
 # 0.15: the kit tile's beat circles, byte columns (bit 0 the top row): 6 px outlined, 6 px filled
 CIRCLES = [0x0C, 0x12, 0x21, 0x21, 0x12, 0x0C, 0x0C, 0x1E, 0x3F, 0x3F, 0x1E, 0x0C]
-# 0.15: the kit tile's 11x11 icons (the user's design): the pan mirror, the sensitivity off / boost / full level,
-# the lock, the training target. Off: every other pixel along straight runs, pixels with no straight neighbour kept
-# (I11OFF overrides it for the mirror)
-I11 = {
- 'mirror': ["...........", "........#..", ".........#.", "###########", "...........", "...........", "...........", "###########", ".#.........", "..#........", "..........."],
- 'w0':     ["...........", "...........", "...........", "...........", "...........", "###########", "...........", "...........", "...........", "...........", "..........."],
- 'w1':     ["...........", "...........", "...........", "...#.......", "..#.#......", "##...#..###", "......#.#..", ".......#...", "...........", "...........", "..........."],
- 'w2':     ["...#.......", "..#.#......", "..#.#......", ".#...#.....", ".#...#.....", "#.....#...#", "......#..#.", "......#..#.", ".......#.#.", ".......#.#.", "........#.."],
- 'lock':   ["...#####...", "..##...##..", "..#.....#..", "..#.....#..", "###########", "#####.#####", "####...####", "#####.#####", "#####.#####", "###########", "###########"],
- 'target': ["...#####...", "..#.....#..", ".#...#...#.", "#....#....#", "#...###...#", "#.#######.#", "#...###...#", "#....#....#", ".#...#...#.", "..#.....#..", "...#####..."]}
-I11OFF = {'mirror': ["...........", "........#..", ".........#.", "#.#.#.#.#.#", "...........", "...........", "...........", "#.#.#.#.#.#", ".#.........", "..#........", "..........."]}
-def i11off(name):
-    rows = I11[name]
-    if name in I11OFF: return I11OFF[name]
-    lit = lambda r, c: 0 <= r < 11 and 0 <= c < 11 and rows[r][c] == '#'
+# 0.18: the kit tile's five 13x13 icons (0.15 to 0.17: four 11x11): the pan mirror, S+, the lock, the training target,
+# the velocity curve. Off: every other pixel along straight runs, pixels with no straight neighbour kept (I13OFF overrides
+# it for the mirror). The curve has no off: each of its five bitmaps is the curve's shape, filled
+N13 = 13
+I13 = {
+ 'mirror': [".............", ".............", "..........#..", "...........#.", "#############", ".............", ".............",
+            ".............", "#############", ".#...........", "..#..........", ".............", "............."],
+ 'splus':  ["..........#..", ".........###.", "........#.#.#", "..........#..", "......##..#..", "......##..#..", "...##.##..#..",
+            "...##.##..#..", "##.##.##..#..", "##.##.##.....", "##.##.##.....", "##.##.##.....", "##.##.##....."],
+ 'lock':   ["....#####....", "...##...##...", "...#.....#...", "...#.....#...", "...#.....#...", "#############", "######.######",
+            "#####...#####", "######.######", "######.######", "######.######", "#############", "#############"],
+ 'target': ["....#####....", "..##.....##..", ".#....#....#.", ".#....#....#.", "#.....#.....#", "#....###....#", "#.#########.#",
+            "#....###....#", "#.....#.....#", ".#....#....#.", ".#....#....#.", "..##.....##..", "....#####...."]}
+I13OFF = {'mirror': [".............", ".............", "..........#..", "...........#.", "#.#.#.#.#.#.#", ".............", ".............",
+                     ".............", "#.#.#.#.#.#.#", ".#...........", "..#..........", ".............", "............."]}
+# the curve icons: (floor, exponent) drawn exaggerated so the five read apart at this size (not the curves themselves);
+# a pixel is lit when at least half of its 8x8 sub-samples lie under the curve
+VCICON = [(0, 2.6), (8, 0.75), (34, 0.6), (58, 0.35), (127, None)]
+def vcicon(fl, ex, K=8):
+    f = lambda t: 1.0 if ex is None else fl / 127 + (1 - fl / 127) * t ** ex
+    return [''.join('#' if 2 * sum(1 - (y + (j + 0.5) / K) / N13 <= f((x + (i + 0.5) / K) / N13) for i in range(K) for j in range(K)) >= K * K
+                    else '.' for x in range(N13)) for y in range(N13)]
+for _n, (_fl, _ex) in enumerate(VCICON): I13[f'c{_n}'] = vcicon(_fl, _ex)
+def i13off(name):
+    rows = I13[name]
+    if name in I13OFF: return I13OFF[name]
+    lit = lambda r, c: 0 <= r < N13 and 0 <= c < N13 and rows[r][c] == '#'
     return [''.join('#' if lit(r, c) and (not any(lit(r + a, c + b) for a, b in ((0, 1), (0, -1), (1, 0), (-1, 0))) or (r + c) % 2 == 0)
-                    else '.' for c in range(11)) for r in range(11)]
-# 0.15A: only the bitmaps the tile shows, in this order: each slot's off then on, the sensitivity slot w0 off (S+ off),
-# w1 on (S+), w2 on (full level), so its index is 2 + the level (0.15 held all twelve, three never drawn)
-I11USED = [('mirror', 0), ('mirror', 1), ('w0', 0), ('w1', 1), ('w2', 1), ('lock', 0), ('lock', 1), ('target', 0), ('target', 1)]
-def i11cols(rows): return bytes(sum(1 << r for r in range(8) if rows[r][c] == '#') for c in range(11)) + bytes(sum(1 << (r - 8) for r in range(8, 11) if rows[r][c] == '#') for c in range(11))
-ICONS_BIN = b''.join(i11cols(I11[n] if on else i11off(n)) for n, on in I11USED)
-ICON11_X = [KX + 7, KX + 25, KX + 44, KX + 62]
-ICON11_Y = KY + 34
+                    else '.' for c in range(N13)) for r in range(N13)]
+# only the bitmaps the tile shows, in this order: each slot's off then on, then the five curves (index I13C + the curve)
+I13USED = [('mirror', 0), ('mirror', 1), ('splus', 0), ('splus', 1), ('lock', 0), ('lock', 1), ('target', 0), ('target', 1)] + \
+          [(f'c{n}', 1) for n in range(len(VCURVES))]
+I13C = I13USED.index(('c0', 1))
+assert len(VCICON) == len(VCURVES) and all(len(r) == N13 for v in I13.values() for r in v) and len(I13) == 4 + len(VCURVES)
+def i13cols(rows): return bytes(sum(1 << r for r in range(8) if rows[r][c] == '#') for c in range(N13)) + \
+                          bytes(sum(1 << (r - 8) for r in range(8, N13) if rows[r][c] == '#') for c in range(N13))
+ICONS_BIN = b''.join(i13cols(I13[n] if on else i13off(n)) for n, on in I13USED)
+# five slots 15 px apart, 2 px between icons, 3 px from the tile's lines (its inside is x KX + 1 .. KX + 79), rows KY + 33..45
+ICON13_X = [KX + 4 + 15 * i for i in range(5)]
+ICON13_Y = KY + 33
+assert ICON13_X[0] - (KX + 1) == (KX + CW - 1) - (ICON13_X[-1] + N13 - 1) == 3 and ICON13_Y + N13 <= KY + KH - 2
 KAL, KAR, KAY = KX + 1, KX + CW - 2, KY + 6   # the kit arrows' tips (0.14 at the sides; 0.15 at the edges, mid the one line)
 # 5x7 font for 0x20..0x5F, five columns per character, bit 0 = top row
 FONT = bytes.fromhex(
@@ -2033,12 +2101,9 @@ ev_2:
 ev_3:
     cmp r4, #3
     bne ev_4
-    @ 0.14: 0 off, 1 the boost, 2 full level
-    bl fvon
-    mov r1, r0
+    @ 0.18: 0 off, 1 S+ (0.14 to 0.17: 2 full level; the curve is global 23)
     {lit('r0', SBON)}
     ldrb r0, [r0]
-    add r0, r1
     b ev_out
 ev_4:
     cmp r4, #4
@@ -2860,6 +2925,9 @@ xs_d:
     sub.w r9, r9, #{T_FR - T_DR}
     subs.w r10, r10, #3
     bhi xs_d
+    @ 0.18: the velocity curve, last
+    bl vcget
+    bl rbyte
     b x_send
 
 x_kits:
@@ -3156,31 +3224,17 @@ x_events:
     b xf_flag
 
 x_boost:
-    @ 0.14: 0 off, 1 the boost, 2 full level (the boost on as well)
+    @ 0.18: 0 off, 1 S+ (0.14 to 0.17 took 2, full level: now the velocity curve, global 23)
     {lit('r10', SBON)}
     ldrb r9, [r10]
-    cmp r9, #0
-    it ne
-    movne r9, #1
-    bl fvon
-    add r9, r0
     cmp r8, #{QUERY}
     beq xe_ack9
-    cmp r8, #2
+    cmp r8, #1
     bhi xe_range10
     cmp r8, r9
     beq xe_ack9
     mov r9, r8
-    cmp r8, #0
-    it ne
-    movne r8, #1
     strb r8, [r10]
-    bl trget
-    cmp r9, #2
-    ite eq
-    moveq r1, #1
-    movne r1, #0
-    strb.w r1, [r0, #{FV_ON}]
     bl sbsync
     bl vsget
     ldrb r0, [r0, #4]
@@ -7062,14 +7116,19 @@ velhook:
     strb r3, [r1]
     and r4, r2, #0x7f
 vh_inj:
-    @ 0.14: full velocity: the sound, MIDI out, the bars and the layer get 127 (r6); the hit tempo, metrics, the
-    @ stream and training keep the velocity as hit (r4)
+    @ 0.18: the velocity curve (0.14: full level): the sound, MIDI out, the bars and the layer get the curve's value
+    @ (r6); the hit tempo, metrics, the stream and training keep the velocity as hit (r4). 0 stays 0
     mov r6, r4
-    bl fvon
+    bl vcget
     cbz r0, vh_nf
-    cmp r4, #0
-    it ne
-    movne r6, #127
+    cbz r4, vh_nf
+    movs r6, #127
+    cmp r0, #{len(VCURVES) - 1}
+    bhs vh_nf
+    adr.w r1, vctab
+    subs r0, #1
+    add.w r1, r1, r0, lsl #7
+    ldrb r6, [r1, r4]
 vh_nf:
     bl vsget
     {mov32('r1', KITP)}
@@ -7102,7 +7161,38 @@ vh_kit:
     strb r6, [r0, r1]
     b vh_out
 vh_grp:
-    @ inputs 8, 9 Ext 1; 10 Ext 2; 11 Kick; 12..16 Hi-Hat -> VS + 40 + 0..3
+    @ inputs 8, 9 Ext 1; 10 Ext 2; 11 Kick; 12..16 Hi-Hat -> VS + 40 + 0..3. 0.18: Ext 1's zones (8, 9) marked in
+    @ TR + EXM: the zone hit, and the other as well when it was hit EXRS ticks or less before (a rimshot); 9 (the rim)
+    @ into TR + RIMV and the tile's number, not VS + 40, so a dual-zone Ext 1 shows the head and the rim apart
+    cmp r1, #10
+    bhs vh_g
+    push {{r0, r1}}
+    bl trget
+    mov r3, r0
+    bl now
+    ldrh.w r2, [r3, #{EXT}]
+    strh.w r0, [r3, #{EXT}]
+    subs r0, r0, r2
+    uxth r0, r0
+    ldrb.w r2, [r3, #{EXM}]
+    cmp r0, #{EXRS}
+    it hi
+    movhi r2, #0
+    ldr r1, [sp, #4]
+    subs r1, #8
+    movs r0, #1
+    lsls r0, r1
+    orrs r2, r0
+    strb.w r2, [r3, #{EXM}]
+    pop {{r0, r1}}
+    cmp r1, #9
+    bne vh_g
+    {mov32('r2', TR + RIMV)}
+    strb r6, [r2]
+    {mov32('r2', TR + EXTV)}
+    strb r6, [r2]
+    b vh_nx
+vh_g:
     cmp r1, #12
     it hs
     strbhs r1, [r0, #44]
@@ -7127,6 +7217,11 @@ vh_nx:
 vh_out:
     mov r0, r6
     pop {{r4, r5, r6, pc}}
+
+    .align 2
+vctab:
+    .byte {', '.join(str(b) for b in VCTAB_BIN)}
+    .align 1
 
 hatpad:
     @ (event, velocity), 0.3R: a pad in HAT mode plays a hi-hat location (input 12..16) from its own event
@@ -8340,45 +8435,24 @@ kloading:
 kl_out:
     bx lr
 
-sbcycle:
-    @ 0.14: Up+Down: off -> the boost (0.3V) -> full level (the boost stays on: soft hits register) -> off.
-    @ Full level is SBON and TR + FV_ON both set (fvon). Changes r0..r2
-    push {{r3, lr}}
+vcstep:
+    @ 0.18: a short Up+Down: the next velocity curve (VCURVES, wrapping). Changes r0, r1
+    push {{lr}}
     bl trget
-    {mov32('r1', SBON)}
-    ldrb r2, [r1]
-    cbz r2, sc_boost
-    ldrb.w r3, [r0, #{FV_ON}]
-    cbnz r3, sc_off
-    movs r3, #1
-    strb.w r3, [r0, #{FV_ON}]
-    pop {{r3, pc}}
-sc_off:
-    movs r3, #0
-    strb r3, [r1]
-    strb.w r3, [r0, #{FV_ON}]
-    pop {{r3, pc}}
-sc_boost:
-    movs r3, #1
-    strb r3, [r1]
-    movs r3, #0
-    strb.w r3, [r0, #{FV_ON}]
-    pop {{r3, pc}}
+    ldrb.w r1, [r0, #{VC}]
+    adds r1, #1
+    cmp r1, #{len(VCURVES)}
+    it hs
+    movhs r1, #0
+    strb.w r1, [r0, #{VC}]
+    pop {{pc}}
 
-fvon:
-    @ 0.14: -> r0 1 when full level is on (the boost on and TR + FV_ON set), else 0. Changes r0, r1
-    push {{r2, lr}}
-    {mov32('r1', SBON)}
-    ldrb r2, [r1]
-    cbz r2, fo_0
+vcget:
+    @ 0.18: -> r0 the velocity curve, 0..len(VCURVES) - 1 (TR + VC). Only r0 changes
+    push {{lr}}
     bl trget
-    ldrb.w r2, [r0, #{FV_ON}]
-    cmp r2, #0
-    it ne
-    movne r2, #1
-fo_0:
-    mov r0, r2
-    pop {{r2, pc}}
+    ldrb.w r0, [r0, #{VC}]
+    pop {{pc}}
 
 lkpoll:
     @ 0.8: once a vloop pass. Left+Right physically down (KEYS bits 2 and 3), after they were seen not both down since
@@ -8944,10 +9018,12 @@ vl_nolatch:
 vl_stop:
     bl #{METROSTOP:#x}
 vl_nour:
-    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): switch the boost once (0.3V to 0.9 logged A; 0.14: the
-    @ next of off, boost, full level: sbcycle), and hold
-    @ SBARM at SBHOLD; it counts down only once both keys are up, so one press is one switch and the
-    @ release clicks the scanner queues are still swallowed by vkey
+    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): SBARM is held at SBHOLD while both are down and counts down
+    @ once both are up, so the release clicks the scanner queues are still swallowed by vkey. 0.18: a press begins
+    @ when both go down with SBARM run out (TR + UD_F bit 0, now() in UD_T). Held UDLONG ticks: S+ switches, once
+    @ (bit 1). Let go before that (either key up): the velocity curve steps (vcstep). 0.3X to 0.17 switched on the press
+    bl trget
+    mov r3, r0
     {mov32('r0', SBARM)}
     {mov32('r1', KEYS)}
     ldrb r1, [r1]
@@ -8957,8 +9033,30 @@ vl_nour:
     ldrb r1, [r0]
     movs r2, #{SBHOLD}
     strb r2, [r0]
+    ldrb.w r2, [r3, #{UD_F}]
+    cbnz r2, vl_udheld
     cbnz r1, vl_nosb
-    bl sbcycle
+    movs r2, #1
+    strb.w r2, [r3, #{UD_F}]
+    bl now
+    strh.w r0, [r3, #{UD_T}]
+    b vl_nosb
+vl_udheld:
+    tst r2, #2
+    bne vl_nosb
+    bl now
+    ldrh.w r1, [r3, #{UD_T}]
+    subs r0, r0, r1
+    uxth r0, r0
+    movw r1, #{UDLONG}
+    cmp r0, r1
+    blo vl_nosb
+    movs r2, #3
+    strb.w r2, [r3, #{UD_F}]
+    {mov32('r0', SBON)}
+    ldrb r1, [r0]
+    eor r1, r1, #1
+    strb r1, [r0]
     @ 0.3Z: on the home screen with the view off, the SENS field again, so it shows the switch at once
     ldrb r0, [r4, #4]
     cbnz r0, vl_nosb
@@ -8968,11 +9066,19 @@ vl_nour:
     bl #{SENSDRAW:#x}
     b vl_nosb
 vl_sbup:
-    cbnz r1, vl_nosb
+    cbnz r1, vl_udrel
     ldrb r1, [r0]
-    cbz r1, vl_nosb
+    cbz r1, vl_udrel
     subs r1, #1
     strb r1, [r0]
+vl_udrel:
+    ldrb.w r2, [r3, #{UD_F}]
+    cbz r2, vl_nosb
+    movs r1, #0
+    strb.w r1, [r3, #{UD_F}]
+    tst r2, #2
+    bne vl_nosb
+    bl vcstep
 vl_nosb:
     bl lkpoll
     bl pmsend
@@ -9020,6 +9126,13 @@ vl_fade:
     adds r3, #1
     cmp r3, #44
     blo vl_fade
+    @ 0.18: and the rim's (TR + RIMV)
+    {mov32('r3', TR + RIMV)}
+    ldrb r1, [r3]
+    subs r1, r1, r2
+    it lo
+    movlo r1, #0
+    strb r1, [r3]
     @ the pedal: the raw reading into VS + 33, the largest seen into VS2 + 62 (hhrest). 0.3Z: a mode change first
     @ restarts the calibration (hhmchk). 0.3W: HHMODE counts down a step per fade step. 0.3Q to 0.9 also logged
     @ the stock state's changes (H), the thresholds (Y) and the mode (F)
@@ -9223,8 +9336,14 @@ vsig:
     {mov32('r1', SBON)}
     ldrb r1, [r1]
     add.w r4, r1, r4, ror #27
-    bl fvon
+    bl vcget
     add.w r4, r0, r4, ror #27
+    @ 0.18: the rim's velocity and the Ext 1 zones (TR + RIMV, EXM)
+    {mov32('r2', TR + RIMV)}
+    ldrb r1, [r2]
+    add.w r4, r1, r4, ror #27
+    ldrb.w r1, [r2, #{EXM - RIMV}]
+    add.w r4, r1, r4, ror #27
     bl lkget
     ldrb r1, [r0]
     and r1, r1, #1
@@ -9357,6 +9476,100 @@ oot:
     moveq r0, #0
     movne r0, r1
     pop {{r1, pc}}
+
+e1dual:
+    @ 0.18: (0 for Ext 1 once loaded: tile number | loading) -> r0 1 when Ext 1 is a dual-zone input, its rim (input 9)
+    @ playing a sample as prole reads it (a name; for a card input a layer present), else 0. r1..r3 kept
+    push {{r1, r2, r3, lr}}
+    cbnz r0, ed_0
+    movs r0, #9
+    bl sname
+    cbz r0, ed_out
+    ldrb r0, [r0]
+    cbz r0, ed_out
+    {mov32('r0', KITP)}
+    ldr r0, [r0]
+    ldr r1, [r0, #4]
+    ldr r0, [r0]
+    ldrb.w r2, [r0, #{0x12 + 14 * 9 + 0xD}]
+    cbz r2, ed_1
+    ldrb.w r2, [r1, #{0x88 * 9 + 0x6C + 0x1D}]
+    ldrb.w r1, [r1, #{0x88 * 9 + 0x6C + 0x44 + 0x1D}]
+    orrs r1, r2
+    beq ed_0
+ed_1:
+    movs r0, #1
+    b ed_out
+ed_0:
+    movs r0, #0
+ed_out:
+    pop {{r1, r2, r3, pc}}
+
+e1zones:
+    @ 0.18: a dual-zone Ext 1's line 2 (the user's design): 'H' and 'R' at EZ[0] + 1 and EZ[1] + 1, each in an
+    @ inverted box (x - 1 .. x + 6, rows EZY .. EZY + 8) when that zone was hit last (TR + EXM; a rimshot both); two
+    @ bars EZ[2] .. EZ[3], each 4 rows outlined with a 2-row fill, 1 row apart: the head's (VS + 40) at rows EZY ..
+    @ EZY + 3, the rim's (TR + RIMV) at EZY + 5 .. EZY + 8, (v x inside width) / 127 from the left
+    push {{r4, r5, r6, r7, lr}}
+    sub sp, #8
+    bl trget
+    mov r6, r0
+    movs r4, #0
+ez_l:
+    adr r0, ez_hr
+    ldrb r0, [r0, r4]
+    str r0, [sp]
+    movs r0, #{EZ[0] + 1}
+    cbz r4, ez_x
+    movs r0, #{EZ[1] + 1}
+ez_x:
+    mov r7, r0
+    movs r1, #{L2}
+    mov r2, sp
+    bl ptext
+    ldrb.w r0, [r6, #{EXM}]
+    lsrs r0, r4
+    lsls r0, r0, #31
+    beq ez_n
+    subs r0, r7, #2
+    movs r1, #{EZY}
+    movs r2, #8
+    movs r3, #9
+    bl xfill
+ez_n:
+    adds r4, #1
+    cmp r4, #2
+    blo ez_l
+    {mov32('r0', VS + 40)}
+    ldrb r4, [r0]
+    movs r5, #{EZY}
+    ldrb.w r7, [r6, #{RIMV}]
+ez_b:
+    movs r0, #{EZ[2]}
+    mov r1, r5
+    movs r2, #{EZ[3] - EZ[2] + 1}
+    movs r3, #4
+    bl frame
+    movs r0, #{EZ[3] - EZ[2] - 1}
+    muls r0, r4, r0
+    movs r1, #127
+    {udiv('r2', 'r0', 'r1')}
+    cbz r2, ez_bn
+    movs r0, #{EZ[2] + 1}
+    adds r1, r5, #1
+    movs r3, #2
+    bl fill
+ez_bn:
+    mov r4, r7
+    movs r7, #0
+    adds r5, #5
+    cmp r5, #{EZY + 10}
+    blo ez_b
+    add sp, #8
+    pop {{r4, r5, r6, r7, pc}}
+ez_hr:
+    .ascii "HR"
+    .align 1
 
 frame:
     @ (x, y, w, h): a 1 px rectangle outline: top, bottom, left, right
@@ -9739,35 +9952,34 @@ vg_kbar:
     movs r3, #3
     bl fill
 vg_out:
-    @ 0.15: four 11x11 icons along the bottom (rows KY + 34..44), each drawn from its own on or off bitmap (I11):
-    @ the pan mirror (0.8), the sensitivity (off, boost, full level: 0.14), the lock (0.4), the training target (0.9)
-    @ 0.15A: the table holds only the nine bitmaps shown (I11USED); pmon and lklocked give 0 or 1 as they are
+    @ 0.18: five 13x13 icons along the bottom (rows KY + 33..45; 0.15 to 0.17: four 11x11), each from its own on or off
+    @ bitmap (I13USED): the pan mirror (0.8), S+ (0.3V), the lock (0.4), the training target (0.9), the velocity curve
+    @ (0.18: one bitmap a curve). pmon, lklocked and SBON give 0 or 1
     bl pmon
     mov r1, r0
-    movs r0, #{ICON11_X[0]}
-    bl icon11
-    bl fvon
+    movs r0, #{ICON13_X[0]}
+    bl icon13
     {mov32('r1', SBON)}
     ldrb r1, [r1]
-    cmp r1, #0
-    it ne
-    movne r1, #1
-    add r1, r0
-    adds r1, #{I11USED.index(('w0', 0))}
-    movs r0, #{ICON11_X[1]}
-    bl icon11
+    adds r1, #{I13USED.index(('splus', 0))}
+    movs r0, #{ICON13_X[1]}
+    bl icon13
     bl lklocked
-    adds r1, r0, #{I11USED.index(('lock', 0))}
-    movs r0, #{ICON11_X[2]}
-    bl icon11
+    adds r1, r0, #{I13USED.index(('lock', 0))}
+    movs r0, #{ICON13_X[2]}
+    bl icon13
     bl trget
     ldrb r0, [r0, #{T_MODE}]
     subs r0, #4
     clz r0, r0
     lsrs r0, r0, #5
-    adds r1, r0, #{I11USED.index(('target', 0))}
-    movs r0, #{ICON11_X[3]}
-    bl icon11
+    adds r1, r0, #{I13USED.index(('target', 0))}
+    movs r0, #{ICON13_X[3]}
+    bl icon13
+    bl vcget
+    adds r1, r0, #{I13C}
+    movs r0, #{ICON13_X[4]}
+    bl icon13
     movs r0, #{KX + 1}
     movs r1, #{KY + 1}
     movs r2, #{CW - 1}
@@ -9779,25 +9991,25 @@ vg_out:
     .align 2
 circles:
     .byte {', '.join(str(b) for b in CIRCLES)}
-icons11:
+icons13:
     .byte {', '.join(str(b) for b in ICONS_BIN)}
     .align 1
 
-icon11:
-    @ 0.15: (x, bitmap 0..8, I11USED) an 11x11 icon at rows KY + 34..44: its rows 0..7, then 8..10 (I11 tables)
+icon13:
+    @ 0.18: (x, bitmap, I13USED) a 13x13 icon at rows ICON13_Y..: its rows 0..7, then 8..12 (i13cols; 0.15: icon11)
     push {{r4, r5, r6, lr}}
     mov r4, r0
-    adr.w r5, icons11
-    movs r2, #22
+    adr.w r5, icons13
+    movs r2, #{2 * N13}
     mla r5, r1, r2, r5
-    movs r1, #{ICON11_Y}
+    movs r1, #{ICON13_Y}
     mov r2, r5
-    movs r3, #11
+    movs r3, #{N13}
     bl bmp
     mov r0, r4
-    movs r1, #{ICON11_Y + 8}
-    add.w r2, r5, #11
-    movs r3, #11
+    movs r1, #{ICON13_Y + 8}
+    add.w r2, r5, #{N13}
+    movs r3, #{N13}
     bl bmp
     pop {{r4, r5, r6, pc}}
 
@@ -11284,7 +11496,7 @@ def check_refs(asm, code):
         ins = list(md.disasm(code[a - CODE:a - CODE + 24], a))
         i = ins[k]
         if lab.startswith('0x'):                      # a firmware routine: fix_abs_calls re-encodes it
-            assert i.mnemonic == 'bl' and abs(int(i.op_str.lstrip('#'), 0) - int(lab, 0)) <= 2048, (hex(a), i.mnemonic, i.op_str, st)
+            assert i.mnemonic == 'bl' and abs(int(i.op_str.lstrip('#'), 0) - int(lab, 0)) <= 4096, (hex(a), i.mnemonic, i.op_str, st)   # 0.18: 2048 -> 4096, keystone's error past 0x3E800
             calls.append((i.address, int(lab, 0)))
             continue
         t = addr.get(lab)

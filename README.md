@@ -39,8 +39,8 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The patch (0.11) adds a play view, an adjustable hi-hat pedal, a sensitivity
-boost, a kit lock with a start-up kit, a left/right pan mirror, the metronome
+The patch (0.18) adds a play view, an adjustable hi-hat pedal, a sensitivity
+boost, a velocity curve, a kit lock with a start-up kit, a left/right pan mirror, the metronome
 count of each hit, pad backlights that follow hits, a training mode with
 lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
 Details are in [docs/firmware.md](docs/firmware.md).
@@ -51,13 +51,23 @@ Details are in [docs/firmware.md](docs/firmware.md).
 |---|---|
 | ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view (0.12 layout) |
 | ![Loading](docs/img/loading.png)<br>Kit loading | ![Hits](docs/img/hits.png)<br>After hits |
-| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost: a small wave (off: a flat dotted line); the kit number and name share the top line |
+| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost (S+): rising bars (off: dotted); the kit number and name share the top line |
 | ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
 
 | | | | |
 |---|---|---|---|
 | ![3/4](docs/img/tile-kit-sig-3-4.png)<br>3/4 | ![4/4](docs/img/tile-kit-sig-4-4.png)<br>4/4 | ![7/8](docs/img/tile-kit-sig-7-8.png)<br>7/8 | ![9/16](docs/img/tile-kit-sig-9-16.png)<br>9/16 |
 | ![Icons](docs/img/tile-kit-marks.png)<br>Mirror, S+, lock on | ![Count-in](docs/img/tile-kit-count.png)<br>Lesson count-in | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed | ![Loading](docs/img/tile-kit-loading.png)<br>Kit loading |
+
+The velocity curve (0.18), the last icon on the kit tile; Up + Down steps it, the curve is Linear at power-on:
+
+| ![Linear](docs/img/key-ud-before.png)<br>Linear | ![Soft](docs/img/key-ud-after.png)<br>Soft | ![Very soft](docs/img/key-ud-vsoft.png)<br>Very soft | ![Weak](docs/img/key-ud-weak.png)<br>Weak | ![Full](docs/img/key-ud-full.png)<br>Full: every hit 127 |
+|---|---|---|---|---|
+
+A dual-zone pad on Ext 1 (0.18): the title stays the head's role, the zone hit last is marked (H, R), the head and the rim each have a bar:
+
+| ![Head](docs/img/tile-ext1-head.png)<br>Head | ![Rim](docs/img/tile-ext1-rim.png)<br>Rim | ![Rimshot](docs/img/tile-ext1-rimshot.png)<br>Rimshot: both |
+|---|---|---|
 
 ### Animations
 
@@ -130,9 +140,9 @@ does not flash the pad during a lesson.
 | Left / Right: switch kit | ![](docs/img/key-lr-before.png) | ![](docs/img/key-lr-after.png) |
 | Up + Right: metronome on/off (hold: metronome page) | ![](docs/img/key-ur-before.png) | ![](docs/img/key-ur-after.png) |
 | Up / Down: tempo ±1 (hold: repeat) | ![](docs/img/key-up-before.png) | ![](docs/img/key-up-after.png) |
-| Up + Down: sensitivity +3 (small wave) | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
-| Up + Down again: full level, every hit plays and goes out at 127 (tall wave); a third press: off | ![](docs/img/key-ud-after.png) | ![](docs/img/key-ud-full.png) |
-| Up + Down, pad screen | ![](docs/img/key-ud-sens-off.png) | ![](docs/img/key-ud-sens-on.png) |
+| Up + Down (0.18): the next velocity curve, Linear → Soft → Very soft → Weak → Full → Linear; the sound and MIDI out follow it | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
+| Up + Down held 1 s (0.18): S+, sensitivity +3, on / off | ![](docs/img/key-ud-before.png) | ![](docs/img/key-udhold-after.png) |
+| Up + Down held 1 s, pad screen | ![](docs/img/key-ud-sens-off.png) | ![](docs/img/key-ud-sens-on.png) |
 | Left + Right short: pan mirror (left/right flipped, every kit) | ![](docs/img/key-lrmirror-before.png) | ![](docs/img/key-lrmirror-after.png) |
 | Left + Right held 1 s: kit lock (kit changes blocked, the arrows hidden) | ![](docs/img/key-lrlock-before.png) | ![](docs/img/key-lrlock-after.png) |
 | Left + Down held 1 s: training (lessons from `KITS/TRAIN`) | ![](docs/img/tile-kit.png) | ![](docs/img/tile-kit-train.png) |
@@ -155,7 +165,8 @@ port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
 | `lock on\|off` | kit lock (also blocks Program Change) |
 | `metro on\|off`, `tempo 96`, `tempo +1`, `mpage` | metronome, tempo 30-280, its page |
 | `clock on\|off\|send`, `transport on\|off` | stock Ext. Clock (RECEIVE follows MIDI clock); FA/FC start/stop |
-| `boost on\|off\|full`, `grid on\|off` | S+ (0.14: full = full level) and the play view |
+| `boost on\|off`, `grid on\|off` | S+ and the play view (0.14 to 0.17 took `full`: now the velocity curve) |
+| `set vcurve linear\|soft\|vsoft\|weak\|full` | the velocity curve (0.18; SysEx global 23) |
 | `mirror on\|off\|toggle\|query` | pan mirror (0.8) |
 | `train list`, `train start 3 [guided\|wait\|grad\|free]`, `train stop`, `train state` | training mode: lessons, start a run, stop, progress, scores, passed (0.9, 0.9A) |
 | `get pad 1`, `set pad 1 sens 6`, `set pad kick pan L2` | tune, sens, level, pan, reverb, note, mode, mgroup, velocity ranges |

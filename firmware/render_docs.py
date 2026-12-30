@@ -104,6 +104,12 @@ for i, gap, v in ((0, 1000, 118), (2, 1250, 96), (3, 500, 70), (5, 0, 40), (6, 6
     T.hitat(m, i, 20000, v)
 show(m, 'hits', ('tile-pad-hit', cellbox(0)), ('tile-ext1-hit', TILE['ext1']), ('tile-kick-hit', TILE['kick']))
 
+# 0.18: a dual-zone Ext 1 (a snare's head and rim): the title stays the head's role, the zone hit last marked, two bars
+for tag, hits in (('head', ((8, 20000, 96),)), ('rim', ((8, 18000, 96), (9, 20000, 64))), ('rimshot', ((8, 20000, 110), (9, 20000 + B.EXRS, 90)))):
+    m = demo(); T.named(m, 8, b'SM_SNR_A'); T.named(m, 9, b'SM_RIM_A')
+    for i, t, v in hits: T.hitat(m, i, t, v)
+    T.draw(m); png(m, f'tile-ext1-{tag}', TILE['ext1'])
+
 # metronome on at 96 BPM (a beat = 1250 ticks, a 16th 312.5): the count each hit landed on and its surplus in ms,
 # out of time (past min(TOL_MAX_MS, TOL_PCT % of a 16th): 50 ms at 96 BPM) inverted. The click is on beat 1: 2& +6, 3 -8, 4 +63 (flashed), 1e +2, 3e -4
 m = demo(metro=1)
@@ -163,13 +169,14 @@ T.draw(m); png(m, 'key-uphold-after', KITBOX)
 for bpm in (B.TMIN, B.TMAX):
     m = demo(metro=1, bpm=bpm); T.draw(m); png(m, f'tile-kit-bpm-{bpm}', KITBOX)
 
-# Up+Down: the sensitivity boost, from the scanner's key bits
-m = demo(metro=1, bpm=96); T.draw(m); png(m, 'key-ud-before', KITBOX)
-T.keys(m, UP, DOWN); T.loop(m, 1); T.keys(m); assert T.sbon(m) == 1
-T.draw(m); png(m, 'key-ud-after', KITBOX)
-# 0.14: a second Up+Down: full level (every hit at 127), the full meter in S+'s slot; a third: off
-T.loop(m, B.SBHOLD + 1); T.keys(m, UP, DOWN); T.loop(m, 1); T.keys(m)   # no assert: test_same renders older builds too
-T.draw(m); png(m, 'key-ud-full', KITBOX)
+# Up+Down (0.18): a short press steps the velocity curve, the curve's picture in the last icon slot; held 1 s, S+
+m = demo(metro=1, bpm=96); T.at(m, 20000); T.keys(m); T.loop(m, 1); T.draw(m); png(m, 'key-ud-before', KITBOX)
+for n in range(1, len(B.VCURVES)):
+    T.keys(m, UP, DOWN); T.loop(m, 1); T.keys(m); T.loop(m, B.SBHOLD + 1)   # no assert: test_same renders older builds too
+    T.draw(m); png(m, 'key-ud-after' if n == 1 else f'key-ud-{B.VCURVES[n][0].lower()}', KITBOX)
+T.keys(m, UP, DOWN); T.loop(m, 1); T.keys(m); T.loop(m, B.SBHOLD + 1)       # Full -> Linear
+t0 = T.tnow(m); T.keys(m, UP, DOWN); T.loop(m, 1); T.at(m, t0 + B.UDLONG); T.loop(m, 1); T.keys(m); T.loop(m, B.SBHOLD + 1)
+T.draw(m); png(m, 'key-udhold-after', KITBOX)
 # ...and the stock home screen's SENS field (the stock routine, run for real), view off
 for on in (0, 1):
     m = T.on(T.M()); T.sample(m)

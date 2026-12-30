@@ -3,7 +3,7 @@
     python3 spadctl.py version
     python3 spadctl.py kit 15            kit SALAMNDR       next / prev
     python3 spadctl.py lock on|off       metro on|off       tempo 96 / tempo +1
-    python3 spadctl.py clock on|off|send boost on|off|full  grid on|off   (0.14: full = every hit at 127)
+    python3 spadctl.py clock on|off|send boost on|off  grid on|off   (boost: S+, the +3 sensitivity boost)
     python3 spadctl.py mirror on|off|toggle|query            (0.8: left/right pan flip)
     python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
@@ -12,6 +12,8 @@
                                            power-on: gentle (0.16; easy before), pulse, accent and dropout off;
                                            0.13: also in the metronome menu)
     python3 spadctl.py set notes as_written|1/4|1/8|1/16   (0.17: each lesson step as that note, from the next start)
+    python3 spadctl.py set vcurve linear|soft|vsoft|weak|full   (0.18: the velocity curve the sound and MIDI out get;
+                                           power-on: linear; Up+Down on the unit steps it)
     python3 spadctl.py state             kits               metrics [reset]
     python3 spadctl.py stream on|off     events on|off      watch
     python3 spadctl.py keys left+down --ms 1200   keys left>down   hit sn 90   screen [--out FILE.png] [--text] [--half]  (0.10)
@@ -60,6 +62,7 @@ SHUTDOWN = ['OFF', '15 MIN', '60 MIN']
 WINDOWS = ['EASY', 'NORMAL', 'TIGHT', 'GENTLE']   # 0.11: the timing window (raw 0..2; 0.16: GENTLE 3, twice EASY)
 ONOFF0 = ['ON', 'OFF']
 NOTES = ['AS WRITTEN', '1/4', '1/8', '1/16']   # 0.17: the training NOTES setting
+VCURVES = ['LINEAR', 'SOFT', 'VSOFT', 'WEAK', 'FULL']   # 0.18: the velocity curve (forge_patch.VCURVES)
 # globals in id order: (name, names of the raw values or None, raw -> shown offset). Channels and the pad curve
 # are 0-based in the unit and shown 1-based as on its screen
 GLOBALS = [('metro_sound', SOUNDS, 0), ('tempo', None, 0), ('metro_level', None, 0), ('tsig_beats', None, 0),
@@ -69,8 +72,9 @@ GLOBALS = [('metro_sound', SOUNDS, 0), ('tempo', None, 0), ('metro_level', None,
            ('auto_shutdown', SHUTDOWN, 0),
            # 0.11: the metronome help (pulse and accent are kept as 'off' flags: raw 0 is on)
            ('window', WINDOWS, 0), ('pulse', ONOFF0, 0), ('accent', ONOFF0, 0), ('dropout', ['OFF', 'ON'], 0),
-           ('notes', NOTES, 0)]   # 0.17: global 22
-SETTINGS = ('window', 'pulse', 'accent', 'dropout', 'notes')   # 0.11: `set NAME VALUE` (0.17: notes)
+           ('notes', NOTES, 0),   # 0.17: global 22
+           ('vcurve', VCURVES, 0)]   # 0.18: global 23
+SETTINGS = ('window', 'pulse', 'accent', 'dropout', 'notes', 'vcurve')   # 0.11: `set NAME VALUE` (0.17: notes, 0.18: vcurve)
 LOCS = ['pad1', 'pad2', 'pad3', 'pad4', 'pad5', 'pad6', 'pad7', 'pad8', 'ext1a', 'ext1b', 'ext2', 'kick',
         'hh_open', 'hh_mid', 'hh_closed', 'hh_pedal', 'hh_splash']
 
@@ -184,6 +188,8 @@ def decode_state(d):
         s['settings_row'], s['bar'] = d[55], d[56]
         s['drift_hits'], s['drift_ms'] = d[57], get14(d, 58) - 8192
         s['run_drift_hits'], s['run_drift_ms'] = d[60], get14(d, 61) - 8192
+    if len(d) > 63:                       # 0.18: the velocity curve
+        s['vcurve'] = VCURVES[d[63]] if d[63] < len(VCURVES) else d[63]
     s['stream'], s['events'], s['transport'] = s['flags'] & 1, s['flags'] >> 1 & 1, s['flags'] >> 2 & 1
     return s
 
@@ -367,11 +373,9 @@ def onoff(text):
         return 1
     if t in ('off', '0', 'no'):
         return 0
-    if t in ('full', '2'):                # 0.14: boost only: full level
-        return 2
     if t in ('?', 'query'):
         return QUERY
-    raise ValueError('on, off, ? (boost: full)')
+    raise ValueError('on, off, ?')
 
 
 # --- amidi ---------------------------------------------------------------------------------------------------
@@ -631,7 +635,7 @@ def commands(args, a, verb, u, port, wait):
         print('kit', ask('kitnext' if verb == 'next' else 'kitprev')[0])
     elif verb in ('lock', 'metro', 'boost', 'grid', 'stream', 'events', 'transport'):
         v = onoff(a[1]) if len(a) > 1 else QUERY
-        print(verb, ['off', 'on', 'full'][ask(verb, v)[0]])   # 0.14: boost full
+        print(verb, ['off', 'on'][ask(verb, v)[0]])
     elif verb == 'mirror':
         # 0.8: every location's pan played negated (L4 <-> R4), the kit's own values kept
         w = a[1].lower() if len(a) > 1 else 'query'

@@ -660,7 +660,8 @@ class Link:
         if not ks:
             return None
         bars, prev = [], None
-        for k in range(max(ks[0], ks[-1] - T.MAX_RUN_BARS + 1), ks[-1] + 1):
+        first = min(k for k in ks if k >= ks[-1] - T.MAX_RUN_BARS + 1)   # start on a bar with hits: an empty bar copies the one before
+        for k in range(first, ks[-1] + 1):
             b = tb.get(k)
             if b is None:                                   # a bar with no hits: every note in it missed
                 b = dict(prev, hits=[], lb=(prev['lb'] + 1) % g['bars'])

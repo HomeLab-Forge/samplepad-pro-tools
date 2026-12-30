@@ -1170,6 +1170,23 @@ def demo_feed(path):
                                                    separators=(',', ':')) + ';\n')
 
 
+def test_run_take_window_gap():
+    """A run longer than the take window whose window would start on a bar with no hits (the crash of 2026-12-29)."""
+    unit = FakeUnit()
+    hub, op, link, srv, port = setup([unit])
+    try:
+        link.tr = None
+        bar = {'ms': 1000.0, 'lb': 0, 'w': 100.0, 'hits': [[0.0, 'HH', 90]]}
+        last = 45
+        link.take_bars = {k: dict(bar, lb=k % 4) for k in range(3, last + 1) if k != last - T.MAX_RUN_BARS + 1}
+        link.run_geom = {'spb': 8, 'bars': 4, 'beats': 4, 'file': 1, 'kind': 'grad', 'window': 1, 'bpm': 60}
+        take = link.run_take({'id': 'gap', 'name': 'n', 'lesson': LESSONS[0]['name'], 'notes': []})
+        check('take after a gap at the window start', take is not None, True)
+        check('take starts on the first bar with hits', take and len(take['bars']), T.MAX_RUN_BARS - 1)
+    finally:
+        srv.shutdown()
+
+
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--demo-feed']:
         demo_feed(sys.argv[2])
@@ -1177,7 +1194,7 @@ if __name__ == '__main__':
     if sys.argv[1:2] == ['--serve']:
         serve(int(sys.argv[2]), sys.argv[4] if sys.argv[3:4] == ['--log'] else None)
         sys.exit(0)
-    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay, test_voice):
+    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay, test_voice, test_run_take_window_gap):
         t()
     print('ALL PASS' if not fails else '%d FAILED' % fails)
     sys.exit(1 if fails else 0)

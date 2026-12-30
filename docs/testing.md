@@ -218,8 +218,9 @@ reload), the offline banner and `?demo`.
 `node firmware/test_spadweb_page.js --shots docs/img` also renders the
 screenshots `docs/img/web-*.png` at twice the resolution.
 
-`python3 firmware/test_spadseq.py` covers the "SamplePad Forge" port and the
-network source with a fake sequencer layer: the forwarding filter (SysEx
+`python3 firmware/test_spadseq.py` covers the "SamplePad Forge" port, its link
+to a virtual rawmidi port (found later, gone, back, a failed link retried) and
+the network source with a fake sequencer layer: the forwarding filter (SysEx
 dropped, running status written out, messages split across reads, clock
 passing inside a note), both directions and the added latency, the unit over a
 sequencer port (SysEx split over several events joined, the reader ending when

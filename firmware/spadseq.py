@@ -6,6 +6,10 @@ module gives the DAW an ALSA sequencer port instead, "SamplePad Forge" (client "
     unit ──MIDI──> spadweb ──every message but SysEx──> "SamplePad Forge" ──> the DAW
     unit <──MIDI── spadweb <──notes, CC, ... ─────────── "SamplePad Forge" <── the DAW
 
+A DAW that opens only rawmidi devices (Bitwig on Linux) never lists a sequencer port. For it the box loads
+snd-virmidi, a virtual rawmidi device whose sequencer side is the port "VirMIDI N-0": spadweb keeps "SamplePad Forge"
+connected to it both ways (RawLinker), and the DAW opens "VirMIDI N-0" like a hardware port.
+
 The SysEx the firmware sends (replies, state, the debug log) is dropped, so the DAW sees plain MIDI. The port stays
 while the unit is away, so the DAW keeps its connection, and forwarding picks up when the unit is back.
 
@@ -449,6 +453,61 @@ def open_bridge(out=print, name=NAME):
         return None
     out('spadweb: MIDI for a DAW on the sequencer port "%s" (%d:%d)' % (name, seq.client, seq.port))
     return Bridge(seq, out)
+
+
+RAW_MATCH = 'VirMIDI'
+
+
+class RawLinker:
+    """Keeps the DAW port connected both ways to a virtual rawmidi port (snd-virmidi's "VirMIDI N-0"): what the unit
+    plays reaches a DAW that opens the rawmidi device, and what the DAW sends reaches the unit. step() looks once;
+    start() looks every `every` seconds on a thread, so a port that comes later (the module loaded after spadweb
+    started) or comes back is linked too. seq: the DAW port's AlsaSeq (or a stand-in with ports(), exists(),
+    connect_to(), connect_from())."""
+
+    def __init__(self, seq, match=RAW_MATCH, out=print, every=5.0):
+        self.seq, self.match, self.out, self.every = seq, match, out, every
+        self.linked, self.said_none = set(), False
+        self.stop_ev, self.t = threading.Event(), None
+
+    def step(self):
+        lock = getattr(self.seq, 'wlock', None) or threading.Lock()
+        with lock:
+            self.linked = {cp for cp in self.linked if self.seq.exists(*cp)}
+            found = [(c, p, n) for c, p, n in self.seq.ports() if self.match in n]
+            for c, p, n in found:
+                if (c, p) in self.linked:
+                    continue
+                try:
+                    self.seq.connect_to(c, p)
+                    self.seq.connect_from(c, p)
+                except SeqError as e:
+                    self.out('spadweb: cannot link the DAW port to "%s": %s' % (n, e))
+                    continue
+                self.linked.add((c, p))
+                self.out('spadweb: DAW port linked to the rawmidi port "%s" (%d:%d)' % (n, c, p))
+        if not found and not self.said_none:
+            self.out('spadweb: no "%s" port yet (snd-virmidi), so a DAW that opens only rawmidi devices does not see '
+                     'the unit; looking again every %gs' % (self.match, self.every))
+            self.said_none = True
+        return sorted(self.linked)
+
+    def start(self):
+        def run():
+            while not self.stop_ev.is_set():
+                try:
+                    self.step()
+                except (OSError, SeqError) as e:
+                    self.out('spadweb: rawmidi link: %s' % e)
+                self.stop_ev.wait(self.every)
+        self.t = threading.Thread(target=run, daemon=True, name='spadseq-rawlink')
+        self.t.start()
+        return self
+
+    def close(self):
+        self.stop_ev.set()
+        if self.t:
+            self.t.join(1.0)
 
 
 def seq_scanner(out=print):

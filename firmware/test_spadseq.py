@@ -234,8 +234,47 @@ def test_alsa():
         daw.close()
 
 
+class FakePorts:
+    """The DAW port's client as RawLinker sees it: other clients' ports, and the connections made."""
+    def __init__(self, ports): self.list, self.conn, self.fail = list(ports), [], set()
+    def ports(self): return list(self.list)
+    def exists(self, c, p): return any((c, p) == (x[0], x[1]) for x in self.list)
+    def connect_to(self, c, p):
+        if (c, p) in self.fail:
+            raise Q.SeqError('connect to %d:%d: Device or resource busy' % (c, p))
+        self.conn.append(('to', c, p))
+    def connect_from(self, c, p): self.conn.append(('from', c, p))
+
+
+def test_rawlink():
+    said = []
+    fp = FakePorts([(14, 0, 'Midi Through:Midi Through Port-0'), (28, 0, 'SamplePad Pro:SamplePad Pro MIDI 1')])
+    rl = Q.RawLinker(fp, out=said.append, every=0.05)
+    check('rawlink: no virmidi yet links nothing', rl.step(), [])
+    check('rawlink: says once that it is missing', sum('no "VirMIDI" port' in t for t in said), 1)
+    rl.step()
+    check('rawlink: does not say it again', sum('no "VirMIDI" port' in t for t in said), 1)
+    fp.list.append((40, 0, 'Virtual Raw MIDI 10-0:VirMIDI 10-0'))
+    check('rawlink: links the virmidi port when it comes', rl.step(), [(40, 0)])
+    check('rawlink: both ways', fp.conn, [('to', 40, 0), ('from', 40, 0)])
+    rl.step()
+    check('rawlink: links once', len(fp.conn), 2)
+    fp.list.pop()
+    check('rawlink: forgets a port that went', rl.step(), [])
+    fp.list.append((41, 0, 'Virtual Raw MIDI 10-0:VirMIDI 10-0'))
+    check('rawlink: links it again when it is back', rl.step(), [(41, 0)])
+    fp.fail.add((42, 0)); fp.list.append((42, 0, 'Virtual Raw MIDI 11-0:VirMIDI 11-0'))
+    check('rawlink: a failed link is said and retried later', (rl.step(), any('cannot link' in t for t in said)),
+          ([(41, 0)], True))
+    fp.fail.clear()
+    rl.start()
+    check('rawlink: the thread links it', wait(lambda: (42, 0) in rl.linked), True)
+    rl.close()
+    check('rawlink: the thread stops', rl.t.is_alive(), False)
+
+
 if __name__ == '__main__':
-    for t in (test_parser, test_bridge, test_seq_unit, test_choose, test_link, test_alsa):
+    for t in (test_parser, test_bridge, test_seq_unit, test_choose, test_link, test_rawlink, test_alsa):
         t()
     print('ALL PASS' if not fails else '%d FAILED' % fails)
     sys.exit(1 if fails else 0)

@@ -83,9 +83,9 @@ On `HH` rows only, the hi-hat pedal state:
 | Cell | Hi-hat | The hi-hat tile |
 |---|---|---|
 | `x` `X` | closed, normal / accent | unchanged |
-| `c` `C` | closed, normal / accent | flashes `CLS` |
-| `h` `H` | half-open, normal / accent | flashes `MID`; pad 8's guide pulses |
-| `o` `O` | open, normal / accent | flashes `OPN`; pad 8's guide pulses |
+| `c` `C` | closed, normal / accent | flashes `CLOSED` |
+| `h` `H` | half-open, normal / accent | flashes `HALF`; pad 8's guide pulses |
+| `o` `O` | open, normal / accent | flashes `OPEN`; pad 8's guide pulses |
 
 `c`, `h` and `o` anywhere else are bad cells.
 

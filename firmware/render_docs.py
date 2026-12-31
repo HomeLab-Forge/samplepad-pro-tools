@@ -55,8 +55,9 @@ TILE = {'ext1': (0, 0, CW, CH), 'ext2': (2 * CW, 0, 239, CH), 'hihat': (0, 4 * C
 
 # ---- a demo kit ---------------------------------------------------------------------------------------------
 # card samples named <KIT>_<CODE>_<A|B>: the grid reads the role for CODE (ROLES in forge_patch.py)
-CODES = ['CRS', 'RID', 'SNR', 'RTM', 'FTM', 'CLP', 'CWB', 'SPL',     # pads 1..8
-         'CR2', 'CHN', 'TM3', 'KCK', 'HHO', 'HHO', 'HHC', 'HHC', 'HHO']  # Ext1 (8, 9), Ext2, Kick, hi-hat 12..16
+CODES = ['SST', 'CWB', 'CRE', 'RDE', 'SPL', 'RTM', 'SNR', 'HHC',     # pads 1..8
+         'SNR', 'RSH', 'HHC', 'KCK', 'HHO', 'HHM', 'HHC', 'HCF', 'HHO']  # Ext1 (8 the head, 9 the rim), Ext2, Kick, hi-hat 12..16
+HATS = (7, 10)                                                # pad 8 and Ext 2 in HAT mode: the pedal picks what they play
 def demo(vels=(0,) * 8, groups=(0, 0, 0, 0), metro=0, bpm=96, num=15, name=b'SMDRUMS'):
     """A loaded card kit, the view on, no hit yet; the pedal on VARIABLE, at rest."""
     m = T.grid(vels=list(vels))
@@ -64,6 +65,7 @@ def demo(vels=(0,) * 8, groups=(0, 0, 0, 0), metro=0, bpm=96, num=15, name=b'SMD
     for i, c in enumerate(CODES):
         T.named(m, i, b'SM_' + c.encode() + b'_A')
         m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
+    for i in HATS: m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xA, bytes([B.HATMODE]))
     m.mu.mem_write(KIT + 8, b'\3')                            # loaded
     m.mu.mem_write(B.CARDIN, b'\1')                           # card kits on the card: both kit arrows
     m.mu.mem_write(B.VS + 8, bytes(vels)); m.mu.mem_write(B.VS + 40, bytes(groups))
@@ -106,12 +108,13 @@ show(m, 'hits', ('tile-pad-hit', cellbox(0)), ('tile-ext1-hit', TILE['ext1']), (
 
 # 0.18: a dual-zone Ext 1 (a snare's head and rim): the title stays the head's role, the zone hit last marked, two bars
 for tag, hits in (('head', ((8, 20000, 96),)), ('rim', ((8, 18000, 96), (9, 20000, 64))), ('rimshot', ((8, 20000, 110), (9, 20000 + B.EXRS, 90)))):
-    m = demo(); T.named(m, 8, b'SM_SNR_A'); T.named(m, 9, b'SM_RIM_A')
+    m = demo()
     for i, t, v in hits: T.hitat(m, i, t, v)
     T.draw(m); png(m, f'tile-ext1-{tag}', TILE['ext1'])
 
 # metronome on at 96 BPM (a beat = 1250 ticks, a 16th 312.5): the count each hit landed on and its surplus in ms,
-# out of time (past min(TOL_MAX_MS, TOL_PCT % of a 16th): 50 ms at 96 BPM) inverted. The click is on beat 1: 2& +6, 3 -8, 4 +63 (flashed), 1e +2, 3e -4
+# out of time (past min(TOL_MAX_MS, TOL_PCT % of a 16th): 50 ms at 96 BPM) inverted. The click is on beat 1: 2& +6, 3 -8, 4 +63
+# (flashed), 1e +2, 3e -4; 0.19: the pads show the surplus alone, Kick the count too
 m = demo(metro=1)
 for i, dt, v in ((0, 1250 + 625 + 12, 110), (2, 2 * 1250 - 16, 90), (3, 3 * 1250 + 125, 100), (6, 312 + 4, 70), (11, 2 * 1250 + 312 - 8, 120)):
     T.metro_hit(m, i, 30000, dt, bpm=96)
@@ -122,12 +125,24 @@ show(m, 'metronome', ('tile-kit-metronome', KITBOX), ('tile-pad-late', cellbox(0
 m = demo(metro=1); m.mu.mem_write(B.SBON, b'\1')
 show(m, 'boost', ('tile-kit-boost', KITBOX))
 
-# N/A: card locations with no sample on either layer (pad 3, Ext1, Ext2)
+# 0.19: the pedal chick: on the hi-hat triggers (pad 8, Ext 2) the bar and its velocity, with the metronome pad 8's offset
+for metro, name in ((0, 'chick'), (1, 'chick-metronome')):
+    m = demo(metro=metro); pedal(m, 'CLS')
+    if metro: T.mcall(m, t=30000)
+    T.at(m, 30000 + 36); m.mu.mem_write(B.PADP, struct.pack('<I', T.PADS))
+    m.run(T.ENT['chick'], regs={4: 74}); T.draw(m); png(m, name)
+    if not metro: png(m, 'tile-pad-chick', cellbox(7))
+# 0.19: three toms on pads 6 to 8 (the codes HTM, LTM, FTM)
 m = demo()
+for i, c in ((5, 'HTM'), (6, 'LTM'), (7, 'FTM')): T.named(m, i, b'SM_' + c.encode() + b'_A')
+m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 7 + 0xA, b'\1'); show(m, 'grid-toms')
+
+# N/A: card locations with no sample on either layer (pad 3, Ext1, Ext2)
+m = demo(); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 10 + 0xA, b'\1')
 for i in (2, 8, 9, 10): T.nolayers(m, i)
 show(m, 'na', ('tile-pad-na', cellbox(2)), ('tile-ext1-na', TILE['ext1']), ('tile-ext2-na', TILE['ext2']))
 
-# the hi-hat pedal tile: VARIABLE (OPN MID CLS, a proportional bar, ticks at the switch points) and SWITCH
+# the hi-hat pedal tile (0.19: OPEN HALF CLOSED, a bar across the tile): VARIABLE with a mark at each switch point, and SWITCH
 for zone in ('OPN', 'MID', 'CLS'):
     m = demo(); pedal(m, zone); T.draw(m); png(m, f'tile-hihat-{zone.lower()}', TILE['hihat'])
     if zone == 'MID': png(m, 'pedal-variable')
@@ -217,6 +232,7 @@ def trdemo(lessons, metro=0, bpm=96):
     """demo(), the lock state settled, the KITS/TRAIN folder on the card holding `lessons`"""
     m = demo(metro=metro, bpm=bpm); m.mu.mem_write(B.PAGE, b'\0')
     for i, c in enumerate(TRCODES): T.named(m, i, b'SM_' + c.encode() + b'_A')
+    m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 10 + 0xA, b'\1')         # Ext 2 its own sample
     m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
     T.at(m, 20000); T.keys(m); T.loop(m, 1)
     m.mu.mem_write(B.PADP, struct.pack('<I', T.PADS)); T.trcard(m, lessons)

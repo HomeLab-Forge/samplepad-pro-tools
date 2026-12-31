@@ -39,7 +39,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The patch (0.18) adds a play view, an adjustable hi-hat pedal, a sensitivity
+The patch (0.19) adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a velocity curve, a kit lock with a start-up kit, a left/right pan mirror, the metronome
 count of each hit, pad backlights that follow hits, a training mode with
 lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
@@ -49,10 +49,10 @@ Details are in [docs/firmware.md](docs/firmware.md).
 
 | | |
 |---|---|
-| ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view (0.12 layout) |
+| ![Start-up](docs/img/start.png)<br>Start-up | ![Grid](docs/img/grid-idle.png)<br>Play view |
 | ![Loading](docs/img/loading.png)<br>Kit loading | ![Hits](docs/img/hits.png)<br>After hits |
-| ![Metronome](docs/img/metronome.png)<br>Metronome on: count and surplus per hit, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost (S+): rising bars (off: dotted); the kit number and name share the top line |
-| ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed |
+| ![Metronome](docs/img/metronome.png)<br>Metronome on: each pad's offset in ms, Kick's count and offset, a circle per beat | ![S+](docs/img/boost.png)<br>Sensitivity boost (S+): rising bars (off: dotted); the kit number and name share the top line |
+| ![N/A](docs/img/na.png)<br>No sample: `N/A` | ![Pedal](docs/img/pedal-variable.png)<br>Hi-hat pedal half pressed: the bar between the two marks |
 
 | | | | |
 |---|---|---|---|
@@ -63,6 +63,11 @@ The velocity curve (0.18), the last icon on the kit tile; Up + Down steps it, th
 
 | ![Linear](docs/img/key-ud-before.png)<br>Linear | ![Soft](docs/img/key-ud-after.png)<br>Soft | ![Very soft](docs/img/key-ud-vsoft.png)<br>Very soft | ![Weak](docs/img/key-ud-weak.png)<br>Weak | ![Full](docs/img/key-ud-full.png)<br>Full: every hit 127 |
 |---|---|---|---|---|
+
+Closing the hi-hat pedal (0.19) shows on every hi-hat trigger's tile, here pad 8 and Ext 2. With the metronome on, a pad shows how early or late it was:
+
+| ![Chick](docs/img/chick.png)<br>Pedal closed: the chick's velocity and bar | ![Chick, metronome on](docs/img/chick-metronome.png)<br>Metronome on: pad 8's offset |
+|---|---|
 
 A dual-zone pad on Ext 1 (0.18): the title stays the head's role, the zone hit last is marked (H, R), the head and the rim each have a bar:
 
@@ -182,8 +187,8 @@ Protocol: [docs/firmware.md, 0.6](docs/firmware.md#06).
 | | | |
 |---|---|---|
 | ![](docs/img/tile-pad-waiting.png)<br>Waiting | ![](docs/img/tile-pad-loading.png)<br>Loading | ![](docs/img/tile-pad-hit.png)<br>After hits |
-| ![](docs/img/tile-pad-late.png)<br>In time: `2& +6` | ![](docs/img/tile-pad-flash.png)<br>Out of time (over 35 % of a 16th, at most 50 ms): flashes | ![](docs/img/tile-pad-na.png)<br>`N/A` |
-| ![](docs/img/tile-hihat-opn.png)<br>Hi-hat open | ![](docs/img/tile-hihat-mid.png)<br>Hi-hat mid | ![](docs/img/tile-hihat-cls.png)<br>Hi-hat closed |
+| ![](docs/img/tile-pad-late.png)<br>In time: 6 ms late | ![](docs/img/tile-pad-flash.png)<br>Out of time (over 35 % of a 16th, at most 50 ms): flashes | ![](docs/img/tile-pad-na.png)<br>`N/A` |
+| ![](docs/img/tile-hihat-opn.png)<br>Hi-hat open | ![](docs/img/tile-hihat-mid.png)<br>Hi-hat half open | ![](docs/img/tile-hihat-cls.png)<br>Hi-hat closed |
 | ![](docs/img/tile-kit-first.png)<br>First kit | ![](docs/img/tile-kit.png)<br>Middle kit | ![](docs/img/tile-kit-last.png)<br>Last kit |
 
 Up + Left (Options, and update at power-on) and Down + Right (Save) are stock.

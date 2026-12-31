@@ -1,0 +1,11 @@
+# The pedal chick on the hi-hat tiles (0.19). Closing the hi-hat pedal shows on every hi-hat trigger (a pad or Ext in
+# HAT mode, or with a hi-hat sample): the bar and the velocity, display only. In metrics it counts once, as the chick,
+# not on the pads. Compare the screenshot with docs/img/chick.png. The runner puts the play view back as it was.
+expect train.mode == off
+set grid on
+metrics reset
+hit hh_pedal 74
+expect metrics.hh_pedal_hits == 1 within 500
+expect metrics.pad8_hits == 0
+expect metrics.ext2_hits == 0
+screenshot chick

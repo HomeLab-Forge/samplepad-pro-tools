@@ -188,7 +188,7 @@ check('lesson files (0.10): every starter lesson parses, steps = grid x bars, ev
 VERBS = set(T.VERBS)
 sc = {n: T.parse(open(T.find(n)).read()) for n in T.names()}
 check('scenarios (0.10A, 0.10C chords, 0.11 metronome, 0.13 metro-menu, 0.17 notes): the eleven, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
-      (['chords', 'ext1', 'free', 'graduation', 'guided', 'hotkeys', 'metro-menu', 'metronome', 'notes', 'smoke', 'solo', 'training-menu'], []))
+      (['chick', 'chords', 'ext1', 'free', 'graduation', 'guided', 'hotkeys', 'metro-menu', 'metronome', 'notes', 'smoke', 'solo', 'training-menu'], []))
 check('scenario text (0.10): comments, blank lines, the restore section', T.parse('# x\npress up\n\nwait 10  # ms\nrestore:\nset tempo 90\n'),
       ([(2, ['press', 'up']), (4, ['wait', '10'])], [(6, ['set', 'tempo', '90'])]))
 check('values (0.10): on/off as 1/0, numbers, words', [T.literal(x) for x in ('on', 'OFF', '-3', 'list', '0.10')], [1, 0, -3, 'list', '0.10'])

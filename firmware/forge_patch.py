@@ -138,6 +138,10 @@ lesson that note value at the tempo, the lesson looped to whole bars; SysEx glob
 0.18 (VER 0x0520): Up+Down short steps a velocity curve (Linear, Soft, Very soft, Weak, Full) for the sound and MIDI out,
 held 1 s switches S+; five 13x13 icons on the kit tile (the curve the fifth); a dual-zone Ext 1 tile with a fixed title,
 H / R markers for the zone hit last and a bar each for the head and the rim (docs/firmware.md, 0.18); SysEx global 23.
+0.19 (VER 0x0530; docs/firmware.md, 0.19): the metronome clicks at the tempo shown from power-on (the stock started its
+timer at 120 BPM); titles with a prefix, 'P1 Stick', 'E1 Snare', that no hit changes, more role codes, the pads' offset
+without the count; a 'Hi-Hat Pedal' tile (OPEN HALF CLOSED, a mark at each switch point) and 'Kick Pedal'; the pedal
+chick shown on the hi-hat triggers' tiles, and a HAT-mode Ext 2's own hits on its tile.
 
 The app is linked at 0xA000; the new code goes into the zero padding from
 0x38F00. Every hook site is checked against the official bytes first.
@@ -154,9 +158,9 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 
 BASE = 0xA000
 CODE = 0x38F00
-VER = 0x0520
+VER = 0x0530
 # 0x0311 = 0.3E, 0x0320 = 0.3F ... 0x0350 = 0.3I: the high nibble of the low byte + 3 is the letter
-VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18'}   # past 0.3S the nibble ran out:
+VERNAMES = {0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18', 0x0530: '0.19'}   # past 0.3S the nibble ran out:
 # from 0x0400 VER is only the build number the boot log carries, and the label comes from this table.
 # From 0.4 a feature bumps the number (0.4, 0.5, ...) and a fix adds a letter (0.4A, 0.4B, ...); VER keeps counting
 VERSION = VERNAMES.get(VER) or f'0.{VER >> 8}{chr(ord("A") + 3 + ((VER >> 4) & 0xF))}'
@@ -176,7 +180,7 @@ VS2 = 0x1000FEB0          # 0.3O hit state, per group (pads 1..8, Ext1, Ext2, Ki
                           # 1 value shown, 2 out of time (cell inverted), 4 value is an offset in ms, 8 hit within HITWIN),
                           # +55 the Ext1 input hit last (8 or 9); 0.3P: +56 last click time (word), +60 clicks since the
                           # last Q log; 0.3Q: +61 the stock pedal state last logged, +62 the largest raw pedal reading;
-                          # 0.3R: +63 the pad in HAT mode + 1 | the hi-hat location it last played - 12 << 4; 64 bytes. The value at +22 is, with the
+                          # +63 unused since 0.19 (0.3R: the HAT-mode pad's location); 64 bytes. The value at +22 is, with the
                           # metronome on, the offset in ms (flag 4), else the running mean of the hit intervals in ticks,
                           # averaged over up to 4 (flags bits 6-7: how many - 1)
 SARR = SENDBUF + SENDN    # 0.3V: the sensitivity the trigger scan uses, one byte per table channel (17), then
@@ -320,9 +324,10 @@ L1, L2 = 4, 14               # 0.12: a tile's two lines (text, bar) from its top
 KBAR = 68                    # kit-wide load bar width when full
 # drum roles by the code in a card sample's name (<KIT>_<CODE>_<A|B>): 4-byte code, 12-byte role
 ROLES = [('CRS', 'Crash'), ('CR2', 'Crash 2'), ('RID', 'Ride'), ('RDB', 'Ride'), ('SNR', 'Snare'), ('KCK', 'Kick'),
-         ('RTM', 'Rack Tom'), ('FTM', 'Floor Tom'), ('TM1', 'Tom 1'), ('TM2', 'Tom 2'), ('TM3', 'Tom 3'),
-         ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('HCF', 'Hi-Hat'), ('HTM', 'High Tom'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
-         ('STK', 'Stick'), ('CLP', 'Clap'), ('RIM', 'Rim')]
+         ('RTM', 'Tom'), ('FTM', 'Fl Tom'), ('TM1', 'Tom 1'), ('TM2', 'Tom 2'), ('TM3', 'Tom 3'),
+         ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('HCF', 'Hi-Hat'), ('HTM', 'Hi Tom'), ('LTM', 'Lo Tom'), ('SPL', 'Splash'), ('CHN', 'China'), ('CWB', 'Cowbell'),
+         ('STK', 'Stick'), ('CLP', 'Clap'), ('RIM', 'Rim'),
+         ('SST', 'Stick'), ('CRE', 'Crash'), ('RDE', 'Ride'), ('HHM', 'Hi-Hat'), ('RSH', 'Rim')]   # 0.19 (and LTM; the toms short, for the prefix: 'P6 Hi Tom')
 # 0.3U: built-in sample names (0x35088) -> role, the first pattern found anywhere in the name ('14AcHHOp', '22AcBd1')
 BROLES = [('HH', 'Hi-Hat'), ('Bd', 'Kick'), ('Sn', 'Snare'), ('Tm', 'Tom'), ('Tom', 'Tom'), ('Cr', 'Crash'), ('Rd', 'Ride'),
           ('Spl', 'Splash'), ('Chn', 'China')]
@@ -342,6 +347,10 @@ assert all(0 < len(c) <= 3 for c, _ in ROLES + BROLES) and len(RNAMES_BIN) <= 25
 ROLES_BIN = b''.join(c.encode().ljust(3, b'\0') + bytes([RNAME_AT[r]]) for c, r in ROLES) + bytes(4)
 BROLES_BIN = b''.join(c.encode().ljust(3, b'\0') + bytes([RNAME_AT[r]]) for c, r in BROLES) + bytes(4)
 RNAMES_BIN += bytes(len(RNAMES_BIN) % 2)   # the code after the tables starts on a halfword
+TITLEW = 53                # 0.19: a pad's or Ext's title ('P2 Cowbell') is cut to this many px, whatever the field right of it
+MTINIT = 0x2C58A           # 0.19: the metronome's timer started (timer, BPM, counter, callback)
+MIDICH = 0x1CA62           # 0.19: -> the MIDI channel (0x10005C44 + 3)
+HATMODE = 6                # an input's mode byte (+0x0A): HAT, the pedal picks what it plays
 ROLES_ASM, BROLES_ASM, RNAMES_ASM = ('    .byte ' + ', '.join(str(b) for b in t) for t in (ROLES_BIN, BROLES_BIN, RNAMES_BIN))
 # strip blocks in VS + 40.. order: (label, first input, inputs, left x, top line y, hi-hat)
 SIDES = [('Ext1', 8, 2, 0, 0, 0), ('Ext2', 10, 1, 2 * CW, 0, 0), ('Kick', 11, 1, 120, GY + 3 * CH, 0), ('Hi-Hat', 12, 5, 0, GY + 3 * CH, 1)]
@@ -511,7 +520,6 @@ def pw(t):
 
 PEDAL = 0x10000600 + 48 * 17 + 0x1D   # hi-hat pedal channel record (0x283A4 reads its state at +0x1C), +0x1D = last raw reading
 PSTATE = PEDAL - 1                    # +0x1C: the stock pedal state, 0 open, 1 mid, 2 closed (0x2724C; what 0x283A4 gives a hat hit)
-HSTATES = ('OPN', 'MID', 'CLS')       # 0.3R: left to right, as the bar fills while the pedal is pressed
 PSPAN = 36                            # 0.3Q: the bar's full scale starts at raw 36 (the unit's pedal, open) and grows with the largest seen
 HHSET = 0x10000455                    # Position Settings (0..127): +0 OPEN from (default 100), +1 CLOSE up to (default 20)
 EVSLOT = 0x10000460                   # hit events, 32 bytes per input slot (0x283A4); a pad's hit arrives in its own slot
@@ -523,7 +531,6 @@ FADE_MS = 1500                        # 0.5: a velocity bar and a pad's backligh
 FADE_TICKS = 2 * FADE_MS              # in timer ticks (0.5 ms)
 VSTEP = round(FADE_TICKS / 127)       # ticks per velocity step: 127 x 24 = 3048 ticks, 1.52 s (0.3N: 16, about 1 s)
 assert LBMAX == 32 and FADE_TICKS < 4096 and (LBMAX * FADE_TICKS ** 2 + FADE_TICKS ** 2) < 1 << 32
-STATES = ('CLS', 'MID', 'OPN')
 
 # ---- 0.6: control over MIDI with SysEx ----------------------------------------------------------------------------
 # Commands come in as F0 7D 43 cmd data.. F7 (7D the non-commercial ID, 43 'C' for a command: never 53, so the unit's
@@ -750,7 +757,7 @@ assert XSNAP % 4 == 0 and XSNAP + 3600 <= 0x20004000
 XRING = (XBAND + 2) * 171 // 512 + EVMIN    # reply-ring packets a band needs, with room kept for an event
 C_KEYS, C_HIT, C_SCREEN = 0x70, 0x71, 0x72
 EVFIELDS = EVFIELDS + ['keys']
-ABS = ABS + (KEYSCAN,)
+ABS = ABS + (KEYSCAN, MTINIT, MIDICH)
 # ---- 0.11: metronome help: the beat on the pads, a louder 1, a count-in, the drift, the window, the click drop-out ---
 # Settings and state in the training state's free bytes after the folder list (TR + 984..1007, not in TRCLR: trget's
 # fresh state clears them too). The settings read 0 as their default, and since 0.13 trget sets the pulse and accent
@@ -762,6 +769,10 @@ S_WIN, S_NOPULSE, S_NOACC, S_DROP, S_CUR, T_BAR = 1000, 1001, 1002, 1003, 1004, 
 #   the metronome's bars since it started (0 its first; 0xFF from a run's start until the next bar)
 TRCLR11 = 1020            # trget's fresh state also clears T_DR .. here (0.14: up to the full velocity's bytes; 0.18: to 1020, the
                           # curve, the rim, Up+Down and the Ext 1 zones)
+CHK = XSNAP + 3600        # 0.19: the pedal chick on the hi-hat tiles: +0 the value (halfword: the velocity, or the offset in ms), +2
+                          # now() & 0xFFFF, +4 its flags as VS2 + 44 (1, or 13 / 15 with the metronome's grid), +5 the pads showing
+                          # it (bit = pad; a hit on the pad clears its bit); cleared with a fresh training state
+assert CHK % 4 == 0 and CHK + 8 <= 0x20004000
 VC = 1008                 # 0.18: the velocity curve, VCURVES[n] (0.14 to 0.17: full level on); cleared with a fresh state, so
                           # Linear at power-on
 S_NOTES, W_GRID = 1009, 1010   # 0.17: the NOTES setting (0 as written, 1/4, 1/8, 1/16), the lesson's own GRID (trnotes)
@@ -836,327 +847,103 @@ GRIDLINES = [(0, 0, 240, 1), (0, CH, CW + 1, 1), (2 * CW, CH, CW, 1), (0, 2 * CH
              (2 * CW, 0, 1, 4 * CH), (120, 4 * CH, 1, 120 - 4 * CH)]
 GRIDLINES_BIN = b'GRDL' + b''.join(bytes(r) for r in GRIDLINES)   # the play view's fixed lines (fills), x y w h each
 
-def vg_hsel_asm():
-    """0.15A: the pedal tile's word for a state inverted, shared by the stock state and trhh's (0.3R, 0.9)."""
-    LW = [pw(t) for t in HSTATES]
-    y0 = SIDES[3][4]
-    return f"""vg_hsel:
-    @ 0.15A, inside vgrid's VARIABLE pedal tile: (r1 the state: 0 open, 1 half, 2 closed) its word (OPN at r10, MID at
-    @ r6, CLS at r5) inverted, 2 px around it, rows y0 + L1 - 1..+8: xfill as the tail
-    movs r2, #{LW[1] + 4}
-    subs r0, r6, #2
-    cmp r1, #0
-    itt eq
-    subeq.w r0, r10, #2
-    moveq r2, #{LW[0] + 4}
-    cmp r1, #2
-    itt eq
-    subeq.w r0, r5, #2
-    moveq r2, #{LW[2] + 4}
+PDX, PDW = 4, 112            # 0.19: the pedal tiles' bar: its first fill column from the tile's x0, its width when full (outline x0 + 3 .. x0 + 116,
+                             # 6 rows, the fill all 4 inside: the marks then end clear of the tile's bottom line)
+PDR = 115                    # and the right end of the state word or number on line 1
+HWORDS = ('OPEN', 'HALF', 'CLOSED')   # 0.19: the pedal's state in full (0.3R to 0.18: OPN MID CLS over their zones)
+PDSTR_BIN = b'Hi-Hat Pedal\0Kick Pedal\0' + b''.join(w.encode().ljust(5, b'\0') for w in HWORDS) + b'\0'
+PDSTR_BIN += bytes(len(PDSTR_BIN) % 2)
+
+def pd_asm():
+    """0.19: the bottom row: the hi-hat pedal's tile and the kick's, 120 x 24 each: the title and a word or number on line 1, a
+    bar across the tile on line 2. Used inside vgrid (r11 = VS, 8 bytes at sp)."""
+    y0 = GY + 3 * CH
+    return f"""pdhead:
+    @ 0.19: (x0: 0 the hi-hat's tile, 120 the kick's): 'Hi-Hat Pedal' / 'Kick Pedal' and the bar's outline
+    push {{r4, lr}}
+    mov r4, r0
+    adr r2, pdstr
+    cbz r0, ph_t
+    adds r2, #13
+ph_t:
+    adds r0, #3
+    movs r1, #{y0 + L1}
+    bl ptext
+    adds r0, r4, #3
+    movs r1, #{y0 + L2}
+    movs r2, #{PDW + 2}
+    movs r3, #6
+    bl frame
+    pop {{r4, pc}}
+
+pdbar:
+    @ 0.19: (x0, width): a pedal tile's bar filled this far
+    mov r2, r1
+    cbz r1, pb_ret
+    adds r0, #{PDX}
+    movs r1, #{y0 + L2 + 1}
+    movs r3, #4
+    b fill
+pb_ret:
+    bx lr
+
+pdmark:
+    @ 0.19: (fill width m): the bar's mark where the pedal's state changes: 2 px wide, 2 px past the bar above and below, a
+    @ clear column either side of it inside the bar, so it shows on the fill as well
+    push {{r4, lr}}
+    add.w r4, r0, #{PDX}
+    subs r0, r4, #1
+    movs r1, #{y0 + L2 + 1}
+    movs r2, #4
+    movs r3, #4
+    bl fill
+    subs r0, r4, #1
+    movs r1, #{y0 + L2 + 1}
+    movs r2, #4
+    movs r3, #4
+    bl xfill
+    mov r0, r4
+    movs r1, #{y0 + L2 - 2}
+    movs r2, #2
+    movs r3, #10
+    bl fill
+    pop {{r4, pc}}
+
+pdword:
+    @ 0.19: (state 0 open, 1 half, 2 closed; non-zero: inverted) its word right-aligned to x {PDR}
+    push {{r4, r5, r6, lr}}
+    mov r6, r1
+    adr r4, pdstr
+    adds r4, #24
+    add.w r0, r0, r0, lsl #2
+    add r4, r0
+    movs r0, #0
+    movs r1, #200
+    mov r2, r4
+    bl ptext
+    mov r5, r0
+    rsb r0, r5, #{PDR + 1}
+    movs r1, #{y0 + L1}
+    mov r2, r4
+    bl ptext
+    cbz r6, pw_out
+    rsb r0, r5, #{PDR - 1}
     movs r1, #{y0 + L1 - 1}
+    adds r2, r5, #4
     movs r3, #9
-    b xfill
+    bl xfill
+pw_out:
+    pop {{r4, r5, r6, pc}}
+
+pdstr:
+    .byte {', '.join(str(b) for b in PDSTR_BIN)}
+    .align 1
 """
 
 def side_asm():
-    """The four strip blocks, two lines each. Ext (0.12, as a pad tile): 'E1' / 'E2' and the role of the input hit
-    last, the hit tempo (metronome on: the offset) right-aligned, then a bar of the last velocity across the tile,
-    fading; Kick: 'Kick' and the tempo, then 'Pedal' and the bar, where the pedal tile's is. Hi-Hat, the pedal tile: 'Hi-Hat' and
-    CLS MID OPN, the live pedal zone inverted; then 'Pedal' and a bar of the live pedal position, full when
-    closed. While the group is still to load: '<label> LOADING...' and its progress."""
-    SW = [pw(t) for t in STATES]
-    SX = [116 - SW[2] - 5 - SW[1] - 5 - SW[0], 116 - SW[2] - 5 - SW[1], 116 - SW[2]]   # left x of each state word, from x0
-    out = []
-    for g, (lab, first, n, x0, y0, hat) in enumerate(SIDES):
-        lb = lab.encode().ljust(8, b'\0')
-        bx, vx = 13, 3                      # 'V:' at x0 + 3, bar outline from x0 + 13 to x0 + 116, 7 rows
-        sbar = 113 - bx
-        if hat:
-            # 0.3R: the bar from after 'Pedal' to x0 + 116, OPN MID CLS spread over it (OPN at its left end, CLS at
-            # its right): the fill is how far the pedal is pressed, so its end sits under the zone
-            hb = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5
-            hw = 113 - hb
-            LW = [pw(t) for t in HSTATES]
-            bx = x0 + hb + 2                    # the fill's first column
-            lo, hi = x0 + 3 + pw('Hi-Hat') + 4, x0 + 117
-            def tpos(k, reg):
-                return f"""    {mov32('r0', HHTHR + k)}
-    ldrb r0, [r0]
-    movs r1, #{hw}
-    bl pfill
-    mov {reg}, r0
-"""
-            word = lambda k, reg: f"""    {mov32('r0', int.from_bytes(HSTATES[k].encode(), 'little'))}
-    str r0, [sp]
-    mov r0, {reg}
-    movs r1, #{y0 + L1}
-    mov r2, sp
-    bl ptext
-"""
-            ticks = f"""    @ a tick where the stock switches: raw thresholds open (HHTHR + 0) and closed (+ 1, r4 = 0, 1; 0.15A: a loop),
-    @ when inside the bar (0.3X: not in the dead zone at rest, not at or past full)
-    movs r4, #0
-vg_tk:
-    {mov32('r0', HHTHR)}
-    ldrb r0, [r0, r4]
-    movs r1, #{hw}
-    bl pfill
-    cbz r0, vg_tkn
-    cmp r0, #{hw}
-    bhs vg_tkn
-    add.w r0, r0, #{bx}
-    push {{r0}}
-    movs r1, #{y0 + L2 + 1}
-    movs r2, #1
-    movs r3, #5
-    bl xfill
-    pop {{r0}}
-    movs r1, #{y0 + L2 + 7}
-    movs r2, #1
-    movs r3, #1
-    bl fill
-vg_tkn:
-    adds r4, #1
-    cmp r4, #2
-    blo vg_tk
-"""
-            pedal = f"""    {mov32('r0', int.from_bytes(b'Peda', 'little'))}
-    str r0, [sp]
-    movs r0, #0x6c
-    str r0, [sp, #4]
-    movs r0, #{x0 + vx}
-    movs r1, #{y0 + L2}
-    mov r2, sp
-    bl ptext
-    {FRAME(x0 + hb, y0 + L2, 117 - hb, 7)}
-"""
-            # 0.3S: while loading, the right field and the load bar where the pedal bar is (no ticks, no zones)
-            lwidth, lfill = hw, bx
-            loading = ''                       # 0.15A: the pedal label and frame are drawn before the branch
-            wat = lambda k, x: f"""    {mov32('r0', int.from_bytes(HSTATES[k].encode(), 'little'))}
-    str r0, [sp]
-    movs r0, #{x}
-    movs r1, #{y0 + L1}
-    mov r2, sp
-    bl ptext
-"""
-            sw = f"""    @ 0.3W: the rear switch on SWITCH (no 0x2724C calls): 'OPN' and 'CLS' only, the stock state's inverted,
-    @ and a two-state bar: empty open, full closed; no ticks
-    {mov32('r0', HHMODE)}
-    ldrb r0, [r0]
-    tst r0, #0x1F
-    bne vg_hv{g}
-{wat(0, lo)}{wat(2, hi - LW[2])}    bl hhptr
-    ldrb r7, [r0]
-    movs r0, #{lo - 2}
-    movs r2, #{LW[0] + 4}
-    cmp r7, #0
-    itt ne
-    movne r0, #{hi - LW[2] - 2}
-    movne r2, #{LW[2] + 4}
-    movs r1, #{y0 + L1 - 1}
-    movs r3, #9
-    bl xfill
-    @ 0.9: the hi-hat state a training note needs blinks inverted (trhh): OPN for open and half-open, CLS for closed
-    bl trhh
-    cmp r0, #3
-    bhs vg_ts{g}
-    cmp r0, #2
-    ite eq
-    moveq r0, #{hi - LW[2] - 2}
-    movne r0, #{lo - 2}
-    ite eq
-    moveq r2, #{LW[2] + 4}
-    movne r2, #{LW[0] + 4}
-    movs r1, #{y0 + L1 - 1}
-    movs r3, #9
-    bl xfill
-vg_ts{g}:
-    cmp r7, #0
-    beq vg_sd{g}
-    movs r0, #{bx}
-    movs r1, #{y0 + L2 + 2}
-    movs r2, #{hw}
-    movs r3, #3
-    bl xfill
-    b vg_sd{g}
-vg_hv{g}:
-"""
-            loaded = sw + f"""    @ pedal tile (0.3R): the bar from after 'Pedal' to x0 + 116, filled as far as the pedal is pressed
-    @ (0.3X: pfill, from the steady rest reference with a 4 % dead zone), ticks at the stock's raw thresholds, and OPN MID CLS
-    @ each centred over its zone of the bar (OPN left of the open tick, MID between, CLS right of the closed
-    @ one), pushed apart and kept inside the tile; the stock pedal state (PSTATE) inverted
-{tpos(0, 'r4')}{tpos(1, 'r5')}    add.w r6, r4, r5
-    lsrs r6, r6, #1
-    add.w r6, r6, #{bx - LW[1] // 2}
-    lsr.w r10, r4, #1
-    add.w r10, r10, #{bx - LW[0] // 2}
-    sub.w r0, r6, #{5 + LW[0]}
-    cmp r10, r0
-    it gt
-    movgt r10, r0
-    add.w r5, r5, #{hw}
-    lsrs r5, r5, #1
-    add.w r5, r5, #{bx - LW[2] // 2}
-    add.w r0, r6, #{LW[1] + 5}
-    cmp r5, r0
-    it lt
-    movlt r5, r0
-    cmp r10, #{lo}
-    it lt
-    movlt r10, #{lo}
-    add.w r0, r10, #{LW[0] + 5}
-    cmp r6, r0
-    it lt
-    movlt r6, r0
-    add.w r0, r6, #{LW[1] + 5}
-    cmp r5, r0
-    it lt
-    movlt r5, r0
-    cmp r5, #{hi - LW[2]}
-    it gt
-    movgt r5, #{hi - LW[2]}
-    sub.w r0, r5, #{5 + LW[1]}
-    cmp r6, r0
-    it gt
-    movgt r6, r0
-    sub.w r0, r6, #{5 + LW[0]}
-    cmp r10, r0
-    it gt
-    movgt r10, r0
-{word(0, 'r10')}{word(1, 'r6')}{word(2, 'r5')}    bl hhptr
-    ldrb r1, [r0]
-    bl vg_hsel
-    @ 0.9: the hi-hat state a training note needs, its word blinking inverted (trhh)
-    bl trhh
-    cmp r0, #3
-    bhs vg_th{g}
-    mov r1, r0
-    bl vg_hsel
-vg_th{g}:
-{ticks}    ldrb.w r0, [r11, #33]
-    movs r1, #{hw}
-    bl pfill
-    movs r2, r0
-    beq vg_sd{g}
-    movs r0, #{bx}
-    movs r1, #{y0 + L2 + 2}
-    movs r3, #3
-    bl xfill
-"""
-        else:
-            grp = {8: 8, 10: 9, 11: 10}[first]
-            kick = first == 11
-            inp = f"""    {mov32('r0', VS2 + 55)}
-    ldrb r0, [r0]
-    cmp r0, #9
-    it ne
-    movne r0, #8
-""" if first == 8 else f"""    movs r0, #{first}
-"""
-            # 0.12: Ext like a pad tile (80 wide): 'E1 <role>' and the right field to x0 + 77, the bar across the tile;
-            # Kick (120 wide): 'Kick' and the right field to x0 + 115, then 'Pedal' and the bar where the hi-hat's is
-            hb = 3 + max(pw('Hi-Hat'), pw('Pedal')) + 5
-            bx0, bw = (hb, 113 - hb) if kick else (3, PBAR)
-            rx = x0 + (115 if kick else 77)
-            ex = f"""    {mov32('r0', int.from_bytes(b'E' + lab[3:].encode(), 'little'))}
-    str r0, [sp]
-    movs r0, #{x0 + 3}
-    movs r1, #{y0 + L1}
-    mov r2, sp
-    bl ptext
-    add.w r10, r0, #4
-"""
-            line1 = f"""    @ 'Kick' at x0 + 3
-    {mov32('r0', int.from_bytes(b'Kick', 'little'))}
-    str r0, [sp]
-    movs r0, #0
-    str r0, [sp, #4]
-    movs r0, #{x0 + 3}
-    movs r1, #{y0 + L1}
-    mov r2, sp
-    bl ptext
-""" if kick else f"""    mov r1, r0
-{inp}    movs r2, #{y0 + L1}
-    orr r3, r10, #0x400
-    bl prole
-    cbnz r0, vg_rn{g}
-    {mov32('r0', int.from_bytes(b'N/A', 'little'))}
-    str r0, [sp]
-    mov r0, r10
-    movs r1, #{y0 + L1}
-    mov r2, sp
-    bl ptext
-vg_rn{g}:
-"""
-            pedal2 = f"""    {mov32('r0', int.from_bytes(b'Peda', 'little'))}
-    str r0, [sp]
-    movs r0, #0x6c
-    str r0, [sp, #4]
-    movs r0, #{x0 + 3}
-    movs r1, #{y0 + L2}
-    mov r2, sp
-    bl ptext
-""" if kick else ''
-            lwidth, lfill = bw, x0 + bx0 + 2
-            loading = None
-            # 0.12A: Ext: the last velocity as hit (TR + EXTV), with the role of the zone hit last: 'E1 Snare 96', 'E1 Rim 40'
-            vnum = f"""    movs r0, #{grp}
-""" if kick else f"""    {mov32('r0', TR + EXTV + g)}
-    ldrb r0, [r0]
-"""
-            loaded = f"""    @ line 1: Ext 'E1' / 'E2' and the role of the input hit last ('N/A' when it has no sample; Kick: the label),
-    @ right-aligned Ext's last velocity (0.12A), Kick's hit tempo or offset (0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'):
-    @ the bar (Kick: after 'Pedal'), the velocity or while loading the group's progress, then free play's verdict
-{'' if kick else ex}    cmp.w r9, #0
-    bne vg_sl{g}
-{vnum}    movs r1, #{rx}
-    movs r2, #{y0 + L1}
-    bl {'pbpm' if kick else 'pvel'}
-    b vg_sr{g}
-vg_sl{g}:
-    movs r0, #{first}
-    movs r1, #{n}
-    movs r2, #{rx}
-    movs r3, #{y0 + L1}
-    bl ldfld
-vg_sr{g}:
-{line1}{pedal2}    {FRAME(x0 + bx0, y0 + L2, bw + 4, 7)}
-    movs r2, r8
-    beq vg_bd{g}
-    movs r0, #{x0 + bx0 + 2}
-    movs r1, #{y0 + L2 + 2}
-    movs r3, #3
-    bl fill
-vg_bd{g}:
-    @ 0.9A: free play's verdict (trvtxt), over the bar's left end
-    movs r0, #{grp}
-    movs r1, #{x0 + bx0 + 2}
-    movs r2, #{y0 + L2}
-    bl trvtxt
-"""
-        flash = '' if hat else f"""    @ 0.9: out of time, or a training hit due (trflash)
-    movs r0, #{grp - 8}
-    bl trflash
-    cbz r0, vg_nf{g}
-    {FA(x0 + 1, y0 + 1, {0: 79, 160: 78}.get(x0, 118), CH - 1).replace('bl fill', 'bl xfill')}
-vg_nf{g}:
-"""
-        label = f"""    {mov32('r0', int.from_bytes(lb[:4], 'little'))}
-    str r0, [sp]
-    {mov32('r0', int.from_bytes(lb[4:], 'little'))}
-    str r0, [sp, #4]
-    movs r0, #{x0 + 3}
-    movs r1, #{y0 + L1}
-    mov r2, sp
-    bl ptext
-    adds r7, r0, #4
-"""
-        if not hat and first != 11:
-            # 0.15A: Ext1 and Ext2 are one loop (they differ only in constants that follow from g); emitted for g 0
-            assert (first, n, x0, y0, grp) == (8 + 2 * g, 2 - g, 160 * g, 0, 8 + g)
-            if g == 0:
-                out.append(f"""    @ Ext1, Ext2 (0.15A: one loop): r4 = g (0 Ext1, 1 Ext2), r5 = x0 (0, 160), r6 = the first input (8, 10),
+    """The strips: Ext 1 and Ext 2 (one loop), Kick, and the hi-hat pedal."""
+    y0 = GY + 3 * CH
+    return f"""    @ Ext1, Ext2 (0.15A: one loop): r4 = g (0 Ext1, 1 Ext2), r5 = x0 (0, 160), r6 = the first input (8, 10),
     @ its inputs 2 - g
     movs r4, #0
 vg_ext:
@@ -1170,27 +957,13 @@ vg_ext:
     rsb r1, r4, #2
     add.w r2, r11, r4
     ldrb r2, [r2, #40]
-    movs r3, #{lwidth}
+    movs r3, #{PBAR}
     bl sidelvl
     mov r8, r0
     mov r9, r1
-    @ line 1: 'E1' / 'E2' and the role of the input hit last ('N/A' when it has no sample), right-aligned the last
+    @ line 1: 'E1' / 'E2' and the role (title; Ext 1's is its head's, whichever zone was hit), right-aligned the last
     @ velocity (0.12A; 0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'): the bar, the velocity or
     @ while loading the group's progress, then free play's verdict
-    @ 0.18: a dual-zone Ext 1's title is the role alone, from x + 3 (the user's design: no 'E1')
-    orr.w r0, r4, r9
-    bl e1dual
-    mov.w r10, #3
-    cbnz r0, vg_ept
-    movw r0, #{int.from_bytes(b'E1', 'little')}
-    add.w r0, r0, r4, lsl #8
-    str r0, [sp]
-    adds r0, r5, #3
-    movs r1, #{L1}
-    mov r2, sp
-    bl ptext
-    add.w r10, r0, #4
-vg_ept:
     cmp.w r9, #0
     bne vg_el
     {mov32('r0', TR + EXTV)}
@@ -1206,34 +979,10 @@ vg_el:
     movs r3, #{L1}
     bl ldfld
 vg_er:
-    mov r1, r0
-    @ Ext1: the zone hit last (VS2 + 55: 9 the rim, else 8); Ext2: 10. 0.18: a dual-zone Ext 1 (e1dual) always 8,
-    @ so its title never changes with the zone
-    orr.w r0, r4, r9
-    bl e1dual
-    cbz r0, vg_e1t
-    movs r0, #8
-    b vg_e2
-vg_e1t:
-    movs r0, #10
-    cbnz r4, vg_e2
-    {mov32('r0', VS2 + 55)}
-    ldrb r0, [r0]
-    cmp r0, #9
-    it ne
-    movne r0, #8
-vg_e2:
+    mov r0, r6
+    adds r1, r5, #3
     movs r2, #{L1}
-    orr r3, r10, #0x400
-    bl prole
-    cbnz r0, vg_ern
-    {mov32('r0', int.from_bytes(b'N/A', 'little'))}
-    str r0, [sp]
-    mov r0, r10
-    movs r1, #{L1}
-    mov r2, sp
-    bl ptext
-vg_ern:
+    bl title
     @ 0.18: a dual-zone Ext 1: the H / R markers and the split bar (e1zones), free play's verdict over the bar
     orr.w r0, r4, r9
     bl e1dual
@@ -1276,42 +1025,146 @@ vg_enf:
     adds r4, #1
     cmp r4, #2
     blo vg_ext
-""")
-            continue
-        if hat:
-            body = f"""    cmp.w r9, #0
-    beq vg_sv{g}
-    @ 0.3S: still to load: 'A...' / 'B...' / '...' where OPN MID CLS go, the load bar where the pedal bar is
-    movs r0, #{first}
-    movs r1, #{n}
-    movs r2, #{x0 + 115}
-    movs r3, #{y0 + L1}
-    bl ldfld
-{loading}    movs r2, r8
-    beq vg_sd{g}
-    movs r0, #{lfill}
-    movs r1, #{y0 + L2 + 2}
-    movs r3, #3
-    bl fill
-    b vg_sd{g}
-vg_sv{g}:
-{loaded}"""
-        else:
-            body = loaded
-        out.append(f"""    @ {lab}: inputs {first}..{first + n - 1}
-{label if hat else ''}    @ 0.3S: the same two lines loading or loaded: r8 = the bar (the group's load progress while any of it is
-    @ still to load, else the velocity), r9 = 1 while loading. Hi-Hat (0.15A): 'Pedal' and the bar's frame first, the
-    @ same in all three of its forms (loading, SWITCH, VARIABLE) and apart from everything else drawn on line 1
-    movs r0, #{first}
-    movs r1, #{n}
-    {'movs r2, #0' if hat else f'ldrb.w r2, [r11, #{40 + g}]'}
-    movs r3, #{lwidth}
+    @ Kick (0.19): 'Kick Pedal', the hit tempo (metronome on: the count and offset) or while loading the load field,
+    @ the bar: the last velocity, or the load progress; free play's verdict over its left end; inverted by trflash
+    movs r0, #11
+    movs r1, #1
+    ldrb.w r2, [r11, #42]
+    movs r3, #{PDW}
     bl sidelvl
     mov r8, r0
     mov r9, r1
-{pedal if hat else ''}{body}vg_sd{g}:
-{'' if hat else flash}""")
-    return ''.join(out)
+    movs r0, #120
+    bl pdhead
+    cmp.w r9, #0
+    bne vg_kl
+    movs r0, #10
+    movs r1, #{120 + PDR}
+    movs r2, #{y0 + L1}
+    bl pbpm
+    b vg_kb
+vg_kl:
+    movs r0, #11
+    movs r1, #1
+    movs r2, #{120 + PDR}
+    movs r3, #{y0 + L1}
+    bl ldfld
+vg_kb:
+    movs r0, #120
+    mov r1, r8
+    bl pdbar
+    movs r0, #10
+    movs r1, #125
+    movs r2, #{y0 + L2}
+    bl trvtxt
+    movs r0, #2
+    bl trflash
+    cbz r0, vg_knf
+    movs r0, #121
+    movs r1, #{y0 + 1}
+    movs r2, #118
+    movs r3, #{CH - 1}
+    bl xfill
+vg_knf:
+    @ the hi-hat pedal (0.19): 'Hi-Hat Pedal', the stock's state in a word (what a hat hit plays), the bar filled as far as
+    @ the pedal is pressed (pfill) and, on VARIABLE, a mark (pdmark) at each raw threshold the stock switches at:
+    @ HHTHR + 0 (open / half), + 1 (half / closed). The marks are kept in the bar (r5, r6) and the fill (r8) on the
+    @ state's side of them, so the word, the fill and the marks agree whatever the calibration. While loading the load field and bar
+    movs r0, #12
+    movs r1, #5
+    movs r2, #0
+    movs r3, #{PDW}
+    bl sidelvl
+    mov r8, r0
+    mov r9, r1
+    movs r0, #0
+    bl pdhead
+    cmp.w r9, #0
+    beq vg_hs
+    movs r0, #12
+    movs r1, #5
+    movs r2, #{PDR}
+    movs r3, #{y0 + L1}
+    bl ldfld
+    b vg_hb
+vg_hs:
+    bl hhptr
+    ldrb r7, [r0]
+    @ 0.9: the hi-hat state a training note needs: its word, inverted, half of the time (trhh)
+    bl trhh
+    movs r1, #1
+    cmp r0, #3
+    itt hs
+    movhs r0, r7
+    movhs r1, #0
+    bl pdword
+    {mov32('r0', HHMODE)}
+    ldrb r0, [r0]
+    tst r0, #0x1F
+    bne vg_hv
+    @ SWITCH: open or closed only: the bar empty or full, no marks (the thresholds are not used)
+    movs r0, #{PDW}
+    cmp r7, #0
+    it eq
+    moveq r0, #0
+    mov r8, r0
+    b vg_hb
+vg_hv:
+    {mov32('r4', HHTHR)}
+    ldrb r0, [r4]
+    movs r1, #{PDW}
+    bl pfill
+    cmp r0, #2
+    it lo
+    movlo r0, #2
+    cmp r0, #{PDW - 14}
+    it hi
+    movhi r0, #{PDW - 14}
+    mov r5, r0
+    ldrb r0, [r4, #1]
+    movs r1, #{PDW}
+    bl pfill
+    add.w r6, r5, #8
+    cmp r0, #{PDW - 6}
+    it hi
+    movhi r0, #{PDW - 6}
+    cmp r0, r6
+    it hi
+    movhi r6, r0
+    ldrb.w r0, [r11, #33]
+    movs r1, #{PDW}
+    bl pfill
+    @ r1 .. r2: the widths the state allows
+    movs r1, #0
+    subs r2, r5, #1
+    cbz r7, vg_hc
+    adds r1, r5, #4
+    subs r2, r6, #1
+    cmp r7, #1
+    beq vg_hc
+    adds r1, r6, #4
+    movs r2, #{PDW}
+vg_hc:
+    cmp r0, r1
+    it lo
+    movlo r0, r1
+    cmp r0, r2
+    it hi
+    movhi r0, r2
+    mov r1, r0
+    movs r0, #0
+    bl pdbar
+    mov r0, r5
+    bl pdmark
+    mov r0, r6
+    bl pdmark
+    b vg_hz
+vg_hb:
+    movs r0, #0
+    mov r1, r8
+    bl pdbar
+vg_hz:
+"""
 
 # 0.12: the kit tile's beat circles, byte columns (bit 0 the top row): 7 px outlined, 7 px filled, 5 px outlined, 5 px filled
 # 0.15: the kit tile's beat circles, byte columns (bit 0 the top row): 6 px outlined, 6 px filled
@@ -3958,6 +3811,11 @@ t9g_z:
     strb.w r1, [r0, #{S_NOACC}]
     movs r1, #{W_GENTLE}
     strb.w r1, [r0, #{S_WIN}]
+    @ 0.19: no chick shown
+    {mov32('r2', CHK)}
+    movs r1, #0
+    str r1, [r2]
+    str r1, [r2, #4]
 t9g_out:
     pop {{r1, r2, pc}}
 
@@ -6337,6 +6195,8 @@ ASM0 = f"""
     b.w mmenter
     b.w mmfull
     b.w mmcur
+    b.w mtinit
+    b.w chick
 {{MXCODE}}
 {{TRCODE}}
 {{MMCODE}}
@@ -7224,34 +7084,142 @@ vctab:
     .align 1
 
 hatpad:
-    @ (event, velocity), 0.3R: a pad in HAT mode plays a hi-hat location (input 12..16) from its own event
-    @ slot (EVSLOT + 32 x pad). Its cell gets the velocity and the hit tempo, and VS2 + 63 = pad + 1 |
-    @ (input - 12) << 4 makes the cell show that location's role; a change logs Z(pad + 1, input)
+    @ (event, velocity), 0.3R: an input in HAT mode plays a hi-hat location (input 12..16) from its own event slot
+    @ (EVSLOT + 32 x slot): 0..7 the pads, 0.19: 9 Ext 2 (the stock's tables 0x345C7, 0x345DA). Its tile gets the
+    @ velocity and the hit tempo or offset
     push {{r4, r5, r6, lr}}
     mov r6, r1
     {mov32('r3', EVSLOT)}
     subs r2, r0, r3
-    cmp r2, #256
+    cmp r2, #320
     bhs hp_out
     tst r2, #31
     bne hp_out
     lsrs r4, r2, #5
+    cmp r4, #8
+    beq hp_out
     {mov32('r1', PADP)}
     ldr r1, [r1]
     ldrb.w r5, [r1, #0x20c]
     subs r5, #12
     cmp r5, #5
     bhs hp_out
-    {mov32('r0', VS + 8)}
-    strb r6, [r0, r4]
+    cmp r4, #9
+    it eq
+    moveq r4, #10
+    mov r0, r4
+    mov r1, r6
+    bl tilevel
     mov r0, r4
     bl hitbpm
-    adds r1, r4, #1
-    orr r1, r1, r5, lsl #4
-    {mov32('r3', VS2 + 63)}
-    strb r1, [r3]
 hp_out:
     pop {{r4, r5, r6, pc}}
+
+tilevel:
+    @ 0.19: (input 0..7, 8 Ext 1 or 10 Ext 2, velocity) into its tile: a pad's bar, an Ext's bar and number
+    cmp r0, #8
+    bhs tv_e
+    {mov32('r2', VS + 8)}
+    strb r1, [r2, r0]
+    bx lr
+tv_e:
+    subs r0, #8
+    lsrs r0, r0, #1
+    {mov32('r2', VS + 40)}
+    strb r1, [r2, r0]
+    {mov32('r2', TR + EXTV)}
+    strb r1, [r2, r0]
+    bx lr
+
+chick:
+    @ 0.19: replaces bl MIDICH at 0x2BCB6, where the stock has the pedal chick's velocity in r4 (a VARIABLE pedal's
+    @ from the velocity stage, a SWITCH pedal's a fixed 100 that never reaches velhook) and is about to play it: the
+    @ chick shown on every hi-hat tile, pads 1..8, Ext 1, Ext 2 (hatin): the bar and its velocity, or on a pad with
+    @ the metronome's grid the offset. Display only: nothing goes to the metrics, the stream, training or free play
+    push {{r4, r5, r6, r7, lr}}
+    mov r6, r4
+    {mov32('r1', KITP)}
+    ldr r1, [r1]
+    cbz r1, ck_out
+    ldrb r1, [r1, #8]
+    cmp r1, #2
+    beq ck_out
+    movs r5, #0
+    movs r4, #0
+ck_l:
+    mov r0, r4
+    bl hatin
+    cbz r0, ck_n
+    mov r0, r4
+    mov r1, r6
+    bl tilevel
+    movs r0, #1
+    lsls r0, r4
+    orrs r5, r0
+ck_n:
+    adds r4, #1
+    cmp r4, #9
+    it eq
+    moveq r4, #10
+    cmp r4, #11
+    blo ck_l
+    bl chget
+    mov r4, r0
+    bl now
+    mov r7, r0
+    bl hbgrid
+    cbnz r0, ck_st
+    movs r0, #1
+    mov r12, r6
+ck_st:
+    strh.w r12, [r4]
+    strh r7, [r4, #2]
+    strb r0, [r4, #4]
+    strb r5, [r4, #5]
+ck_out:
+    bl #{MIDICH:#x}
+    pop {{r4, r5, r6, r7, pc}}
+
+chget:
+    @ 0.19: () -> r0 = CHK, valid (trget clears it with a fresh state). Only r0 changes
+    push {{lr}}
+    bl trget
+    {mov32('r0', CHK)}
+    pop {{pc}}
+
+pflag:
+    @ 0.19: (group) -> r0 its hit flags as shown: a pad showing a chick, the chick's, else VS2 + 44's. r1, r2 change
+    push {{lr}}
+    mov r1, r0
+    bl chget
+    ldrb r2, [r0, #5]
+    cmp r1, #8
+    bhs pg_own
+    lsrs r2, r1
+    lsls r2, r2, #31
+    beq pg_own
+    ldrb r0, [r0, #4]
+    pop {{pc}}
+pg_own:
+    {mov32('r0', VS2 + 44)}
+    ldrb r0, [r0, r1]
+    pop {{pc}}
+
+mtinit:
+    @ 0.19: replaces bl MTINIT where start-up starts the metronome's timer with a fixed 120 BPM whatever tempo the
+    @ settings gave (0xDD76, and 0x2F706 in 0x2F61E): with the tempo shown, 30..280, else 120 for both
+    push {{r0, r2, r3, lr}}
+    {mov32('r2', TEMPO)}
+    ldrh r1, [r2]
+    sub.w r3, r1, #{TMIN}
+    cmp r3, #{TMAX - TMIN}
+    bls mi_ok
+    movs r1, #120
+    strh r1, [r2]
+mi_ok:
+    pop {{r0, r2, r3}}
+    bl #{MTINIT:#x}
+    pop {{pc}}
 
 now:
     @ () -> timer ticks since power-on: 0x10006030 x 2000 + 0x1000602C (about 0.5 ms each)
@@ -7293,48 +7261,14 @@ hb_g:
     ldrb r3, [r6, r4]
     ldrh.w r1, [r5, r4, lsl #1]
     strh.w r0, [r5, r4, lsl #1]
-    {mov32('r2', METRO)}
-    ldrb r2, [r2]
-    cmp r2, #1
-    bne hb_bpm
-    ldr r2, [r5, #56]
-    subs.w r8, r7, r2
-    it mi
-    movmi.w r8, #0
-    movw r2, #8000
-    cmp r8, r2
-    bhs hb_bpm
-    {mov32('r2', TEMPO)}
-    ldrh r2, [r2]
-    cmp r2, #30
-    blo hb_bpm
-    @ x = ticks since the click x BPM; a 16th (30000 / BPM ticks) is 30000 of x. k = the nearest 16th, the rest
-    @ -15000..14999 of x, in ms rest / (2 x BPM), rounded half away from 0
-    mul r0, r8, r2
-    movw r1, #30000
-    movw r12, #15000
-    add.w r3, r0, r12
-    {udiv('r3', 'r3', 'r1')}
-    mls r0, r3, r1, r0
-    lsls r1, r2, #1
-    cmp r0, #0
-    ite lt
-    rsblt r12, r0, #0
-    movge r12, r0
-    add r12, r2
-    {udiv('r12', 'r12', 'r1')}
-    @ the limit: the window (0.11: tolms, by the setting; NORMAL is 0.4A's min(TOL_MAX_MS, TOL_PCT % of a 16th))
+    push {{r1, r3}}
+    mov r0, r7
+    bl hbgrid
+    mov r2, r3
+    pop {{r1, r3}}
+    cbz r0, hb_bpm
     mov r1, r0
-    mov r0, r2
-    bl tolms
-    cmp r12, r0
-    mov r0, r1
-    mov.w r1, #13
-    it hi
-    orrhi r1, r1, #2
-    cmp r0, #0
-    it lt
-    rsblt r12, r12, #0
+    mov r3, r2
     @ 0.11: into free play's drift of the bar
     bl frdrift
     @ the bar's beats: MSTATE + 6 when it accents (MSTATE + 3 clear) and is 1..9, else 4
@@ -7400,8 +7334,69 @@ hb_st:
     add.w r1, r5, #22
     strh.w r2, [r1, r4, lsl #1]
     strb r3, [r6, r4]
+    @ 0.19: a pad's own hit takes the chick off its tile
+    cmp r4, #8
+    bhs hb_out
+    bl chget
+    movs r1, #1
+    lsls r1, r4
+    ldrb r2, [r0, #5]
+    bics r2, r1
+    strb r2, [r0, #5]
 hb_out:
     pop {{r4, r5, r6, r7, r8, pc}}
+
+hbgrid:
+    @ 0.4A, apart since 0.19: (now()) -> r0 the flags of a hit now on the metronome's grid: 0 none (the metronome off, or
+    @ no beat click in the last 8000 ticks), 13 in time, 15 out of time; r12 its surplus in ms, r3 the 16ths since the click
+    push {{r4, lr}}
+    {mov32('r1', METRO)}
+    ldrb r1, [r1]
+    cmp r1, #1
+    bne hg_none
+    {mov32('r1', VS2 + 56)}
+    ldr r2, [r1]
+    subs r0, r0, r2
+    it mi
+    movmi r0, #0
+    movw r2, #8000
+    cmp r0, r2
+    bhs hg_none
+    {mov32('r2', TEMPO)}
+    ldrh r2, [r2]
+    cmp r2, #30
+    blo hg_none
+    @ x = ticks since the click x BPM; a 16th (30000 / BPM ticks) is 30000 of x. k = the nearest 16th, the rest
+    @ -15000..14999 of x, in ms rest / (2 x BPM), rounded half away from 0
+    muls r0, r2
+    movw r1, #30000
+    movw r12, #15000
+    add.w r3, r0, r12
+    {udiv('r3', 'r3', 'r1')}
+    mls r4, r3, r1, r0
+    lsls r1, r2, #1
+    cmp r4, #0
+    ite lt
+    rsblt r12, r4, #0
+    movge r12, r4
+    add r12, r2
+    {udiv('r12', 'r12', 'r1')}
+    @ the limit: the window (0.11: tolms, by the setting; NORMAL is 0.4A's min(TOL_MAX_MS, TOL_PCT % of a 16th))
+    push {{r3, r12}}
+    mov r0, r2
+    bl tolms
+    pop.w {{r3, r12}}
+    cmp r12, r0
+    mov.w r0, #13
+    it hi
+    movhi r0, #15
+    cmp r4, #0
+    it lt
+    rsblt r12, r12, #0
+    pop {{r4, pc}}
+hg_none:
+    movs r0, #0
+    pop {{r4, pc}}
 
 hitage:
     @ (): groups whose last hit is HITWIN ticks old lose it (flags 0); run with the fade step
@@ -7434,11 +7429,44 @@ ha_next:
     adds r5, #1
     cmp r5, #11
     blo ha_loop
+    @ 0.19: the chick shown on the hi-hat pads, the same
+    bl chget
+    ldrh r1, [r0, #2]
+    subs r1, r6, r1
+    uxth r1, r1
+    cmp r1, #{FLASH}
+    blo ha_out
+    ldrb r2, [r0, #4]
+    bic r2, r2, #2
+    strb r2, [r0, #4]
+    movw r2, #{HITWIN}
+    cmp r1, r2
+    blo ha_out
+    movs r1, #0
+    strb r1, [r0, #5]
+ha_out:
     pop {{r4, r5, r6, pc}}
 
 bpmof:
     @ (group) -> r0 the value its first line shows on the right (0.4A: a count and surplus as stored; a mean interval becomes
     @ 120000 / mean BPM, 0 outside 30..300), r1 its flags (bit 0 clear: show '0')
+    @ 0.19: a pad showing a chick: the chick's (its velocity, or the offset with flag 4)
+    cmp r0, #8
+    bhs bo_own
+    push {{r0, lr}}
+    mov r1, r0
+    bl chget
+    ldrb r2, [r0, #5]
+    lsrs r2, r1
+    lsls r2, r2, #31
+    beq bo_no
+    ldrb r1, [r0, #4]
+    ldrh r0, [r0]
+    add sp, #4
+    pop {{pc}}
+bo_no:
+    pop.w {{r0, lr}}
+bo_own:
     {mov32('r2', VS2)}
     add.w r3, r2, #44
     ldrb r1, [r3, r0]
@@ -7480,6 +7508,7 @@ pbpm:
     sub sp, #8
     mov r5, r1
     mov r6, r2
+    mov r4, r0
     bl bpmof
     movs r3, #0
     tst r1, #1
@@ -7487,7 +7516,10 @@ pbpm:
     moveq r0, #0
     tst r1, #4
     beq pb_num
-    @ 0.4A: the count and the surplus: '2& +6', '1 -3', '3e +41', '4a 0'
+    @ 0.4A: the count and the surplus: '2& +6', '1 -3', '3e +41', '4a 0'. 0.19: a pad's the signed surplus alone, '+6',
+    @ '-3', '+0' (its title has a prefix now; the count stays in the value and the stream)
+    cmp r4, #8
+    blo pb_sg
     lsrs r2, r0, #10
     and r1, r2, #3
     lsrs r2, r2, #2
@@ -7505,8 +7537,10 @@ pb_sp:
     strb.w r2, [sp, r3]
     adds r3, #1
     sbfx r0, r0, #0, #10
+    cbz r0, pb_num
+pb_sg:
+    sbfx r0, r0, #0, #10
     cmp r0, #0
-    beq pb_num
     ite lt
     movlt r2, #0x2d
     movge r2, #0x2b
@@ -7639,7 +7673,7 @@ ledhit:
     @ of FADE_STEP_BPM, at most FADE_TICKS; FADE_TICKS with no tempo (a first hit, none for HITWIN), under
     @ FADE_STEP_BPM, or with the metronome on (the grid shows counts then)
     mov r0, r5
-    bl bpmof
+    bl bo_own
     movw r2, #{FADE_TICKS}
     tst r1, #1
     beq lh_len
@@ -9318,8 +9352,6 @@ vsig:
     {mov32('r2', VS2 + 62)}
     ldrb r1, [r2]
     add.w r4, r1, r4, ror #27
-    ldrb r1, [r2, #1]
-    add.w r4, r1, r4, ror #27
     {mov32('r2', HHTHR)}
     ldrh r1, [r2]
     add.w r4, r1, r4, ror #27
@@ -9413,9 +9445,6 @@ vs_bpm:
     adds r5, #1
     cmp r5, #11
     blo vs_bpm
-    {mov32('r1', VS2 + 55)}
-    ldrb r1, [r1]
-    add.w r4, r1, r4, ror #27
 vs_fb2:
     {mov32('r2', FB)}
     movw r3, #900
@@ -9430,8 +9459,7 @@ vs_loop:
 vborders:
     @ the segments of borders (border_seg): each is inverted when both its cells are (a flag-2 group, or the kit
     @ cell, 0xFF, whenever a kit is there)
-    push {{r4, r5, r6, r7, lr}}
-    {mov32('r4', VS2 + 44)}
+    push {{r5, r6, r7, lr}}
     {mov32('r5', KITP)}
     ldr r5, [r5]
     adr r6, borders
@@ -9452,13 +9480,15 @@ vb_n:
     adds r6, #6
     subs r7, #1
     bne vb_l
-    pop {{r4, r5, r6, r7, pc}}
+    pop {{r5, r6, r7, pc}}
 vbcell:
-    @ (cell) -> r0 non-zero when it is inverted (r4 = VS2 + 44, r5 = the kit). 0.16: a group's flag through oot
+    @ (cell) -> r0 non-zero when it is inverted (r5 = the kit). 0.16: a group's flag through oot; 0.19: as shown (pflag)
     cmp r0, #0xFF
     beq vbc_kit
-    ldrb r0, [r4, r0]
-    b oot
+    push {{lr}}
+    bl pflag
+    bl oot
+    pop {{pc}}
 vbc_kit:
     mov r0, r5
     bx lr
@@ -9640,7 +9670,7 @@ dirtyall:
     strh r1, [r0]
     bx lr
 
-{vg_hsel_asm()}
+{pd_asm()}
 vgrid:
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     sub sp, #20
@@ -9678,39 +9708,17 @@ vg_pad:
     bl ldfld
     b vg_role
 vg_norm:
-    @ the drum role at x + 3 and the hit tempo right-aligned to x + 77 on the first line ('P1' when no
-    @ role), the bar on the second
+    @ the hit tempo (metronome on: the offset) right-aligned to x + 77 on the first line, the bar on the second
     mov r0, r4
     add.w r1, r5, #77
     adds r2, r6, #{L1}
     bl pbpm
 vg_role:
-    mov r1, r0
-    @ 0.3R: a pad in HAT mode shows the role of the hi-hat location it played (VS2 + 63)
-    {mov32('r0', VS2 + 63)}
-    ldrb r0, [r0]
-    and r2, r0, #15
-    subs r2, #1
-    cmp r2, r4
-    ite eq
-    addeq.w r0, r0, #0xC0
-    movne r0, r4
-    it eq
-    lsreq r0, r0, #4
+    @ 0.19: 'P1 ' .. 'P8 ' and the role (title), the same whatever was hit
+    mov r0, r4
+    adds r1, r5, #3
     adds r2, r6, #{L1}
-    adds r3, r5, #3
-    orr r3, r3, #0x400
-    bl prole
-    cbnz r0, vg_named
-    movs r0, #0x50
-    add.w r1, r4, #0x31
-    orr r0, r0, r1, lsl #8
-    str r0, [sp]
-    adds r0, r5, #3
-    adds r1, r6, #{L1}
-    mov r2, sp
-    bl ptext
-vg_named:
+    bl title
     adds r0, r7, #1
     bne vg_bar
     add.w r0, r11, #8
@@ -9742,8 +9750,8 @@ vg_bard:
     add.w r2, r6, #{L2}
     bl trvtxt
     @ 0.3P: a hit out of time inverts the cell for FLASH ticks (0.16: not while a lesson runs, oot)
-    {mov32('r0', VS2 + 44)}
-    ldrb r0, [r0, r4]
+    mov r0, r4
+    bl pflag
     bl oot
     cmp r0, #0
     beq vg_nofl
@@ -10216,59 +10224,135 @@ wphase:
     {udiv('r0', 'r0', 'r1')}
     pop {{pc}}
 
-prole:
-    @ (input, right x, y, left x | mode): what the input plays, right-aligned to the right x and cut (from
-    @ the end) to fit from the left x. A card sample named <KIT>_<CODE>_<A|B>: the role for CODE from the
-    @ table below (the code itself when it is not there, the whole name when it has no '_') of the layer
-    @ the last hit played. A built-in sample: the stock name (the record at 0x35088). Mode 0x200 (kick
-    @ 0x400: left-aligned at the left x instead. -> r0 = characters drawn. 0.3N dropped the layer letter,
-    @ 0.3O the kick-only mode.
-    push {{r4, r5, r6, r7, r8, r9, r10, lr}}
-    sub sp, #24
+title:
+    @ 0.19: (input 0..7, 8 Ext 1 or 10 Ext 2, left x, y): a tile's title: 'P1 ' .. 'P8 ', 'E1 ', 'E2 ' and the role of what
+    @ it plays (rolep; an Ext without a sample 'N/A', a pad its prefix alone), cut from the end to TITLEW px. It depends on the
+    @ kit alone: not on the zone, layer or hi-hat location hit last, nor on the width of the field to its right
+    push {{r4, r5, r6, r7, lr}}
+    sub sp, #20
     mov r4, r0
-    mov r5, r1
-    mov r6, r2
-    uxtb r7, r3
-    and r10, r3, #0x400
-    mov.w r9, #0
-    bl sname
-    cmp r0, #0
-    beq pr_out
-    mov r8, r0
+    mov r6, r1
+    mov r7, r2
+    movw r1, #0x3150
+    cmp r0, #8
+    blo tt_p
+    subs r0, #8
+    lsrs r0, r0, #1
+    movw r1, #0x3145
+tt_p:
+    add.w r1, r1, r0, lsl #8
+    orr r1, r1, #0x200000
+    str r1, [sp]
+    movs r5, #3
+    mov r0, r4
+    bl rolep
+    cbnz r0, tt_c
+    cmp r4, #8
+    blo tt_tr
+    adr r0, na_text
+tt_c:
+    @ copy the name up to its NUL (card: or '_'), 14 characters at most
+    cmp r5, #17
+    bhs tt_tr
+    ldrb r2, [r0], #1
+    cbz r2, tt_tr
+    cbz r1, tt_st
+    cmp r2, #0x5f
+    beq tt_tr
+tt_st:
+    strb.w r2, [sp, r5]
+    adds r5, #1
+    b tt_c
+tt_tr:
+    @ trailing spaces cut
+    subs r5, #1
+    ldrb.w r2, [sp, r5]
+    cmp r2, #0x20
+    beq tt_tr
+    adds r5, #1
+tt_fit:
+    movs r0, #0
+    strb.w r0, [sp, r5]
+    movs r1, #200
+    mov r2, sp
+    bl ptext
+    cmp r0, #{TITLEW}
+    bls tt_draw
+    subs r5, #1
+    b tt_fit
+tt_draw:
+    mov r0, r6
+    mov r1, r7
+    mov r2, sp
+    bl ptext
+    add sp, #20
+    pop {{r4, r5, r6, r7, pc}}
+
+hatin:
+    @ 0.19: (input) -> r0 non-zero when it is a hi-hat trigger: in HAT mode, or its role reads Hi-Hat
+    push {{lr}}
+    bl rolep
+    adr r1, rnames
+    adds r1, #{RNAME_AT['Hi-Hat']}
+    subs r0, r0, r1
+    clz r0, r0
+    lsrs r0, r0, #5
+    pop {{pc}}
+
+rolep:
+    @ (input) -> r0 the name of what it plays (0 none), r1 non-zero when the name ends at a '_' too. A card sample named
+    @ <KIT>_<CODE>_<A|B>: the role for CODE from the table below (the code itself when it is not there, the whole name
+    @ when it has no '_'). A built-in sample: its role by a pattern in the stock name (the record at 0x35088), else that
+    @ name. 0.19: an input in HAT mode: Hi-Hat, whichever location the pedal picks
+    push {{r4, r8, r9, lr}}
+    mov r4, r0
     {mov32('r0', KITP)}
-    ldr r0, [r0]
-    ldr r1, [r0, #4]
-    ldr r0, [r0]
+    ldr r1, [r0]
+    cbz r1, pr_go
+    ldr r0, [r1]
+    cbz r0, pr_go
     adds r0, #0x12
     rsb r2, r4, r4, lsl #3
     add.w r0, r0, r2, lsl #1
-    ldrb r9, [r0, #0xd]
-    cmp r9, #0
-    beq pr_named
+    ldrb.w r9, [r0, #0xd]
+    ldrb r2, [r0, #0xa]
+    cmp r2, #{HATMODE}
+    bne pr_go
+    adr r0, rnames
+    adds r0, #{RNAME_AT['Hi-Hat']}
+    movs r1, #0
+    pop {{r4, r8, r9, pc}}
+pr_go:
+    mov r0, r4
+    bl sname
+    mov r8, r0
+    cmp r0, #0
+    beq pr_out
+    ldrb r0, [r0]
+    cmp r0, #0
+    beq pr_none
+    cmp.w r9, #0
+    beq pr_bi
     @ 0.3Z: a card input with neither layer present (+0x1D of both layer records, set from the file's 0x80 / 0xA0
     @ being 0xAA) reads N/A instead of a name
+    {mov32('r0', KITP)}
+    ldr r1, [r0]
+    ldr r1, [r1, #4]
     movs r2, #0x88
     mla r1, r4, r2, r1
     ldrb.w r2, [r1, #{0x6C + 0x1D}]
     ldrb.w r1, [r1, #{0x6C + 0x44 + 0x1D}]
     orrs r1, r2
-    bne pr_named
+    bne pr_card
     adr r0, na_text
     mov r8, r0
-    movs r3, #0
-    b pr_name
-pr_named:
-    ldrb.w r0, [r8]
-    cmp r0, #0
-    beq pr_none
-    movs r3, #0
-    cmp r9, #0
-    beq pr_bi
+    b pr_bnone
+pr_card:
     mov r0, r8
 pr_us:
     ldrb r1, [r0], #1
     cmp r1, #0
-    beq pr_name
+    beq pr_out
     cmp r1, #0x5f
     bne pr_us
     mov r8, r0
@@ -10281,7 +10365,7 @@ pr_cw:
     cmp.w ip, #0x5f
     beq pr_cwd
     cmp r1, #4
-    bhs pr_name
+    bhs pr_out
     lsls r0, r1, #3
     lsl.w ip, ip, r0
     orr.w r2, r2, ip
@@ -10289,13 +10373,13 @@ pr_cw:
     b pr_cw
 pr_cwd:
     cmp r1, #0
-    beq pr_name
+    beq pr_out
 pr_tab:
     adr r0, roles
 pr_tl:
     ldr r1, [r0]
     cmp r1, #0
-    beq pr_name
+    beq pr_out
     bic r1, r1, #0xff000000
     cmp r1, r2
     beq pr_bhit
@@ -10335,67 +10419,15 @@ pr_bhit:
     add r0, r1
     mov r8, r0
 pr_bnone:
-    movs r3, #0
-pr_name:
-    @ copy from r8 up to NUL (card: or '_'), 15 characters at most, trailing spaces cut
-    cmp r3, #15
-    bhs pr_tr
-    ldrb.w r0, [r8, r3]
-    cbz r0, pr_tr
-    cmp r9, #0
-    beq pr_st
-    cmp r0, #0x5f
-    beq pr_tr
-pr_st:
-    strb.w r0, [sp, r3]
-    adds r3, #1
-    b pr_name
-pr_tr:
-    cbz r3, pr_letter
-    subs r0, r3, #1
-    ldrb.w r0, [sp, r0]
-    cmp r0, #0x20
-    bne pr_letter
-    subs r3, #1
-    b pr_tr
-pr_letter:
-pr_end:
-    movs r0, #0
-    strb.w r0, [sp, r3]
-    mov r9, r3
-pr_fit:
-    movs r0, #0
-    movs r1, #200
-    mov r2, sp
-    bl ptext
-    subs r1, r5, r7
-    adds r1, #1
-    cmp r0, r1
-    bls pr_draw
-    cmp.w r9, #0
-    beq pr_out
-    sub.w r9, r9, #1
-    movs r0, #0
-    strb.w r0, [sp, r9]
-    b pr_fit
-pr_draw:
-    subs r0, r5, r0
-    adds r0, #1
-    cmp.w r10, #0
-    it ne
-    movne r0, r7
-    mov r1, r6
-    mov r2, sp
-    bl ptext
-    b pr_out
-pr_none:
+    @ a role, a built-in name or N/A: up to its NUL
     mov.w r9, #0
 pr_out:
-    mov r0, r9
-    add sp, #24
-    pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
-
-
+    mov r0, r8
+    mov r1, r9
+    pop {{r4, r8, r9, pc}}
+pr_none:
+    mov.w r8, #0
+    b pr_out
 
 kitprog:
     @ r0 = width (0..KBAR) of the kit-wide load bar while the kit loads, else -1. Only layers that
@@ -10733,15 +10765,13 @@ sn_card:
     movs r2, #0x88
     mla r0, r4, r2, r0
     adds r0, #0x70
-    @ the layer the last hit played alone: B when bit 'input' of VS + 45.. is set (lyset)
-    {mov32('r2', VS + 45)}
-    lsrs r3, r4, #3
-    ldrb r2, [r2, r3]
-    and r3, r4, #7
-    lsrs r2, r3
-    tst r2, #1
-    it ne
-    addne r0, #0x44
+    @ 0.19: layer B's name only when A is not there (+0x1D of the layer records); 0.3L to 0.18: the layer hit last
+    ldrb r2, [r0, #0x19]
+    ldrb.w r3, [r0, #0x5D]
+    cbnz r2, sn_a
+    cbz r3, sn_a
+    adds r0, #0x44
+sn_a:
     pop {{r4, pc}}
 sn_none:
     movs r0, #0
@@ -11438,8 +11468,8 @@ mmvals:
 ENTRY = {n: CODE + 4 * k for k, n in enumerate(   # the veneers at the start of the code, in this order (0.9 clean: kread gone)
     ['capture', 'post', 'inshook', 'flush', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal',
      'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx',
-     'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan', 'moutb', 'mouts', 'mmenter', 'mmfull', 'mmcur'])}
-DATA = (FONT, ROLES_BIN, BROLES_BIN, RNAMES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN, bytes(CIRCLES) + ICONS_BIN, MMDATA_BIN)   # tables in the code: skipped by the call checks
+     'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan', 'moutb', 'mouts', 'mmenter', 'mmfull', 'mmcur', 'mtinit', 'chick'])}
+DATA = (FONT, PDSTR_BIN, ROLES_BIN, BROLES_BIN, RNAMES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN, bytes(CIRCLES) + ICONS_BIN, MMDATA_BIN)   # tables in the code: skipped by the call checks
 
 def full_asm(flush=None):
     a = ASM0.replace('{MXCODE}', mx_asm()).replace('{TRCODE}', tr_asm()).replace('{MMCODE}', mm_asm())
@@ -11582,6 +11612,9 @@ HOOKS = [  # site, original target (None = the scanner type test), our entry
     (MMENTRY, MMQ, 'mmenter'),       # 0.13: the metronome page's entry, its draw request: our Up / Down first
     (MMFULLS, MMFULL0, 'mmfull'),    # 0.13: the page's full draw: ours while the cursor is on our items
     (MMCURS, MMCUR0, 'mmcur'),       # 0.13: the page's cursor redraw
+    (0xDD76, MTINIT, 'mtinit'),      # 0.19: start-up: the metronome's timer, at the saved tempo
+    (0x2F706, MTINIT, 'mtinit'),     # 0.19: and in the other start-up path (0x2F61E)
+    (0x2BCB6, MIDICH, 'chick'),      # 0.19: the pedal chick, its velocity known, about to be played
 ]
 
 JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w (0.3P)

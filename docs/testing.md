@@ -57,6 +57,7 @@ every step passed and everything was put back. Screenshots go to
 | `smoke` | reads only: version, state (waits up to 15 s for a kit load), training mode, keys, one screenshot |
 | `hotkeys` | Up + Down five times (0.18: the velocity curve round, Soft to Full and back to Linear), Up + Down held 1 s twice (S+ on, off), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off; the curve put back |
 | `ext1` | 0.18: a head hit, a rim hit and a bar of rimshots on Ext 1, each counted in `metrics`, a screenshot after each; with a dual-zone pad on Ext 1 the screenshots show the H / R markers and the two bars |
+| `chick` | 0.19: a pedal chick: counted once in `metrics`, as the chick, not on pad 8 or Ext 2; the screenshot shows it on every hi-hat trigger's tile |
 | `training-menu` | Left + Down held opens the list, Down / Up move, Right opens the mode screen, GUIDED started by Right, Left + Down held stops it |
 | `guided` | `train start 12 guided`, 2 bars of lesson 12 (basic rock) played on time: hits scored, at least 20 on time, none wrong |
 | `chords` | `train start 12 guided`, 2 bars of lesson 12 with each step's notes sent back to back (kick + hi-hat, snare + hi-hat): at least 24 hits scored and on time, none wrong, early or late |

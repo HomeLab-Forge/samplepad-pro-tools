@@ -3251,6 +3251,122 @@ The training state and the training list screens are the same.
 
 Not checked on the unit: everything above.
 
+### 0.19
+
+VER `0x0530` (`V0.19`). The metronome clicks at the tempo shown from power-on,
+tile titles get a prefix and never change with a hit, the bottom row is
+redrawn, and the pedal's chick shows on the hi-hat triggers.
+
+**The metronome's speed after power-on.** A stock fault: the official 1.1.00
+has the same code. The settings load (`0x1A6D8`, from main's `0xDD5C`) puts the
+saved tempo in `0x10002A20`, which the screens and SysEx read. Main then starts the
+metronome's timer with a fixed 120 (`0xDD72`: `movs r1, #0x78`; `0xDD76`:
+`bl 0x2C58A`), and so does the other start-up path (`0x2F702`, `0x2F706`, inside
+`0x2F61E`). Nothing applies the saved tempo until a tempo step, a tap or a
+received clock calls the setter (`0x2C61C`). So with 50 saved the screen read 50
+and the click ran at 120 until the first Up or Down.
+
+`mtinit` replaces both calls and passes the tempo shown. Outside 30..280 it
+passes 120 and writes 120 to the tempo as well. It runs only at start-up,
+before the metronome can be on, so Ext. Clock RECEIVE, graduation, a lesson's
+tempo and a running bar are never touched.
+
+**Titles** (`title`). Pads read `P1 ` to `P8 ` and the role, the Ext tiles
+`E1 ` and `E2 `. The title depends on the kit alone:
+
+- Ext 1 always has its head's role, also single-zone and while loading (0.18:
+  no `E1` on a dual-zone tile).
+- An input in HAT mode reads `Hi-Hat` whatever location the pedal picks (0.3R:
+  the location's role).
+- The role is layer A's while A is there (`sname`; before: the layer hit
+  last).
+- It is cut to `TITLEW` (53 px) whatever the field right of it (before: to
+  what the field left).
+
+New codes: SST Stick, CRE Crash, RDE Ride, HHM Hi-Hat, RSH Rim, LTM Lo Tom.
+Shorter names, for the prefix: HTM Hi Tom, FTM Fl Tom, RTM Tom.
+
+**The pads' offset.** With the metronome on a pad shows the signed offset alone
+(`+6`, `-20`, `+0`), without the count. Kick keeps the count (`3e -4`). The stored
+value, the hit stream, SysEx and training keep it too. The widest title, `P2
+Cowbell`, leaves 6 px before a two-digit offset and 2 px before `-199`. Before
+an offset of 200 ms or more it leaves none, so the two touch; that takes a tempo
+under 38 BPM.
+
+**The bottom row** (`pd_asm`). Both tiles have one title line and a bar across
+the tile, x + 3..116, 6 rows, filled right up to its outline.
+
+- `Hi-Hat Pedal` has the stock's state in a word at the right: `OPEN`, `HALF` or
+  `CLOSED`, what a hi-hat hit plays now. While a lesson wants another state, that
+  word blinks inverted in its place.
+- On VARIABLE a mark stands at each raw threshold in use (`0x1000045D`,
+  `0x1000045E`): 2 px wide, 2 px past the bar above and below, a clear column
+  either side inside the bar. They are kept inside the bar and at least 8 px
+  apart, which matters before calibration (a threshold can be off the scale)
+  and for unusual Position Settings.
+- The fill is kept on the state's side of the marks. The word, the fill and the
+  marks therefore always agree, also when the reading and the state were
+  sampled a moment apart.
+- On SWITCH there are no thresholds, so no marks: `OPEN` with an empty bar,
+  `CLOSED` with a full one.
+- `Kick Pedal` has its hit tempo, or with the metronome on its count and offset.
+
+| Open | Half | Closed | Switch |
+|---|---|---|---|
+| ![](img/tile-hihat-opn.png) | ![](img/tile-hihat-mid.png) | ![](img/tile-hihat-cls.png) | ![](img/tile-hihat-switch-cls.png) |
+
+**The chick on the hi-hat triggers** (`chick`). When closing the pedal plays the
+chick, every hi-hat trigger's tile shows it: pads and Ext inputs in HAT mode, or
+with a sample whose role is Hi-Hat (`hatin`). The bar takes its velocity and
+fades as usual. The number is the velocity, or on a pad with the metronome on
+the offset, inverted when out of time. A pad's own next hit takes over.
+
+- The hook is `0x2BCB6`, after the stock has the chick's velocity. A VARIABLE
+  pedal's comes from the velocity stage. A SWITCH pedal's is a fixed 100 (the
+  flag `0x10000459`) and never reaches `velhook`.
+- It is display only (`CHK`, 8 bytes after the screen snapshot). The pads' own
+  tempo state is untouched. A VARIABLE pedal's chick was already one hit in the
+  metrics and the stream, as input 16, and still is; a SWITCH pedal's was and
+  is in neither.
+- Training does not score a chick, as before: no verdict. A VARIABLE pedal's
+  adds to `train state`'s count of hits taken.
+- The foot splash still shows on no pad.
+
+| Chick | Metronome on |
+|---|---|
+| ![](img/chick.png) | ![](img/chick-metronome.png) |
+
+**A HAT-mode Ext 2.** Its hits arrive in event slot 9 (the stock's tables
+`0x345C7`, `0x345DA`) as a hi-hat location, and 0.3R's `hatpad` took only the
+pads' slots, so its tile stayed at 0. It now shows them, and with the
+metronome on they count in free play's drift, as a HAT-mode pad's do. A HAT-mode
+Ext 1 is left alone: its two zones share slot 8.
+
+Code: 25668 bytes to `0x3F344`, 8 more than 0.18; 3260 bytes left below
+`0x40000`.
+
+**Tests:**
+
+- the tempo: the stock's own settings load, timer start, setter, tempo steps
+  and beat counter run for real. At power-on with 50, 30, 280, 97 and 120
+  saved; switched on later; the other start-up path; saved values out of range
+  or none; Ext. Clock RECEIVE; a lesson started and stopped. Against 0.17 and
+  0.18 the same tests measure 120 whatever was saved;
+- every title of two kits, the same after hits on every input, zone, layer and
+  hi-hat location, with the metronome off and on, and while loading;
+- the pedal tile pixel by pixel against a model: every reading 0..224, and 6
+  threshold pairs x 5 rests x 7 readings x 3 states;
+- the chick through the stock's own code for both kinds of pedal: tiles, fade,
+  offset, flash, and the stream, metrics, drift, training and sound calls it
+  must not change;
+- the `chick` scenario.
+
+`test_same.py` against 0.18 shows every picture with a play view tile and the
+random play view states differ. In the SysEx session only the version does. The
+training session and the training list are the same.
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

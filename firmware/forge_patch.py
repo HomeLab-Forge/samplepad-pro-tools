@@ -1206,10 +1206,23 @@ def mx_asm():
 
 XCMD = [('C_HELLO', 'x_hello'), ('C_STATE', 'x_state'), ('C_KITS', 'x_kits'), ('C_KIT', 'x_kit'), ('C_KITNAME', 'x_kitname'), ('C_KITNEXT', 'x_kitstep'), ('C_KITPREV', 'x_kitstep'), ('C_LOCK', 'x_lock'), ('C_METRO', 'x_metro'), ('C_TEMPO', 'x_tempo'), ('C_TSTEP', 'x_tstep'), ('C_MPAGE', 'x_mpage'), ('C_TRANSPORT', 'x_transport'), ('C_BOOST', 'x_boost'), ('C_GRID', 'x_grid'), ('C_MIRROR', 'x_mirror'), ('C_GETPAD', 'x_getpad'), ('C_SETPAD', 'x_setpad'), ('C_GETGLOB', 'x_getglob'), ('C_SETGLOB', 'x_setglob'), ('C_SAVE', 'x_save'), ('C_METRICS', 'x_metrics'), ('C_MRESET', 'x_mreset'), ('C_STREAM', 'x_stream'), ('C_EVENTS', 'x_events'), ('C_TLIST', 'x_tlist'), ('C_TSTART', 'x_tstart'), ('C_TSTOP', 'x_tstop'), ('C_TSTATE', 'x_tstate'), ('C_KEYS', 'x_keys'), ('C_HIT', 'x_hit'), ('C_SCREEN', 'x_screen')]   # 0.10B: mxexec's commands and their handlers
 
+def rf(*lists):
+    """0.19A: rfmt's halfwords for the field lists."""
+    return ', '.join(str(o | 7 * (n - 1) << 8 | (i == len(l) - 1) << 13 | {'b': 0, 'h': 1 << 14, 'w': 1 << 15}[w[0] if w else 'b'])
+                     for l in lists for i, (o, n, *w) in enumerate(l))
+
 def mx_asm0():
     XTAB = '\n'.join(f'    .short ({l} - dat_xtab) / 2' for _, l in XCMD)
     XCMDS = ', '.join(str(globals()[c]) for c, _ in XCMD)
-    vers = ''.join(f'    movs r0, #{ord(c)}\n    bl rbyte\n' for c in VERSION[:6])
+    XVERS = ', '.join(str(ord(c)) for c in VERSION[:6])
+    # 0.19A: rfmt's lists. (offset, bytes sent[, 'h' halfword / 'w' word]); each list ends an rfmt call
+    B4 = [(T_BM + i, 1) for i in range(4)]
+    XTST = rf([(T_MODE, 1)], [(T_N, 1), (T_WAIT, 1), (T_ERR, 1), (T_ELINE, 2, 'h')],
+              [(T_BPMLO, 2, 'h'), (T_BPMHI, 2, 'h'), (T_BEATS, 1), (T_GRID, 1), (T_NBARS, 1)],
+              [(T_RM, 1), (T_RE, 1)] + [(T_TOT + 2 * i, 2, 'h') for i in range(6)] + B4, [(T_PASS, 1)],
+              [(0, 1), (T_LOW - T_STRK, 1), (T_NHIT - T_STRK, 2, 'h')])
+    XMXT = rf([(0x18, 3, 'h')], [(0x1a, 3, 'h'), (0x1c, 3, 'h')], [(7, 2), (0x1e, 2, 'h')],
+              [(0, 3, 'h'), (8, 4, 'w'), (6, 1), (2, 3, 'h'), (4, 3, 'h'), (12, 4, 'w')])
     return f"""
 mxget:
     @ 0.6: r0 = MX; a state without MXMAGIC (power-on garbage, or cleared by the banner) is cleared: events on,
@@ -1253,8 +1266,8 @@ remit:
     mov r7, r0
     adds r0, r5, #2
     movs r1, #171
-    mul r6, r0, r1
-    lsrs r6, r6, #9
+    muls r0, r1
+    lsrs r6, r0, #9
     bl rrfree
     cmp r0, r6
     bhs re_go
@@ -1313,22 +1326,29 @@ rc_end:
     strh r1, [r8, #10]
     pop {{r4, r5, r6, pc}}
 
+dinfree:
+    @ 0.19A: r0 = bytes free in the stock 5-pin MIDI Out queue, r2 = DINOW, r3 the write index
+    {lit('r2', DINOW)}
+    ldr r3, [r2]
+    ldr r0, [r2, #4]
+    subs r0, r0, r3
+    subs r0, #1
+    ubfx r0, r0, #0, #10
+    bx lr
+
 dinout:
     @ 0.6: (bytes, n) into the stock 5-pin MIDI Out queue, whole or not at all (r0..r3 change)
     push {{r4, r5, r6, lr}}
-    {lit('r2', DINOW)}
-    ldr r3, [r2]
-    ldr r4, [r2, #4]
-    subs r4, r4, r3
-    subs r4, #1
-    ubfx r4, r4, #0, #10
-    cmp r4, r1
+    mov r5, r0
+    bl dinfree
+    cmp r0, r1
     blo do_out
     {lit('r4', DINOUT)}
 do_l:
     cbz r1, do_st
-    ldrb r5, [r0], #1
-    strb r5, [r4, r3]
+    ldrb r0, [r5]
+    adds r5, #1
+    strb r0, [r4, r3]
     adds r3, #1
     ubfx r3, r3, #0, #10
     subs r1, #1
@@ -1338,28 +1358,35 @@ do_st:
 do_out:
     pop {{r4, r5, r6, pc}}
 
-rstart:
-    @ 0.6: (tag) starts a message in MXRBUF: F0 7D 53 seq tag, seq the replies' own (1..127, wrapping to 0)
-    push {{r4, lr}}
-    mov r4, r0
+rhead:
+    @ 0.19A: r0 = a message's first four bytes, F0 7D 53 seq, seq the replies' own (1..127, wrapping to 0). r1..r3 change
+    push {{lr}}
     bl mxget
     ldrb r3, [r0, #0x3f]
     adds r3, #1
-    and r3, r3, #0x7f
-    strb r3, [r0, #0x3f]
-    {lit('r0', MXRBUF)}
-    movs r1, #0xf0
-    strb r1, [r0]
-    movs r1, #0x7d
-    strb r1, [r0, #1]
-    movs r1, #0x53
-    strb r1, [r0, #2]
-    strb r3, [r0, #3]
-    strb r4, [r0, #4]
-    movs r1, #5
-    strb.w r1, [r0, #{MXRLEN - MXRBUF}]
+    lsls r3, r3, #25
+    lsrs r2, r3, #25
+    strb r2, [r0, #0x3f]
+    {lit('r0', 0x537DF0)}
+    lsrs r3, r3, #1
+    orrs r0, r3
+    pop {{pc}}
+
+rstart:
+    @ 0.6: (tag) starts a message in MXRBUF: rhead's bytes, then the tag
+    push {{r4, lr}}
+    mov r4, r0
+    bl rhead
+    {lit('r1', MXRBUF)}
+    str r0, [r1]
+    strb r4, [r1, #4]
+    movs r0, #5
+    strb.w r0, [r1, #{MXRLEN - MXRBUF}]
     pop {{r4, pc}}
 
+rbat:
+    @ 0.19A: (address): rbyte of the byte there
+    ldrb r0, [r0]
 rbyte:
     @ 0.6: (v): appends v & 0x7F (r0..r2 change)
     {lit('r1', MXRBUF)}
@@ -1380,32 +1407,51 @@ evbyte:
     bl rbyte
     pop {{pc}}
 
-r14:
-    @ 0.6: (v): two bytes, bits 7-13 then 0-6
-    push {{r4, lr}}
-    mov r4, r0
-    ubfx r0, r4, #7, #7
-    bl rbyte
-    mov r0, r4
-    bl rbyte
-    pop {{r4, pc}}
-
-r21:
-    push {{r4, lr}}
-    mov r4, r0
-    ubfx r0, r4, #14, #7
-    bl rbyte
-    mov r0, r4
-    bl r14
-    pop {{r4, pc}}
-
 r28:
-    push {{r4, lr}}
+    @ 0.6: (v): 28, 21 or 14 bits as 7-bit bytes, the highest first
+    movs r1, #21
+    b rk
+r21:
+    movs r1, #14
+    b rk
+r14:
+    movs r1, #7
+rk:
+    @ 0.19A: (v, the first byte's shift: 21, 14, 7 or 0)
+    push {{r4, r5, r6, lr}}
     mov r4, r0
-    ubfx r0, r4, #21, #7
-    bl rbyte
+    mov r5, r1
+rk_l:
     mov r0, r4
-    bl r21
+    lsrs r0, r5
+    bl rbyte
+    subs r5, #7
+    bpl rk_l
+    pop {{r4, r5, r6, pc}}
+
+rfmt:
+    @ 0.19A: (r6 a base, r5 a list of halfwords) -> r5 past the list: fields appended in turn. Bits 0..7 the offset,
+    @ 8..12 rk's shift, 13 the list's last, 14 a halfword, 15 a word, else a byte (RF)
+    push {{r4, lr}}
+rf_l:
+    ldrh r4, [r5]
+    adds r5, #2
+    uxtb r0, r4
+    lsls r1, r4, #17
+    bcs rf_w
+    bmi rf_h
+    ldrb r0, [r6, r0]
+    b rf_o
+rf_h:
+    ldrh r0, [r6, r0]
+    b rf_o
+rf_w:
+    ldr r0, [r6, r0]
+rf_o:
+    ubfx r1, r4, #8, #5
+    bl rk
+    lsls r4, r4, #18
+    bpl rf_l
     pop {{r4, pc}}
 
 rname:
@@ -1413,31 +1459,24 @@ rname:
     movs r1, #12
 rnamen:
     @ 0.9: (string or 0, length) the same with that many bytes
-    push {{r4, r5, r6, r7, lr}}
+    push {{r4, r5, r6, lr}}
     mov r4, r0
-    mov r7, r1
-    movs r5, #0
-    movs r6, #0
+    mov r5, r1
 rn_l:
-    cbz r4, rn_z
-    cbnz r6, rn_z
-    ldrb r0, [r4, r5]
-    cmp r0, #0
-    it eq
-    moveq r6, #1
-    b rn_b
-rn_z:
     movs r0, #0
+    cbz r4, rn_b
+    ldrb r0, [r4]
+    adds r4, #1
+    cbnz r0, rn_b
+    movs r4, #0
 rn_b:
     bl rbyte
-    adds r5, #1
-    cmp r5, r7
-    blo rn_l
-    pop {{r4, r5, r6, r7, pc}}
+    subs r5, #1
+    bne rn_l
+    pop {{r4, r5, r6, pc}}
 
 rsend:
     @ 0.6: ends the message (F7) and sends it where the command came from: the reply ring (USB), or the 5-pin out
-    push {{r4, lr}}
     movs r0, #0xf7
     {lit('r1', MXRBUF)}
     ldrb.w r2, [r1, #{MXRLEN - MXRBUF}]
@@ -1448,19 +1487,21 @@ rsend:
     ldrb r3, [r3]
     mov r0, r1
     mov r1, r2
+rout:
+    @ 0.19A: (bytes, n, r3 the source 0 USB / 1 5-pin)
     cmp r3, #1
-    bne rs_usb
-    bl dinout
-    b rs_out
-rs_usb:
-    bl remit
-rs_out:
-    pop {{r4, pc}}
+    beq dinout
+    b remit
 
+xitem:
+    @ 0.19A: rack(r8, ITEM), for the command handlers (r8 the command)
+    movs r1, #{ST_ITEM}
+    b ra_cmd
 rackok:
-    @ 0.10B: rack(r5, OK), for the command handlers (r5 the command)
-    mov r0, r5
+    @ 0.10B: rack(r8, OK), for the command handlers (r8 the command)
     movs r1, #{ST_OK}
+ra_cmd:
+    mov r0, r8
 rack:
     @ 0.6: (command, status): starts the reply 'r' command status; a status other than OK or ITEM counts as a NAK
     push {{r4, r5, r6, lr}}
@@ -1549,105 +1590,133 @@ kn_out:
 
 kitsel:
     @ 0.6: (kit number, 0-based) -> r0 status. The stock select-by-number request (KITREQ: refused unless home, no
-    @ load and no request pending), the same the Program Change path makes; taken (KREQ = 1, 2, number): the number + 1
+    @ load and no request pending), the same the Program Change path makes; taken (kitask): the number + 1
     @ in MXBYP lets it through the kit lock's gate (kgsel), and the lock stays as it is
-    push {{r4, r5, r6, lr}}
+    push {{r4, lr}}
     mov r4, r0
     bl kitcount
     cmp r4, r0
     bhs ks_range
-    {lit('r5', KITP)}
-    ldr r5, [r5]
-    cbz r5, ks_busy
-    add.w r0, r5, #0x7000
-    ldrb.w r0, [r0, #0xec4]
+    {lit('r0', KITP)}
+    ldr r0, [r0]
+    cbz r0, ks_busy
+    movw r1, #0x7ec4
+    ldrb r0, [r0, r1]
     cmp r0, r4
     beq ks_ok
-    {lit('r6', KREQ)}
-    ldrb r0, [r6]
+    {lit('r0', KREQ)}
+    ldrb r0, [r0]
     cbnz r0, ks_busy
     mov r0, r4
-    bl #{KITREQ:#x}
-    ldrb r0, [r6]
-    cmp r0, #1
-    bne ks_busy
-    ldrb r0, [r6, #1]
-    cmp r0, #2
-    bne ks_busy
-    ldrb r0, [r6, #2]
-    cmp r0, r4
+    bl kitask
     bne ks_busy
     bl mxget
     adds r1, r4, #1
     strb r1, [r0, #5]
 ks_ok:
     movs r0, #{ST_OK}
-    b ks_out
+    pop {{r4, pc}}
 ks_range:
     movs r0, #{ST_RANGE}
-    b ks_out
+    pop {{r4, pc}}
 ks_busy:
     movs r0, #{ST_BUSY}
-ks_out:
-    pop {{r4, r5, r6, pc}}
+    pop {{r4, pc}}
 
+kitask:
+    @ 0.19A: (kit number): KITREQ; eq when the stock took the request (KREQ = 1, 2, the number)
+    push {{r4, lr}}
+    mov r4, r0
+    bl #{KITREQ:#x}
+    {lit('r1', KREQ)}
+    ldrb r0, [r1]
+    cmp r0, #1
+    bne ka_out
+    ldrb r0, [r1, #1]
+    cmp r0, #2
+    bne ka_out
+    ldrb r0, [r1, #2]
+    cmp r0, r4
+ka_out:
+    pop {{r4, pc}}
+
+homest:
+    @ 0.19A: eq while the home screen shows with the play view off
+    push {{lr}}
+    bl vsget
+    ldrb r0, [r0, #4]
+    {lit('r1', PAGE)}
+    ldrb r1, [r1]
+    orrs r0, r1
+    pop {{pc}}
+
+homeln:
+    @ 0.19A: the stock kit line again (its 'L'), when homest says it shows
+    push {{lr}}
+    bl homest
+    bne hl_out
+    bl #{KITLINE:#x}
+hl_out:
+    pop {{pc}}
+
+padent:
+    @ 0.19A: (r1 a pad field) -> r3 its padtab entry - 4 (r2 changes)
+    movs r2, #12
+    muls r2, r1
+    adr.w r3, padtab - 8
+    add r3, r2
+    bx lr
 padrd:
     @ 0.6: (input, field 1..12) -> r0 the value as the stock home screen shows it (signed for tune and pan): fields
     @ 1..8 from the input's record (**KITP + 0x12 + 14 x input), sensitivity from the trigger table as 0x11590 reads
     @ it, 9..12 the layers' velocity ranges (*(kit + 4) + 0x26 + 4 x input; 0 without the record)
-    push {{r4, r5, r6, lr}}
-    mov r4, r0
-    mov r5, r1
-    cmp r5, #9
+    push {{r4, lr}}
+    cmp r1, #9
     bhs pd_vel
-    cmp r5, #2
+    cmp r1, #2
     beq pd_sens
-    {lit('r2', KITP)}
-    ldr r2, [r2]
-    ldr r2, [r2]
-    adds r2, #0x12
-    rsb r3, r4, r4, lsl #3
-    add.w r6, r2, r3, lsl #1
-    adr.w r2, padtab - 8
-    movs r3, #12
-    mla r2, r5, r3, r2
-    ldrb r1, [r2, #8]
-    ldrb r3, [r2, #11]
-    cmp r3, #0
-    ite ne
-    ldrsbne r0, [r6, r1]
-    ldrbeq r0, [r6, r1]
-    b pd_out
+    mov r4, r1
+    bl inrec
+    mov r1, r4
+    mov r4, r0
+    bl padent
+    ldrb r1, [r3, #8]
+    ldrb r2, [r3, #11]
+    ldrsb r0, [r4, r1]
+    cbnz r2, pd_out
+    uxtb r0, r0
+pd_out:
+    pop {{r4, pc}}
 pd_sens:
     {lit('r2', 0x345ED)}
-    ldrb r1, [r2, r4]
-    subs r2, r4, #12
-    cmp r2, #3
+    ldrb r1, [r2, r0]
+    subs r0, #12
+    cmp r0, #3
     bhs pd_s2
     {lit('r2', HHCH)}
     ldrb r2, [r2]
     cmp r2, #10
-    it ne
-    movne r1, r2
+    beq pd_s2
+    mov r1, r2
 pd_s2:
     {lit('r2', SENSTAB + 1)}
-    ldrb.w r0, [r2, r1, lsl #3]
+    lsls r1, r1, #3
+    ldrb r0, [r2, r1]
     subs r0, #12
     asrs r0, r0, #1
-    b pd_out
+    pop {{r4, pc}}
 pd_vel:
     {lit('r2', KITP)}
     ldr r2, [r2]
     ldr r2, [r2, #4]
+    lsls r3, r0, #2
     movs r0, #0
-    cbz r2, pd_out
-    adds r2, #0x26
-    add.w r2, r2, r4, lsl #2
-    subs r1, r5, #9
-    ldrb r0, [r2, r1]
-pd_out:
-    pop {{r4, r5, r6, pc}}
-
+    cbz r2, pd_none
+    adds r2, r2, r3
+    adds r2, r2, r1
+    ldrb r0, [r2, #{0x26 - 9}]
+pd_none:
+    pop {{r4, pc}}
 padstep:
     @ 0.6: (input, field 1..8, value) -> r0 the value after: the stock home screen's own Left / Right handlers for the
     @ field, called with the input made the one being edited (PADP + 0x20C, the pad hit last) until the value is reached,
@@ -1658,9 +1727,8 @@ padstep:
     mov r4, r0
     mov r5, r1
     mov r6, r2
-    adr.w r7, padtab - 8
-    movs r0, #12
-    mla r7, r5, r0, r7
+    bl padent
+    mov r7, r3
     movs r0, #{TIMER1}
     bl #{IRQOFF:#x}
     {lit('r8', PADP)}
@@ -1725,30 +1793,35 @@ qf_out:
 settempo:
     @ 0.6: (BPM 30..280): through the stock tempo step (TEMPOUP from BPM - 1, or TEMPODN from 31), which clamps,
     @ applies it ([*0x10000A4C + 0x10]) and queues the metronome page's field (0.6 to 0.9 logged T; event 6 reports it)
-    push {{r4, r5, r6, lr}}
-    mov r4, r0
-    {lit('r0', SCRQ)}
-    ldrb r5, [r0]
     {lit('r1', TEMPO)}
-    cmp r4, #{TMIN}
+    cmp r0, #{TMIN}
     bls st_dn
-    subs r0, r4, #1
+    subs r0, #1
     strh r0, [r1]
-    bl #{TEMPOUP:#x}
-    b st_q
+    movs r0, #1
+    b tstep
 st_dn:
     movs r0, #{TMIN + 1}
     strh r0, [r1]
+    movs r0, #0
+tstep:
+    @ 0.19A: (1 up, 0 down): the stock tempo step, the page's field dropped off that page, the view's redrawn
+    push {{r4, lr}}
+    {lit('r1', SCRQ)}
+    ldrb r4, [r1]
+    cbz r0, ts_dn
+    bl #{TEMPOUP:#x}
+    b ts_q
+ts_dn:
     bl #{TEMPODN:#x}
-st_q:
+ts_q:
     movs r0, #{MPAGE}
-    mov r1, r5
+    mov r1, r4
     bl qfix
     bl vsget
     movs r1, #1
     strb r1, [r0, #7]
-    pop {{r4, r5, r6, pc}}
-
+    pop {{r4, pc}}
 globaddr:
     @ 0.6: (id 1..NGLOB) -> r0 the byte's address (0 when there is none), r1 the table entry
     adr.w r1, globtab - 4
@@ -1896,85 +1969,65 @@ gs_out:
     pop {{r4, r5, r6, r7, pc}}
 
 evval:
-    @ 0.6: (event field 1..9) -> r0 its value now: kit number (1-based), lock, S+, play view, metronome, tempo,
-    @ the stock Ext. Clock (0 off, 1 send, 2 receive), the pedal mode (0 none yet, 1 SWITCH, 2 VARIABLE), 0.8: the
-    @ pan mirror
+    @ 0.6: (event field 1..11) -> r0 its value now: kit number (1-based), lock, S+ (0.18: 0 off, 1 S+; the curve is
+    @ global 23), play view, metronome, tempo, the stock Ext. Clock (0 off, 1 send, 2 receive), the pedal mode (0 none
+    @ yet, 1 SWITCH, 2 VARIABLE), 0.8: the pan mirror, 0.9: training: mode | lesson index << 3 (0.9A: | the kind << 8 |
+    @ graduation passed << 10), 0.10: the keys injected
     push {{r4, lr}}
-    mov r4, r0
     {lit('r3', KITP)}
     ldr r3, [r3]
-    cmp r4, #1
-    bne ev_2
+    subs r0, #1
+    tbb [pc, r0]
+dat_evt:
+    .byte {', '.join(f'(ev_{i} - dat_evt) / 2' for i in range(1, 12))}
+    .align 1
+dat_evt_end:
+ev_7:
     movs r0, #0
-    cmp r3, #0
-    beq ev_out
-    add.w r0, r3, #0x7000
-    ldrb.w r0, [r0, #0xec4]
+    cbz r3, ev_out
+    movw r1, #0x7ed9
+    ldrb r0, [r3, r1]
+    pop {{r4, pc}}
+ev_1:
+    movs r0, #0
+    cbz r3, ev_out
+    movw r1, #0x7ec4
+    ldrb r0, [r3, r1]
     adds r0, #1
-    b ev_out
+ev_out:
+    pop {{r4, pc}}
 ev_2:
-    cmp r4, #2
-    bne ev_3
     bl lklocked
-    b ev_out
+    pop {{r4, pc}}
+ev_9:
+    bl pmon
+    pop {{r4, pc}}
 ev_3:
-    cmp r4, #3
-    bne ev_4
-    @ 0.18: 0 off, 1 S+ (0.14 to 0.17: 2 full level; the curve is global 23)
     {lit('r0', SBON)}
+    b ev_b
+ev_8:
+    {lit('r0', HHPMODE)}
+ev_b:
     ldrb r0, [r0]
-    b ev_out
+    pop {{r4, pc}}
 ev_4:
-    cmp r4, #4
-    bne ev_5
     bl vsget
     ldrb r0, [r0, #4]
-    cmp r0, #1
-    ite eq
-    moveq r0, #1
-    movne r0, #0
-    b ev_out
+    b ev_is1
 ev_5:
-    cmp r4, #5
-    bne ev_6
     {lit('r0', METRO)}
     ldrb r0, [r0]
-    cmp r0, #1
-    ite eq
-    moveq r0, #1
-    movne r0, #0
-    b ev_out
+ev_is1:
+    @ 1 for 1, else 0
+    subs r0, #1
+    rsbs r1, r0, #0
+    adcs r0, r1
+    pop {{r4, pc}}
 ev_6:
-    cmp r4, #6
-    bne ev_7
     {lit('r0', TEMPO)}
     ldrh r0, [r0]
-    b ev_out
-ev_7:
-    cmp r4, #7
-    bne ev_8
-    movs r0, #0
-    cmp r3, #0
-    beq ev_out
-    add.w r0, r3, #0x7000
-    ldrb.w r0, [r0, #0xed9]
-    b ev_out
-ev_8:
-    cmp r4, #8
-    bne ev_9
-    {lit('r0', HHPMODE)}
-    ldrb r0, [r0]
-    b ev_out
-ev_9:
-    @ 0.8: the pan mirror
-    cmp r4, #9
-    bne ev_10
-    bl pmon
-    b ev_out
+    pop {{r4, pc}}
 ev_10:
-    cmp r4, #10
-    bne ev_11
-    @ 0.9: training: mode | lesson index << 3 (0.9A: | the kind << 8 | graduation passed << 10)
     bl trget
     ldrb r1, [r0, #{T_CUR}]
     ldrb r2, [r0, #{T_WAIT}]
@@ -1983,14 +2036,11 @@ ev_10:
     orr r0, r0, r1, lsl #3
     orr r0, r0, r2, lsl #8
     orr r0, r0, r3, lsl #10
-    b ev_out
+    pop {{r4, pc}}
 ev_11:
-    @ 0.10: the keys injected
     bl xget
     ldrb r0, [r0, #{X_INJ}]
-ev_out:
     pop {{r4, pc}}
-
 mxhit:
     @ 0.6, from velhook in the timer 1 interrupt: (input, velocity). Counts the hit in the metrics; with the
     @ metronome's 16th count (VS2 + 44 flag 4, from hitbpm just before) in time or out of time and |surplus|; and with the
@@ -2096,7 +2146,7 @@ mxpoll:
     @ 0.6, every vloop pass: the kit select bypass ends with its request; the load time; one event per pass for a
     @ field whose value changed since it was last sent (events on); up to two queued hits (stream on). Events and
     @ hits wait while the reply ring is short of room (EVMIN, HQMIN packets), so replies are never crowded out
-    push {{r4, r5, r6, r7, r8, lr}}
+    push {{r4, r5, r6, r7, lr}}
     bl mxget
     mov r4, r0
     movs r0, #0
@@ -2139,36 +2189,37 @@ mp_ld3:
     strh r0, [r4, #0x18]
 mp_ev:
     @ events: primed once (the values at the first pass are not news); with events off the values are kept up to date
-    @ silently, so turning them on sends only what changes from then
-    movs r8, #0
+    @ silently, so turning them on sends only what changes from then. r5: 0 send, 1 silent, 2 wait
+    movs r5, #0
     bl rrfree
     cmp r0, #{EVMIN}
-    it lo
-    movlo r8, #2
+    bhs mp_e0
+    movs r5, #2
+mp_e0:
     ldrb r0, [r4, #4]
-    tst r0, #2
-    it eq
-    moveq r8, #1
+    lsls r0, r0, #30
+    bmi mp_ep
+    movs r5, #1
+mp_ep:
     ldrb r0, [r4, #15]
     cbnz r0, mp_e1
-    movs r0, #1
-    strb r0, [r4, #15]
-    movs r8, #1
+    movs r5, #1
+    strb r5, [r4, #15]
 mp_e1:
     movs r6, #1
 mp_el:
     mov r0, r6
     bl evval
     mov r7, r0
-    add.w r1, r4, #0x20
-    ldrh.w r2, [r1, r6, lsl #1]
+    lsls r1, r6, #1
+    adds r1, #0x20
+    ldrh r2, [r4, r1]
     cmp r2, r7
     beq mp_en
-    cmp r8, #2
+    cmp r5, #2
     beq mp_en
-    strh.w r7, [r1, r6, lsl #1]
-    cmp r8, #1
-    beq mp_en
+    strh r7, [r4, r1]
+    cbnz r5, mp_en
     movs r0, #0x65
     bl rstart
     mov r0, r6
@@ -2176,14 +2227,14 @@ mp_el:
     mov r0, r7
     bl r14
     bl rsend
-    movs r8, #2
+    movs r5, #2
 mp_en:
     adds r6, #1
     cmp r6, #{len(EVFIELDS) + 1}
     blo mp_el
     @ the hit stream
     ldrb r0, [r4, #4]
-    tst r0, #1
+    lsls r0, r0, #31
     bne mp_hs
     ldrb r0, [r4, #12]
     strb r0, [r4, #13]
@@ -2226,7 +2277,7 @@ mp_hl:
     bne mp_hl
 mp_out:
     bl xpoll
-    pop {{r4, r5, r6, r7, r8, pc}}
+    pop {{r4, r5, r6, r7, pc}}
 
 xget:
     @ 0.10: r0 = X10; a state without X10MAGIC (power-on garbage, or cleared by the banner) is cleared: no keys
@@ -2326,23 +2377,12 @@ xband:
     blo xb_no
     b xb_go
 xb_din:
-    {lit('r2', DINOW)}
-    ldr r3, [r2]
-    ldr r0, [r2, #4]
-    subs r0, r0, r3
-    subs r0, #1
-    ubfx r0, r0, #0, #10
+    bl dinfree
     cmp r0, #{XBAND}
     blo xb_no
 xb_go:
-    bl mxget
-    ldrb r3, [r0, #0x3f]
-    adds r3, #1
-    and r3, r3, #0x7f
-    strb r3, [r0, #0x3f]
+    bl rhead
     add.w r6, r4, #{X_MSG}
-    {lit('r0', 0x537DF0)}
-    orr r0, r0, r3, lsl #24
     str r0, [r6]
     movw r0, #{0x72 | C_SCREEN << 8}
     orr r0, r0, r5, lsl #24
@@ -2353,23 +2393,18 @@ xb_go:
     and r0, r0, #0x7f
     strb r0, [r6, #9]
     {lit('r0', XSNAP)}
-    movs r1, #240
-    mla r0, r5, r1, r0
-    add.w r1, r6, #10
     movs r2, #240
+    muls r5, r2
+    add r0, r5
+    add.w r1, r6, #10
     bl xpack
     movs r1, #0xf7
-    strb r1, [r0], #1
+    strb r1, [r0]
     subs r1, r0, r6
+    adds r1, #1
     mov r0, r6
-    ldrb r2, [r4, #{X_DSRC}]
-    cmp r2, #1
-    beq xb_dout
-    bl remit
-    b xb_ok
-xb_dout:
-    bl dinout
-xb_ok:
+    ldrb r3, [r4, #{X_DSRC}]
+    bl rout
     movs r0, #1
     pop {{r4, r5, r6, pc}}
 xb_no:
@@ -2564,38 +2599,45 @@ padtab:
 globtab:
     .byte {', '.join(str(b) for b in GLOBTAB_BIN)}
 mxexec:
-    @ 0.6: runs the command in the record r0 (+1 its length, +4 7D 43 cmd args); every command gets a reply
-    push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
-    mov r4, r0
-    ldrb r5, [r4, #6]
-    adds r6, r4, #7
-    ldrb r7, [r4, #1]
+    @ 0.6: runs the command in the record r0 (+1 its length, +4 7D 43 cmd args); every command gets a reply.
+    @ 0.19A: the handlers find r4 the first argument (QUERY without one), r6 the arguments, r7 how many, r8 the command
+    push {{r4, r5, r6, r7, r8, r9, r10, lr}}
+    ldrb.w r8, [r0, #6]
+    adds r6, r0, #7
+    ldrb r7, [r0, #1]
+    ldrb r4, [r6]
     subs r7, #3
-    ldrb r8, [r6]
-    cmp r7, #0
-    it eq
-    moveq r8, #{QUERY}
+    bne x_arg
+    movs r4, #{QUERY}
+x_arg:
     @ 0.10B: the handler from the table: xcmds the command bytes (0 ends it), dat_xtab the handlers in the same order
     adr r0, xcmds
     movs r1, #0
 x_find:
     ldrb r2, [r0, r1]
     cbz r2, x_unk
-    cmp r2, r5
+    cmp r2, r8
     beq x_go
     adds r1, #1
     b x_find
+x_unk:
+    movs r1, #{ST_UNKNOWN}
+    b x_nak
 x_go:
     tbh [pc, r1, lsl #1]
 dat_xtab:
 {XTAB}
 xcmds:
     .byte {XCMDS}, 0
+    .align 2
+x_tst:
+    .short {XTST}
+x_mxt:
+    .short {XMXT}
+x_ver:
+    .byte {XVERS}, 0
     .align 1
 dat_xtab_end:
-x_unk:
-    movs r1, #{ST_UNKNOWN}
-    b x_nak
 
 x_hello:
     bl rackok
@@ -2603,34 +2645,31 @@ x_hello:
     bl rbyte
     movw r0, #{VER}
     bl r14
-{vers}    b x_send
+    adr r0, x_ver
+    movs r1, #{len(VERSION[:6])}
+    bl rnamen
+    b x_send
 
 x_state:
     bl rackok
-    {lit('r9', KITP)}
-    ldr r9, [r9]
-    movs r10, #0
-    cmp r9, #0
-    beq xs_nokit
-    add.w r10, r9, #0x7000
-xs_nokit:
+    {lit('r7', KITP)}
+    ldr r7, [r7]
     movs r0, #1
     bl evbyte
     movs r0, #0
-    cmp r10, #0
-    beq xs_nc
-    ldrb.w r0, [r10, #0xec3]
+    cbz r7, xs_nc
+    movw r0, #0x7ec3
+    ldrb r0, [r7, r0]
 xs_nc:
     bl rbyte
-    movs r0, #2
+    movs r5, #2
+xs_e:
+    mov r0, r5
     bl evbyte
-    movs r0, #3
-    bl evbyte
-    movs r0, #4
-    bl evbyte
-    movs r0, #5
-    bl evbyte
-    movs r0, #6
+    adds r5, #1
+    cmp r5, #6
+    blo xs_e
+    mov r0, r5
     bl evval
     bl r14
     @ beats in the bar as hitbpm reads them
@@ -2641,25 +2680,22 @@ xs_nc:
     movs r0, #8
     bl evbyte
     {lit('r0', PSTATE)}
-    ldrb r0, [r0]
-    bl rbyte
+    bl rbat
     {lit('r0', PEDAL)}
     ldrb r0, [r0]
     bl r14
     @ loading: flag, the input, the file's percentage
-    movs r11, #0
-    cmp r9, #0
-    beq xs_ld
-    ldrb r0, [r9, #8]
+    movs r5, #0
+    cbz r7, xs_ld
+    ldrb r0, [r7, #8]
     cmp r0, #2
-    it eq
-    moveq r11, #1
+    bne xs_ld
+    movs r5, #1
 xs_ld:
-    mov r0, r11
+    mov r0, r5
     bl rbyte
     movs r0, #0
-    cmp r11, #0
-    beq xs_li
+    cbz r5, xs_li
     {lit('r0', PADP)}
     ldr r0, [r0]
     cbz r0, xs_li
@@ -2667,8 +2703,7 @@ xs_ld:
 xs_li:
     bl rbyte
     movs r0, #0
-    cmp r11, #0
-    beq xs_lp
+    cbz r5, xs_lp
     {lit('r1', LDTOT)}
     ldr r1, [r1]
     cbz r1, xs_lp
@@ -2678,23 +2713,21 @@ xs_li:
     muls r0, r0, r2
     {udiv('r0', 'r0', 'r1')}
     cmp r0, #100
-    it hi
-    movhi r0, #100
+    bls xs_lp
+    movs r0, #100
 xs_lp:
     bl rbyte
     {lit('r0', CARDIN)}
-    ldrb r0, [r0]
-    bl rbyte
+    bl rbat
     bl kitcount
     subs r0, #10
     bl rbyte
     {lit('r0', PAGE)}
-    ldrb r0, [r0]
+    bl rbat
+    {lit('r6', SK)}
+    ldrb r0, [r6]
     bl rbyte
-    {lit('r11', SK)}
-    ldrb r0, [r11]
-    bl rbyte
-    ldrb r0, [r11, #1]
+    ldrb r0, [r6, #1]
     adds r0, #1
     bl rbyte
     {lit('r0', SECS)}
@@ -2703,20 +2736,19 @@ xs_lp:
     bl mxget
     ldrb r0, [r0, #4]
     bl rbyte
-    movs r0, #0
-    cmp r10, #0
-    beq xs_nm
-    ldrb.w r0, [r10, #0xec4]
+    @ no kit: number -1, which has no name
+    movs r0, #1
+    bl evval
+    subs r0, #1
     bl kitname
-xs_nm:
     bl rname
     @ the @LOCK kit's name while it is on its way or locked (SK states 1..4)
     movs r0, #0
-    ldrb r1, [r11]
+    ldrb r1, [r6]
     subs r1, #1
     cmp r1, #4
     bhs xs_sk
-    ldrb r0, [r11, #1]
+    ldrb r0, [r6, #1]
     bl kitname
 xs_sk:
     bl rname
@@ -2726,147 +2758,93 @@ xs_sk:
     @ 0.11: the window, pulse off, accent off, drop-out, the settings row, the bar count; then free play's drift and
     @ the run's: the last bar's hits and its mean error in ms + 8192 (u14)
     bl trget
-    add.w r9, r0, #{S_WIN}
-    movs r10, #0
+    add.w r6, r0, #{S_WIN}
+    movs r5, #0
 xs_m:
-    ldrb.w r0, [r9, r10]
+    ldrb r0, [r6, r5]
     bl rbyte
-    add.w r10, r10, #1
-    cmp.w r10, #6
+    adds r5, #1
+    cmp r5, #6
     blo xs_m
-    sub.w r9, r9, #{S_WIN - T_FR}
+    subs r6, #{S_WIN - T_FR}
 xs_d:
-    ldrb.w r0, [r9, #5]
+    ldrb r0, [r6, #5]
     bl rbyte
-    ldrsh.w r0, [r9, #6]
+    ldrsh.w r0, [r6, #6]
     add.w r0, r0, #8192
     bl r14
-    sub.w r9, r9, #{T_FR - T_DR}
-    subs.w r10, r10, #3
+    subs r6, #{T_FR - T_DR}
+    subs r5, #3
     bhi xs_d
     @ 0.18: the velocity curve, last
     bl vcget
-    bl rbyte
-    b x_send
+    b x_rbend
 
 x_kits:
     cmp r7, #2
-    bne xe_len1
+    bne x_len
     bl kitcount
-    mov r10, r0
-    cmp r8, #0
-    beq xe_range2
-    cmp r8, r10
-    bhi xe_range2
-    ldrb r9, [r6, #1]
-    sub r0, r10, r8
-    adds r0, #1
-    cmp r9, r0
-    it hi
-    movhi r9, r0
-    cmp r9, #16
-    it hi
-    movhi r9, #16
+    mov r7, r0
+    subs r0, r4, #1
+    cmp r0, r7
+    bhs x_range
+    ldrb r5, [r6, #1]
+    subs r0, r7, r0
+    cmp r5, r0
+    bls xk_n
+    mov r5, r0
+xk_n:
+    cmp r5, #16
+    bls xk_m
+    movs r5, #16
+xk_m:
     bl rackok
-    mov r0, r10
+    mov r0, r7
     bl rbyte
-    mov r0, r8
+    mov r0, r4
     bl rbyte
-    mov r0, r9
+    mov r0, r5
     bl rbyte
     bl rsend
 xk_l:
-    cmp r9, #0
+    cmp r5, #0
     beq x_out
-    mov r0, r5
-    movs r1, #{ST_ITEM}
-    bl rack
-    mov r0, r8
+    bl xitem
+    mov r0, r4
     bl rbyte
-    subs r0, r8, #1
+    subs r0, r4, #1
     bl kitname
-    mov r10, r0
+    mov r6, r0
     mov r0, r1
     bl rbyte
-    mov r0, r10
+    mov r0, r6
     bl rname
     bl rsend
-    adds r8, #1
-    subs r9, #1
+    adds r4, #1
+    subs r5, #1
     b xk_l
-
-x_kit:
-    cmp r7, #1
-    bne xe_len1
-    cmp r8, #0
-    beq xe_range2
-    subs r0, r8, #1
-    mov r9, r8
-xk_sel:
-    bl kitsel
-    cmp r0, #{ST_OK}
-    bne xk_nak
-    b x_ack1
-xk_nak:
-    mov r1, r0
-    b x_nak
-
-    @ 0.10B: error exits within reach of the handlers around them
-xe_len1:
-    b x_len
-xe_range2:
-    b x_range
-xe_busy3:
-    b x_busy
-xe_ack4:
-    b x_ack1
-x_kitstep:
-    cmp r7, #0
-    bne xe_len1
-    {lit('r0', KITP)}
-    ldr r0, [r0]
-    cmp r0, #0
-    beq xe_busy3
-    add.w r0, r0, #0x7000
-    ldrb.w r0, [r0, #0xec4]
-    cmp r5, #{C_KITNEXT}
-    beq xk_next
-    cmp r0, #0
-    beq xe_range2
-    subs r0, #1
-    b xk_go
-xk_next:
-    adds r0, #1
-xk_go:
-    adds r9, r0, #1
-    b xk_sel
 
 x_kitname:
     cmp r7, #0
-    beq xe_len1
+    beq x_len
     cmp r7, #12
-    bhi xe_len1
+    bhi x_len
     bl kitcount
-    mov r10, r0
-    movs r9, #0
+    mov r4, r0
+    movs r5, #0
 xn_l:
-    cmp r9, r10
-    bhs xn_none
-    mov r0, r9
+    cmp r5, r4
+    bhs x_nf
+    mov r0, r5
     bl kitname
     cbz r0, xn_next
     movs r2, #0
 xn_c:
     ldrb r1, [r6, r2]
-    sub r3, r1, #0x61
-    cmp r3, #26
-    it lo
-    sublo r1, #0x20
-    ldrb r3, [r0, r2]
-    sub ip, r3, #0x61
-    cmp ip, #26
-    it lo
-    sublo r3, #0x20
+    bl upc
+    mov r3, r1
+    ldrb r1, [r0, r2]
+    bl upc
     cmp r1, r3
     bne xn_next
     adds r2, #1
@@ -2877,290 +2855,233 @@ xn_c:
     ldrb r3, [r0, r2]
     cbz r3, xn_hit
 xn_next:
-    adds r9, #1
+    adds r5, #1
     b xn_l
-xn_none:
-    movs r1, #{ST_NOTFOUND}
-    b x_nak
 xn_hit:
-    mov r0, r9
-    adds r9, #1
+    adds r4, r5, #1
     b xk_sel
+x_kitstep:
+    cmp r7, #0
+    bne x_len
+    movs r0, #1
+    bl evval
+    cmp r0, #0
+    beq x_busy
+    mov r1, r8
+    cmp r1, #{C_KITNEXT}
+    bne xk_prev
+    adds r0, #2
+xk_prev:
+    subs r4, r0, #1
+    b xk_sel
+x_kit:
+    cmp r7, #1
+    bne x_len
+xk_sel:
+    @ the kit r4 (1-based; 0 none)
+    subs r0, r4, #1
+    bmi x_range
+    mov r5, r4
+    bl kitsel
+    cmp r0, #{ST_OK}
+    beq x_ack1
+xk_nak:
+    mov r1, r0
+    b x_nak
+
+xtog:
+    @ 0.19A: (event field) for a command 0 / 1 / none that sets what the field reports: returns only for a change, r5 the
+    @ new value; else the reply is sent from here (r5 the value, or a range NAK). r7 changes
+    mov r7, lr
+    bl evval
+    mov r5, r0
+    mov lr, r7
+xck:
+    @ the same with the value now in r5
+    cmp r4, #{QUERY}
+    beq x_ack1
+    cmp r4, #1
+    bhi x_range
+    cmp r4, r5
+    beq x_ack1
+    mov r5, r4
+    bx lr
 
 x_lock:
+    movs r0, #2
+    bl xtog
     bl lkget
-    mov r10, r0
-    ldrb r9, [r10]
-    and r9, r9, #1
-    cmp r8, #{QUERY}
-    beq xe_ack4
-    cmp r8, #1
-    bhi xe_range2
-    cmp r8, r9
-    beq xe_ack4
-    ldrb r0, [r10]
-    eor r0, r0, #1
-    strb r0, [r10]
-    mov r9, r8
+    ldrb r1, [r0]
+    movs r2, #1
+    eors r1, r2
+    strb r1, [r0]
     movs r0, #1
     bl evval
     mov r2, r0
-    mov r1, r9
+    mov r1, r5
     movs r0, #{LKTAG}
     bl log
-    bl vsget
-    ldrb r0, [r0, #4]
-    cmp r0, #1
-    beq xe_ack5
-    {lit('r0', PAGE)}
-    ldrb r0, [r0]
-    cmp r0, #0
-    bne xe_ack5
-    bl #{KITLINE:#x}
+    bl homeln
     b x_ack1
 
 x_metro:
-    {lit('r0', METRO)}
-    ldrb r0, [r0]
-    cmp r0, #1
-    ite eq
-    moveq r9, #1
-    movne r9, #0
-    cmp r8, #{QUERY}
-    beq xe_ack5
-    cmp r8, #1
-    bhi xe_range6
+    @ off the home and metronome pages a set is refused (busy), a query is not
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cbz r0, xm_ok
     cmp r0, #{MPAGE}
-    bne xe_busy7
+    beq xm_ok
+    cmp r4, #1
+    bls x_busy
 xm_ok:
-    cmp r8, r9
-    beq xe_ack5
-    mov r9, r8
-    cmp r8, #1
-    bne xm_stop
+    movs r0, #5
+    bl xtog
+    cbz r4, xm_stop
     bl #{METROSTART:#x}
     b x_ack1
 xm_stop:
     bl #{METROSTOP:#x}
     b x_ack1
 
-x_tempo:
-    cbz r7, xt_rep
-    cmp r7, #2
-    bne xe_len8
-    ldrb r0, [r6, #1]
-    orr r0, r0, r8, lsl #7
-    cmp r0, #{TMIN}
-    blo xe_range6
-    cmp r0, #{TMAX}
-    bhi xe_range6
-    bl settempo
-xt_rep:
-    bl rackok
-    {lit('r0', TEMPO)}
-    ldrh r0, [r0]
-    b x_r14end
-
-    @ 0.10B: error exits within reach of the handlers around them
-xe_ack5:
+x_transport:
+    movs r6, #4
+    b xf_flag
+x_stream:
+    movs r6, #1
+    b xf_flag
+x_events:
+    movs r6, #2
+xf_flag:
+    @ a flag bit (r6) of MXF: query or set
+    bl mxget
+    ldrb r5, [r0, #4]
+    ands r5, r6
+    beq xf_0
+    movs r5, #1
+xf_0:
+    bl xck
+    bl mxget
+    ldrb r1, [r0, #4]
+    eors r1, r6
+    strb r1, [r0, #4]
     b x_ack1
-xe_range6:
-    b x_range
-xe_busy7:
-    b x_busy
-xe_len8:
-    b x_len
-x_tstep:
-    cmp r7, #1
-    bne xe_len8
-    cmp r8, #1
-    bhi xe_range6
-    {lit('r0', SCRQ)}
-    ldrb r10, [r0]
-    cmp r8, #1
-    bne xts_dn
-    bl #{TEMPOUP:#x}
-    b xts_q
-xts_dn:
-    bl #{TEMPODN:#x}
-xts_q:
-    movs r0, #{MPAGE}
-    mov r1, r10
-    bl qfix
+
+x_boost:
+    @ 0.18: 0 off, 1 S+ (0.14 to 0.17 took 2, full level: now the velocity curve, global 23)
+    movs r0, #3
+    bl xtog
+    {lit('r0', SBON)}
+    strb r5, [r0]
+    bl sbsync
+    bl homest
+    bne x_ack1
+    bl #{SENSDRAW:#x}
+    b x_ack1
+
+x_mirror:
+    @ 0.8: the pan mirror, as the short Left+Right press switches it
+    movs r0, #9
+    bl xtog
+    movs r0, #1
+    bl pmswitch
+    b x_ack1
+
+x_grid:
+    movs r0, #4
+    bl xtog
     bl vsget
+    strb r5, [r0, #4]
     movs r1, #1
+    cbz r5, xg_off
     strb r1, [r0, #7]
-    b xt_rep
+    b x_ack1
+xg_off:
+    strb r1, [r0, #6]
+    b x_ack1
 
 x_mpage:
     {lit('r0', PAGE)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne xe_busy7
+    bne x_busy
     {lit('r0', 0x10002AA4)}
     ldrb r0, [r0]
     cmp r0, #0
-    bne xe_busy7
+    bne x_busy
     bl vsget
     movs r1, #1
     strb r1, [r0, #7]
     bl fbclear
     bl #{METROPAGE:#x}
-    movs r9, #1
-    b x_ack1
+    b x_one
 
-x_transport:
-    movs r10, #4
-xf_flag:
-    @ a flag bit (r10) of MXF: query or set
-    bl mxget
-    mov r11, r0
-    ldrb r0, [r11, #4]
-    tst r0, r10
-    ite ne
-    movne r9, #1
-    moveq r9, #0
-    cmp r8, #{QUERY}
-    beq xe_ack5
-    cmp r8, #1
-    bhi xe_range6
-    mov r9, r8
-    ldrb r0, [r11, #4]
-    bic r0, r0, r10
-    cmp r8, #0
-    it ne
-    orrne r0, r0, r10
-    strb r0, [r11, #4]
-    b x_ack1
-x_stream:
-    movs r10, #1
-    b xf_flag
-x_events:
-    movs r10, #2
-    b xf_flag
-
-x_boost:
-    @ 0.18: 0 off, 1 S+ (0.14 to 0.17 took 2, full level: now the velocity curve, global 23)
-    {lit('r10', SBON)}
-    ldrb r9, [r10]
-    cmp r8, #{QUERY}
-    beq xe_ack9
-    cmp r8, #1
-    bhi xe_range10
-    cmp r8, r9
-    beq xe_ack9
-    mov r9, r8
-    strb r8, [r10]
-    bl sbsync
-    bl vsget
-    ldrb r0, [r0, #4]
-    cmp r0, #1
-    beq xe_ack9
-    {lit('r0', PAGE)}
-    ldrb r0, [r0]
-    cbnz r0, xe_ack9
-    bl #{SENSDRAW:#x}
-    b x_ack1
-
-x_tlist:
-    @ 0.9: the lessons (read from the card when training is off): count, error; per lesson (7F) number, bad, name
-    bl trget
-    mov r10, r0
-    ldrb r0, [r10, #{T_MODE}]
-    cbnz r0, xtl_go
-    bl trscan
-xtl_go:
-    bl rackok
-    ldrb r9, [r10, #{T_N}]
-    mov r0, r9
-    bl rbyte
-    ldrb r0, [r10, #{T_ERR}]
-    bl rbyte
-    bl rsend
-    movs r8, #0
-xtl_l:
-    cmp r8, r9
-    bhs x_out
-    mov r0, r5
-    movs r1, #{ST_ITEM}
-    bl rack
-    adds r0, r8, #1
-    bl rbyte
-    add.w r11, r10, #{T_LIST}
-    add.w r11, r11, r8, lsl #5
-    ldrb.w r0, [r11, #31]
-    bl rbyte
-    mov r0, r11
-    movs r1, #16
-    bl rnamen
-    bl rsend
-    adds r8, #1
-    b xtl_l
-
-    @ 0.10B: error exits within reach of the handlers around them
-xe_ack9:
-    b x_ack1
-xe_range10:
-    b x_range
 x_tstart:
     @ 0.9: (lesson 1.., [the kind: 0 guided, 1 wait for me; 0.9A: 2 graduation, 3 free]) training on (if off), the
     @ lesson read and its run started
-    cmp r7, #1
-    blo x_len
-    cmp r7, #2
+    subs r0, r7, #1
+    cmp r0, #1
     bhi x_len
-    movs r9, #0
+    movs r5, #0
     cmp r7, #2
     bne xts_1
-    ldrb r9, [r6, #1]
-    cmp r9, #{K_FREE}
+    ldrb r5, [r6, #1]
+    cmp r5, #{K_FREE}
     bhi x_range
 xts_1:
     bl trget
-    mov r10, r0
-    ldrb r0, [r10, #{T_MODE}]
+    mov r6, r0
+    ldrb r0, [r6, #{T_MODE}]
     cbnz r0, xts_2
     bl trenter
 xts_2:
-    ldrb r0, [r10, #{T_N}]
-    cmp r8, #0
-    beq xts_nf
-    cmp r8, r0
-    bhi xts_nf
-    subs r0, r8, #1
-    strb r0, [r10, #{T_CUR}]
+    ldrb r1, [r6, #{T_N}]
+    subs r0, r4, #1
+    cmp r0, r1
+    bhs x_nf
+    strb r0, [r6, #{T_CUR}]
     bl trload
     cbnz r0, xts_bad
-    mov r0, r9
+    mov r0, r5
     bl trstart
-    mov r9, r8
+    mov r5, r4
     b x_ack1
-xts_nf:
+    @ 0.10B: the exits, in the middle of the handlers so that their branches reach
+x_nf:
     movs r1, #{ST_NOTFOUND}
     b x_nak
-    @ 0.10B: the exits, in the middle of the handlers so that their branches reach
-xts_bad:
-    movs r1, #{ST_BAD}
-x_nak:
-    mov r0, r5
-    bl nakmsg
-    b x_out
 x_len:
     movs r1, #{ST_LEN}
     b x_nak
 x_range:
     movs r1, #{ST_RANGE}
     b x_nak
+x_unsup:
+    movs r1, #{ST_UNSUP}
+    b x_nak
 x_busy:
     movs r1, #{ST_BUSY}
     b x_nak
+xts_bad:
+    movs r1, #{ST_BAD}
+x_nak:
+    mov r0, r8
+    bl nakmsg
+    b x_out
+x_tstop:
+    @ 0.9: training off (the tempo and metronome back) -> 0
+    bl trget
+    ldrb r0, [r0, #{T_MODE}]
+    cbz r0, xtp_0
+    bl trexit
+xtp_0:
+    movs r5, #0
+    b x_ack1
+x_one:
+    movs r5, #1
 x_ack1:
-    @ an OK reply with one byte, r9
+    @ an OK reply with one byte, r5
     bl rackok
-    mov r0, r9
+    mov r0, r5
 x_rbend:
     @ 0.10B: the handlers' shared ends: a last byte (x_rbend) or 14-bit value (x_r14end), then the reply is sent
     bl rbyte
@@ -3170,395 +3091,308 @@ x_r14end:
 x_send:
     bl rsend
 x_out:
-    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+    pop {{r4, r5, r6, r7, r8, r9, r10, pc}}
 
-x_tstop:
-    @ 0.9: training off (the tempo and metronome back) -> 0
+x_tstep:
+    cmp r7, #1
+    bne x_len
+    cmp r4, #1
+    bhi x_range
+    mov r0, r4
+    bl tstep
+    b xt_rep
+x_tempo:
+    cbz r7, xt_rep
+    cmp r7, #2
+    bne x_len
+    ldrb r0, [r6, #1]
+    lsls r4, r4, #7
+    orrs r0, r4
+    mov r1, r0
+    subs r1, #{TMIN}
+    cmp r1, #{TMAX - TMIN}
+    bhi x_range
+    bl settempo
+xt_rep:
+    bl rackok
+    {lit('r0', TEMPO)}
+    ldrh r0, [r0]
+    b x_r14end
+
+x_tlist:
+    @ 0.9: the lessons (read from the card when training is off): count, error; per lesson (7F) number, bad, name
     bl trget
-    ldrb r0, [r0, #{T_MODE}]
-    cbz r0, xtp_0
-    bl trexit
-xtp_0:
-    movs r9, #0
-    b x_ack1
+    mov r6, r0
+    ldrb r0, [r6, #{T_MODE}]
+    cbnz r0, xtl_go
+    bl trscan
+xtl_go:
+    bl rackok
+    ldrb r5, [r6, #{T_N}]
+    mov r0, r5
+    bl rbyte
+    ldrb r0, [r6, #{T_ERR}]
+    bl rbyte
+    bl rsend
+    movs r4, #0
+    adds r6, #{T_LIST}
+xtl_l:
+    cmp r4, r5
+    bhs x_out
+    bl xitem
+    adds r4, #1
+    mov r0, r4
+    bl rbyte
+    ldrb r0, [r6, #31]
+    bl rbyte
+    mov r0, r6
+    movs r1, #16
+    bl rnamen
+    bl rsend
+    adds r6, #32
+    b xtl_l
 
 x_tstate:
     @ 0.9: mode, lesson, lessons, wait, error, its line u14, tempo u14, BPM start u14, goal u14, beats, steps a bar,
     @ bars, the step (127 none), the last bar's result (on time, expected), the totals u14 (bars, on time, early,
     @ late, wrong, expected), this bar's counters (on time, early, late, wrong), the lesson's name (16)
+    @ 0.19A: most of them from the lists at x_tst
     bl trget
-    mov r10, r0
+    mov r6, r0
     bl rackok
-    ldrb r0, [r10, #{T_MODE}]
-    bl rbyte
-    ldrb r0, [r10, #{T_CUR}]
+    adr.w r5, x_tst
+    bl rfmt
+    ldrb r0, [r6, #{T_CUR}]
     adds r0, #1
     bl rbyte
-    ldrb r0, [r10, #{T_N}]
-    bl rbyte
-    ldrb r0, [r10, #{T_WAIT}]
-    bl rbyte
-    ldrb r0, [r10, #{T_ERR}]
-    bl rbyte
-    ldrh r0, [r10, #{T_ELINE}]
-    bl r14
+    bl rfmt
     {lit('r0', TEMPO)}
     ldrh r0, [r0]
     bl r14
-    ldrh.w r0, [r10, #{T_BPMLO}]
-    bl r14
-    ldrh.w r0, [r10, #{T_BPMHI}]
-    bl r14
-    ldrb.w r0, [r10, #{T_BEATS}]
-    bl rbyte
-    ldrb.w r0, [r10, #{T_GRID}]
-    bl rbyte
-    ldrb.w r0, [r10, #{T_NBARS}]
-    bl rbyte
+    bl rfmt
     movs r0, #127
-    ldrb r1, [r10, #{T_LES}]
+    ldrb.w r1, [r6, #{T_LES}]
     cmp r1, #0xFF
     beq xst_p
-    ldrsh.w r1, [r10, #{T_LASTP}]
+    movs r1, #{T_LASTP}
+    ldrsh r1, [r6, r1]
     cmp r1, #0
     blt xst_p
     mov r0, r1
     bl tridx
 xst_p:
     bl rbyte
-    ldrb r0, [r10, #{T_RM}]
-    bl rbyte
-    ldrb r0, [r10, #{T_RE}]
-    bl rbyte
-    movs r8, #0
-xst_t:
-    add.w r0, r10, #{T_TOT}
-    ldrh r0, [r0, r8]
-    bl r14
-    adds r8, #2
-    cmp r8, #12
-    blo xst_t
-    movs r8, #0
-xst_b:
-    add.w r0, r10, r8
-    ldrb r0, [r0, #{T_BM}]
-    bl rbyte
-    adds r8, #1
-    cmp r8, #4
-    blo xst_b
-    add.w r0, r10, #{T_NAME}
+    bl rfmt
+    mov r0, r6
+    adds r0, #{T_NAME}
     movs r1, #16
     bl rnamen
     @ 0.9A: graduation passed, passing bars in a row, low bars in a row, the hits the scorer took u14
-    ldrb.w r0, [r10, #{T_PASS}]
-    bl rbyte
-    ldrb.w r0, [r10, #{T_STRK}]
-    bl rbyte
-    ldrb.w r0, [r10, #{T_LOW}]
-    bl rbyte
-    ldrh.w r0, [r10, #{T_NHIT}]
-    b x_r14end
+    bl rfmt
+    add.w r6, r6, #{T_STRK}
+    bl rfmt
+    b x_send
 
-x_mirror:
-    @ 0.8: the pan mirror, as the short Left+Right press switches it
-    bl pmon
-    mov r9, r0
-    cmp r8, #{QUERY}
-    beq xe_ack11
-    cmp r8, #1
-    bhi xe_range12
-    cmp r8, r9
-    beq xe_ack11
-    mov r9, r8
-    movs r0, #1
-    bl pmswitch
-    b x_ack1
+xpadv:
+    @ 0.19A: (r5 input, r6 field) -> r0 the value as the messages carry it: tune and pan + 64
+    push {{lr}}
+    mov r0, r5
+    mov r1, r6
+    bl padrd
+    cmp r6, #1
+    beq xpv_s
+    cmp r6, #4
+    bne xpv_out
+xpv_s:
+    adds r0, #64
+xpv_out:
+    pop {{pc}}
 
-x_grid:
-    bl vsget
-    mov r10, r0
-    ldrb r9, [r10, #4]
-    cmp r9, #1
-    ite eq
-    moveq r9, #1
-    movne r9, #0
-    cmp r8, #{QUERY}
-    beq xe_ack11
-    cmp r8, #1
-    bhi xe_range12
-    cmp r8, r9
-    beq xe_ack11
-    mov r9, r8
-    movs r0, #1
-    cmp r8, #0
-    beq xg_off
-    strb r0, [r10, #4]
-    strb r0, [r10, #7]
-    b x_ack1
-xg_off:
-    strb r0, [r10, #6]
-    movs r0, #0
-    strb r0, [r10, #4]
-    b x_ack1
-
-    @ 0.10B: error exits within reach of the handlers around them
-xe_ack11:
-    b x_ack1
-xe_range12:
-    b x_range
-xe_len13:
-    b x_len
-xe_busy14:
-    b x_busy
 x_getpad:
     cmp r7, #1
-    bne xe_len13
-    cmp r8, #0
-    beq xe_range12
-    cmp r8, #{NIN}
-    bhi xe_range12
-    {lit('r0', KITP)}
-    ldr r0, [r0]
+    bne x_len
+    subs r5, r4, #1
+    cmp r5, #{NIN}
+    bhs x_range
+    mov r0, r5
+    bl inrec
     cmp r0, #0
-    beq xe_busy14
-    ldr r0, [r0]
-    cmp r0, #0
-    beq xe_busy14
-    sub r9, r8, #1
+    beq x_busy
+    mov r7, r0
     bl rackok
-    mov r0, r8
+    mov r0, r4
     bl rbyte
-    movs r10, #1
+    movs r6, #1
 xg_l:
-    mov r0, r9
-    mov r1, r10
-    bl padrd
-    cmp r10, #1
-    it eq
-    addeq r0, #64
-    cmp r10, #4
-    it eq
-    addeq r0, #64
+    bl xpadv
     bl rbyte
-    adds r10, #1
-    cmp r10, #13
+    adds r6, #1
+    cmp r6, #13
     blo xg_l
     @ the sample's location: 1 card, 0 built-in (the record's + 0x0D)
-    {lit('r0', KITP)}
-    ldr r0, [r0]
-    ldr r0, [r0]
-    adds r0, #0x12
-    rsb r1, r9, r9, lsl #3
-    add.w r0, r0, r1, lsl #1
-    ldrb r0, [r0, #0xd]
+    ldrb r0, [r7, #0xd]
     b x_rbend
 
 x_setpad:
     cmp r7, #3
-    bne xe_len13
-    cmp r8, #0
-    beq xe_range12
-    cmp r8, #{NIN}
-    bhi xe_range12
-    sub r9, r8, #1
-    ldrb r10, [r6, #1]
-    ldrb r11, [r6, #2]
-    cmp r10, #0
-    beq xe_range12
-    cmp r10, #12
-    bhi xe_range12
-    {lit('r0', PAGE)}
-    ldrb r0, [r0]
+    bne x_len
+    subs r5, r4, #1
+    cmp r5, #{NIN}
+    bhs x_range
+    ldrb r7, [r6, #2]
+    ldrb r6, [r6, #1]
+    subs r0, r6, #1
+    cmp r0, #12
+    bhs x_range
+    bl xidle
+    mov r0, r5
+    bl inrec
     cmp r0, #0
-    bne xe_busy14
-    bl kloading
-    cmp r0, #0
-    bne xe_busy14
-    {lit('r0', KITP)}
-    ldr r0, [r0]
-    cmp r0, #0
-    beq xe_busy14
-    ldr r1, [r0]
-    cmp r1, #0
-    beq xe_busy15
-    cmp r10, #9
+    beq x_busy
+    cmp r6, #9
     bhs xp_vel
-    adr.w r2, padtab - 8
-    movs r3, #12
-    mla r2, r10, r3, r2
-    ldrb r3, [r2, #11]
-    cmp r3, #0
-    it ne
-    subne r11, r11, #64
-    ldrsb r3, [r2, #9]
-    cmp r11, r3
-    blt xe_range16
-    ldrsb r3, [r2, #10]
-    cmp r11, r3
-    bgt xe_range16
-    mov r0, r9
-    mov r1, r10
-    mov r2, r11
+    mov r1, r6
+    bl padent
+    ldrb r0, [r3, #11]
+    cbz r0, xp_u
+    subs r7, #64
+xp_u:
+    ldrsb r0, [r3, #9]
+    cmp r7, r0
+    blt x_range
+    ldrsb r0, [r3, #10]
+    cmp r7, r0
+    bgt x_range
+    mov r0, r5
+    mov r1, r6
+    mov r2, r7
     bl padstep
-    cmp r0, r11
-    bne xe_busy15
+    cmp r0, r7
+    bne x_busy
     b xp_rep
 xp_vel:
     @ velocity ranges: card samples only, each layer's min not above its max
-    adds r1, #0x12
-    rsb r2, r9, r9, lsl #3
-    add.w r1, r1, r2, lsl #1
-    ldrb r1, [r1, #0xd]
-    cmp r1, #1
-    bne xp_unsup
-    ldr r0, [r0, #4]
-    cbz r0, xp_unsup
-    cmp r11, #127
-    bhi xe_range16
+    ldrb r2, [r0, #0xd]
+    cmp r2, #1
+    bne x_unsup
+    ldr r0, [r1, #4]
+    cmp r0, #0
+    beq x_unsup
+    cmp r7, #127
+    bhi x_range
+    lsls r2, r5, #2
+    add r0, r2
     adds r0, #0x26
-    add.w r0, r0, r9, lsl #2
-    sub r1, r10, #9
-    and r2, r1, #2
-    tst r1, #1
-    bne xp_max
+    mov r1, r6
+    subs r1, #9
+    movs r2, #1
+    eors r2, r1
     ldrb r3, [r0, r2]
-    adds r3, r2, #1
-    ldrb r3, [r0, r3]
-    cmp r11, r3
-    bhi xe_range16
+    lsls r2, r1, #31
+    bne xp_max
+    cmp r7, r3
+    bhi x_range
     b xp_wr
 xp_max:
-    ldrb r3, [r0, r2]
-    cmp r11, r3
-    blo xe_range16
+    cmp r7, r3
+    blo x_range
 xp_wr:
-    strb r11, [r0, r1]
+    strb r7, [r0, r1]
 xp_rep:
     bl rackok
-    mov r0, r8
+    mov r0, r4
     bl rbyte
-    mov r0, r10
+    mov r0, r6
     bl rbyte
-    mov r0, r9
-    mov r1, r10
-    bl padrd
-    cmp r10, #1
-    it eq
-    addeq r0, #64
-    cmp r10, #4
-    it eq
-    addeq r0, #64
+    bl xpadv
     b x_rbend
-xp_unsup:
-    movs r1, #{ST_UNSUP}
-    b x_nak
 
-    @ 0.10B: error exits within reach of the handlers around them
-xe_busy15:
-    b x_busy
-xe_range16:
-    b x_range
-xe_len17:
-    b x_len
+xidle:
+    @ 0.19A: returns on the home screen with no kit loading, else the reply is busy (r0..r3 change)
+    push {{lr}}
+    {lit('r0', PAGE)}
+    ldrb r0, [r0]
+    cbnz r0, xi_out
+    bl kloading
+xi_out:
+    pop {{r1}}
+    cmp r0, #0
+    bne x_busy
+    bx r1
+
+x_save:
+    cmp r7, #1
+    bne x_len
+    cmp r4, #1
+    bne x_unsup
+    bl xidle
+    bl #{GSAVE:#x}
+    b x_one
+
 x_getglob:
     bl rackok
     movs r0, #{NGLOB}
     bl rbyte
-    movs r9, #1
+    movs r5, #1
 xgg_l:
-    mov r0, r9
+    mov r0, r5
     bl globrd
     bl r14
-    adds r9, #1
-    cmp r9, #{NGLOB + 1}
+    adds r5, #1
+    cmp r5, #{NGLOB + 1}
     blo xgg_l
     b x_send
 
 x_setglob:
     cmp r7, #3
-    bne xe_len17
-    cmp r8, #0
-    beq xe_range16
-    cmp r8, #{NGLOB}
-    bhi xe_range16
+    bne x_len
+    subs r0, r4, #1
+    cmp r0, #{NGLOB}
+    bhs x_range
     ldrb r1, [r6, #1]
     ldrb r0, [r6, #2]
-    orr r1, r0, r1, lsl #7
-    mov r0, r8
+    lsls r1, r1, #7
+    orrs r1, r0
+    mov r0, r4
     bl globset
     cmp r0, #{ST_OK}
     bne xk_nak
     bl rackok
-    mov r0, r8
+    mov r0, r4
     bl rbyte
-    mov r0, r8
+    mov r0, r4
     bl globrd
     b x_r14end
 
-x_save:
-    cmp r7, #1
-    bne xe_len17
-    cmp r8, #1
-    bne xsv_no
-    {lit('r0', PAGE)}
-    ldrb r0, [r0]
-    cmp r0, #0
-    bne xe_busy15
-    bl kloading
-    cmp r0, #0
-    bne xe_busy15
-    bl #{GSAVE:#x}
-    movs r9, #1
-    b x_ack1
-xsv_no:
-    movs r1, #{ST_UNSUP}
-    b x_nak
-
 x_metrics:
+    @ 0.19A: the values from the lists at x_mxt
     bl mxget
-    mov r10, r0
+    mov r6, r0
     bl rackok
-    ldrh r0, [r10, #0x18]
-    bl r21
-    ldr r0, [r10, #0x14]
+    adr.w r5, x_mxt
+    bl rfmt
+    ldr r0, [r6, #0x14]
     lsrs r0, r0, #1
     bl r21
-    ldrh r0, [r10, #0x1a]
-    bl r21
-    ldrh r0, [r10, #0x1c]
-    bl r21
+    bl rfmt
     bl lsget
     ldrb r0, [r0, #9]
     bl r14
-    ldrb r0, [r10, #7]
-    bl r14
-    ldrh r0, [r10, #0x1e]
-    bl r14
+    bl rfmt
     bl rsend
-    movs r9, #0
-    add.w r11, r10, #{MXMET - MX}
+    movs r4, #0
+    mov r7, r5
+    add.w r6, r6, #{MXMET - MX}
 xmt_l:
-    mov r0, r5
-    movs r1, #{ST_ITEM}
-    bl rack
-    adds r0, r9, #1
+    bl xitem
+    adds r4, #1
+    mov r0, r4
     bl rbyte
-    ldrh r0, [r11]
-    bl r21
-    ldr r0, [r11, #8]
-    bl r28
-    ldrb r0, [r11, #6]
-    bl rbyte
-    ldrh r0, [r11, #2]
-    bl r21
-    ldrh r0, [r11, #4]
-    bl r21
-    ldr r0, [r11, #12]
-    bl r28
+    mov r5, r7
+    bl rfmt
     bl rsend
-    adds r11, #16
-    adds r9, #1
-    cmp r9, #{NIN}
+    adds r6, #16
+    cmp r4, #{NIN}
     blo xmt_l
     b x_out
 
@@ -3572,72 +3406,63 @@ x_mreset:
     str r1, [r0, #0x18]
     str r1, [r0, #0x1c]
     add.w r2, r0, #{MXMET - MX}
-    movs r3, #{NIN * 16}
+    mov.w r3, #{NIN * 16}
 xmr_l:
     subs r3, #4
     str r1, [r2, r3]
     bne xmr_l
     movs r0, #{TIMER1}
     bl #{IRQON:#x}
-    movs r9, #1
-    b x_ack1
+    b x_one
 
 x_keys:
     @ 0.10: [keys 0..15 (bit 0 Up, 1 Down, 2 Right, 3 Left) [ms u14]] -> the keys injected, ms until they are
     @ released (0: held until 70 00). The keys are OR'ed into what the key scanner reads, as if held
     bl xget
-    mov r10, r0
+    mov r5, r0
     cbz r7, xj_q
     cmp r7, #1
     beq xj_1
     cmp r7, #3
-    bne xe_len18
+    bne x_len
 xj_1:
-    cmp r8, #16
-    bhs xe_range19
-    movs r9, #0
+    cmp r4, #16
+    bhs x_range
+    movs r0, #0
     cmp r7, #3
     bne xj_set
     ldrb r0, [r6, #1]
     ldrb r1, [r6, #2]
-    orr r9, r1, r0, lsl #7
+    lsls r0, r0, #7
+    orrs r0, r1
 xj_set:
-    strb r8, [r10, #{X_INJ}]
+    lsls r6, r0, #1
+    strb r4, [r5, #{X_INJ}]
     movs r0, #0
-    strb r0, [r10, #{X_DLON}]
-    cmp r9, #0
-    beq xj_q
-    cmp r8, #0
-    beq xj_q
+    strb r0, [r5, #{X_DLON}]
+    cbz r6, xj_q
+    cbz r4, xj_q
     bl now
-    add.w r0, r0, r9, lsl #1
-    str r0, [r10, #{X_DL}]
+    add r0, r6
+    str r0, [r5, #{X_DL}]
     movs r0, #1
-    strb r0, [r10, #{X_DLON}]
+    strb r0, [r5, #{X_DLON}]
 xj_q:
     bl rackok
-    ldrb r0, [r10, #{X_INJ}]
+    ldrb r0, [r5, #{X_INJ}]
     bl rbyte
-    movs r9, #0
-    ldrb r0, [r10, #{X_DLON}]
+    movs r6, #0
+    ldrb r0, [r5, #{X_DLON}]
     cbz r0, xj_r
     bl now
-    ldr r1, [r10, #{X_DL}]
+    ldr r1, [r5, #{X_DL}]
     subs r0, r1, r0
-    cmp r0, #0
-    ble xj_r
-    lsrs r9, r0, #1
+    bmi xj_r
+    lsrs r6, r0, #1
 xj_r:
-    mov r0, r9
+    mov r0, r6
     b x_r14end
 
-    @ 0.10B: error exits within reach of the handlers around them
-xe_len18:
-    b x_len
-xe_range19:
-    b x_range
-xe_busy20:
-    b x_busy
 x_hit:
     @ 0.10: (location 1..17, velocity 1..127): a hit as the trigger scan delivers one, to the page's input handler
     @ (INHAND) with timer 1 held off, and velhook giving it this velocity -> location, velocity, the input the
@@ -3645,81 +3470,85 @@ x_hit:
     @ (1..12), 0x0C with the pedal state 0..2 at +0x19 (13..15, the hi-hat open, half, closed), 0x0F (16 the pedal
     @ chick, 17 the splash: SPLASH set for the call, then as it was); +0x12 the raw reading. No handler: busy
     cmp r7, #2
-    bne xe_len18
-    sub r9, r8, #1
-    cmp r9, #{NIN}
-    bhs xe_range19
-    ldrb r10, [r6, #1]
-    sub r0, r10, #1
+    bne x_len
+    subs r5, r4, #1
+    cmp r5, #{NIN}
+    bhs x_range
+    ldrb r7, [r6, #1]
+    subs r0, r7, #1
     cmp r0, #127
-    bhs xe_range19
+    bhs x_range
     {lit('r0', INHAND)}
-    ldr r11, [r0]
-    cmp r11, #0
-    beq xe_busy20
+    ldr r0, [r0]
+    cmp r0, #0
+    beq x_busy
+    mov r9, r0
     bl xget
-    mov r4, r0
-    add.w r6, r4, #{X_EV}
-    mov r3, r9
+    mov r6, r0
+    adds r0, #{X_EV}
+    movs r1, #0
     movs r2, #0
-    movs r7, #0
-    cmp r9, #12
+    mov r3, r5
+    cmp r5, #12
     blo xh_ev
     movs r3, #0x0C
-    sub r2, r9, #12
-    cmp r9, #15
+    mov r2, r5
+    subs r2, #12
+    cmp r5, #15
     blo xh_ev
     movs r3, #0x0F
+    mov r1, r5
+    subs r1, #15
     movs r2, #0
-    sub r7, r9, #15
 xh_ev:
-    strb r3, [r6]
-    strb r10, [r6, #0x12]
-    strb r2, [r6, #0x19]
+    mov r10, r1
+    strb r3, [r0]
+    strb r7, [r0, #0x12]
+    strb r2, [r0, #0x19]
     movs r0, #{TIMER1}
     bl #{IRQOFF:#x}
-    {lit('r8', SPLASH)}
-    ldrb r0, [r8]
-    strb r7, [r8]
-    mov r7, r0
-    strb r10, [r4, #{X_OVR}]
+    {lit('r5', SPLASH)}
+    ldrb r0, [r5]
+    mov r1, r10
+    strb r1, [r5]
+    mov r10, r0
+    strb r7, [r6, #{X_OVR}]
     mov r0, r6
-    blx r11
-    strb r7, [r8]
-    ldrb r10, [r4, #{X_OVR}]
+    adds r0, #{X_EV}
+    blx r9
+    mov r0, r10
+    strb r0, [r5]
+    ldrb r7, [r6, #{X_OVR}]
     movs r0, #0
-    strb r0, [r4, #{X_OVR}]
+    strb r0, [r6, #{X_OVR}]
     {lit('r0', PADP)}
     ldr r0, [r0]
-    ldrb.w r11, [r0, #0x20c]
+    ldrb.w r5, [r0, #0x20c]
     movs r0, #{TIMER1}
     bl #{IRQON:#x}
     bl rackok
-    add.w r0, r9, #1
+    mov r0, r4
     bl rbyte
-    mov r0, r10
+    mov r0, r7
     bl rbyte
-    add.w r0, r11, #1
+    adds r0, r5, #1
     bl rbyte
-    lsrs r0, r10, #7
+    lsrs r0, r7, #7
     b x_rbend
 
-    @ 0.10B: error exits within reach of the handlers around them
-xe_range21:
-    b x_range
 x_screen:
     @ 0.10: [band 0..14] -> that band of the framebuffer, else all 15 in turn, each its own reply (xband): the first
     @ now if there is room, the rest from mxpoll. A new request replaces one still running
     cmp r7, #1
-    bhi xe_len18
-    movs r9, #0
-    movs r10, #15
-    cmp r8, #{QUERY}
+    bhi x_len
+    movs r5, #0
+    movs r6, #15
+    cmp r4, #{QUERY}
     beq xsc_go
-    cmp r8, #15
-    bhs xe_range21
-    mov r9, r8
-    movs r10, #1
+    cmp r4, #15
+    bhs x_range
+    mov r5, r4
+    movs r6, #1
 xsc_go:
     @ 0.10A: the bands go out from a copy taken now, with the frame counter of now, so they are one picture
     bl xget
@@ -3730,11 +3559,11 @@ xsc_go:
     movw r3, #3600
 xsc_cp:
     subs r3, #4
-    ldr r12, [r1, r3]
-    str r12, [r2, r3]
+    ldr r4, [r1, r3]
+    str r4, [r2, r3]
     bne xsc_cp
-    strb r9, [r0, #{X_DB}]
-    strb r10, [r0, #{X_DN}]
+    strb r5, [r0, #{X_DB}]
+    strb r6, [r0, #{X_DN}]
     {lit('r1', MXSRC)}
     ldrb r1, [r1]
     strb r1, [r0, #{X_DSRC}]
@@ -6532,41 +6361,17 @@ skp_line:
     adds r5, #1
     b skp_line
 skp_at:
-    ldrb r1, [r5, #0]
-    sub.w r2, r1, #0x61
-    cmp r2, #25
-    it ls
-    subls r1, #0x20
-    cmp r1, #64
+    adr r6, skp_key
+    movs r3, #0
+skp_k:
+    ldrb r1, [r5, r3]
+    bl upc
+    ldrb r2, [r6, r3]
+    cmp r1, r2
     bne skp_skip
-    ldrb r1, [r5, #1]
-    sub.w r2, r1, #0x61
-    cmp r2, #25
-    it ls
-    subls r1, #0x20
-    cmp r1, #76
-    bne skp_skip
-    ldrb r1, [r5, #2]
-    sub.w r2, r1, #0x61
-    cmp r2, #25
-    it ls
-    subls r1, #0x20
-    cmp r1, #79
-    bne skp_skip
-    ldrb r1, [r5, #3]
-    sub.w r2, r1, #0x61
-    cmp r2, #25
-    it ls
-    subls r1, #0x20
-    cmp r1, #67
-    bne skp_skip
-    ldrb r1, [r5, #4]
-    sub.w r2, r1, #0x61
-    cmp r2, #25
-    it ls
-    subls r1, #0x20
-    cmp r1, #75
-    bne skp_skip
+    adds r3, #1
+    cmp r3, #5
+    blo skp_k
     adds r5, #5
 skp_sp1:
     ldrb r1, [r5]
@@ -6595,25 +6400,21 @@ skp_walk:
     bhs skp_miss
     mov r0, r6
     bl entry
-    add.w ip, r0, #0xd
+    adds r0, #0xd
     movs r3, #0
 skp_cmp:
-    ldrb.w r1, [ip, r3]
+    ldrb r1, [r0, r3]
     ldrb r2, [r5, r3]
     cmp r3, #12
     beq skp_kend
     cbz r1, skp_kend
     cmp r1, #0x2e
     beq skp_kend
-    sub.w r6, r1, #0x61
-    cmp r6, #25
-    it ls
-    subls r1, #0x20
-    sub.w r6, r2, #0x61
-    cmp r6, #25
-    it ls
-    subls r2, #0x20
-    cmp r1, r2
+    bl upc
+    mov r6, r1
+    mov r1, r2
+    bl upc
+    cmp r1, r6
     bne skp_next
     adds r3, #1
     b skp_cmp
@@ -6623,7 +6424,7 @@ skp_kend:
     cmp r2, #0x2e
     beq skp_hit
 skp_next:
-    ldrh r6, [r0, #0x2a]
+    ldrh r6, [r0, #{0x2a - 0xd}]
     adds r7, #1
     b skp_walk
 skp_hit:
@@ -6640,7 +6441,15 @@ skp_hit:
     b skp_log
 skp_miss:
     movs r1, #2
-    b skp_no
+    {mov32('r0', SK)}
+    movs r2, #5
+    strb r2, [r0]
+    movs r2, #0
+skp_log:
+    movs r0, #{SKTAGP}
+    bl log
+skp_out:
+    pop {{r4, r5, r6, r7, pc}}
 skp_skip:
     ldrb r1, [r5]
     cmp r1, #0
@@ -6654,17 +6463,23 @@ skp_none:
     {mov32('r0', SK)}
     movs r2, #5
     strb r2, [r0]
-    b skp_out
-skp_no:
-    {mov32('r0', SK)}
-    movs r2, #5
-    strb r2, [r0]
-    movs r2, #0
-skp_log:
-    movs r0, #{SKTAGP}
-    bl log
-skp_out:
     pop {{r4, r5, r6, r7, pc}}
+    .align 2
+dat_skp:
+skp_key:
+    .byte {', '.join(str(b) for b in b'@LOCK')}
+    .align 1
+dat_skp_end:
+
+upc:
+    @ 0.19A: r1 in upper case; nothing else changes
+    cmp r1, #0x61
+    blo up_out
+    cmp r1, #0x7a
+    bhi up_out
+    subs r1, #0x20
+up_out:
+    bx lr
 
 skpoll:
     @ 0.4: once a vloop pass while the start-up kit is on its way (SK state 1..3). 1: ask the stock for the kit
@@ -6699,17 +6514,7 @@ skpoll:
     cmp r0, #2
     beq sk_out
     mov r0, r2
-    bl #{KITREQ:#x}
-    {mov32('r1', KREQ)}
-    ldrb r2, [r1]
-    cmp r2, #1
-    bne sk_out
-    ldrb r2, [r1, #1]
-    cmp r2, #2
-    bne sk_out
-    ldrb r2, [r1, #2]
-    ldrb r3, [r4, #1]
-    cmp r2, r3
+    bl kitask
     bne sk_out
     movs r0, #2
     strb r0, [r4]
@@ -6749,13 +6554,7 @@ sk_log:
     cmp r0, #4
     bne sk_out
     @ locked: the stock kit line again with the view off on home (its 'L')
-    bl vsget
-    ldrb r0, [r0, #4]
-    cbnz r0, sk_out
-    {mov32('r0', PAGE)}
-    ldrb r0, [r0]
-    cbnz r0, sk_out
-    bl #{KITLINE:#x}
+    bl homeln
 sk_out:
     pop {{r4, r5, r6, pc}}
 
@@ -8388,13 +8187,7 @@ lp_held:
 lp_log:
     movs r0, #{LKTAG}
     bl log
-    bl vsget
-    ldrb r0, [r0, #4]
-    cbnz r0, lp_hold
-    {mov32('r0', PAGE)}
-    ldrb r0, [r0]
-    cbnz r0, lp_hold
-    bl #{KITLINE:#x}
+    bl homeln
 lp_hold:
     movs r2, #{LKHOLD}
     strb r2, [r4, #1]

@@ -1,9 +1,41 @@
-# Firmware notes and the patch (0.11)
+# Firmware notes and the patch (1.0RC)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
 ARM app's own address space. Nothing here is official, and the patch is
 experimental.
+
+The sections from 0.2E to 1.0RC below say what each build added and why, in
+the order they were made. A later section can replace what an earlier one says.
+The source describes the present code.
+
+## The source
+
+`firmware/forge_patch.py` is the command; it also gives tools and tests every
+name of the modules (`import forge_patch as B`). The patch itself is in
+`firmware/forge/`:
+
+| Modules | What they hold |
+|---|---|
+| `version` | the build number and name, set here only |
+| `stock` | addresses and constants of the stock firmware |
+| `state`, `protocol` | the patch's RAM blocks and their fields; SysEx commands, status codes, events, log tags |
+| `tuning`, `layout` | windows, fades, curves, hold times; where things are drawn |
+| `font`, `icons`, `roles`, `lessondata` | font, bitmaps, sample name to drum role, lesson words and menu texts |
+| `startup`, `mainloop`, `keys` | start-up screen, ORDER.TXT, start-up kit; the main loop's pass; the play view's keys |
+| `hits`, `sensitivity`, `pedal` | velocity curve, hit tempo, place on the metronome's grid; S+; the hi-hat pedal |
+| `metronome`, `metronome_menu` | clicks, accent, drop-out, drift; the settings on the stock page |
+| `kitlock`, `panmirror`, `backlight` | Left + Right held and short; the pad LEDs |
+| `playview`, `titles`, `loading`, `draw` | the tiles, what they say, load progress, the drawing routines |
+| `lessons`, `training_control`, `training_run`, `training_screens` | lesson files; entering and starting; clock, scoring, graduation; the screens |
+| `sysex_input`, `sysex_commands`, `sysex_controls`, `sysex_messages`, `sysex_events` | receiving, the handlers, what they reach, replies, hit stream and events |
+| `usblog`, `testhooks` | the debug log; injected keys and the screen dump |
+| `asm`, `hooks`, `image` | assembler helpers, literal pools and checks; the changed sites of the stock; the build |
+
+The first five rows are data and import no code module. A code module holds
+fragments of Thumb-2 source that refer to each other by label; `image.py` lists
+the fragments in address order and assembles them as one text. The order
+matters: short branches and literal pools must reach.
 
 ## The update files
 
@@ -3412,6 +3444,29 @@ How identity was shown:
 - The deepest stack seen: 164 bytes, 200 in 0.19.
 - `test_forge_patch.py` and `test_spadctl.py` pass. Two builds give the same
   bytes.
+
+Not checked on the unit: everything above.
+
+### 1.0RC
+
+VER `0x0600` (`V1.0RC`). The firmware is 0.19A; the source is new. The one file
+of about 11,100 lines became the modules of `firmware/forge/` (**The source**,
+above). Unused constants and duplicate names went, state fields and stock
+addresses got names, and the comments say what the code does now instead of
+when it changed.
+
+The build number leaves `0x0532` to `0x05FF` free for a build between 0.19A and
+this one; it still grows, so two builds compare by it. `1.0RC` is as long as
+`0.19A`, so no code moved.
+
+How identity was shown: every commit up to the version change builds the two
+0.19A files byte for byte. The version change alters 14 bytes in each file: the
+name in the hello reply and on the start-up screen, the number in the hello
+reply and in the log's `B` message, and two checksums. `test_same.py` against
+0.19A therefore reports `start.png`, and the hello reply's bytes in the SysEx
+session, the 5-pin out queue and the reply ring; nothing else.
+
+Code: 23292 bytes to `0x3E9FC`, 5636 left below `0x40000`, as 0.19A.
 
 Not checked on the unit: everything above.
 

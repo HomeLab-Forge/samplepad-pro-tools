@@ -6162,41 +6162,6 @@ t9vel:
 """
 
 ASM0 = f"""
-    b.w capture
-    b.w post
-    b.w inshook
-    b.w flush
-    b.w evlog
-    b.w velhook
-    b.w vdraw
-    b.w vstage
-    b.w vloop
-    b.w banner
-    b.w mclick
-    b.w hhcal
-    b.w senstext
-    b.w kgnext
-    b.w kgprev
-    b.w kgsel
-    b.w lctext
-    b.w lbtext
-    b.w ledisr
-    b.w ledtap
-    b.w ledsoff
-    b.w ledusb
-    b.w usbrx
-    b.w dinrx
-    b.w pan0
-    b.w pan6
-    b.w pan5
-    b.w keyscan
-    b.w moutb
-    b.w mouts
-    b.w mmenter
-    b.w mmfull
-    b.w mmcur
-    b.w mtinit
-    b.w chick
 {{MXCODE}}
 {{TRCODE}}
 {{MMCODE}}
@@ -11465,10 +11430,11 @@ mmvals:
     .align 1
 """
 
-ENTRY = {n: CODE + 4 * k for k, n in enumerate(   # the veneers at the start of the code, in this order (0.9 clean: kread gone)
-    ['capture', 'post', 'inshook', 'flush', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal',
-     'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx',
-     'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan', 'moutb', 'mouts', 'mmenter', 'mmfull', 'mmcur', 'mtinit', 'chick'])}
+ENTRIES = {n: 'velhook' if n == 'vel' else n for n in (   # the hooks' entry points: name -> label (0.19A: the sites go
+    # straight to them; 0.2 to 0.19 had a b.w each at the start of the code)
+    'capture', 'post', 'inshook', 'flush', 'evlog', 'vel', 'vdraw', 'vstage', 'vloop', 'banner', 'mclick', 'hhcal',
+    'senstext', 'kgnext', 'kgprev', 'kgsel', 'lctext', 'lbtext', 'ledisr', 'ledtap', 'ledsoff', 'ledusb', 'usbrx',
+    'dinrx', 'pan0', 'pan6', 'pan5', 'keyscan', 'moutb', 'mouts', 'mmenter', 'mmfull', 'mmcur', 'mtinit', 'chick')}
 DATA = (FONT, PDSTR_BIN, ROLES_BIN, BROLES_BIN, RNAMES_BIN, PADTAB_BIN, GLOBTAB_BIN, TRDATA_BIN, BORDERS_BIN, GRIDLINES_BIN, bytes(CIRCLES) + ICONS_BIN, MMDATA_BIN)   # tables in the code: skipped by the call checks
 
 def full_asm(flush=None):
@@ -11556,20 +11522,16 @@ def assemble():
     code = fix_abs_calls(bytes(enc), calls)
     data = [(CODE + code.find(t), len(t)) for t in DATA]
     data += [(a, LABELS[l + '_end'] - a) for l, a in LABELS.items() if l.startswith('dat_') and not l.endswith('_end')]   # 0.10B: tables made by the source
-    assert all(o > CODE for o, _ in data)
+    assert all(o >= CODE for o, _ in data)
     pools = [(a, 4) for l, a in LABELS.items() if l.startswith('zz_lp')]
     ins = disasm(code, data + pools)
     addrs = {i.address: i for i in ins}
-    # veneers land on the right first instructions
-    first = {}
-    for name, v in ENTRY.items():
-        i = addrs[v]
-        assert i.mnemonic == 'b.w', (name, i.mnemonic)
-        first[name] = int(i.op_str.lstrip('#'), 0)
+    # the entries' first instructions
+    first = {n: LABELS[l] for n, l in ENTRIES.items()}
     assert addrs[first['capture']].op_str == 'r5, #3'
     for n in ('pan0', 'pan6', 'pan5'):
         assert addrs[first[n]].mnemonic == 'ldrsb.w', n
-    for n in ENTRY:
+    for n in ENTRIES:
         if n not in ('capture', 'pan0', 'pan6', 'pan5'):
             assert addrs[first[n]].mnemonic.startswith('push'), n
     # every bl goes to a known absolute routine or to an internal routine start (check_refs: to the label named)
@@ -11624,6 +11586,19 @@ JUMPS = [  # site, original bytes, our entry: the first instruction becomes b.w 
     (SNDOFF, bytes.fromhex('10b57b4c'), 'ledsoff'),   # push {r4, lr}; ldr r4, [pc, #0x1ec] (0.5)
 ]
 
+def entries(app):
+    """Each entry's address in a build (its application image), read from the hook sites: the target of the bl / b.w there."""
+    md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+    got = {}
+    for site, ent in ([(s, e) for s, _, e in HOOKS + JUMPS] + PANSITES + [(s, 'moutb') for s in MOUTB]
+                      + [(s, 'mouts') for s in MOUTS]):
+        i = next(md.disasm(app[site - BASE:site - BASE + 4], site))
+        assert i.mnemonic in ('bl', 'b.w'), (hex(site), i.mnemonic)
+        t = int(i.op_str.lstrip('#'), 0)
+        assert got.setdefault(ent, t) == t, ent
+    assert set(got) == set(ENTRIES)
+    return got
+
 def load_official(path):
     """The two update files from the official zip (or a folder holding them), checked."""
     files = {}
@@ -11657,21 +11632,21 @@ def build(official):
             s = site - BASE
             want = bytes.fromhex('032d10da') if orig is None else bl(site, orig)
             assert bytes(app[s:s + 4]) == want, (hex(site), app[s:s + 4].hex())
-            app[s:s + 4] = bl(site, ENTRY[ent])
+            app[s:s + 4] = bl(site, first[ent])
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
-            assert i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
+            assert i.mnemonic == 'bl' and int(i.op_str.lstrip('#'), 0) == first[ent]
         for site, orig, ent in JUMPS:
             s = site - BASE
             assert bytes(app[s:s + 4]) == orig, (hex(site), app[s:s + 4].hex())
-            app[s:s + 4] = bw(site, ENTRY[ent])
+            app[s:s + 4] = bw(site, first[ent])
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
             i = next(md.disasm(bytes(app[s:s + 4]), site))
-            assert i.mnemonic == 'b.w' and int(i.op_str.lstrip('#'), 0) == ENTRY[ent]
+            assert i.mnemonic == 'b.w' and int(i.op_str.lstrip('#'), 0) == first[ent]
         for site in MOUTB + MOUTS:                 # 0.11: the click sends -> bl moutb / mouts
             s = site - BASE
             assert bytes(app[s:s + 4]) == bytes.fromhex('1b689847'), hex(site)   # ldr r3, [r3]; blx r3
-            app[s:s + 4] = bl(site, ENTRY['moutb' if site in MOUTB else 'mouts'])
+            app[s:s + 4] = bl(site, first['moutb' if site in MOUTB else 'mouts'])
         for site, ent in PANSITES:                 # 0.8: the stock's pan loads -> bl pan0 / pan6 / pan5
             s = site - BASE
             md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
@@ -11679,7 +11654,7 @@ def build(official):
             assert i.mnemonic == 'ldrsb.w' and i.op_str == f'r0, [{ent.replace("pan", "r")}, #3]', (hex(site), i.op_str)
             nx = next(md.disasm(bytes(app[s + 4:s + 6]), site + 4))
             assert (nx.mnemonic, nx.op_str) == ('adds', 'r0, r0, #4'), hex(site)
-            app[s:s + 4] = bl(site, ENTRY[ent])
+            app[s:s + 4] = bl(site, first[ent])
         for lit, adds in SCANLIT.items():          # 0.3V: the scan reads SARR
             o = lit - BASE
             assert bytes(app[o:o + 4]) == SENSTAB.to_bytes(4, 'little'), hex(lit)

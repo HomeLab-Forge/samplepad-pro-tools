@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sppack, forge_patch as B
 
 app = sppack.split(open(sys.argv[1], 'rb').read())[1]
-ENT = B.ENTRY
+ENT = B.entries(app)      # 0.19A: from the build's hook sites (0.19 and before: B.ENTRY, fixed addresses)
 STOP = 0x9000
 D = 0x10008000
 KITS = ['BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'SALAMNDR', 'SMDRUMS', 'TR808', 'UNRULY', 'USER_001', 'VIRTUOSO']

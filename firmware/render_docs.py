@@ -54,7 +54,7 @@ KITBOX = (KX, B.KY, KX + CW, B.KY + B.KH)            # 0.12: two rows tall
 TILE = {'ext1': (0, 0, CW, CH), 'ext2': (2 * CW, 0, 239, CH), 'hihat': (0, 4 * CH, 120, 119), 'kick': (120, 4 * CH, 239, 119)}
 
 # ---- a demo kit ---------------------------------------------------------------------------------------------
-# card samples named <KIT>_<CODE>_<A|B>: the grid reads the role for CODE (ROLES in forge_patch.py)
+# card samples named <KIT>_<CODE>_<A|B>: the grid reads the role for CODE (ROLES in forge/roles.py)
 CODES = ['SST', 'CWB', 'CRE', 'RDE', 'SPL', 'RTM', 'SNR', 'HHC',     # pads 1..8
          'SNR', 'RSH', 'HHC', 'KCK', 'HHO', 'HHM', 'HHC', 'HCF', 'HHO']  # Ext1 (8 the head, 9 the rim), Ext2, Kick, hi-hat 12..16
 HATS = (7, 10)                                                # pad 8 and Ext 2 in HAT mode: the pedal picks what they play

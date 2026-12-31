@@ -5,6 +5,25 @@ Usage: python3 test_forge_patch.py OUT_DIR/LDSP_UPD.DAT
 read, kit scan, list insert, USB tick and USB endpoint write, pad velocity,
 LCD push and screen command. With a second argument (a .png path) it also
 renders the play view with sample data to that file.
+
+One script, top to bottom: later sections use helpers and pictures of earlier ones, and test_same.py and render_docs.py
+import it for the same helpers. Sections by heading, and the modules they test:
+
+    # 1. to # 9.     the log, ORDER.TXT, the start-up read              forge/usblog, startup
+    # 10.            the play view, its keys, hit tempo, the pedal,      forge/playview, titles, loading, keys, hits, pedal,
+                     the metronome's grid, S+                           metronome, sensitivity
+    # ---- 0.3Z      the pedal's calibration, SENS, tempo repeat         forge/pedal, sensitivity, keys
+    # ---- 0.4       the kit lock; then 0.5, the pad backlight           forge/kitlock, startup, backlight
+    # ---- 0.6       SysEx: framing, commands, replies, events           forge/sysex_*
+    # ---- 0.8       the pan mirror                                     forge/panmirror
+    # ---- 0.9       training; 0.16, 0.17 its settings                   forge/lessons, training_*
+    # ---- 0.10      injected keys and hits, the screen dump, scenarios  forge/testhooks, spadtest.py
+    # ---- 0.11      the metronome's help; 0.13 its menu                 forge/metronome, metronome_menu
+    # ---- 0.18      the velocity curve                                 forge/hits
+    # ---- 0.15      the kit tile                                       forge/playview
+    # ---- 0.19      power-on tempo, titles, the pedal chick             forge/metronome, titles, playview
+
+The version in a heading is the build the section was written for.
 """
 import os, struct, sys, random
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE, UC_HOOK_MEM_WRITE
@@ -13,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sppack, forge_patch as B
 
 app = sppack.split(open(sys.argv[1], 'rb').read())[1]
-ENT = B.entries(app)      # 0.19A: from the build's hook sites (0.19 and before: B.ENTRY, fixed addresses)
+ENT = B.entries(app)      # hook name -> its routine, read from the build's hook sites
 STOP = 0x9000
 D = 0x10008000
 KITS = ['BIGRUSTY', 'DRSKIT', 'MULDJORD', 'NAKED', 'SALAMNDR', 'SMDRUMS', 'TR808', 'UNRULY', 'USER_001', 'VIRTUOSO']

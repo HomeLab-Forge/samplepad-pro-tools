@@ -4,7 +4,7 @@ A scenario is a text file in scenarios/, one step a line; `#` starts a comment. 
 always run at the end, pass or fail, and after them the runner puts back what it saved at the start (keys
 released, training stopped, metronome, tempo, lock, S+, play view, mirror, hit stream, events).
 """
-import os, re, sys
+import os, re
 import spadctl as C
 
 HERE = os.path.dirname(os.path.abspath(__file__))

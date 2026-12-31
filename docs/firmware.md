@@ -637,7 +637,7 @@ label, in the proportional 5x7 font:
 - Pads and Ext1 / Ext2: the drum role and the layer the last hit played
   alone, e.g. `P1  Crash A`, `P7  Snare B`. A card sample's name is taken as
   `<KIT>_<CODE>_<A|B>` and the code looked up in a table in the patch
-  (`ROLES` in `forge_patch.py`: CRS Crash, CR2 Crash 2, RID/RDB Ride, SNR Snare, KCK Kick,
+  (`ROLES` in `forge/roles.py`: CRS Crash, CR2 Crash 2, RID/RDB Ride, SNR Snare, KCK Kick,
   RTM Rack Tom, FTM Floor Tom, TM1..TM3 Tom 1..3, HHO/HHC Hi-Hat, SPL Splash,
   CHN China, CWB Cowbell, STK Stick, CLP Clap). A code not in the table
   (`EXT1`, or one longer than 4 characters) is shown as it is; a name with no
@@ -1045,7 +1045,7 @@ cleared at start-up.
 ### 0.3X
 
 VER `0x0400`. The version nibble ran out at `0x03FF` (0.3W), so past 0.3S the
-start-up name comes from `VERNAMES` in `forge_patch.py` (`0x0400` -> `V0.3X`);
+start-up name comes from `VERNAMES` in `forge/version.py` (`0x0400` -> `V0.3X`);
 a version missing there falls back to the old formula.
 
 Pedal calibration from the pedal at rest, not from its largest raw. On the unit

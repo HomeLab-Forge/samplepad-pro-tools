@@ -3992,14 +3992,14 @@ trgo:
     str r0, [r4, #{T_GUIDE}]
     str r0, [r4, #{T_GUIDE + 4}]
     strb.w r0, [r4, #{T_PASS}]
-    str.w r0, [r4, #{T_STRK}]
-    str.w r0, [r4, #{T_FVT}]
-    str.w r0, [r4, #{T_FVN}]
-    str.w r0, [r4, #{T_FVN + 4}]
-    str.w r0, [r4, #{T_FVN + 8}]
-    add.w r1, r4, #{T_DR}
+    add.w r1, r4, #{T_STRK}
     str r0, [r1]
-    str r0, [r1, #4]
+    str r0, [r1, #{T_FVT - T_STRK}]
+    str r0, [r1, #{T_FVN - T_STRK}]
+    str r0, [r1, #{T_FVN + 4 - T_STRK}]
+    str r0, [r1, #{T_FVN + 8 - T_STRK}]
+    str r0, [r1, #{T_DR - T_STRK}]
+    str r0, [r1, #{T_DR + 4 - T_STRK}]
     movs r0, #255
     strb r0, [r4, #{T_WPOS}]
     @ 0.11: the bar count from the next bar (the count-in's bar is 0, the lesson's first 1)
@@ -4016,18 +4016,19 @@ trnotes:
     push {{r4, lr}}
     bl trget
     mov r4, r0
-    ldrb.w r0, [r4, #{T_NSTEPS}]
+    adds r4, #{T_NAME}
+    ldrb r0, [r4, #{T_NSTEPS - T_NAME}]
     cbz r0, t9q_out
-    ldrb.w r1, [r4, #{W_GRID}]
-    ldrb.w r2, [r4, #{T_BEATS}]
-    ldrb.w r3, [r4, #{S_NOTES}]
+    ldrb.w r1, [r4, #{W_GRID - T_NAME}]
+    ldrb r2, [r4, #{T_BEATS - T_NAME}]
+    ldrb.w r3, [r4, #{S_NOTES - T_NAME}]
     cbz r3, t9n_g
     subs r3, #1
     lsl.w r1, r2, r3
 t9n_g:
-    strb.w r1, [r4, #{T_GRID}]
+    strb r1, [r4, #{T_GRID - T_NAME}]
     {udiv('r3', 'r1', 'r2')}
-    strb.w r3, [r4, #{T_SPB}]
+    strb r3, [r4, #{T_SPB - T_NAME}]
     mov r3, r0
 t9n_gcd:
     {udiv('r2', 'r3', 'r1')}
@@ -4036,7 +4037,7 @@ t9n_gcd:
     movs r1, r2
     bne t9n_gcd
     {udiv('r0', 'r0', 'r3')}
-    strb.w r0, [r4, #{T_NBARS}]
+    strb r0, [r4, #{T_NBARS - T_NAME}]
 t9q_out:
     pop {{r4, pc}}
 
@@ -5354,39 +5355,54 @@ t9s_out:
     add sp, #20
     pop {{r4, r5, r6, r7, pc}}
 
+trrd:
+    @ 0.19A: (first cluster, bytes): a file into BUF, 512 bytes at a time -> r0 0 or the read error, r1 the bytes read
+    push {{r4, r5, r6, lr}}
+    sub sp, #8
+    mov r5, r0
+    mov r6, r1
+    movs r4, #0
+t9rd_l:
+    movs r0, #0
+    cmp r4, r6
+    bhs t9rd_out
+    add.w r0, r4, #512
+    str r0, [sp]
+    mov r0, r5
+    mov r1, r4
+    {mov32('r2', BUF)}
+    add r2, r4
+    mov.w r3, #512
+    bl #{READ:#x}
+    cbnz r0, t9rd_out
+    add.w r4, r4, #512
+    b t9rd_l
+t9rd_out:
+    mov r1, r4
+    add sp, #8
+    pop {{r4, r5, r6, pc}}
+
 trscan:
     @ 0.9: the lesson list: the KITS/TRAIN folder (its cluster from the KITS scan, capture) read as a file, up to
     @ TRDIRB bytes; each .TXT file (not deleted, not a folder, label or long-name entry) up to MAXL, sorted by
     @ its 8.3 name, then each one read and checked (trload) for its name and whether it is good. T_ERR = E_NOLES
-    @ when there is none
-    push {{r4, r5, r6, r7, r8, r9, lr}}
-    sub sp, #12
+    @ when there is none. r4 = TR + T_TCM: the folder, then T_LIST at + 8
+    push {{r4, r5, r6, r7, lr}}
     bl trget
     mov r4, r0
+    adds r4, #{T_TCM}
     movs r5, #0
-    ldr.w r1, [r4, #{T_TCM}]
+    ldr r1, [r4]
     {mov32('r2', TCMAGIC)}
     cmp r1, r2
     bne t9c_sorted
-    movs r6, #0
-t9c_rd:
-    add.w r0, r6, #512
-    str r0, [sp]
-    ldr.w r0, [r4, #{T_TCL}]
-    mov r1, r6
-    {mov32('r2', BUF)}
-    add r2, r6
-    mov.w r3, #512
-    bl #{READ:#x}
-    cbnz r0, t9c_got
-    add.w r6, r6, #512
-    cmp r6, #{TRDIRB}
-    blo t9c_rd
-t9c_got:
+    ldr r0, [r4, #{T_TCL - T_TCM}]
+    mov.w r1, #{TRDIRB}
+    bl trrd
     {mov32('r7', BUF)}
-    add.w r8, r7, r6
+    adds r6, r7, r1
 t9c_ent:
-    cmp r7, r8
+    cmp r7, r6
     bhs t9c_sort
     ldrb r0, [r7]
     cbz r0, t9c_sort
@@ -5396,25 +5412,28 @@ t9c_ent:
     tst r0, #0x18
     bne t9c_next
     ldr r0, [r7, #8]
-    bic r0, r0, #0xFF000000
-    {mov32('r1', 0x545854)}
+    lsls r0, r0, #8
+    {mov32('r1', 0x54585400)}
     cmp r0, r1
     bne t9c_next
     cmp r5, #{MAXL}
     bhs t9c_sort
-    add.w r9, r4, #{T_LIST}
-    add.w r9, r9, r5, lsl #5
+    lsls r3, r5, #5
+    adds r3, r3, r4
+    adds r3, #{T_LIST - T_TCM + 16}
     ldr r0, [r7]
-    str.w r0, [r9, #16]
+    str r0, [r3]
     ldr r0, [r7, #4]
-    str.w r0, [r9, #20]
+    str r0, [r3, #4]
     ldrh r0, [r7, #0x1a]
     ldrh r1, [r7, #0x14]
-    orr r0, r0, r1, lsl #16
-    str.w r0, [r9, #24]
+    lsls r1, r1, #16
+    orrs r0, r1
+    str r0, [r3, #8]
     ldr r0, [r7, #0x1c]
-    bic r0, r0, #0xFF000000
-    str.w r0, [r9, #28]
+    lsls r0, r0, #8
+    lsrs r0, r0, #8
+    str r0, [r3, #12]
     adds r5, #1
 t9c_next:
     adds r7, #32
@@ -5428,9 +5447,11 @@ t9c_i:
     mov r7, r6
 t9c_j:
     cbz r7, t9c_in
-    add.w r0, r4, #{T_LIST}
-    add.w r0, r0, r7, lsl #5
-    sub.w r1, r0, #32
+    lsls r0, r7, #5
+    adds r0, r0, r4
+    adds r0, #{T_LIST - T_TCM}
+    mov r1, r0
+    subs r1, #32
     ldr r2, [r1, #16]
     rev r2, r2
     ldr r3, [r0, #16]
@@ -5460,43 +5481,43 @@ t9c_in:
     adds r6, #1
     b t9c_i
 t9c_sorted:
-    strb r5, [r4, #{T_N}]
+    strb r5, [r4, #{T_N - T_TCM}]
     @ each lesson read: its name (NAME= or the file name) and a bad mark
+    mov r7, r4
+    adds r7, #{T_LIST - T_TCM}
     movs r6, #0
 t9c_nm:
     cmp r6, r5
     bhs t9c_done
     mov r0, r6
     bl trload
-    add.w r9, r4, #{T_LIST}
-    add.w r9, r9, r6, lsl #5
-    cmp r0, #0
-    it ne
-    movne r0, #1
-    strb.w r0, [r9, #31]
-    add.w r1, r4, #{T_NAME}
+    cbz r0, t9c_ok
+    movs r0, #1
+t9c_ok:
+    strb r0, [r7, #31]
+    mov r1, r4
+    subs r1, #{T_TCM - T_NAME}
     movs r2, #0
 t9c_cp:
     ldr r3, [r1, r2]
-    str.w r3, [r9, r2]
+    str r3, [r7, r2]
     adds r2, #4
     cmp r2, #16
     blo t9c_cp
+    adds r7, #32
     adds r6, #1
     b t9c_nm
 t9c_done:
+    subs r4, #{T_TCM}
     movs r0, #0xFF
-    strb r0, [r4, #{T_LES}]
-    movs r0, #0
-    cmp r5, #0
-    it eq
-    moveq r0, #{E_NOLES}
-    strb r0, [r4, #{T_ERR}]
+    strb.w r0, [r4, #{T_LES}]
     movs r0, #0
     strh r0, [r4, #{T_ELINE}]
-    add sp, #12
-    pop {{r4, r5, r6, r7, r8, r9, pc}}
-
+    cbnz r5, t9c_les
+    movs r0, #{E_NOLES}
+t9c_les:
+    strb r0, [r4, #{T_ERR}]
+    pop {{r4, r5, r6, r7, pc}}
 trsp:
     @ 0.9: r7 past spaces and tabs (r0 the next character)
     ldrb r0, [r7]
@@ -5561,78 +5582,67 @@ trload:
     @ 0.9: (lesson index) -> r0 0, or the error (T_ERR, its line T_ELINE). Reads the file into BUF (at most TRMAXF - 1
     @ bytes) and parses it (docs/lessons.md): header lines KEY=VALUE (NAME, BPM, SIG, GRID, more than one per line),
     @ rows ROLE: cells (a role again goes on where it ended), '#' comments; then the checks. T_LES = index when good
-    push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
-    sub sp, #12
-    str r0, [sp, #4]
-    mov r10, r0
+    @ 0.19A: r4 = TR + T_NAME, r5 the line, r6 the word or role, r7 the text; the index at [sp]
+    push {{r0, r4, r5, r6, r7, lr}}
+    mov r5, r0
     bl trget
+    movs r1, #0xFF
+    strb.w r1, [r0, #{T_LES}]
+    add.w r7, r0, r5, lsl #5
+    adds r7, #{T_LIST}
     mov r4, r0
-    movs r0, #0xFF
-    strb r0, [r4, #{T_LES}]
-    add.w r9, r4, #{T_LIST}
-    add.w r9, r9, r10, lsl #5
-    movs r8, #0
-    ldr.w r6, [r9, #28]
-    bic r6, r6, #0xFF000000
+    adds r4, #{T_NAME}
+    movs r5, #0
+    ldr r6, [r7, #28]
+    lsls r6, r6, #8
+    lsrs r6, r6, #8
     movw r0, #{TRMAXF - 1}
     cmp r6, r0
-    it hi
-    movhi r6, r0
-    movs r5, #0
-t9l_rd:
-    cmp r5, r6
-    bhs t9l_rok
-    add.w r0, r5, #512
-    str r0, [sp]
-    ldr.w r0, [r9, #24]
-    mov r1, r5
-    {mov32('r2', BUF)}
-    add r2, r5
-    mov.w r3, #512
-    bl #{READ:#x}
-    cmp r0, #0
-    it ne
-    movne r0, #{E_READ}
-    bne t9l_err
-    add.w r5, r5, #512
-    b t9l_rd
+    bls t9l_sz
+    mov r6, r0
+t9l_sz:
+    ldr r0, [r7, #24]
+    mov r1, r6
+    bl trrd
+    cbz r0, t9l_rok
+    movs r0, #{E_READ}
+    b t9l_err
 t9l_rok:
-    {mov32('r7', BUF)}
-    movs r0, #0
-    strb r0, [r7, r6]
+    {mov32('r1', BUF)}
+    strb r0, [r1, r6]
     @ defaults: the file name, 60 BPM, 4/4, 16 steps a bar; no cells
-    add.w r1, r4, #{T_NAME}
     movs r2, #0
 t9l_fn:
-    add.w r3, r9, r2
+    adds r3, r7, r2
     ldrb r3, [r3, #16]
     cmp r3, #0x20
     beq t9l_fne
-    strb r3, [r1, r2]
+    strb r3, [r4, r2]
     adds r2, #1
     cmp r2, #8
     blo t9l_fn
 t9l_fne:
-    strb r0, [r1, r2]
+    strb r0, [r4, r2]
+    mov r7, r1
     movs r1, #60
-    strh.w r1, [r4, #{T_BPMLO}]
-    strh.w r0, [r4, #{T_BPMHI}]
+    strh r1, [r4, #{T_BPMLO - T_NAME}]
+    strh r0, [r4, #{T_BPMHI - T_NAME}]
     movs r1, #4
-    strb.w r1, [r4, #{T_BEATS}]
+    strb r1, [r4, #{T_BEATS - T_NAME}]
     movs r1, #16
-    strb.w r1, [r4, #{T_GRID}]
-    add.w r1, r4, #{T_CNT}
+    strb r1, [r4, #{T_GRID - T_NAME}]
+    mov r1, r4
+    adds r1, #{T_CNT - T_NAME}
     str r0, [r1]
     str r0, [r1, #4]
     str r0, [r1, #8]
-    add.w r1, r4, #{T_CELLS}
-    movs r2, #0
+    add.w r1, r4, #{T_CELLS - T_NAME}
+    mov.w r2, #{MAXR * MAXS}
 t9l_cz:
+    subs r2, #4
     str r0, [r1, r2]
-    adds r2, #4
-    cmp r2, #{MAXR * MAXS}
-    blo t9l_cz
-    movs r8, #1
+    bne t9l_cz
+    movs r5, #1
 t9l_line:
     bl trsp
     cmp r0, #0
@@ -5645,10 +5655,9 @@ t9l_line:
     beq t9l_skip
 t9l_kv:
     bl trtok
-    mov r10, r0
+    mov r6, r0
     bl trsp
-    cmp r10, #0
-    beq t9l_syn
+    cbz r6, t9l_syn
     cmp r0, #0x3D
     beq t9l_key
     cmp r0, #0x3A
@@ -5672,7 +5681,6 @@ t9l_bad:
     b t9l_err
 t9l_name:
     bl trsp
-    add.w r1, r4, #{T_NAME}
     movs r2, #0
     movs r3, #0
 t9l_nc:
@@ -5682,31 +5690,31 @@ t9l_nc:
     adds r7, #1
     cmp r2, #15
     bhs t9l_nc
-    strb r0, [r1, r2]
+    strb r0, [r4, r2]
     adds r2, #1
     cmp r0, #0x20
-    it ne
-    movne r3, r2
+    beq t9l_nc
+    mov r3, r2
     b t9l_nc
 t9l_ne:
     movs r0, #0
-    strb r0, [r1, r3]
+    strb r0, [r4, r3]
     b t9l_skip
 t9l_bpm:
     bl trnum
     cbz r1, t9l_val
-    strh.w r0, [r4, #{T_BPMLO}]
+    strh r0, [r4, #{T_BPMLO - T_NAME}]
     ldrb r0, [r7]
     cmp r0, #0x2D
     bne t9l_more
     adds r7, #1
     bl trnum
     cbz r1, t9l_val
-    strh.w r0, [r4, #{T_BPMHI}]
+    strh r0, [r4, #{T_BPMHI - T_NAME}]
     b t9l_more
 t9l_sig:
     bl trnum
-    strb.w r0, [r4, #{T_BEATS}]
+    strb r0, [r4, #{T_BEATS - T_NAME}]
     ldrb r0, [r7]
     cmp r0, #0x2F
     bne t9l_val
@@ -5718,7 +5726,7 @@ t9l_sig:
 t9l_grid:
     bl trnum
     cbz r1, t9l_val
-    strb.w r0, [r4, #{T_GRID}]
+    strb r0, [r4, #{T_GRID - T_NAME}]
 t9l_more:
     bl trsp
     cmp r0, #0x20
@@ -5732,9 +5740,7 @@ t9l_row:
     bl trfind
     cmp r0, #{MAXR}
     bhs t9l_bad
-    mov r10, r0
-    add.w r11, r4, #{T_CELLS}
-    add.w r11, r11, r0, lsl #7
+    mov r6, r0
 t9l_cell:
     ldrb r0, [r7]
     cmp r0, #0x20
@@ -5758,20 +5764,24 @@ t9l_cbad:
     movs r0, #{E_CELL}
     b t9l_err
 t9l_cok:
-    cmp r10, #7
+    cmp r6, #7
     beq t9l_chh
     cmp r1, #5
     bhs t9l_cbad
 t9l_chh:
     add r2, r1
     ldrb r3, [r2, #{len(CELLCH)}]
-    add.w r2, r4, #{T_CNT}
-    ldrb.w r1, [r2, r10]
+    mov r2, r4
+    adds r2, #{T_CNT - T_NAME}
+    ldrb r1, [r2, r6]
     cmp r1, #{MAXS}
     bhs t9l_long
-    strb.w r3, [r11, r1]
+    lsls r0, r6, #7
+    adds r0, r0, r1
+    add r0, r4
+    strb.w r3, [r0, #{T_CELLS - T_NAME}]
     adds r1, #1
-    strb.w r1, [r2, r10]
+    strb r1, [r2, r6]
 t9l_csp:
     adds r7, #1
     b t9l_cell
@@ -5789,8 +5799,8 @@ t9l_eol:
     beq t9l_end
     adds r7, #1
     cmp r0, #10
-    it eq
-    addeq r8, r8, #1
+    bne t9l_line
+    adds r5, #1
     b t9l_line
 t9l_long:
     movs r0, #{E_LONG}
@@ -5798,12 +5808,12 @@ t9l_long:
 t9l_end:
     @ the checks: SIG 1..9 beats, GRID 1..32 a multiple of them; BPM 30..280, the goal (0: none) not below the start;
     @ every row the same length, whole bars, at most MAXBARS
-    movs r8, #0
-    ldrb.w r0, [r4, #{T_BEATS}]
+    movs r5, #0
+    ldrb r0, [r4, #{T_BEATS - T_NAME}]
     subs r1, r0, #1
     cmp r1, #9
     bhs t9l_val
-    ldrb.w r1, [r4, #{T_GRID}]
+    ldrb r1, [r4, #{T_GRID - T_NAME}]
     subs r2, r1, #1
     cmp r2, #32
     bhs t9l_val
@@ -5811,31 +5821,31 @@ t9l_end:
     mls r3, r2, r0, r1
     cmp r3, #0
     bne t9l_val
-    strb.w r2, [r4, #{T_SPB}]
-    ldrh.w r0, [r4, #{T_BPMLO}]
+    strb r2, [r4, #{T_SPB - T_NAME}]
+    ldrh r0, [r4, #{T_BPMLO - T_NAME}]
     subs r2, r0, #{TMIN}
     cmp r2, #{TMAX - TMIN + 1}
     bhs t9l_val
-    ldrh.w r2, [r4, #{T_BPMHI}]
-    cmp r2, #0
-    it eq
-    moveq r2, r0
+    ldrh r2, [r4, #{T_BPMHI - T_NAME}]
+    cbnz r2, t9l_goal
+    mov r2, r0
+t9l_goal:
     cmp r2, r0
     blo t9l_val
     cmp r2, #{TMAX}
     bhi t9l_val
-    strh.w r2, [r4, #{T_BPMHI}]
-    add.w r2, r4, #{T_CNT}
+    strh r2, [r4, #{T_BPMHI - T_NAME}]
+    mov r2, r4
+    adds r2, #{T_CNT - T_NAME}
     movs r3, #0
     movs r0, #0
 t9l_rl:
-    ldrb.w ip, [r2, r3]
-    cmp.w ip, #0
-    beq t9l_rn
-    cmp r0, #0
-    it eq
-    moveq r0, ip
-    cmp r0, ip
+    ldrb r6, [r2, r3]
+    cbz r6, t9l_rn
+    cbnz r0, t9l_rc
+    mov r0, r6
+t9l_rc:
+    cmp r0, r6
     bne t9l_rows
 t9l_rn:
     adds r3, #1
@@ -5850,31 +5860,30 @@ t9l_have:
     cbnz r3, t9l_rows
     cmp r2, #{MAXBARS}
     bhi t9l_long
-    strb.w r0, [r4, #{T_NSTEPS}]
-    strb.w r2, [r4, #{T_NBARS}]
+    strb r0, [r4, #{T_NSTEPS - T_NAME}]
+    strb r2, [r4, #{T_NBARS - T_NAME}]
     @ 0.17: the lesson's own GRID, for trnotes (the notes each bar expects: trexp at the bar's end; 0.9 to 0.16
     @ counted them here into T_BEXP)
-    strb.w r1, [r4, #{W_GRID}]
-    ldr r0, [sp, #4]
-    strb r0, [r4, #{T_LES}]
+    strb.w r1, [r4, #{W_GRID - T_NAME}]
+    ldr r0, [sp]
+    strb r0, [r4, #{T_LES - T_NAME}]
     movs r0, #0
-    movs r8, #0
     b t9l_err
 t9l_rows:
     movs r0, #{E_ROWS}
 t9l_err:
+    subs r4, #{T_NAME}
     strb r0, [r4, #{T_ERR}]
-    strh r8, [r4, #{T_ELINE}]
-    add sp, #12
-    pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
+    strh r5, [r4, #{T_ELINE}]
+    pop {{r1, r4, r5, r6, r7, pc}}
 
 trfind:
-    @ 0.9: (word r10) -> r0 its index in t9words (roles 0..11, then NAME BPM SIG GRID), 16 when none. r1, r2 change
+    @ 0.9: (word r6) -> r0 its index in t9words (roles 0..11, then NAME BPM SIG GRID), 16 when none. r1, r2 change
     adr r1, t9words
     movs r0, #0
 t9f_l:
-    ldr.w r2, [r1, r0, lsl #2]
-    cmp r2, r10
+    ldm r1!, {{r2}}
+    cmp r2, r6
     beq t9f_out
     adds r0, #1
     cmp r0, #16
@@ -6144,29 +6153,30 @@ log:
     adds r3, #1
     and r3, r3, #0x7f
     strb r3, [r0, #8]
-    movs r0, #0xf0
-    strb r0, [sp]
-    movs r0, #0x7d
-    strb r0, [sp, #1]
-    movs r0, #0x53
-    strb r0, [sp, #2]
-    strb r3, [sp, #3]
-    and r0, r4, #0x7f
-    strb r0, [sp, #4]
+    @ F0 7D 53 count, the tag, the two values as 2, 7 and 7 bits, F7
+    lsls r3, r3, #24
+    {mov32('r0', 0x537DF0)}
+    orrs r0, r3
+    mov r7, sp
+    str r0, [r7]
+    lsls r4, r4, #25
+    lsrs r4, r4, #25
+    strb r4, [r7, #4]
+    movs r4, #2
+lg_v:
     ubfx r0, r5, #14, #2
-    strb r0, [sp, #5]
+    strb r0, [r7, #5]
     ubfx r0, r5, #7, #7
-    strb r0, [sp, #6]
-    and r0, r5, #0x7f
-    strb r0, [sp, #7]
-    ubfx r0, r6, #14, #2
-    strb r0, [sp, #8]
-    ubfx r0, r6, #7, #7
-    strb r0, [sp, #9]
-    and r0, r6, #0x7f
-    strb r0, [sp, #10]
+    strb r0, [r7, #6]
+    lsls r5, r5, #25
+    lsrs r5, r5, #25
+    strb r5, [r7, #7]
+    mov r5, r6
+    adds r7, #3
+    subs r4, #1
+    bne lg_v
     movs r0, #0xf7
-    strb r0, [sp, #11]
+    strb r0, [r7, #5]
     mov r0, sp
     movs r1, #12
     bl emit

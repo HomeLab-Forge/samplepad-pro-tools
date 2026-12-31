@@ -2,8 +2,8 @@
 from .asm import mov32, table, text32, udiv
 from .stock import TEMPO
 from .state import (
-    S_CUR, S_NOTES, S_WIN, T_BEATS, T_BPMHI, T_BPMLO, T_CUR, T_ELINE, T_ERR, T_FM, T_FV, T_FVT, T_GRID, T_HQ,
-    T_LIST, T_MCUR, T_MODE, T_N, T_NAME, T_NBARS, T_PASS, T_RE, T_RM, T_RT, T_WAIT, VS2)
+    H_FLAGS, S_CUR, S_NOTES, S_WIN, T_BEATS, T_BPMHI, T_BPMLO, T_CUR, T_ELINE, T_ERR, T_FM, T_FV, T_FVT, T_GRID,
+    T_HQ, T_LIST, T_MCUR, T_MODE, T_N, T_NAME, T_NBARS, T_PASS, T_RE, T_RM, T_RT, T_WAIT, VS2)
 from .tuning import TRRES, TRVERD, VEL9, WINS
 from .layout import MDY, MNOTES, MY0, NOTEX, TRROWS
 from .lessondata import CELLCH, CELLCODE, K_FREE, MSET, TRSTR, TRWORDS_BIN, VLAB_BIN
@@ -12,11 +12,11 @@ NL = '\n'
 
 SCREENS = f"""
 trflash:
-    @ 0.9: (strip 0 Ext1, 1 Ext2, 2 Kick) -> r0 non-zero when its tile is inverted: out of time (VS2 + 44 + 8 + strip,
-    @ flag 2; 0.16: not in a lesson, oot) or a training hit due (T_FM)
+    @ (strip 0 Ext1, 1 Ext2, 2 Kick) -> r0 non-zero when its tile is inverted: out of time (H_FLAGS + 8 + strip,
+    @ flag 2; not in a lesson, oot) or a training hit due (T_FM)
     push {{r4, lr}}
     mov r4, r0
-    {mov32('r1', VS2 + 52)}
+    {mov32('r1', VS2 + H_FLAGS + 8)}
     ldrb r0, [r1, r0]
     bl oot
     mov r1, r0
@@ -28,7 +28,7 @@ trflash:
     pop {{r4, pc}}
 
 trhh:
-    @ 0.9: -> r0 the hi-hat state (0 open, 1 mid, 2 closed) the tile flashes now, 3 none (blinking: none half the time)
+    @ -> r0 the hi-hat state (0 open, 1 mid, 2 closed) the tile flashes now, 3 none (blinking: none half the time)
     push {{r4, lr}}
     bl trget
     ldrb r4, [r0, #{T_HQ}]
@@ -43,7 +43,7 @@ t9hh_out:
     pop {{r4, pc}}
 
 trdec:
-    @ 0.9: (value 0..999, buffer) -> r0 the buffer after its digits (no NUL)
+    @ (value 0..999, buffer) -> r0 the buffer after its digits (no NUL)
     push {{r4, lr}}
     movs r4, #0
     movs r3, #100
@@ -55,7 +55,7 @@ trdec:
     mov r0, r1
     pop {{r4, pc}}
 td_d:
-    @ 0.19A: the digit of r3's place, unless it and those before it are 0
+    @ the digit of r3's place, unless it and those before it are 0
     {udiv('r2', 'r0', 'r3')}
     mls r0, r2, r3, r0
     orrs r4, r2
@@ -66,7 +66,7 @@ td_x:
     bx lr
 
 trpnum:
-    @ 0.9: (x, y, value) the value in 5x7 -> r0 x after it, 3 px on (a space). r1 kept
+    @ (x, y, value) the value in 5x7 -> r0 x after it, 3 px on (a space). r1 kept
     push {{r0, r1, r2, r3, lr}}
     mov r0, r2
     add r1, sp, #8
@@ -80,9 +80,9 @@ trpnum:
     pop {{r2, r3, pc}}
 
 trvtxt:
-    @ 0.9A: (slot, x, y) for a pad cell (slot = pad) or an Ext / Kick strip (8, 9, 10), in free play, for TRVERD
+    @ (slot, x, y) for a pad cell (slot = pad) or an Ext / Kick strip (8, 9, 10), in free play, for TRVERD
     @ ticks after the scorer's last verdict, the slot's last verdict, inverted (9 x 9): G in time,
-    @ E early, L late, X wrong. 0.12: no 'V:' when there is none; its box is cleared first, as it sits over the bar
+    @ E early, L late, X wrong. Its box is cleared first, as it sits over the bar
     push {{r4, r5, r6, lr}}
     mov r6, r0
     mov r4, r1
@@ -121,14 +121,14 @@ t9v_out:
     pop {{r4, r5, r6, pc}}
 
 trtxt:
-    @ 0.9: (x, y, string) ptext -> r0 x after it, 3 px on (a space)
+    @ (x, y, string) ptext -> r0 x after it, 3 px on (a space)
     push {{lr}}
     bl ptext
     adds r0, #4
     pop {{pc}}
 
 trrat:
-    @ 0.19A: (value, buffer, second value): 'a/b', NUL-terminated
+    @ (value, buffer, second value): 'a/b', NUL-terminated
     push {{r2, lr}}
     bl trdec
     movs r1, #0x2F
@@ -141,10 +141,10 @@ trrat:
     pop {{r2, pc}}
 
 bpmpre:
-    @ 0.9: (buffer) the right part of the kit tile's stat line while a lesson runs, NUL-terminated: 0.12: 'COUNT n' in
-    @ the count-in (trcnt); once a bar has ended, its result 'matched/expected' (0.10C: until the next one); 'PASS' once
-    @ graduation passed the lesson (0.11: 'GOAL' when it got there in EASY), after TRRES ticks of the bar that passed;
-    @ else nothing. 0.12: no drift (0.11 drew the bar's drift after the result, and free play's in place of 'BPM: ')
+    @ (buffer) the right part of the kit tile's stat line while a lesson runs, NUL-terminated: 'COUNT n' in the
+    @ count-in (trcnt); once a bar has ended, its result 'matched/expected' until the next one's (so the line does not
+    @ switch back and forth every bar); 'PASS' once graduation passed the lesson ('GOAL' when it got there in GENTLE or
+    @ EASY), after TRRES ticks of the bar that passed; else nothing
     push {{r4, r5, lr}}
     mov r4, r0
     bl trcnt
@@ -189,7 +189,7 @@ t9bp_w:
     pop {{r4, r5, pc}}
 
 strn:
-    @ 0.19A: (r2 NUL-terminated strings, r0 n) -> r2 the string n further on. r0, r3 change
+    @ (r2 NUL-terminated strings, r0 n) -> r2 the string n further on. r0, r3 change
     subs r0, #1
     bmi sn_x
 sn_c:
@@ -201,8 +201,8 @@ sn_x:
     bx lr
 
 trscr:
-    @ 0.9: in vdraw in place of the grid -> r0 1 when it drew a training screen: the list (mode 1; 2 the demo, the
-    @ picked lesson flashing) or the mode screen (3). 0.19A: y stays in r1 along a line (the text routines keep it)
+    @ in vdraw in place of the grid -> r0 1 when it drew a training screen: the list (mode 1; 2 the demo, the
+    @ picked lesson flashing) or the mode screen (3). y stays in r1 along a line (the text routines keep it)
     push {{r4, r5, r6, r7, lr}}
     sub sp, #20
     bl trget
@@ -346,8 +346,7 @@ t9s_mode:
     bl trtxt
     ldrb.w r2, [r4, #{T_GRID}]
     bl trpnum
-    @ 0.9A: the entries (GUIDED, WAIT FOR ME, GRADUATION, FREE, DEMO) 13 px apart from y 30, the chosen one inverted.
-    @ 0.17: seven (NOTES last, its value at NOTEX), MDY px apart from MY0
+    @ the seven entries (NOTES last, its value at NOTEX) MDY px apart from MY0, the chosen one inverted
     adr r2, t9z_g1
     movs r1, #{MY0}
 t9s_me:
@@ -384,7 +383,7 @@ t9s_yes:
     movs r0, #1
     b t9s_out
 t9s_set:
-    @ 0.11: the settings screen: the title, four rows 13 px apart from y 30 (the name at x 10, the value at x 150),
+    @ the settings screen: the title, four rows 13 px apart from y 30 (the name at x 10, the value at x 150),
     @ the chosen one inverted, the window in ms at the tempo, the keys
     adr r2, t9z_g6
     movs r0, #3
@@ -400,7 +399,7 @@ t9s_sr:
     movs r0, #1
     bl strn
     mov r6, r2
-    @ the value's string: the window 0..3 (0.16: GENTLE 3); the pulse and the accent (kept as off) ON, OFF; the
+    @ the value's string: the window 0..3; the pulse and the accent (kept as off) ON, OFF; the
     @ drop-out OFF, ON
     add.w r0, r4, #{S_WIN}
     ldrb r0, [r0, r7]

@@ -24,7 +24,7 @@ frame:
     pop {{r0, r1, r2, r3, r4, pc}}
 
 tbar:
-    @ 0.19A: (x, y, fill width, outline width): a tile's bar: 7 rows outlined, filled from the left
+    @ (x, y, fill width, outline width): a tile's bar: 7 rows outlined, filled from the left
     push {{r4, lr}}
     mov r4, r2
     mov r2, r3
@@ -40,6 +40,7 @@ tbar:
 
 SCREEN = f"""
 fbclear:
+    @ the whole framebuffer white. r0..r2 change
     {mov32('r0', FB)}
     movs r1, #0
     movw r2, #900
@@ -50,6 +51,7 @@ fc_loop:
     bx lr
 
 dirtyall:
+    @ every band is to be sent to the LCD. r0..r2 change
     {mov32('r0', DIRTY)}
     ldrh r1, [r0]
     movw r2, #0x7fff
@@ -101,7 +103,7 @@ pt_out:
     pop {{r1, r2, r3, r4, r5, r6, r7, pc}}
 
 pwid:
-    @ 0.19A: (r2 the string) -> r0 its width in ptext. r1..r3 kept
+    @ (r2 the string) -> r0 its width in ptext. r1..r3 kept
     push {{r1, lr}}
     movs r1, #200
     movs r0, #0
@@ -109,7 +111,7 @@ pwid:
     pop {{r1, pc}}
 
 pcentre:
-    @ (r1 y, r2 NUL-terminated string) centred in the kit tile (0.19A: both its callers')
+    @ (r1 y, r2 NUL-terminated string) centred in the kit tile
     push {{lr}}
     bl pwid
     rsb r0, r0, #{CW - 1}
@@ -121,7 +123,7 @@ pcentre:
 
 FILL = f"""
 xfill:
-    @ 0.19A: fill and xfill keep r0..r3
+    @ (x, y, w, h): fill sets the rectangle, xfill inverts it. r0..r3 kept
     push {{r0, r1, r2, r3, r4, r5, r6, r7, lr}}
     movs r7, #0
     b f_go

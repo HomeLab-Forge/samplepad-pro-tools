@@ -1,18 +1,24 @@
 """A hit: its velocity through the curve, its tile, its tempo or its place on the metronome's grid."""
 from .asm import mov32, table, udiv
-from .stock import EVSLOT, IRQTICK, KITP, METRO, MIDICH, NIN, PADP, SECS, TEMPO, TICK, VEL
-from .state import CHK, EXM, EXT, EXTV, MBEAT, RIMV, TR, VC, VS, VS2, X10, X_OVR
+from .stock import (
+    EVSLOT, IRQTICK, KITP, KIT_LOAD, LAYERS, LAYER_B, LAYER_BAD, LAYER_ON, LAYER_REC, METRO, MIDICH, NIN, PADP,
+    PAD_NOW, SECS, TEMPO, TICK, VEL)
+from .state import (
+    CHK, EXM, EXT, EXTV, H_CLICK, H_FLAGS, H_ZONE, MBEAT, RIMV, TR, VC, VS, VS2, V_HAT, V_LAYERB, V_PADS, V_TILES,
+    X10, X_OVR)
 from .tuning import EXRS, FLASH, HITWIN, VCURVES, vcurve
 
 VCTAB_BIN = bytes(vcurve(n, v) for n in (1, 2, 3) for v in range(128))   # the three shaped curves, 128 bytes each
 
 VELOCITY = f"""
 velhook:
+    @ in place of the stock's bl VEL, for every hit in the timer 1 interrupt (r0 the event, r1 the raw level) -> r0 the
+    @ velocity that sounds. Everything the patch does with a hit starts here
     push {{r4, r5, r6, lr}}
     mov r5, r0
     bl #{VEL:#x}
     mov r4, r0
-    @ 0.10: a hit inject's velocity in place of the curve's (bit 7 marks it used)
+    @ a hit inject's velocity in place of the curve's (bit 7 marks it used)
     {mov32('r1', X10 + X_OVR)}
     ldrb r2, [r1]
     cbz r2, vh_inj
@@ -20,7 +26,7 @@ velhook:
     strb r3, [r1]
     and r4, r2, #0x7f
 vh_inj:
-    @ 0.18: the velocity curve (0.14: full level): the sound, MIDI out, the bars and the layer get the curve's value
+    @ the velocity curve: the sound, MIDI out, the bars and the layer get the curve's value
     @ (r6); the hit tempo, metrics, the stream and training keep the velocity as hit (r4). 0 stays 0
     mov r6, r4
     bl vcget
@@ -38,13 +44,13 @@ vh_nf:
     {mov32('r1', KITP)}
     ldr r1, [r1]
     cbz r1, vh_kit
-    ldrb r1, [r1, #8]
+    ldrb r1, [r1, #{KIT_LOAD}]
     cmp r1, #2
     beq vh_out
 vh_kit:
     {mov32('r1', PADP)}
     ldr r1, [r1]
-    ldrb.w r1, [r1, #0x20c]
+    ldrb.w r1, [r1, #{PAD_NOW}]
     cmp r1, #{NIN}
     bhs vh_out
     push {{r0, r1}}
@@ -61,13 +67,13 @@ vh_kit:
     pop {{r0, r1}}
     cmp r1, #8
     bhs vh_grp
-    adds r0, #8
+    adds r0, #{V_PADS}
     strb r6, [r0, r1]
     b vh_out
 vh_grp:
-    @ inputs 8, 9 Ext 1; 10 Ext 2; 11 Kick; 12..16 Hi-Hat -> VS + 40 + 0..3. 0.18: Ext 1's zones (8, 9) marked in
+    @ inputs 8, 9 Ext 1; 10 Ext 2; 11 Kick; 12..16 Hi-Hat -> V_TILES + 0..3. Ext 1's zones (8, 9) marked in
     @ TR + EXM: the zone hit, and the other as well when it was hit EXRS ticks or less before (a rimshot); 9 (the rim)
-    @ into TR + RIMV and the tile's number, not VS + 40, so a dual-zone Ext 1 shows the head and the rim apart
+    @ into TR + RIMV and the tile's number, not V_TILES, so a dual-zone Ext 1 shows the head and the rim apart
     cmp r1, #10
     bhs vh_g
     push {{r0, r1}}
@@ -99,7 +105,7 @@ vh_grp:
 vh_g:
     cmp r1, #12
     it hs
-    strbhs r1, [r0, #44]
+    strbhs r1, [r0, #{V_HAT}]
     subs r1, #8
     cmp r1, #4
     it hs
@@ -107,9 +113,9 @@ vh_g:
     cmp r1, #0
     it ne
     subne r1, #1
-    adds r0, #40
+    adds r0, #{V_TILES}
     strb r6, [r0, r1]
-    @ 0.12A: Ext1, Ext2: the velocity as hit, for the tile's number (VS + 40.. fades with the bar)
+    @ Ext1, Ext2: the velocity as hit, for the tile's number (V_TILES fades with the bar)
     cmp r1, #2
     bhs vh_nx
     {mov32('r2', TR + EXTV)}
@@ -129,8 +135,8 @@ vh_out:
 
 CHICK = f"""
 hatpad:
-    @ (event, velocity), 0.3R: an input in HAT mode plays a hi-hat location (input 12..16) from its own event slot
-    @ (EVSLOT + 32 x slot): 0..7 the pads, 0.19: 9 Ext 2 (the stock's tables 0x345C7, 0x345DA). Its tile gets the
+    @ (event, velocity): an input in HAT mode plays a hi-hat location (input 12..16) from its own event slot
+    @ (EVSLOT + 32 x slot): 0..7 the pads, 9 Ext 2 (the stock's tables 0x345C7, 0x345DA). Its tile gets the
     @ velocity and the hit tempo or offset
     push {{r4, r5, r6, lr}}
     mov r6, r1
@@ -145,7 +151,7 @@ hatpad:
     beq hp_out
     {mov32('r1', PADP)}
     ldr r1, [r1]
-    ldrb.w r5, [r1, #0x20c]
+    ldrb.w r5, [r1, #{PAD_NOW}]
     subs r5, #12
     cmp r5, #5
     bhs hp_out
@@ -161,23 +167,23 @@ hp_out:
     pop {{r4, r5, r6, pc}}
 
 tilevel:
-    @ 0.19: (input 0..7, 8 Ext 1 or 10 Ext 2, velocity) into its tile: a pad's bar, an Ext's bar and number
+    @ (input 0..7, 8 Ext 1 or 10 Ext 2, velocity) into its tile: a pad's bar, an Ext's bar and number
     cmp r0, #8
     bhs tv_e
-    {mov32('r2', VS + 8)}
+    {mov32('r2', VS + V_PADS)}
     strb r1, [r2, r0]
     bx lr
 tv_e:
     subs r0, #8
     lsrs r0, r0, #1
-    {mov32('r2', VS + 40)}
+    {mov32('r2', VS + V_TILES)}
     strb r1, [r2, r0]
     {mov32('r2', TR + EXTV)}
     strb r1, [r2, r0]
     bx lr
 
 chick:
-    @ 0.19: replaces bl MIDICH at 0x2BCB6, where the stock has the pedal chick's velocity in r4 (a VARIABLE pedal's
+    @ replaces bl MIDICH at 0x2BCB6, where the stock has the pedal chick's velocity in r4 (a VARIABLE pedal's
     @ from the velocity stage, a SWITCH pedal's a fixed 100 that never reaches velhook) and is about to play it: the
     @ chick shown on every hi-hat tile, pads 1..8, Ext 1, Ext 2 (hatin): the bar and its velocity, or on a pad with
     @ the metronome's grid the offset. Display only: nothing goes to the metrics, the stream, training or free play
@@ -186,7 +192,7 @@ chick:
     {mov32('r1', KITP)}
     ldr r1, [r1]
     cbz r1, ck_out
-    ldrb r1, [r1, #8]
+    ldrb r1, [r1, #{KIT_LOAD}]
     cmp r1, #2
     beq ck_out
     movs r5, #0
@@ -226,14 +232,14 @@ ck_out:
     pop {{r4, r5, r6, r7, pc}}
 
 chget:
-    @ 0.19: () -> r0 = CHK, valid (trget clears it with a fresh state). Only r0 changes
+    @ () -> r0 = CHK, valid (trget clears it with a fresh state). Only r0 changes
     push {{lr}}
     bl trget
     {mov32('r0', CHK)}
     pop {{pc}}
 
 pflag:
-    @ 0.19: (group) -> r0 its hit flags as shown: a pad showing a chick, the chick's, else VS2 + 44's. r1, r2 change
+    @ (group) -> r0 its hit flags as shown: a pad showing a chick, the chick's, else H_FLAGS'. r1, r2 change
     push {{lr}}
     mov r1, r0
     bl chget
@@ -246,14 +252,14 @@ pflag:
     ldrb r0, [r0, #4]
     pop {{pc}}
 pg_own:
-    {mov32('r0', VS2 + 44)}
+    {mov32('r0', VS2 + H_FLAGS)}
     ldrb r0, [r0, r1]
     pop {{pc}}
 """
 
 HIT_TEMPO = f"""
 now:
-    @ () -> timer ticks since power-on: 0x10006030 x 2000 + 0x1000602C (about 0.5 ms each)
+    @ () -> timer ticks since power-on, 0.5 ms each: SECS x 2000 + TICK
     {mov32('r1', SECS)}
     ldr r1, [r1]
     {mov32('r0', TICK)}
@@ -267,17 +273,17 @@ now:
 
 hitbpm:
     @ (input): the hit of its group (pads 0..7, Ext1 8 for inputs 8 and 9, Ext2 9, Kick 10; the hi-hat none).
-    @ Metronome on with a beat click in the last 8000 ticks (0.4A): the hit snaps to the nearest 16th of the grid the
+    @ Metronome on with a beat click in the last 8000 ticks: the hit snaps to the nearest 16th of the grid the
     @ click and the tempo make; the value is the count it landed on (beat in the bar x 4 + 16th, bits 10-15) and the
-    @ surplus in ms (bits 0-9, signed), out of time past min(TOL_MAX_MS, TOL_PCT % of a 16th). Otherwise, when the group's last hit is still within
-    @ HITWIN, the tempo between the two, 120000 / ticks, shown if 30..300 BPM
+    @ surplus in ms (bits 0-9, signed), out of time past the window (tolms). Otherwise, when the group's last hit is still
+    @ within HITWIN, the tempo between the two, 120000 / ticks, shown if 30..300 BPM
     push {{r4, r5, r6, r7, r8, lr}}
     cmp r0, #12
     bhs hb_out
     mov r4, r0
     cmp r0, #8
     blo hb_g
-    {mov32('r1', VS2 + 55)}
+    {mov32('r1', VS2 + H_ZONE)}
     subs r4, r0, #1
     cmp r0, #10
     bhs hb_g
@@ -300,7 +306,7 @@ hb_g:
     cbz r0, hb_bpm
     mov r1, r0
     mov r3, r2
-    @ 0.11: into free play's drift of the bar
+    @ into free play's drift of the bar
     bl frdrift
     @ the bar's beats: MSTATE + 6 when it accents (MSTATE + 3 clear) and is 1..9, else 4
     bl nbeats
@@ -365,7 +371,7 @@ hb_st:
     add.w r1, r5, #22
     strh.w r2, [r1, r4, lsl #1]
     strb r3, [r6, r4]
-    @ 0.19: a pad's own hit takes the chick off its tile
+    @ a pad's own hit takes the chick off its tile
     cmp r4, #8
     bhs hb_out
     bl chget
@@ -378,14 +384,14 @@ hb_out:
     pop {{r4, r5, r6, r7, r8, pc}}
 
 hbgrid:
-    @ 0.4A, apart since 0.19: (now()) -> r0 the flags of a hit now on the metronome's grid: 0 none (the metronome off, or
+    @ (now()) -> r0 the flags of a hit now on the metronome's grid: 0 none (the metronome off, or
     @ no beat click in the last 8000 ticks), 13 in time, 15 out of time; r12 its surplus in ms, r3 the 16ths since the click
     push {{r4, lr}}
     {mov32('r1', METRO)}
     ldrb r1, [r1]
     cmp r1, #1
     bne hg_none
-    {mov32('r1', VS2 + 56)}
+    {mov32('r1', VS2 + H_CLICK)}
     ldr r2, [r1]
     subs r0, r0, r2
     it mi
@@ -412,7 +418,7 @@ hbgrid:
     movge r12, r4
     add r12, r2
     {udiv('r12', 'r12', 'r1')}
-    @ the limit: the window (0.11: tolms, by the setting; NORMAL is 0.4A's min(TOL_MAX_MS, TOL_PCT % of a 16th))
+    @ the limit: the window (tolms)
     push {{r3, r12}}
     mov r0, r2
     bl tolms
@@ -460,7 +466,7 @@ ha_next:
     adds r5, #1
     cmp r5, #11
     blo ha_loop
-    @ 0.19: the chick shown on the hi-hat pads, the same
+    @ the chick shown on the hi-hat pads, the same
     bl chget
     ldrh r1, [r0, #2]
     subs r1, r6, r1
@@ -481,7 +487,7 @@ ha_out:
 
 LAYER = f"""
 lyset:
-    @ (VS, input, velocity): bit 'input' of VS + 45.. set when the hit plays layer B alone, as the stock
+    @ (VS, input, velocity): bit 'input' of V_LAYERB set when the hit plays layer B alone, as the stock
     @ trigger 0x2B518 decides for a card sample: a layer plays when it is present (+0x1D of its record at
     @ *(kit + 4) + 0x6C + 0x88 x input + 0x44 x layer), not failed (+0x1E) and the velocity is within its
     @ range (*(kit + 4) + 0x26 + 4 x input: A min, A max, B min, B max). Built-in samples: layer A.
@@ -505,12 +511,12 @@ lyset:
     cbz r0, ly_set
     add.w r1, r0, #0x26
     add.w r1, r1, r6, lsl #2
-    movs r2, #0x88
+    movs r2, #{LAYER_REC}
     mla r0, r6, r2, r0
-    adds r0, #0x6c
-    ldrb r2, [r0, #0x1e]
+    adds r0, #{LAYERS}
+    ldrb r2, [r0, #{LAYER_BAD}]
     cbnz r2, ly_b
-    ldrb r2, [r0, #0x1d]
+    ldrb r2, [r0, #{LAYER_ON}]
     cmp r2, #1
     bne ly_b
     ldrb r2, [r1]
@@ -520,9 +526,9 @@ lyset:
     cmp r2, r7
     bge ly_set
 ly_b:
-    ldrb.w r2, [r0, #0x62]
+    ldrb.w r2, [r0, #{LAYER_B + LAYER_BAD}]
     cbnz r2, ly_set
-    ldrb.w r2, [r0, #0x61]
+    ldrb.w r2, [r0, #{LAYER_B + LAYER_ON}]
     cmp r2, #1
     bne ly_set
     ldrb r2, [r1, #2]
@@ -534,7 +540,7 @@ ly_b:
     movs r4, #1
 ly_set:
     lsrs r1, r6, #3
-    adds r1, #45
+    adds r1, #{V_LAYERB}
     ldrb r2, [r5, r1]
     and r3, r6, #7
     movs r0, #1
@@ -549,7 +555,7 @@ ly_set:
 
 CURVE = f"""
 vcstep:
-    @ 0.18: a short Up+Down: the next velocity curve (VCURVES, wrapping). Changes r0, r1
+    @ a short Up+Down: the next velocity curve (VCURVES, wrapping). Changes r0, r1
     push {{lr}}
     bl trget
     ldrb.w r1, [r0, #{VC}]
@@ -561,7 +567,7 @@ vcstep:
     pop {{pc}}
 
 vcget:
-    @ 0.18: -> r0 the velocity curve, 0..len(VCURVES) - 1 (TR + VC). Only r0 changes
+    @ -> r0 the velocity curve, 0..len(VCURVES) - 1 (TR + VC). Only r0 changes
     push {{lr}}
     bl trget
     ldrb.w r0, [r0, #{VC}]

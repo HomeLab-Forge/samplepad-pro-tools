@@ -1,12 +1,12 @@
 """The pan mirror: each input's pan negated on its way to the sound engine, the kit's bytes untouched."""
 from .asm import mov32
-from .stock import ENGSEND, KITP, NIN, PANTAB, VOICETAB
+from .stock import ENGSEND, KITP, KIT_LOAD, NIN, PANTAB, VOICETAB
 from .state import PM, PMMAGIC
 from .protocol import TAG_MIRROR
 
 PAN_MIRROR = f"""
 pmget:
-    @ 0.8: r0 = PM; a state without PMMAGIC (power-on garbage, or cleared by the banner) is cleared: mirror off,
+    @ r0 = PM; a state without PMMAGIC (power-on garbage, or cleared by the banner) is cleared: mirror off,
     @ nothing to send. Only r0 changes
     push {{r1, r2, lr}}
     {mov32('r0', PM)}
@@ -23,7 +23,7 @@ pg_out:
     pop {{r1, r2, pc}}
 
 pmon:
-    @ 0.8: r0 = 1 while the mirror is on, else 0. Only r0 changes
+    @ r0 = 1 while the mirror is on, else 0. Only r0 changes
     push {{lr}}
     bl pmget
     ldrb r0, [r0, #4]
@@ -31,15 +31,15 @@ pmon:
     pop {{pc}}
 
 pan0:
-    @ 0.8: in place of the stock's `ldrsb.w r0, [r0, #3]` (0x2922C): the input's pan, negated while the mirror is on
+    @ in place of the stock's `ldrsb.w r0, [r0, #3]` (0x2922C): the input's pan, negated while the mirror is on
     ldrsb.w r0, [r0, #3]
     b pmneg
 pan6:
-    @ 0.8: 0x28A8E, `ldrsb.w r0, [r6, #3]`
+    @ 0x28A8E, `ldrsb.w r0, [r6, #3]`
     ldrsb.w r0, [r6, #3]
     b pmneg
 pan5:
-    @ 0.8: 0x2A346, `ldrsb.w r0, [r5, #3]`
+    @ 0x2A346, `ldrsb.w r0, [r5, #3]`
     ldrsb.w r0, [r5, #3]
 pmneg:
     @ r0 = -r0 while the mirror is on (garbage state: off). Only r0, r1 and ip change (each site loads r1 next) and the
@@ -57,7 +57,7 @@ pn_out:
     bx lr
 
 pmswitch:
-    @ 0.8: (source 0 the hotkey, 1 SysEx) the mirror switches, m(on, source) is logged and the kit's pans are to be
+    @ (source 0 the hotkey, 1 SysEx) the mirror switches, m(on, source) is logged and the kit's pans are to be
     @ sent again (pmsend, on this and the next passes)
     push {{r4, r5, r6, lr}}
     mov r5, r0
@@ -75,7 +75,7 @@ pmswitch:
     pop {{r4, r5, r6, pc}}
 
 pmsend:
-    @ 0.8, every vloop pass: after a switch, once a kit is there and not loading, each input's pan goes to the sound
+    @ every vloop pass: after a switch, once a kit is there and not loading, each input's pan goes to the sound
     @ engine as the stock pan edit sends it (0x291FA: F4 [0x20, voice, 2, PANTAB[4 + pan]] F7), the pan negated while
     @ the mirror is on, from the kit's own bytes. A kit that loads meanwhile sends its block through the pan hooks
     push {{r4, r5, r6, r7, r8, lr}}
@@ -86,7 +86,7 @@ pmsend:
     {mov32('r6', KITP)}
     ldr r6, [r6]
     cbz r6, ps_out
-    ldrb r0, [r6, #8]
+    ldrb r0, [r6, #{KIT_LOAD}]
     cmp r0, #2
     beq ps_out
     ldr r6, [r6]

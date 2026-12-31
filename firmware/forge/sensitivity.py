@@ -6,7 +6,7 @@ from .tuning import SBOOST
 
 SCAN_TABLE = f"""
 sbsync:
-    @ 0.3V: SARR[channel] = the table's sensitivity (SENSTAB + 8 x channel + 1), plus SBOOST at most SMAX while
+    @ SARR[channel] = the table's sensitivity (SENSTAB + 8 x channel + 1), plus SBOOST at most SMAX while
     @ the boost is on and the value is a level (14..28); the scan reads SARR, the stock screens and the
     @ save path the table, which is never written here
     push {{r4, lr}}
@@ -36,7 +36,7 @@ sb_st:
 
 HOME_FIELD = f"""
 senstext:
-    @ 0.3Z: replaces the 'bl 0x10D0A' of the home screen's SENS field (SENSTEXT in 0x11590: x, right edge, y, r3 =
+    @ in place of the bl TEXT of the home screen's SENS field (SENSTEXT in 0x11590: x, right edge, y, r3 =
     @ 'SENS: 0n' on the caller's stack, n = (table - 12) / 2). While the boost is on and n is a level (1..8) it
     @ draws n + 3 at most 8 and a '+' after it; the table, the edits (0x17A64 and its siblings) and the save read
     @ the table and never this text. Otherwise the cell after the number is drawn blank, not inverted, so a '+'

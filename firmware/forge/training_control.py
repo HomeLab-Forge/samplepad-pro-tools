@@ -2,10 +2,10 @@
 from .asm import mov32, udiv
 from .stock import KEYS, K_DOWN, K_LEFT, K_RIGHT, METRO, METROSTART, METROSTOP, TEMPO
 from .state import (
-    CHK, S_CUR, S_NOACC, S_NOPULSE, S_NOTES, S_WIN, TR, TRCLR, TRCLR11, TRMAGIC, T_BAR, T_BEAT, T_BEATS, T_BM,
-    T_BPMLO, T_CLK, T_CUR, T_DR, T_ELINE, T_ERR, T_FM, T_FVN, T_FVT, T_GRID, T_GUIDE, T_HOLD, T_HQ, T_HR, T_HW,
-    T_LASTP, T_LES, T_MCUR, T_MODE, T_N, T_NAME, T_NBARS, T_NSTEPS, T_PASS, T_RE, T_SMET, T_SPB, T_STEMPO, T_STRK,
-    T_TOT, T_TPRESS, T_WAIT, T_WMASK, T_WPOS, VS2, W_GRID)
+    CHK, H_CLICK, S_CUR, S_NOACC, S_NOPULSE, S_NOTES, S_WIN, TR, TRCLR, TRCLR11, TRMAGIC, T_BAR, T_BEAT, T_BEATS,
+    T_BM, T_BPMLO, T_CLK, T_CUR, T_DR, T_ELINE, T_ERR, T_FM, T_FVN, T_FVT, T_GRID, T_GUIDE, T_HOLD, T_HQ, T_HR,
+    T_HW, T_LASTP, T_LES, T_MCUR, T_MODE, T_N, T_NAME, T_NBARS, T_NSTEPS, T_PASS, T_RE, T_SMET, T_SPB, T_STEMPO,
+    T_STRK, T_TOT, T_TPRESS, T_WAIT, T_WMASK, T_WPOS, VS2, V_LATCH, V_ON, V_REDRAW, W_GRID)
 from .tuning import LKLONG, WINS, W_GENTLE
 from .layout import MNOTES
 from .lessondata import MDEMO, MHELP, MSET
@@ -13,7 +13,7 @@ from .protocol import TAG_TRAIN
 
 CONTROL = f"""
 trget:
-    @ 0.9: r0 = TR; a state without TRMAGIC (power-on garbage, or the banner's clear) is cleared: training off,
+    @ r0 = TR; a state without TRMAGIC (power-on garbage, or the banner's clear) is cleared: training off,
     @ no lesson, no press. Only r0 changes
     push {{r1, r2, lr}}
     {mov32('r0', TR)}
@@ -34,14 +34,14 @@ t9g_z:
     blo t9g_z
     movs r1, #0xFF
     strb r1, [r0, #{T_LES}]
-    @ 0.13: the beat pulse and the louder 1 off at power-on (their off flags set), as the drop-out. 0.16: the window
-    @ GENTLE (0.11 to 0.15: EASY)
+    @ the beat pulse and the louder 1 off at power-on (their off flags set), as the drop-out; the window
+    @ GENTLE
     movs r1, #1
     strb.w r1, [r0, #{S_NOPULSE}]
     strb.w r1, [r0, #{S_NOACC}]
     movs r1, #{W_GENTLE}
     strb.w r1, [r0, #{S_WIN}]
-    @ 0.19: no chick shown
+    @ no chick shown
     {mov32('r2', CHK)}
     movs r1, #0
     str r1, [r2]
@@ -50,7 +50,7 @@ t9g_out:
     pop {{r1, r2, pc}}
 
 trpoll:
-    @ 0.9: once a vloop pass. Left + Down physically down (KEYS bits 3 and 1), after they were seen not both down:
+    @ once a vloop pass. Left + Down physically down (KEYS bits 3 and 1), after they were seen not both down:
     @ a press begins (now() in T_TPRESS); held LKLONG ticks, training starts or stops, once per press
     push {{r4, lr}}
     bl trget
@@ -96,17 +96,17 @@ t9p_out:
     pop {{r4, pc}}
 
 trview:
-    @ 0.9: the play view on, redrawn, and the latch set so the keys still held do nothing until they are let go
+    @ the play view on, redrawn, and the latch set so the keys still held do nothing until they are let go
     push {{lr}}
     bl vsget
     movs r1, #1
-    strb r1, [r0, #4]
-    strb r1, [r0, #5]
-    strb r1, [r0, #7]
+    strb r1, [r0, #{V_ON}]
+    strb r1, [r0, #{V_LATCH}]
+    strb r1, [r0, #{V_REDRAW}]
     pop {{pc}}
 
 trmet:
-    @ 0.9: (0 / 1) the metronome off or on, through its page's SWITCH routines, when it is not already
+    @ (0 / 1) the metronome off or on, through its page's SWITCH routines, when it is not already
     push {{r4, lr}}
     mov r4, r0
     {mov32('r0', METRO)}
@@ -126,7 +126,7 @@ t9m_out:
     pop {{r4, pc}}
 
 trenter:
-    @ 0.9: training starts: the metronome and tempo kept to put back, the lesson list read, the list screen
+    @ training starts: the metronome and tempo kept to put back, the lesson list read, the list screen
     push {{r4, lr}}
     bl trget
     mov r4, r0
@@ -142,7 +142,7 @@ trenter:
     strh r0, [r4, #{T_STEMPO}]
     movs r0, #1
     strb r0, [r4, #{T_MODE}]
-    @ 0.9A: its fields after the list (not in the cleared state) from zero (0.11: up to its own, which stay)
+    @ its fields after the list (not in the cleared state) from zero, up to the settings, which stay
     add.w r1, r4, #{T_STRK}
     movs r0, #0
     movs r2, #{(T_DR - T_STRK) // 4}
@@ -165,8 +165,8 @@ t9e_z:
     pop {{r4, pc}}
 
 trexit:
-    @ 0.9: training stops: guide off, the tempo and the metronome as they were before, the normal play view
-    @ (0.9A: the demo's notes off)
+    @ training stops: guide off, the tempo and the metronome as they were before, the normal play view,
+    @ the demo's notes off
     push {{r4, lr}}
     bl troff
     bl trget
@@ -189,7 +189,7 @@ trexit:
     pop {{r4, pc}}
 
 trkey:
-    @ 0.9: from vkey (r1 type, r2 key, r3 key held; r1..r3 kept) -> r0 1: the event is ours, swallow it. On the list,
+    @ from vkey (r1 type, r2 key, r3 key held; r1..r3 kept) -> r0 1: the event is ours, swallow it. On the list,
     @ demo and mode screens every event is ours and a click (or repeat) acts; while a lesson runs only Left + Down
     @ (no grid toggle during training)
     push {{r1, r2, r3, r4, r5, lr}}
@@ -237,7 +237,7 @@ t9k_l2:
     bl trpick
     b t9k_sw
 t9k_m2:
-    @ 0.9A: the mode screen (2 while the demo plays, 3): Left back to the list (the demo stops, the metronome as it
+    @ the mode screen (2 while the demo plays, 3): Left back to the list (the demo stops, the metronome as it
     @ was), Up / Down the entry, Right starts it (DEMO: the demo again)
     cmp r2, #{K_LEFT}
     bne t9k_m2r
@@ -253,7 +253,7 @@ t9k_m2r:
     bne t9k_m3u
     cmp r0, #{MDEMO}
     beq t9k_dm
-    @ 0.17: NOTES: the next value (as written, 1/4, 1/8, 1/16, as written), the demo again in it (trdemo, trnotes)
+    @ NOTES: the next value (as written, 1/4, 1/8, 1/16, as written), the demo again in it (trdemo, trnotes)
     cmp r0, #{MNOTES}
     bne t9k_nh
     ldrb.w r0, [r4, #{S_NOTES}]
@@ -262,7 +262,7 @@ t9k_m2r:
     strb.w r0, [r4, #{S_NOTES}]
     b t9k_dm
 t9k_nh:
-    @ 0.11: METRONOME HELP: the settings screen (the demo stops, the metronome stays off)
+    @ METRONOME HELP: the settings screen (the demo stops, the metronome stays off)
     cmp r0, #{MHELP}
     bne t9k_st
     bl troff
@@ -294,8 +294,8 @@ t9k_sw:
 t9k_out:
     pop {{r1, r2, r3, r4, r5, pc}}
 t9k_set:
-    @ 0.11: the settings screen: Up / Down the row (S_CUR), Right its next value (the window EASY, NORMAL, TIGHT;
-    @ the others off and on), Left back to the mode screen. 0.16: the window cycles 0..3, so GENTLE (3) to EASY
+    @ the settings screen: Up / Down the row (S_CUR), Right its next value (the window EASY, NORMAL, TIGHT;
+    @ the others off and on), Left back to the mode screen. The window cycles 0..3, so GENTLE (3) to EASY
     add.w r3, r4, #{S_WIN}
     ldrb r0, [r3, #{S_CUR - S_WIN}]
     cmp r2, #{K_LEFT}
@@ -334,7 +334,7 @@ t9k_sbk:
     b t9k_sw
 
 trpick:
-    @ 0.9: Right on the list: the lesson is read; good, the mode screen and its demo (0.9A), else its error shows
+    @ Right on the list: the lesson is read; good, the mode screen and its demo, else its error shows
     push {{r4, lr}}
     bl trget
     mov r4, r0
@@ -360,7 +360,7 @@ t9pk_out:
     pop {{r4, pc}}
 
 trdemo:
-    @ 0.9A: the demo from its first step, on the mode screen (2): the demo's notes off, the metronome off, its own
+    @ the demo from its first step, on the mode screen (2): the demo's notes off, the metronome off, its own
     @ clock from now (trtick)
     push {{r4, lr}}
     bl troff
@@ -378,7 +378,7 @@ trdemo:
     pop {{r4, pc}}
 
 trstart:
-    @ 0.9: (the kind: 0 guided, 1 wait for me; 0.9A: 2 graduation, 3 free) the run of the lesson read: the grid with
+    @ (the kind: 0 guided, 1 wait for me, 2 graduation, 3 free) the run of the lesson read: the grid with
     @ the target mark, the guide, the counters
     push {{r4, lr}}
     mov r4, r0
@@ -400,7 +400,7 @@ trstart:
     pop {{r4, pc}}
 
 trgo:
-    @ 0.9: the lesson's start tempo, the metronome on, the clock and counters from the start. 0.17: the steps as
+    @ the lesson's start tempo, the metronome on, the clock and counters from the start, the steps as
     @ NOTES has them (trnotes)
     push {{r4, lr}}
     bl trnotes
@@ -410,7 +410,7 @@ trgo:
     bl settempo
     movs r0, #1
     bl trmet
-    {mov32('r0', VS2 + 56)}
+    {mov32('r0', VS2 + H_CLICK)}
     ldr r0, [r0]
     str r0, [r4, #{T_CLK}]
     movw r0, #0x8000
@@ -437,14 +437,14 @@ trgo:
     str r0, [r1, #{T_DR + 4 - T_STRK}]
     movs r0, #255
     strb r0, [r4, #{T_WPOS}]
-    @ 0.11: the bar count from the next bar (the count-in's bar is 0, the lesson's first 1)
+    @ the bar count from the next bar (the count-in's bar is 0, the lesson's first 1)
     strb.w r0, [r4, #{T_BAR}]
     ldrb r0, [r4, #{T_HW}]
     strb r0, [r4, #{T_HR}]
     pop {{r4, pc}}
 
 trnotes:
-    @ 0.17: the lesson's steps as the NOTES setting (S_NOTES) has them: as written (0) its GRID (W_GRID) a bar; 1/4,
+    @ the lesson's steps as the NOTES setting (S_NOTES) has them: as written (0) its GRID (W_GRID) a bar; 1/4,
     @ 1/8, 1/16 (1..3) 1, 2, 4 steps a beat, so beats << (n - 1) a bar. T_GRID and T_SPB from that; T_NBARS the bars
     @ until the lesson and the bar line start together again: T_NSTEPS / gcd(T_NSTEPS, T_GRID) (as written: the
     @ lesson's bars). Nothing without a lesson. r0..r3 change
@@ -477,9 +477,8 @@ t9q_out:
     pop {{r4, pc}}
 
 trexp:
-    @ 0.17: (bar, 0-based) -> r0 the notes it expects: the roles with a note on each of its T_GRID steps, the lesson
-    @ looped (tridx). 0.9 to 0.16 counted them at load into T_BEXP, which a bar of another length cannot use.
-    @ r1..r3 change
+    @ (bar, 0-based) -> r0 the notes it expects: the roles with a note on each of its T_GRID steps, the lesson
+    @ looped (tridx). r1..r3 change
     push {{r4, r5, r6, r7, lr}}
     {mov32('r4', TR)}
     ldrb.w r5, [r4, #{T_GRID}]

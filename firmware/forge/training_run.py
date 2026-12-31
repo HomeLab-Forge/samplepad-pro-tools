@@ -2,10 +2,10 @@
 from .asm import mov32, udiv
 from .stock import IRQOFF, IRQON, LDBUSY, LDSTATE, LEDMAP, LEDSET, MIDIFN, NIN, TEMPO, TIMER1, VOICETAB
 from .state import (
-    MAXR, MAXS, MBEAT, S_CUR, S_NOTES, S_WIN, TR, TRMAGIC, T_BEA, T_BEAT, T_BEATS, T_BLA, T_BM, T_BPMHI, T_BWR,
-    T_CELLS, T_CLK, T_CUR, T_DBLF, T_DOFF, T_DR, T_DSIG, T_ERR, T_FM, T_FT, T_FV, T_FVN, T_FVT, T_GRID, T_GUIDE,
-    T_HITS, T_HQ, T_HR, T_HW, T_LASTP, T_LES, T_MCUR, T_MODE, T_N, T_NBARS, T_NHIT, T_NSTEPS, T_PASS, T_RE, T_RM,
-    T_RT, T_SPB, T_STRK, T_TOT, T_WAIT, T_WMASK, T_WPOS, VS2)
+    H_CLICK, MAXR, MAXS, MBEAT, S_CUR, S_NOTES, S_WIN, TR, TRMAGIC, T_BEA, T_BEAT, T_BEATS, T_BLA, T_BM, T_BPMHI,
+    T_BWR, T_CELLS, T_CLK, T_CUR, T_DBLF, T_DOFF, T_DR, T_DSIG, T_ERR, T_FM, T_FT, T_FV, T_FVN, T_FVT, T_GRID,
+    T_GUIDE, T_HITS, T_HQ, T_HR, T_HW, T_LASTP, T_LES, T_MCUR, T_MODE, T_N, T_NBARS, T_NHIT, T_NSTEPS, T_PASS, T_RE,
+    T_RM, T_RT, T_SPB, T_STRK, T_TOT, T_WAIT, T_WMASK, T_WPOS, VS2, V_REDRAW)
 from .tuning import (
     DBL_MS, DEMO_BARS, GRAD_PASS, GRAD_PASS_G, GRAD_STEP, GRAD_UP, GRAD_WRONG_G, GUIDE, TRFLT, TRRES, TRVERD,
     W_GENTLE)
@@ -14,7 +14,7 @@ from .protocol import TAG_TRAIN
 
 RUN = f"""
 trhit:
-    @ 0.9: from velhook in the timer 1 interrupt (input, velocity): while a lesson runs, the hit and its time go into
+    @ from velhook in the timer 1 interrupt (input, velocity): while a lesson runs, the hit and its time go into
     @ the ring trtick reads (8 entries; a full ring drops it)
     push {{r4, r5, lr}}
     mov r5, r0
@@ -42,7 +42,7 @@ t9h_out:
     pop {{r4, r5, pc}}
 
 tridx:
-    @ 0.9: (step, 0 or more) -> r0 the step in the lesson (mod its steps). r1, r2 change
+    @ (step, 0 or more) -> r0 the step in the lesson (mod its steps). r1, r2 change
     {mov32('r1', TR)}
     ldrb.w r1, [r1, #{T_NSTEPS}]
     {udiv('r2', 'r0', 'r1')}
@@ -50,7 +50,7 @@ tridx:
     bx lr
 
 trmsk:
-    @ 0.9: (step in the lesson) -> r0 the roles with a note there (bit = role), r1 the HH cell. r2, r3 kept
+    @ (step in the lesson) -> r0 the roles with a note there (bit = role), r1 the HH cell. r2, r3 kept
     push {{r2, r3, r4, lr}}
     {mov32('r4', TR + T_CELLS)}
     add r4, r0
@@ -72,7 +72,7 @@ t9mk_n:
     pop {{r2, r3, r4, pc}}
 
 trfmap:
-    @ 0.9: (roles) -> r0 the strips they flash: bit 0 Ext1 (E1A, E1B), bit 1 Ext2, bit 2 Kick (KP). r1 changes
+    @ (roles) -> r0 the strips they flash: bit 0 Ext1 (E1A, E1B), bit 1 Ext2, bit 2 Kick (KP). r1 changes
     lsrs r0, r0, #8
     orr r1, r0, r0, lsr #1
     and r1, r1, #1
@@ -82,7 +82,7 @@ trfmap:
     bx lr
 
 trguide:
-    @ 0.9: (roles, HH cell) the guide level for the pads among the roles, 0 for the others; the hi-hat state the tile
+    @ (roles, HH cell) the guide level for the pads among the roles, 0 for the others; the hi-hat state the tile
     @ shows (T_HQ = pedal state + 1) for a cell marked so; open and half-open pulse pad 8's guide
     push {{r4, r5, r6, lr}}
     mov r5, r0
@@ -120,7 +120,7 @@ t9gd_hq:
     pop {{r4, r5, r6, pc}}
 
 trsnd:
-    @ 0.9A: (status, input, velocity) to the input's voice (0x34663) through the stock MIDI-in note callback
+    @ (status, input, velocity) to the input's voice (0x34663) through the stock MIDI-in note callback
     @ (*MIDIFN, 0x1AF2C: into the sound engine's queue), as 0x1C5E4 sends a note in; timer 1 held off around it
     push {{r4, r5, r6, lr}}
     mov r4, r0
@@ -140,7 +140,7 @@ trsnd:
     pop {{r4, r5, r6, pc}}
 
 troff:
-    @ 0.9A: a note off for each input the demo played since the last call (T_DOFF)
+    @ a note off for each input the demo played since the last call (T_DOFF)
     push {{r4, r5, lr}}
     bl trget
     ldr.w r5, [r0, #{T_DOFF}]
@@ -162,8 +162,8 @@ t9o_n:
     pop {{r4, r5, pc}}
 
 trnote:
-    @ 0.9: (input, velocity) plays it as a MIDI note in does (0x1C5E4; 0.9A: the sound, which 0.9 left out): note on
-    @ to the input's voice (trsnd), and the pad lit as 0x1C5E4 lights it (0.9A: the hi-hat lights pad 8); the input
+    @ (input, velocity) plays it as a MIDI note in does (0x1C5E4): note on
+    @ to the input's voice (trsnd), and the pad lit as 0x1C5E4 lights it (the hi-hat lights pad 8); the input
     @ noted for its note off (troff). Nothing while anything loads
     push {{r4, r5, lr}}
     mov r4, r0
@@ -203,8 +203,8 @@ t9n_out:
     pop {{r4, r5, pc}}
 
 trplay:
-    @ 0.9: (step in the lesson) the demo plays every note of it: the role's input (HH: 12 + its pedal state), the
-    @ velocity of its dynamic (0.9A: the last step's notes off first)
+    @ (step in the lesson) the demo plays every note of it: the role's input (HH: 12 + its pedal state), the
+    @ velocity of its dynamic, the last step's notes off first
     push {{r4, r5, r6, lr}}
     {mov32('r4', TR + T_CELLS)}
     add r4, r0
@@ -231,9 +231,9 @@ t9pl_n:
     pop {{r4, r5, r6, pc}}
 
 trbar:
-    @ 0.9: (the bar just ended, 0-based) its result into T_RM / T_RE for the kit cell (on time, capped at the notes
+    @ (the bar just ended, 0-based) its result into T_RM / T_RE for the kit cell (on time, capped at the notes
     @ expected), the totals, t(5, matched | expected << 8); the bar counters start again. Not in wait for me.
-    @ 0.9A: graduation's tempo steps (trgrad)
+    @ graduation's tempo steps (trgrad)
     push {{r4, r5, r6, lr}}
     mov r5, r0
     bl trget
@@ -278,7 +278,7 @@ t9b_t:
     movs r1, #5
     movs r0, #{TAG_TRAIN}
     bl log
-    @ 0.11: the bar's drift for the kit cell
+    @ the bar's drift for the kit cell
     add.w r0, r4, #{T_DR}
     bl drclose
     bl trgrad
@@ -288,11 +288,11 @@ t9b_clr:
     pop {{r4, r5, r6, pc}}
 
 trgrad:
-    @ 0.9A graduation (kind 2), at a bar's end (its result in T_RM / T_RE, its wrong hits in T_BWR): the bar passes
-    @ with at least GRAD_PASS % of its notes on time and wrong hits at most GRAD_WRONG % of them (0.16: GENTLE
+    @ graduation (kind 2), at a bar's end (its result in T_RM / T_RE, its wrong hits in T_BWR): the bar passes
+    @ with at least GRAD_PASS % of its notes on time and wrong hits at most GRAD_WRONG % of them (GENTLE
     @ GRAD_PASS_G %, GRAD_WRONG_G %). GRAD_UP passing bars in a row: the tempo GRAD_STEP up, to the goal; there, the
-    @ lesson passed (T_PASS, t(7, lesson)). A tempo step logs t(8, tempo). 0.16: a bar that fails only starts the
-    @ count again: the tempo never goes down (0.9A to 0.15: 2 bars under 60 %, 5 BPM down), T_LOW stays 0
+    @ lesson passed (T_PASS, t(7, lesson)). A tempo step logs t(8, tempo). A bar that fails only starts the
+    @ count again: the tempo never goes down, T_LOW stays 0
     push {{r4, r5, r6, lr}}
     bl trget
     mov r4, r0
@@ -328,8 +328,8 @@ trgrad:
     ldrh.w r1, [r4, #{T_BPMHI}]
     cmp r0, r1
     blo t9r_up
-    @ 0.11: passed (1) with the window NORMAL or TIGHT, t(7, lesson); the goal reached in EASY (2), t(9, lesson).
-    @ 0.16: GENTLE as EASY
+    @ passed (1) with the window NORMAL or TIGHT, t(7, lesson); the goal reached in EASY (2), t(9, lesson).
+    @ GENTLE as EASY
     ldrb.w r0, [r4, #{T_PASS}]
     cmp r0, #1
     beq t9r_out
@@ -368,8 +368,8 @@ t9r_out:
     pop {{r4, r5, r6, pc}}
 
 trtick:
-    @ 0.9: once a vloop pass while training. The demo and the guided run follow the metronome's beat clicks (VS2 + 56,
-    @ 0.4A): the first click sets the beat from the metronome's (MBEAT) so the lesson's bar starts on its bar, a
+    @ once a vloop pass while training. The demo and the guided run follow the metronome's beat clicks (H_CLICK):
+    @ the first click sets the beat from the metronome's (MBEAT) so the lesson's bar starts on its bar, a
     @ count-in first; each click is the next beat, looping the lesson. The step is the beat x steps per beat plus the
     @ part of a beat since the click. A new step: the demo plays it; the guided run flashes the Kick / Ext tiles of
     @ its notes. Hits from the ring are matched to the nearest step; the guide shows the next step with notes, up to a
@@ -393,7 +393,7 @@ t9t_go:
     ldrb.w r9, [r4, #{T_SPB}]
     cmp r5, #2
     bne t9t_clk
-    @ 0.9A: the demo keeps its own clock at the lesson's goal tempo (the metronome is off): the step is the time since
+    @ the demo keeps its own clock at the lesson's goal tempo (the metronome is off): the step is the time since
     @ it began x steps per beat / the beat's ticks; at least DEMO_BARS bars and twice through the lesson, then its
     @ notes off and the mode screen stays (3)
     ldrh.w r0, [r4, #{T_BPMHI}]
@@ -422,7 +422,7 @@ t9t_dgo:
     movs r6, #0
     b t9t_hits
 t9t_clk:
-    {mov32('r0', VS2 + 56)}
+    {mov32('r0', VS2 + H_CLICK)}
     ldr r0, [r0]
     ldr r1, [r4, #{T_CLK}]
     cmp r0, r1
@@ -431,9 +431,9 @@ t9t_clk:
     add.w r0, r6, #0x8000
     cbnz r0, t9t_inc
     @ the first click: the metronome's beat in its bar (its beats when it accents and is 1..9, else 4), the beat
-    @ that many before the lesson's first (a count-in to the metronome's next bar). 0.11: off the bar's first beat,
-    @ a whole bar more, so the count-in has a full bar. 0.12: in the metronome's beats (0.11 took the lesson's, so with
-    @ another time signature the lesson did not start on the metronome's 1, and in 9/16 from beat 9 had no count-in)
+    @ that many before the lesson's first (a count-in to the metronome's next bar); off the bar's first beat, a
+    @ whole bar more, so the count-in has a full bar. In the metronome's beats, not the lesson's: with another time
+    @ signature the lesson must still start on the metronome's 1
     bl nbeats
     {mov32('r2', MBEAT)}
     ldrb r2, [r2]
@@ -492,7 +492,7 @@ t9t_hits:
     strb r0, [r4, #{T_HR}]
     cmp r5, #4
     bne t9t_hits
-    @ 0.9A: hits the scorer took (train state)
+    @ hits the scorer took (train state)
     ldrh.w r1, [r4, #{T_NHIT}]
     adds r1, #1
     strh.w r1, [r4, #{T_NHIT}]
@@ -505,7 +505,7 @@ t9t_hits:
     movs r0, #7
 t9t_role:
     mov r8, r0
-    @ 0.16: a double hit (trdbl) is taken, not scored: no wrong, no extra note, no verdict, no drift
+    @ a double hit (trdbl) is taken, not scored: no wrong, no extra note, no verdict, no drift
     mov r0, r2
     mov r1, r11
     mov r2, r9
@@ -532,10 +532,10 @@ t9t_role:
     {udiv('r1', 'r1', 'r2')}
     mls r7, r1, r11, r7
     subs r1, r1, r0
-    @ 0.12A: a hit nearest the next bar's first step, before that bar's first click (early, by up to half a step),
-    @ waits in the ring for the click, so it counts in its own bar: 0.9 to 0.12 counted it in the bar before (capped
-    @ there), and its bar lost it (a bar's first notes played early: 11/13, so graduation never stepped). Not past 2
-    @ beats after the last click (the metronome stopped)
+    @ a hit nearest the next bar's first step, before that bar's first click (early, by up to half a step),
+    @ waits in the ring for the click, so it counts in its own bar, not capped in the bar before (else a bar whose
+    @ first notes are played early loses them, and graduation never steps). Not past 2 beats after the last click (the
+    @ metronome stopped)
     cmp r1, r9
     blt t9t_nd
     cmp r6, #0
@@ -571,7 +571,7 @@ t9t_nd:
     add r0, r4
     ldrb.w r0, [r0, #{T_CELLS}]
     cbz r0, t9t_wrong
-    @ in time within the window, as 0.4A (0.11: tolms, by the setting); else early or late. 0.11: into the drift
+    @ in time within the window (tolms); else early or late. And into the drift
     {mov32('r0', TEMPO)}
     ldrh r0, [r0]
     bl tolms
@@ -606,7 +606,7 @@ t9t_cnt:
     ldrb r0, [r4, r1]
     adds r0, #1
     strb r0, [r4, r1]
-    @ 0.9A free play: the verdict (1 in time, 2 early, 3 late, 4 wrong) for the hit's slot: the pad of its role, Ext1
+    @ free play: the verdict (1 in time, 2 early, 3 late, 4 wrong) for the hit's slot: the pad of its role, Ext1
     @ (E1A, E1B), Ext2, Kick
     ldrb r0, [r4, #{T_WAIT}]
     cmp r0, #{K_FREE}
@@ -742,7 +742,7 @@ t9t_disp:
     mov r6, r0
     bl now
     mov r7, r0
-    @ 0.9A free play: the verdicts (a count of them) and whether they still show
+    @ free play: the verdicts (a count of them) and whether they still show
     cmp r5, #4
     bne t9t_nofv
     ldrb r1, [r4, #{T_WAIT}]
@@ -771,7 +771,7 @@ t9t_noph:
     it lo
     orrlo r6, r6, #0x40000000
 t9t_nores:
-    @ 0.11: the count-in's beat, the settings and the settings screen's row
+    @ the count-in's beat, the settings and the settings screen's row
     ldrsh.w r1, [r4, #{T_BEAT}]
     cmp r1, #0
     it lt
@@ -788,12 +788,12 @@ t9t_nores:
     str r6, [r4, #{T_DSIG}]
     bl vsget
     movs r1, #1
-    strb r1, [r0, #7]
+    strb r1, [r0, #{V_REDRAW}]
 t9t_out:
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 
 trdbl:
-    @ 0.16: (the ring entry being scored, beat ticks, steps per beat) -> r0 1 when it is a double: another entry the
+    @ (the ring entry being scored, beat ticks, steps per beat) -> r0 1 when it is a double: another entry the
     @ scorer took and scored (T_DBLF clear) on the same role, at most min(DBL_MS, a third of the lesson's step)
     @ before it. The entry's T_DBLF is set to the answer. Entries not read yet are later (the difference wraps past
     @ the limit), and the ring writer (trhit) never writes T_DBLF. r1..r3 change
@@ -834,7 +834,7 @@ t9d_n:
     pop {{r4, r5, r6, r7, pc}}
 
 trrole:
-    @ 0.16: (input) -> r0 its training role as trtick takes it: inputs 0..11 themselves, the hi-hat 12..14 HH (7),
+    @ (input) -> r0 its training role as trtick takes it: inputs 0..11 themselves, the hi-hat 12..14 HH (7),
     @ the pedal and the splash 0xFF. Only r0 changes
     cmp r0, #12
     blo t9o_out
@@ -846,7 +846,7 @@ t9o_out:
     bx lr
 
 trglev:
-    @ 0.9: from ledtick (level r0, pad r3) -> r0 the larger of it and the pad's guide level. r1..r3 kept
+    @ from ledtick (level r0, pad r3) -> r0 the larger of it and the pad's guide level. r1..r3 kept
     push {{r1, r2, r3, lr}}
     mov r1, r0
     bl trget
@@ -855,7 +855,7 @@ trglev:
     cmp r0, r1
     it lo
     movlo r0, r1
-    @ 0.11: a pad neither a hit nor the guide lights: the beat pulse
+    @ a pad neither a hit nor the guide lights: the beat pulse
     cbnz r0, t9gl_out
     bl mpulse
 t9gl_out:

@@ -6,7 +6,7 @@ from .protocol import ST_LEN
 
 INPUT = f"""
 usbrx:
-    @ 0.6: in place of the bl of the stock USB MIDI parser (r0 its record, r1 the byte ring, r2 the write index, r3
+    @ in place of the bl of the stock USB MIDI parser (r0 its record, r1 the byte ring, r2 the write index, r3
     @ the read index): every byte it is about to take goes to mxbyte first (the main loop fills and drains this ring,
     @ so it holds still), then the stock parser takes them as before
     push {{r0, r1, r2, r3, r4, r5, r6, lr}}
@@ -28,7 +28,7 @@ ur_go:
     pop {{r4, r5, r6, pc}}
 
 dinrx:
-    @ 0.6: in place of the bl of the stock 5-pin MIDI In parser (it runs until the UART ring is empty, while the UART
+    @ in place of the bl of the stock 5-pin MIDI In parser (it runs until the UART ring is empty, while the UART
     @ interrupt may still add to it): after it, the bytes it took (read index before to after) go to mxbyte
     push {{r4, r5, r6, lr}}
     {mov32('r4', DINRING)}
@@ -50,7 +50,7 @@ dr_out:
     pop {{r4, r5, r6, pc}}
 
 mxbyte:
-    @ 0.6: (source 0 USB / 1 5-pin, byte), main loop. F0 starts a message; the next two must be 7D 43 or it is not
+    @ (source 0 USB / 1 5-pin, byte), main loop. F0 starts a message; the next two must be 7D 43 or it is not
     @ ours and is ignored; F7 ends it and mxexec runs it. Another status byte drops it. More than PMAX bytes: the reply is
     @ a NAK (length) at its F7. Realtime bytes (F8..FF) pass through a message; with the transport flag on, FA and FB
     @ start the metronome and FC stops it

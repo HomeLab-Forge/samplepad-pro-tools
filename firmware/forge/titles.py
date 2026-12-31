@@ -7,7 +7,7 @@ from .roles import BROLES_BIN, RNAMES_BIN, RNAME_AT, ROLES_BIN
 
 TITLES = f"""
 title:
-    @ 0.19: (input 0..7, 8 Ext 1 or 10 Ext 2, left x, y): a tile's title: 'P1 ' .. 'P8 ', 'E1 ', 'E2 ' and the role of what
+    @ (input 0..7, 8 Ext 1 or 10 Ext 2, left x, y): a tile's title: 'P1 ' .. 'P8 ', 'E1 ', 'E2 ' and the role of what
     @ it plays (rolep; an Ext without a sample 'N/A', a pad its prefix alone), cut from the end to TITLEW px. It depends on the
     @ kit alone: not on the zone, layer or hi-hat location hit last, nor on the width of the field to its right
     push {{r4, r5, r6, r7, lr}}
@@ -62,7 +62,7 @@ tt_fit:
     pop {{r4, r5, r6, r7, pc}}
 
 hatin:
-    @ 0.19: (input) -> r0 non-zero when it is a hi-hat trigger: in HAT mode, or its role reads Hi-Hat
+    @ (input) -> r0 non-zero when it is a hi-hat trigger: in HAT mode, or its role reads Hi-Hat
     push {{lr}}
     bl rolep
     adr r1, rnames
@@ -76,7 +76,7 @@ rolep:
     @ (input) -> r0 the name of what it plays (0 none), r1 non-zero when the name ends at a '_' too. A card sample named
     @ <KIT>_<CODE>_<A|B>: the role for CODE from the table below (the code itself when it is not there, the whole name
     @ when it has no '_'). A built-in sample: its role by a pattern in the stock name (the record at 0x35088), else that
-    @ name. 0.19: an input in HAT mode: Hi-Hat, whichever location the pedal picks
+    @ name. An input in HAT mode: Hi-Hat, whichever location the pedal picks
     push {{r4, r5, r6, lr}}
     mov r4, r0
     bl inrec
@@ -95,7 +95,7 @@ rolep:
     cmp r0, #0
     beq pr_none
     cbz r6, pr_bi
-    @ 0.3Z: a card input with neither layer present (+0x1D of both layer records, set from the file's 0x80 / 0xA0
+    @ a card input with neither layer present (+0x1D of both layer records, set from the file's 0x80 / 0xA0
     @ being 0xAA) reads N/A instead of a name
     mov r0, r4
     bl lweight
@@ -136,7 +136,7 @@ pr_tl:
     adds r0, #4
     b pr_tl
 pr_bi:
-    @ 0.3U: a built-in name: the role of the first BROLES pattern found in it, else the name
+    @ a built-in name: the role of the first BROLES pattern found in it, else the name
     adr r0, broles
 pr_bl:
     ldrb r1, [r0]

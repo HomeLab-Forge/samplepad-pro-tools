@@ -9,7 +9,7 @@ from .lessondata import (
 
 LESSONS = f"""
 trrd:
-    @ 0.19A: (first cluster, bytes): a file into BUF, 512 bytes at a time -> r0 0 or the read error, r1 the bytes read
+    @ (first cluster, bytes): a file into BUF, 512 bytes at a time -> r0 0 or the read error, r1 the bytes read
     push {{r4, r5, r6, lr}}
     sub sp, #8
     mov r5, r0
@@ -36,7 +36,7 @@ t9rd_out:
     pop {{r4, r5, r6, pc}}
 
 trscan:
-    @ 0.9: the lesson list: the KITS/TRAIN folder (its cluster from the KITS scan, capture) read as a file, up to
+    @ the lesson list: the KITS/TRAIN folder (its cluster from the KITS scan, capture) read as a file, up to
     @ TRDIRB bytes; each .TXT file (not deleted, not a folder, label or long-name entry) up to MAXL, sorted by
     @ its 8.3 name, then each one read and checked (trload) for its name and whether it is good. T_ERR = E_NOLES
     @ when there is none. r4 = TR + T_TCM: the folder, then T_LIST at + 8
@@ -172,7 +172,7 @@ t9c_les:
     strb r0, [r4, #{T_ERR}]
     pop {{r4, r5, r6, r7, pc}}
 trsp:
-    @ 0.9: r7 past spaces and tabs (r0 the next character)
+    @ r7 past spaces and tabs (r0 the next character)
     ldrb r0, [r7]
     cmp r0, #0x20
     beq t9sp_1
@@ -185,7 +185,7 @@ t9sp_out:
     bx lr
 
 trtok:
-    @ 0.9: r7 -> r0 the word of up to 4 letters and digits there, letters upper case, packed little-endian; a longer
+    @ r7 -> r0 the word of up to 4 letters and digits there, letters upper case, packed little-endian; a longer
     @ one is -1, none 0. r7 past it; r1..r3 kept
     push {{r1, r2, r3, lr}}
     movs r0, #0
@@ -214,7 +214,7 @@ t9tk_out:
     pop {{r1, r2, r3, pc}}
 
 trnum:
-    @ 0.9: r7 -> r0 the decimal number there, r1 its digits; r7 past it
+    @ r7 -> r0 the decimal number there, r1 its digits; r7 past it
     push {{r2, r3, lr}}
     movs r0, #0
     movs r1, #0
@@ -232,10 +232,10 @@ t9nm_out:
     pop {{r2, r3, pc}}
 
 trload:
-    @ 0.9: (lesson index) -> r0 0, or the error (T_ERR, its line T_ELINE). Reads the file into BUF (at most TRMAXF - 1
+    @ (lesson index) -> r0 0, or the error (T_ERR, its line T_ELINE). Reads the file into BUF (at most TRMAXF - 1
     @ bytes) and parses it (docs/lessons.md): header lines KEY=VALUE (NAME, BPM, SIG, GRID, more than one per line),
     @ rows ROLE: cells (a role again goes on where it ended), '#' comments; then the checks. T_LES = index when good
-    @ 0.19A: r4 = TR + T_NAME, r5 the line, r6 the word or role, r7 the text; the index at [sp]
+    @ r4 = TR + T_NAME, r5 the line, r6 the word or role, r7 the text; the index at [sp]
     push {{r0, r4, r5, r6, r7, lr}}
     mov r5, r0
     bl trget
@@ -515,8 +515,7 @@ t9l_have:
     bhi t9l_long
     strb r0, [r4, #{T_NSTEPS - T_NAME}]
     strb r2, [r4, #{T_NBARS - T_NAME}]
-    @ 0.17: the lesson's own GRID, for trnotes (the notes each bar expects: trexp at the bar's end; 0.9 to 0.16
-    @ counted them here into T_BEXP)
+    @ the lesson's own GRID, for trnotes (the notes each bar expects: trexp at the bar's end)
     strb.w r1, [r4, #{W_GRID - T_NAME}]
     ldr r0, [sp]
     strb r0, [r4, #{T_LES - T_NAME}]
@@ -531,7 +530,7 @@ t9l_err:
     pop {{r1, r4, r5, r6, r7, pc}}
 
 trfind:
-    @ 0.9: (word r6) -> r0 its index in t9words (roles 0..11, then NAME BPM SIG GRID), 16 when none. r1, r2 change
+    @ (word r6) -> r0 its index in t9words (roles 0..11, then NAME BPM SIG GRID), 16 when none. r1, r2 change
     adr r1, t9words
     movs r0, #0
 t9f_l:

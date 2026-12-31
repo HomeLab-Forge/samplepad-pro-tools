@@ -19,7 +19,7 @@ MMVALS_BIN = b''.join(t.encode().ljust(6).ljust(8, b'\0') for t in MMVALS)
 
 MENU = f"""
 mmenter:
-    @ 0.13: (in place of the metronome page entry's draw request) our Up / Down, and the cursor back to the first
+    @ (in place of the metronome page entry's draw request) our Up / Down, and the cursor back to the first
     @ item when it was left on one of ours; then the request
     push {{r0, r1, r2, lr}}
     {mov32('r3', PAGEST)}
@@ -43,7 +43,7 @@ mme_go:
     pop {{pc}}
 
 mmdown:
-    @ 0.13: Down: the next item, 0..5 the stock's, 6..9 ours, after 9 the first
+    @ Down: the next item, 0..5 the stock's, 6..9 ours, after 9 the first
     push {{r4, lr}}
     {mov32('r1', MMCUR)}
     ldrb r0, [r1]
@@ -54,7 +54,7 @@ mmdown:
     movhi r0, #0
     b mm_mv
 mmup:
-    @ 0.13: Up: the item before, before the first our last
+    @ Up: the item before, before the first our last
     push {{r4, lr}}
     {mov32('r1', MMCUR)}
     ldrb r0, [r1]
@@ -72,7 +72,7 @@ mm_mv:
     pop {{r4, pc}}
 
 mmkeys:
-    @ 0.13: the cursor item's Left / Right: the stock's (MMSET), or ours
+    @ the cursor item's Left / Right: the stock's (MMSET), or ours
     push {{lr}}
     {mov32('r1', MMCUR)}
     ldrb r0, [r1]
@@ -91,11 +91,13 @@ mk_ours:
     pop {{pc}}
 
 mminc:
-    @ 0.13: Right on one of ours: its next value (ON after OFF, NORMAL after EASY ...), Left the one before; they stop at
-    @ the ends, as the stock items do (0.16: the window GENTLE, EASY, NORMAL, TIGHT, in the order shown: mmitems' k). The same bytes as the METRONOME HELP screen and SysEx globals 18..21
+    @ Right on one of ours: its next value (ON after OFF, NORMAL after EASY ...), Left the one before; they stop at
+    @ the ends, as the stock items do (the window GENTLE, EASY, NORMAL, TIGHT, in the order shown: mmitems' k). The same
+    @ bytes as the METRONOME HELP screen and SysEx globals 18..21
     movs r3, #1
     b mm_step
 mmdec:
+    @ Left
     mov.w r3, #-1
 mm_step:
     push {{r4, r5, lr}}
@@ -130,7 +132,7 @@ mm_step:
     pop {{r4, r5, pc}}
 
 mmrows:
-    @ 0.13: our four rows, as the stock's: the label at x 0, the value at x 160, inverted under the cursor
+    @ our four rows, as the stock's: the label at x 0, the value at x 160, inverted under the cursor
     push {{r4, r5, r6, lr}}
     movs r4, #0
     {mov32('r5', FONTST)}
@@ -188,7 +190,7 @@ mr_l:
     pop {{r4, r5, r6, pc}}
 
 mmfull:
-    @ 0.13: the whole page (screen 2, kind 0): the stock's, or with the cursor on ours, the title as the stock draws
+    @ the whole page (screen 2, kind 0): the stock's, or with the cursor on ours, the title as the stock draws
     @ it and our rows
     push {{r4, lr}}
     {mov32('r0', MMCUR)}
@@ -219,7 +221,7 @@ mf_ours:
     pop {{r4, pc}}
 
 mmcur:
-    @ 0.13: the cursor moved (screen 2, kind 1): within the stock's items the stock's two rows; within ours our rows;
+    @ the cursor moved (screen 2, kind 1): within the stock's items the stock's two rows; within ours our rows;
     @ across, the rows' bands cleared and the other screen's rows drawn
     push {{r4, lr}}
     {mov32('r1', MMCUR)}

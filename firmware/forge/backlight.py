@@ -1,12 +1,12 @@
 """The pad backlight: lit by hits, fading, loops and clock pads, the training guide and the beat pulse."""
 from .asm import mov32, udiv
-from .stock import CLKMODE, KITP, LEDBUF, LEDSCAN, LEDSET, LEDSTEP, LOOPMODE, METRO, SNDOFF, USBLED
-from .state import LB, LBMAGIC, LBSIZE, VS
+from .stock import CLKMODE, KITP, LEDBUF, LEDSCAN, LEDSET, LEDSTEP, LOOPMODE, METRO, SNDOFF, SNDOFF_LIT, USBLED
+from .state import LB, LBMAGIC, LBSIZE, VS, V_PADS
 from .tuning import FADE_STEP_BPM, FADE_TICKS, LBMAX, LBOWN, LDEB, TEMPOFADE, VSTEP
 
 BACKLIGHT = f"""
 ledisr:
-    @ 0.5: replaces bl LEDSCAN in the timer 0 interrupt (every tick, 0.5 ms). While the main loop owns the LEDs
+    @ replaces bl LEDSCAN in the timer 0 interrupt (every tick, 0.5 ms). While the main loop owns the LEDs
     @ (LB holds its magic and the countdown at +4 is not 0): at the start of a PWM period each pad's PWM level
     @ (+8) becomes (wanted level + remainder) / 4, the remainder kept (+24), so a level between two PWM steps
     @ alternates over 4 periods; then, on every tick, the 8 levels go into LEDBUF. Whatever the stock wrote there
@@ -48,7 +48,7 @@ li_scan:
     pop {{r4, pc}}
 
 ledtap:
-    @ 0.5: entered by b.w from LEDSET (r0 the LED, r1 its level, r2 the others' level). (pad, 8, 1) is how every
+    @ entered by b.w from LEDSET (r0 the LED, r1 its level, r2 the others' level). (pad, 8, 1) is how every
     @ stock hit path lights the pad it played (pads, a HAT-mode pad, MIDI notes in): note the hit (ledhit). Then
     @ the stock routine's own first two instructions and on, so the stock levels stay as the stock keeps them
     push {{r0, r1, r2, r3, r4, lr}}
@@ -150,18 +150,18 @@ lh_out:
     pop {{r4, r5, r6, r7, pc}}
 
 ledsoff:
-    @ 0.5: entered by b.w from SNDOFF, the stock all sound off (a STOP pad, a kit load): every loop stops, so every
+    @ entered by b.w from SNDOFF, the stock all sound off (a STOP pad, a kit load): every loop stops, so every
     @ loop bit goes. Then its own push and literal load, and on
     push {{r4, lr}}
     {mov32('r4', LB + 6)}
     mov.w ip, #0
     strb.w ip, [r4]
-    {mov32('r4', 0x335D8)}
+    {mov32('r4', SNDOFF_LIT)}
     {mov32('ip', (SNDOFF + 4) | 1)}
     bx ip
 
 ledusb:
-    @ 0.5: replaces bl USBLED in the USB storage loop, which never runs the main loop: the interrupt stops owning
+    @ replaces bl USBLED in the USB storage loop, which never runs the main loop: the interrupt stops owning
     @ the LEDs at once, so the stock animation shows; the main loop takes them back when it runs again
     push {{r4, lr}}
     {mov32('r0', LB + 4)}
@@ -171,14 +171,14 @@ ledusb:
     pop {{r4, pc}}
 
 padfade:
-    @ 0.5: (steps of VSTEP ticks) the pads' velocity bars (VS + 8..15) fall by steps x VSTEP x 127 / L, L the pad's
+    @ (steps of VSTEP ticks) the pads' velocity bars (V_PADS) fall by steps x VSTEP x 127 / L, L the pad's
     @ fade length (LB + 56; FADE_TICKS when 0 or with no backlight state), so a bar and its light go dark together
     push {{r4, r5, r6, r7, lr}}
     movs r1, #{VSTEP}
     mul r6, r0, r1
     movs r1, #127
     muls r6, r6, r1
-    {mov32('r4', VS + 8)}
+    {mov32('r4', VS + V_PADS)}
     {mov32('r5', LB)}
     ldr r0, [r5]
     {mov32('r1', LBMAGIC)}
@@ -207,7 +207,7 @@ pf_len:
     pop {{r4, r5, r6, r7, pc}}
 
 ledtick:
-    @ 0.5: from vloop, every main-loop pass. A fresh state (power-on garbage) is zeroed, then the magic. The
+    @ from vloop, every main-loop pass. A fresh state (power-on garbage) is zeroed, then the magic. The
     @ interrupt owns the LEDs for LBOWN ticks more. Loop bits stay only for pads still in LOOP mode, and a fade
     @ bit goes FADE_TICKS after its hit (both with ldrexb / strexb, as ledhit, and only loads in between). Then per
     @ pad the wanted level (+16): LBMAX while its loop plays; a CLK pad LBMAX while the metronome is on, else 0;

@@ -1,12 +1,13 @@
 """The metronome: its clicks (accent, drop-out, beat times), the beat, the timing window, the drift."""
 from .asm import mov32, sdiv, udiv
 from .stock import MCLICK, METRO, MSEQ, MSTATE, MTINIT, TEMPO, TMAX, TMIN
-from .state import MBEAT, S_DROP, S_NOACC, S_NOPULSE, S_WIN, T_BAR, T_BEAT, T_DR, T_FR, T_MODE, VS, VS2
+from .state import (
+    H_CLICK, MBEAT, S_DROP, S_NOACC, S_NOPULSE, S_WIN, T_BAR, T_BEAT, T_DR, T_FR, T_MODE, VS, VS2, V_REDRAW)
 from .tuning import ACCENT, EASY_A, EASY_MIN, MGAP, PULSE0, PULSE1, PULSE_T, TOL_MAX_MS, TOL_PCT, W_GENTLE
 
 TIMER_START = f"""
 mtinit:
-    @ 0.19: replaces bl MTINIT where start-up starts the metronome's timer with a fixed 120 BPM whatever tempo the
+    @ replaces bl MTINIT where start-up starts the metronome's timer with a fixed 120 BPM whatever tempo the
     @ settings gave (0xDD76, and 0x2F706 in 0x2F61E): with the tempo shown, 30..280, else 120 for both
     push {{r0, r2, r3, lr}}
     {mov32('r2', TEMPO)}
@@ -24,7 +25,7 @@ mi_ok:
 
 CLICK_ENTRY = f"""
 mclick:
-    @ 0.3P: entered by b.w from MCLICK, the metronome's sequencer callback (r0, r1 = its slot); notes a click,
+    @ entered by b.w from MCLICK, the metronome's sequencer callback (r0, r1 = its slot); notes a click,
     @ then runs the callback's own first instruction and goes on
     push {{r0, r1, r2, r3, r4, lr}}
     bl mcheck
@@ -38,8 +39,8 @@ CLICK = f"""
 mcheck:
     @ (slot, sequencer slot): does this call send the click? As the callback decides: with the first-click flag
     @ (+0x13), when MSTATE + 4 is clear; otherwise when the position (+0xC x +0xE + +8) is a multiple of the
-    @ ticks per click (MSEQ + 4). Every click counts in VS2 + 60. 0.4A: only a beat click sets the grid: its time
-    @ into VS2 + 56 and its beat in the bar into MBEAT. The first-click flag is beat 0 (the callback resets MSEQ);
+    @ ticks per click (MSEQ + 4). Every click counts in VS2 + 60. Only a beat click sets the grid: its time
+    @ into H_CLICK and its beat in the bar into MBEAT. The first-click flag is beat 0 (the callback resets MSEQ);
     @ with the accent (MSTATE + 3 clear) a click while MSEQ < MSEQ + 2 is one between the beats, any other is
     @ beat MSEQ + 1 + 1; without it every click is a beat, counted on from the last
     push {{r4, r5, r6, lr}}
@@ -96,7 +97,7 @@ mc_out:
 
 BEATS = f"""
 nbeats:
-    @ 0.11: -> r0 the beats in the metronome's bar as 0.4A reads them: MSTATE + 6 when it accents (MSTATE + 3 clear)
+    @ -> r0 the beats in the metronome's bar: MSTATE + 6 when it accents (MSTATE + 3 clear)
     @ and is 1..9, else 4. Only r0 and r2 change
     {mov32('r0', MSTATE)}
     ldrb r2, [r0, #3]
@@ -111,7 +112,7 @@ nb_4:
     bx lr
 
 mbeat1:
-    @ 0.11: -> r0 1 when the last beat click (MBEAT) is the bar's first beat, else 0. Only r0..r2 change
+    @ -> r0 1 when the last beat click (MBEAT) is the bar's first beat, else 0. Only r0..r2 change
     push {{lr}}
     bl nbeats
     {mov32('r2', MBEAT)}
@@ -125,8 +126,8 @@ mbeat1:
     pop {{pc}}
 
 tolms:
-    @ 0.11: (BPM) -> r0 the timing window in ms by the setting (S_WIN): NORMAL min(TOL_MAX_MS, TOL_PCT % of a 16th),
-    @ rounded, as 0.4A; TIGHT half of that; EASY (EASY_A - 2 x BPM) / 3, at least EASY_MIN. 0.16: GENTLE twice EASY.
+    @ (BPM) -> r0 the timing window in ms by the setting (S_WIN): NORMAL min(TOL_MAX_MS, TOL_PCT % of a 16th),
+    @ rounded; TIGHT half of that; EASY (EASY_A - 2 x BPM) / 3, at least EASY_MIN; GENTLE twice EASY.
     @ r1..r3 kept
     push {{r1, r2, r3, lr}}
     mov r1, r0
@@ -160,7 +161,7 @@ tl_out:
     pop {{r1, r2, r3, pc}}
 
 msil:
-    @ 0.11: (TR) -> r0 1 when the metronome's bar is a silent one of the drop-out (S_DROP): bars 2, 4, 6 ... (T_BAR),
+    @ (TR) -> r0 1 when the metronome's bar is a silent one of the drop-out (S_DROP): bars 2, 4, 6 ... (T_BAR),
     @ else 0. r1 changes
     ldrb.w r1, [r0, #{S_DROP}]
     cbz r1, ms_no
@@ -174,7 +175,7 @@ ms_no:
     bx lr
 
 moutb:
-    @ 0.11: in place of the stock's `ldr r3, [r3]; blx r3` at the metronome callback's six beat sends (r0 0x91, r1 the
+    @ in place of the stock's `ldr r3, [r3]; blx r3` at the metronome callback's six beat sends (r0 0x91, r1 the
     @ note, r2 the velocity, r3 the synth input's pointer; lr back after the blx): nothing in a silent bar of the
     @ drop-out; with the accent on (S_NOACC clear), the bar's first beat ACCENT louder (at most 127) and every other
     @ click at most 127 - ACCENT. A velocity of 0 (level 0) stays 0
@@ -183,7 +184,7 @@ moutb:
     mov r4, r0
     b mo_go
 mouts:
-    @ 0.11: the same at its two sends of a click between the beats
+    @ the same at its two sends of a click between the beats
     push {{r0, r1, r2, r3, r4, lr}}
     movs r4, #0
 mo_go:
@@ -215,7 +216,7 @@ mo_send:
     bx r3
 
 mpulse:
-    @ 0.11: -> r0 the beat pulse's level for a pad nothing else lights: PULSE1 on the bar's first beat, PULSE0 on the
+    @ -> r0 the beat pulse's level for a pad nothing else lights: PULSE1 on the bar's first beat, PULSE0 on the
     @ others, for PULSE_T ticks after the beat click, while the metronome runs, the pulse is on and the bar is not a
     @ silent one of the drop-out; else 0
     push {{r4, lr}}
@@ -231,7 +232,7 @@ mpulse:
     bl msil
     cbnz r0, mp_zero
     bl now
-    {mov32('r1', VS2 + 56)}
+    {mov32('r1', VS2 + H_CLICK)}
     ldr r1, [r1]
     subs r0, r0, r1
     cmp r0, #{PULSE_T}
@@ -247,7 +248,7 @@ mp_zero:
     pop {{r4, pc}}
 
 mbar:
-    @ 0.11: (now, r3 the beat) from mcheck at a beat click, before its time is noted. On the bar's first beat: the bar
+    @ (now, r3 the beat) from mcheck at a beat click, before its time is noted. On the bar's first beat: the bar
     @ count (T_BAR + 1, or 0 when the last beat click is MGAP ticks old: the metronome was off), free play's drift of
     @ the bar that ended (drclose T_FR), and a redraw. r0 kept
     push {{r0, r4, r5, lr}}
@@ -258,7 +259,7 @@ mbar:
     cbnz r1, mbr_out
     bl trget
     mov r4, r0
-    {mov32('r1', VS2 + 56)}
+    {mov32('r1', VS2 + H_CLICK)}
     ldr r1, [r1]
     subs r1, r5, r1
     ldrb.w r0, [r4, #{T_BAR}]
@@ -269,14 +270,14 @@ mbar:
     strb.w r0, [r4, #{T_BAR}]
     add.w r0, r4, #{T_FR}
     bl drclose
-    {mov32('r0', VS + 7)}
+    {mov32('r0', VS + V_REDRAW)}
     movs r1, #1
     strb r1, [r0]
 mbr_out:
     pop {{r0, r4, r5, pc}}
 
 frdrift:
-    @ 0.11: (ip the hit's surplus in ms) from hitbpm: into free play's drift record. r0..r3 kept
+    @ (ip the hit's surplus in ms) from hitbpm: into free play's drift record. r0..r3 kept
     push {{r0, r1, r2, r3, r4, lr}}
     bl trget
     add.w r0, r0, #{T_FR}
@@ -285,7 +286,7 @@ frdrift:
     pop {{r0, r1, r2, r3, r4, pc}}
 
 trdrift:
-    @ 0.11: from trtick, a hit on a note: its offset from the step (r7, ticks x steps per beat r9) into the run's
+    @ from trtick, a hit on a note: its offset from the step (r7, ticks x steps per beat r9) into the run's
     @ drift record in ms (r7 / 2 r9, toward 0). r0..r3 kept
     push {{r0, r1, r2, r3, r4, lr}}
     lsl.w r1, r9, #1
@@ -296,7 +297,7 @@ trdrift:
     pop {{r0, r1, r2, r3, r4, pc}}
 
 dradd:
-    @ 0.11: (drift record, ms) the sum + ms, its hits + 1 (at most 255), with interrupts held off (cpsid: no caller
+    @ (drift record, ms) the sum + ms, its hits + 1 (at most 255), with interrupts held off (cpsid: no caller
     @ runs with them off). r2 changes
     cpsid i
     ldr r2, [r0]
@@ -311,7 +312,7 @@ dradd:
     bx lr
 
 drclose:
-    @ 0.11: (drift record) a bar's end: its hits into +5 and their mean error (sum / hits, rounded half away from 0)
+    @ (drift record) a bar's end: its hits into +5 and their mean error (sum / hits, rounded half away from 0)
     @ into +6, then the sum and hits from 0, with interrupts held off. r1, r2 change
     cpsid i
     ldr r1, [r0]
@@ -335,8 +336,8 @@ dc_set:
 
 trcnt:
     push {{lr}}
-    @ 0.11: -> r0 during a lesson's count-in (the run on, T_BEAT below 0 after its first click) its beat, else 0. 0.12:
-    @ the metronome's beat, 1 .. its beats (nbeats; 0.11 counted the lesson's); the stat line reads 'COUNT n' (0.11 drew it big)
+    @ -> r0 during a lesson's count-in (the run on, T_BEAT below 0 after its first click) the metronome's beat,
+    @ 1 .. its beats (nbeats), else 0; the stat line reads 'COUNT n'
     bl trget
     ldrb r1, [r0, #{T_MODE}]
     cmp r1, #4

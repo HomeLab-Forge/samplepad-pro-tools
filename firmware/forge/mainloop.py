@@ -1,12 +1,17 @@
 """The main loop's pass, and when the play view draws."""
 from .asm import mov32, udiv
 from .stock import (
-    HELD, KEYS, KITP, METRO, METROSTART, METROSTOP, NOKEY, PAGE, PUSH, SCRMGR, SCRREQ, SECS, SENSDRAW, TICK)
-from .state import HHLOW, HHMODE, LOCK, RIMV, SBARM, SBON, TR, UD_F, UD_T, VMAGIC, VS, VS2, X10, X_FRAME
+    HELD, KEYS, KITP, KIT_CARD, KIT_NUM, METRO, METROSTART, METROSTOP, NOKEY, PAGE, PUSH, SCRMGR, SCRREQ, SECS,
+    SENSDRAW, TICK)
+from .state import (
+    HHLOW, HHMODE, LOCK, RIMV, SBARM, SBON, TR, UD_F, UD_T, VMAGIC, VS, VS2, VS2SIZE, V_AGE, V_FADED, V_KIT,
+    V_LATCH, V_LEAVE, V_ON, V_PADS, V_PAGE, V_PASS, V_PEDAL, V_REDRAW, V_SECS, V_SIG, V_TILES, V_UPRIGHT, X10,
+    X_FRAME)
 from .tuning import EVERY, FADEQ, SBHOLD, UDLONG, VSTEP
 
 VIEW_STATE = f"""
 vsget:
+    @ -> r0 = VS; a state without VMAGIC (power-on garbage) is started afresh. r1, r2 (then r3) change
     {mov32('r0', VS)}
     ldr r1, [r0]
     {mov32('r2', VMAGIC)}
@@ -16,17 +21,17 @@ vsget:
     @ a fresh state: 2 at +4, the rest and the hit state after it (VS2) 0
     str r2, [r0]
     movs r1, #2
-    str r1, [r0, #4]
+    str r1, [r0, #{V_ON}]
     movs r1, #0
-    movs r2, #8
+    movs r2, #{V_PADS}
 vg_z:
     str r1, [r0, r2]
     adds r2, #4
-    cmp r2, #{VS2 + 64 - VS}
+    cmp r2, #{VS2 + VS2SIZE - VS}
     bne vg_z
     @ and on into sbinit
 sbinit:
-    @ 0.19A: the bytes from SBARM to RPTC (HHLOW 0xFF, the others 0) and the kit lock cleared -> r1 0; r2, r3 change
+    @ the bytes from SBARM to RPTC (HHLOW 0xFF, the others 0) and the kit lock cleared -> r1 0; r2, r3 change
     movs r1, #0
     {mov32('r2', SBARM)}
     str r1, [r2]
@@ -48,28 +53,28 @@ vloop:
     bl #{SCRMGR:#x}
     bl vsget
     mov r4, r0
-    @ 0.3H cleared the latch only in vdraw, which stops running once the view is off: turning
-    @ the view off with Left still held left it set, and the next Left+Down was swallowed
-    ldrb r0, [r4, #5]
+    @ the latch goes here as well as in vdraw, which stops running once the view is off: else turning the view off with
+    @ Left still held would leave it set, and the next Left+Down would be swallowed
+    ldrb r0, [r4, #{V_LATCH}]
     cbz r0, vl_nolatch
     {mov32('r1', HELD)}
     ldrb r1, [r1]
     cmp r1, #{NOKEY}
     bne vl_nolatch
     movs r0, #0
-    strb r0, [r4, #5]
+    strb r0, [r4, #{V_LATCH}]
 vl_nolatch:
     @ a short Up+Right armed in vkey: once both keys are up, switch the metronome the way its page's
-    @ SWITCH field does. The engine's answer sets 0x1000E378 and the BPM line follows through the redraw
-    @ signature (0.3M to 0.9 also logged U; 0.6's event 5 reports the switch)
-    ldrb r0, [r4, #32]
+    @ SWITCH field does. The engine's answer sets METRO and the BPM line follows through the redraw
+    @ signature
+    ldrb r0, [r4, #{V_UPRIGHT}]
     cbz r0, vl_nour
     {mov32('r1', HELD)}
     ldrb r1, [r1]
     cmp r1, #{NOKEY}
     bne vl_nour
     movs r0, #0
-    strb r0, [r4, #32]
+    strb r0, [r4, #{V_UPRIGHT}]
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
     cbnz r0, vl_nour
@@ -82,10 +87,10 @@ vl_nolatch:
 vl_stop:
     bl #{METROSTOP:#x}
 vl_nour:
-    @ 0.3X: Up+Down physically down (KEYS bits 0 and 1): SBARM is held at SBHOLD while both are down and counts down
-    @ once both are up, so the release clicks the scanner queues are still swallowed by vkey. 0.18: a press begins
+    @ Up+Down physically down (KEYS bits 0 and 1): SBARM is held at SBHOLD while both are down and counts down
+    @ once both are up, so the release clicks the scanner queues are still swallowed by vkey. A press begins
     @ when both go down with SBARM run out (TR + UD_F bit 0, now() in UD_T). Held UDLONG ticks: S+ switches, once
-    @ (bit 1). Let go before that (either key up): the velocity curve steps (vcstep). 0.3X to 0.17 switched on the press
+    @ (bit 1). Let go before that (either key up): the velocity curve steps (vcstep)
     bl trget
     mov r3, r0
     {mov32('r0', SBARM)}
@@ -121,8 +126,8 @@ vl_udheld:
     ldrb r1, [r0]
     eor r1, r1, #1
     strb r1, [r0]
-    @ 0.3Z: on the home screen with the view off, the SENS field again, so it shows the switch at once
-    ldrb r0, [r4, #4]
+    @ on the home screen with the view off, the SENS field again, so it shows the switch at once
+    ldrb r0, [r4, #{V_ON}]
     cbnz r0, vl_nosb
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
@@ -153,13 +158,13 @@ vl_nosb:
     bl mxpoll
     bl trpoll
     bl trtick
-    @ 0.3N: once FADEQ timer ticks have gone by, the stored velocities (pads VS + 8.., Ext, Kick, hat VS + 40..)
-    @ fall by one per VSTEP ticks (0.5: 24, 127 to 0 in FADE_MS; 0.3N: 16, about 1 s; the ticks left over carry to
-    @ the next step), and the hi-hat pedal is sampled. Both change the redraw signature, so fading and the pedal
+    @ once FADEQ timer ticks have gone by, the stored velocities (pads V_PADS, Ext, Kick, hat V_TILES)
+    @ fall by one per VSTEP ticks (127 to 0 in FADE_MS; the ticks left over carry to the next step), and the hi-hat pedal
+    @ is sampled. Both change the redraw signature, so fading and the pedal
     @ redraw the grid at most once per FADEQ ticks
     {mov32('r0', TICK)}
     ldr r0, [r0]
-    ldrh r1, [r4, #34]
+    ldrh r1, [r4, #{V_FADED}]
     movw r3, #2001
     subs r2, r0, r1
     it lt
@@ -174,13 +179,13 @@ vl_nosb:
     cmp r1, r3
     it hs
     subhs r1, r1, r3
-    strh r1, [r4, #34]
+    strh r1, [r4, #{V_FADED}]
     push {{r2}}
     bl hitage
     ldr r0, [sp]
     bl padfade
     pop {{r2}}
-    movs r3, #40
+    movs r3, #{V_TILES}
 vl_fade:
     ldrb r1, [r4, r3]
     subs r1, r1, r2
@@ -188,22 +193,21 @@ vl_fade:
     movlo r1, #0
     strb r1, [r4, r3]
     adds r3, #1
-    cmp r3, #44
+    cmp r3, #{V_TILES + 4}
     blo vl_fade
-    @ 0.18: and the rim's (TR + RIMV)
+    @ and the rim's (TR + RIMV)
     {mov32('r3', TR + RIMV)}
     ldrb r1, [r3]
     subs r1, r1, r2
     it lo
     movlo r1, #0
     strb r1, [r3]
-    @ the pedal: the raw reading into VS + 33, the largest seen into VS2 + 62 (hhrest). 0.3Z: a mode change first
-    @ restarts the calibration (hhmchk). 0.3W: HHMODE counts down a step per fade step. 0.3Q to 0.9 also logged
-    @ the stock state's changes (H), the thresholds (Y) and the mode (F)
+    @ the pedal: the raw reading into V_PEDAL, its steady rest into H_REST (hhrest). A mode change first
+    @ restarts the calibration (hhmchk). HHMODE counts down a step per fade step
     bl hhmchk
     bl hhptr
     ldrb r5, [r0, #1]
-    strb r5, [r4, #33]
+    strb r5, [r4, #{V_PEDAL}]
     mov r0, r5
     bl hhrest
     {mov32('r0', HHMODE)}
@@ -216,66 +220,65 @@ vl_nofade:
     {mov32('r0', SECS)}
     ldr r5, [r0]
     uxtb r5, r5
-    ldrb r1, [r4, #28]
+    ldrb r1, [r4, #{V_SECS}]
     cmp r1, r5
     beq vl_nosec
-    strb r5, [r4, #28]
-    ldrb r1, [r4, #30]
+    strb r5, [r4, #{V_SECS}]
+    ldrb r1, [r4, #{V_AGE}]
     cmp r1, #255
     it lo
     addlo r1, #1
-    strb r1, [r4, #30]
-    ldrb r0, [r4, #4]
+    strb r1, [r4, #{V_AGE}]
+    ldrb r0, [r4, #{V_ON}]
     cmp r0, #2
     bne vl_nosec
     cmp r1, #3
     blo vl_nosec
     movs r0, #1
-    strb r0, [r4, #4]
-    strb r0, [r4, #7]
+    strb r0, [r4, #{V_ON}]
+    strb r0, [r4, #{V_REDRAW}]
 vl_nosec:
-    @ a new kit (number or card flag): the hit state starts again. 0.3E to 0.9 also logged the load flag's changes
-    @ (L), the input being loaded (M), the clicks (Q), the Position Settings (Y) and a view heartbeat (W, X)
+    @ a new kit (number or card flag): the pads' bars start again
     {mov32('r0', KITP)}
     ldr r0, [r0]
     cbz r0, vl_noload
     add.w r0, r0, #0x7000
-    ldrb.w r1, [r0, #0xec3]
-    ldrb.w r2, [r0, #0xec4]
+    ldrb.w r1, [r0, #{KIT_CARD - 0x7000}]
+    ldrb.w r2, [r0, #{KIT_NUM - 0x7000}]
     orr r1, r1, r2, lsl #8
-    ldrh r2, [r4, #36]
+    ldrh r2, [r4, #{V_KIT}]
     cmp r1, r2
     beq vl_noload
-    strh r1, [r4, #36]
+    strh r1, [r4, #{V_KIT}]
     movs r1, #0
-    str r1, [r4, #8]
-    str r1, [r4, #12]
+    str r1, [r4, #{V_PADS}]
+    str r1, [r4, #{V_PADS + 4}]
     movs r1, #1
-    strb r1, [r4, #7]
+    strb r1, [r4, #{V_REDRAW}]
 vl_noload:
-    ldrb r0, [r4, #29]
+    ldrb r0, [r4, #{V_PASS}]
     adds r0, #1
     cmp r0, #{EVERY}
     it hs
     movhs r0, #0
-    strb r0, [r4, #29]
+    strb r0, [r4, #{V_PASS}]
     bne vl_out
-    @ the view waits while the stock shows another page (0x100029C5 != 0) and is drawn
+    @ the view waits while the stock shows another page (PAGE not 0) and is drawn
     @ in full when home comes back
     {mov32('r1', PAGE)}
     ldrb r1, [r1]
-    ldrb r2, [r4, #39]
-    strb r1, [r4, #39]
-    ldrb r0, [r4, #4]
+    ldrb r2, [r4, #{V_PAGE}]
+    strb r1, [r4, #{V_PAGE}]
+    ldrb r0, [r4, #{V_ON}]
     cmp r0, #1
     bne vl_chkexit
     cbnz r1, vl_out
     cbz r2, vl_go
     movs r0, #1
-    strb r0, [r4, #7]
+    strb r0, [r4, #{V_REDRAW}]
     b vl_go
 vl_chkexit:
-    ldrb r0, [r4, #6]
+    ldrb r0, [r4, #{V_LEAVE}]
     cbz r0, vl_out
 vl_go:
     bl vdraw
@@ -283,23 +286,26 @@ vl_out:
     pop {{r4, r5, pc}}
 
 vstage:
+    @ in place of the staged home-screen redraw's bl PUSH: the first one after power-on switches the view on
     push {{r4, lr}}
     bl vsget
-    ldrb r1, [r0, #4]
+    ldrb r1, [r0, #{V_ON}]
     cmp r1, #2
     bne vst_go
     movs r1, #1
-    strb r1, [r0, #4]
-    strb r1, [r0, #7]
+    strb r1, [r0, #{V_ON}]
+    strb r1, [r0, #{V_REDRAW}]
 vst_go:
     pop.w {{r4, lr}}
-    @ and on into vdraw (0.10B: a b.w to the next instruction was here)
+    @ and on into vdraw
 
 vdraw:
+    @ in place of the screen manager's bl PUSH at the end of its tick, and from vloop: with the view on and home shown, the grid
+    @ or a training screen drawn when what it shows has changed; then the push
     push {{r4, lr}}
     bl vsget
     mov r4, r0
-    ldrb r1, [r4, #5]
+    ldrb r1, [r4, #{V_LATCH}]
     cmp r1, #1
     bne vd_latch
     {mov32('r2', HELD)}
@@ -307,12 +313,12 @@ vdraw:
     cmp r2, #{NOKEY}
     bne vd_latch
     movs r1, #0
-    strb r1, [r4, #5]
+    strb r1, [r4, #{V_LATCH}]
 vd_latch:
-    ldrb r1, [r4, #6]
+    ldrb r1, [r4, #{V_LEAVE}]
     cbz r1, vd_noexit
     movs r1, #0
-    strb r1, [r4, #6]
+    strb r1, [r4, #{V_LEAVE}]
     bl fbclear
     bl dirtyall
     movs r0, #0
@@ -320,21 +326,21 @@ vd_latch:
     movs r2, #0
     bl #{SCRREQ:#x}
 vd_noexit:
-    ldrb r1, [r4, #4]
+    ldrb r1, [r4, #{V_ON}]
     cmp r1, #1
     bne vd_push
     {mov32('r1', PAGE)}
     ldrb r1, [r1]
     cbnz r1, vd_push
     bl vsig
-    ldrb r1, [r4, #7]
+    ldrb r1, [r4, #{V_REDRAW}]
     cbnz r1, vd_draw
-    ldr r1, [r4, #16]
+    ldr r1, [r4, #{V_SIG}]
     cmp r0, r1
     beq vd_push
 vd_draw:
     movs r1, #0
-    strb r1, [r4, #7]
+    strb r1, [r4, #{V_REDRAW}]
     bl fbclear
     bl trscr
     cbnz r0, vd_tr
@@ -343,9 +349,9 @@ vd_draw:
 vd_tr:
     bl dirtyall
     bl vsig
-    str r0, [r4, #16]
+    str r0, [r4, #{V_SIG}]
 vd_push:
-    @ 0.10: count the pushes (the screen dump's frame counter)
+    @ count the pushes (the screen dump's frame counter)
     {mov32('r1', X10 + X_FRAME)}
     ldrh r0, [r1]
     adds r0, #1

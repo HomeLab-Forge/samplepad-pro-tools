@@ -49,12 +49,21 @@ BUSY_RC = 10              # its result while the card layer is busy (0x248F2 let
 OPENKITS = 0x1EE58        # opens the KITS folder and scans it
 SKIP_TO = 0x22D1C         # in the scan's loop: past an entry that is no kit
 INSERT = 0x227D6          # inserts a kit in the sorted list
-DIRCTX = 0x10005DEC
+DIRCTX = 0x10005DEC       # the card's directories; + KITLIST a pointer to the card kits' list, 0 without one
+KITLIST = 0x218
+LIST_N, LIST_HEAD, LIST_RECS = 0x108, 0x10E, 0x158   # in the list: how many (halfword), the first one's slot (halfword), the
+                          # records, 44 bytes a slot
+REC_NAME, REC_NEXT = 0x0D, 0x2A   # in a record: the file name (12), the next one's slot (halfword, 0xFFFF at the end)
 CARDIN = 0x10005D88       # card kits available (the kit handlers test it before moving into them)
 BUF = 0xA00D1300          # kit scratch: every kit file is read into it, so nothing may stay there
 
 # ---- kits and their settings ----------------------------------------------------------------------------------------
-KITP = 0x100001E0         # pointer to the current kit: +8 its load flag (2 while it loads)
+KITP = 0x100001E0         # pointer to the current kit (0 before one is there): +0 a pointer to its settings, +4 to its samples
+KIT_LOAD = 8              # in it: the load flag, 2 while it loads, 3 loaded
+KIT_CARD, KIT_NUM = 0x7EC3, 0x7EC4   # 1 a card kit; its number (0-based, card kits from 10); then a card kit's name
+LAYERS, LAYER_REC, LAYER_B = 0x6C, 0x88, 0x44   # in its samples: a record per input, LAYER_REC bytes, of layer A and (+ LAYER_B) B
+LAYER_ON, LAYER_BAD = 0x1D, 0x1E     # in a layer: it has a sample, it failed to load
+KITNAMES = 0x34688        # the built-in kits' names: + 256 x n + 4 a pointer
 KREQ = 0x100001FF         # the kit request state machine 0x1A7B6: state, mode (2 by number), number
 KITREQ = 0x1A784          # the select-by-number request (r0 = kit number): refuses unless home, no load, no request pending
 KITNEXT = 0x1580E         # next kit (the home page's Right click handler)
@@ -70,11 +79,13 @@ NINT = 209                # records in that table
 LDDONE = 0x10000350       # chunks of the current sample file read (0x1A5D2 shows LDDONE * 100 / LDTOTAL)
 LDTOTAL = 0x10000354      # chunks in that file (0x20E12..0x211E0)
 LDSTATE = 0x10000370      # card sample stream state, 4 = reading chunks
-LDBUSY = 0x10002AA4       # set while the stock loads (the MIDI note path 0x1C5E4 plays nothing then, nor do we)
+LDBUSY = 0x10002AA4       # set while the stock loads (the MIDI note path 0x1C5E4 plays nothing then, nor do we; the Options entry
+                          # 0x16CCE refuses, and so do we)
 
 # ---- sensitivity ----------------------------------------------------------------------------------------------------
 SENS = 0x10002BA2         # sensitivity per pad, raw 0x0F..0x16 = 1..8
 SENSTAB = 0xA0008CF0      # trigger parameters, 8 bytes per channel; +1 the sensitivity, raw 12 + 2 x level (14..28)
+INPUT_CH = 0x345ED        # input -> its channel in that table
 SMAX = 28                 # level 8
 # The trigger scan's reads of SENSTAB + 8 x channel + 1: literal pool word -> the `add.w Rd, Rn, Rm, lsl #3` that use it. The
 # build points each word at SARR - 1 and makes each shift lsl #0, so the scan reads SARR[channel]. Left alone: 0x2889C
@@ -86,16 +97,19 @@ SENSTEXT = 0x11644        # its bl TEXT
 
 # ---- hits and pads --------------------------------------------------------------------------------------------------
 VEL = 0x2B9B4             # pad hit velocity (event, raw) -> 0..127
-PADP = 0x100009A8         # pad state; byte +0x20C = pad being handled
+PADP = 0x100009A8         # pointer to the pad state
+PAD_NOW = 0x20C           # in it: the input being handled (hits, edits, loads), then the layer
 EVSLOT = 0x10000460       # hit events, 32 bytes per input slot (0x283A4); a pad's hit arrives in its own slot
 INHAND = 0x1000044C       # *: the input handler of the page shown (0x2B9DA on the home page), (event) from timer 1
 SPLASH = 0x1000045B       # 0x2BC0A: an event with byte 0 = 0x0F plays input 16 (and clears this) when it is set, else 15
-PLAY = 0x2B518            # the per-layer play (input, velocity), with PADP + 0x20C = the input (as 0x2C404 calls it). It only checks the
+PLAY = 0x2B518            # the per-layer play (input, velocity), with PADP + PAD_NOW = the input (as 0x2C404 calls it). It only checks the
                           # layers' files and lights LEDs: the sound of a MIDI note in is NOTEQ, below
 SNDOFF = 0x29370          # all sound off (CC 120 to the sound engine, metronome stop): a STOP pad, a kit load
+SNDOFF_LIT = 0x335D8      # the address its second instruction loads into r4
 
 # ---- the hi-hat pedal -----------------------------------------------------------------------------------------------
-PEDAL = 0x10000600 + 48 * 17 + 0x1D   # the pedal channel's record (0x283A4 reads its state at +0x1C), +0x1D = last raw reading
+PEDAL_RECS = 0x10000600   # the trigger channels' records, 48 bytes each
+PEDAL = PEDAL_RECS + 48 * 17 + 0x1D   # the pedal channel's record (0x283A4 reads its state at +0x1C), +0x1D = last raw reading
 PSTATE = PEDAL - 1        # +0x1C: the pedal state, 0 open, 1 mid, 2 closed (0x2724C; what 0x283A4 gives a hat hit)
 HHCH = 0x10000454         # the hi-hat inputs' (12..14) trigger channel, 10 = their own
 HHSET = 0x10000455        # Position Settings (0..127): +0 OPEN from (default 100), +1 CLOSE up to (default 20), never above OPEN

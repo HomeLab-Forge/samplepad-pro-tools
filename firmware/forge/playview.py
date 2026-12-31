@@ -1,7 +1,8 @@
 """The play view: when it must be drawn again, and its tiles."""
 from .asm import mov32, table, text32, udiv
-from .stock import FB, HHTHR, KITP, METRO, NIN, SENS, TEMPO
-from .state import EXM, EXTV, HHMODE, MBEAT, RIMV, SBON, S_NOTES, TR, T_MODE, VC, VS, VS2
+from .stock import FB, HHTHR, KITP, KIT_CARD, KIT_NUM, METRO, NIN, SENS, TEMPO
+from .state import (
+    EXM, EXTV, HHMODE, H_REST, MBEAT, RIMV, SBON, S_NOTES, TR, T_MODE, VC, VS, VS2, V_PADS, V_PEDAL, V_TILES)
 from .layout import (
     BY, CH, CW, EZ, EZY, GRIDLINES, GY, ICON13_X, ICON13_Y, KAL, KAR, KAY, KBAR, KH, KX, KY, L1, L2, N13, PBAR, PDR,
     PDW, PDX, border_segments)
@@ -15,13 +16,13 @@ PDSTR_BIN += bytes(len(PDSTR_BIN) % 2)
 
 # what vsig reads by address: (address, 1 a halfword or 0 a byte): the pedal's rest and thresholds, the tempo, the metronome, the
 # beat of the last beat click, S+, the velocity curve, the rim's velocity and the Ext 1 zones
-VSIGTAB = [(VS2 + 62, 0), (HHTHR, 1), (TEMPO, 1), (METRO, 0), (MBEAT, 0), (SBON, 0), (TR + VC, 0), (TR + RIMV, 0), (TR + EXM, 0)]
+VSIGTAB = [(VS2 + H_REST, 0), (HHTHR, 1), (TEMPO, 1), (METRO, 0), (MBEAT, 0), (SBON, 0), (TR + VC, 0), (TR + RIMV, 0), (TR + EXM, 0)]
 
 HIT_VALUES = f"""
 bpmof:
-    @ (group) -> r0 the value its first line shows on the right (0.4A: a count and surplus as stored; a mean interval becomes
+    @ (group) -> r0 the value its first line shows on the right (a count and surplus as stored; a mean interval becomes
     @ 120000 / mean BPM, 0 outside 30..300), r1 its flags (bit 0 clear: show '0')
-    @ 0.19: a pad showing a chick: the chick's (its velocity, or the offset with flag 4)
+    @ a pad showing a chick: the chick's (its velocity, or the offset with flag 4)
     cmp r0, #8
     bhs bo_own
     push {{r0, lr}}
@@ -65,15 +66,15 @@ bo_none:
     bx lr
 
 pvel:
-    @ 0.12A: (value 0..999, right x, y) the number right-aligned as pbpm draws it
+    @ (value 0..999, right x, y) the number right-aligned as pbpm draws it
     push {{r2, r3, r4, r5, r6, lr}}
     mov r5, r1
     mov r6, r2
     mov r1, sp
     b pb_num
 pbpm:
-    @ (group, right x, y): its hit tempo (or, 0.4A, its count and surplus) right-aligned to the right x; '0' when it has
-    @ none (0.3P). 0.19A: the text goes over the pushed r2 and r3; r1 its end
+    @ (group, right x, y): its hit tempo (or its count and surplus) right-aligned to the right x; '0' when it has none. The
+    @ text goes over the pushed r2 and r3; r1 its end
     push {{r2, r3, r4, r5, r6, lr}}
     mov r5, r1
     mov r6, r2
@@ -82,8 +83,8 @@ pbpm:
     lsls r1, r1, #29
     mov r1, sp
     bpl pb_num
-    @ 0.4A: the count and the surplus: '2& +6', '1 -3', '3e +41', '4a 0'. 0.19: a pad's the signed surplus alone, '+6',
-    @ '-3', '+0' (its title has a prefix now; the count stays in the value and the stream)
+    @ the count and the surplus: '2& +6', '1 -3', '3e +41', '4a 0'. A pad's title leaves room for
+    @ the signed surplus alone, '+6', '-3', '+0'; the count stays in the value and the stream
     lsrs r2, r0, #10
     sbfx r0, r0, #0, #10
     cmp r4, #8
@@ -123,8 +124,8 @@ pb_num:
 
 CHANGES = f"""
 vsig:
-    @ -> r0 a signature of all the play view shows: vdraw draws again when it changes. 0.19A: the bytes and halfwords that
-    @ have only an address each come from a table (VSIGTAB); the signature is 0.19's, value for value
+    @ -> r0 a signature of all the play view shows: vdraw draws again when it changes. The bytes and halfwords that
+    @ have only an address each come from a table (VSIGTAB)
     push {{r4, r5, lr}}
     bl trget
     {mov32('r0', VS)}
@@ -167,7 +168,7 @@ vs_td:
     ldr r0, [r0]
     eors r4, r0
     cbz r0, vs_fb
-    movw r3, #0x7ec4
+    movw r3, #{KIT_NUM}
     ldrb r1, [r0, r3]
     add.w r4, r1, r4, ror #27
     subs r3, #1
@@ -192,7 +193,7 @@ vs_nnext:
     blo vs_name
     bl kitprog
     add.w r4, r0, r4, ror #27
-    @ 0.3T: the progress dots, and while the kit loads the waiting dot's step
+    @ the progress dots, and while the kit loads the waiting dot's step
     bl ldots
     add.w r4, r0, r4, ror #27
     bl kloading
@@ -233,7 +234,7 @@ dat_vstab:
 end_of_dat_vstab:
 
 vborders:
-    @ the segments of borders (border_seg): each is inverted when both its cells are (a flag-2 group, or the kit
+    @ the segments of borders (layout.border_segments): each is inverted when both its cells are (a flag-2 group, or the kit
     @ cell, 0xFF, whenever a kit is there)
     push {{r5, r6, r7, lr}}
     {mov32('r5', KITP)}
@@ -258,7 +259,7 @@ vb_n:
     bne vb_l
     pop {{r5, r6, r7, pc}}
 vbcell:
-    @ (cell) -> r0 non-zero when it is inverted (r5 = the kit). 0.16: a group's flag through oot; 0.19: as shown (pflag)
+    @ (cell) -> r0 non-zero when it is inverted (r5 = the kit): the kit's tile, or a group's flag as shown (pflag, oot)
     cmp r0, #0xFF
     beq vbc_kit
     push {{lr}}
@@ -270,7 +271,7 @@ vbc_kit:
     bx lr
 
 oot:
-    @ 0.16: (a group's hit flags) -> r0 its out-of-time flag (2) for the screen: 0 while a lesson runs (training
+    @ (a group's hit flags) -> r0 its out-of-time flag (2) for the screen: 0 while a lesson runs (training
     @ mode 4), so no cell or strip is inverted for a hit off the beat there (the scorer counts it; the metrics and
     @ the hit stream still read the flag itself). Only r0 changes
     push {{r1, lr}}
@@ -286,7 +287,7 @@ oot:
 
 EXT1_ZONES = f"""
 e1dual:
-    @ 0.18: (0 for Ext 1 once loaded: tile number | loading) -> r0 non-zero when Ext 1 is a dual-zone input, its rim (input 9)
+    @ (0 for Ext 1 once loaded: tile number | loading) -> r0 non-zero when Ext 1 is a dual-zone input, its rim (input 9)
     @ playing a sample as rolep reads it (a name; for a card input a layer present), else 0
     push {{lr}}
     cbnz r0, ed_0
@@ -308,9 +309,9 @@ ed_out:
     pop {{pc}}
 
 e1zones:
-    @ 0.18: a dual-zone Ext 1's line 2 (the user's design): 'H' and 'R' at EZ[0] + 1 and EZ[1] + 1, each in an
+    @ a dual-zone Ext 1's line 2: 'H' and 'R' at EZ[0] + 1 and EZ[1] + 1, each in an
     @ inverted box (x - 1 .. x + 6, rows EZY .. EZY + 8) when that zone was hit last (TR + EXM; a rimshot both); two
-    @ bars EZ[2] .. EZ[3], each 4 rows outlined with a 2-row fill, 1 row apart: the head's (VS + 40) at rows EZY ..
+    @ bars EZ[2] .. EZ[3], each 4 rows outlined with a 2-row fill, 1 row apart: the head's (V_TILES) at rows EZY ..
     @ EZY + 3, the rim's (TR + RIMV) at EZY + 5 .. EZY + 8, (v x inside width) / 127 from the left
     push {{r4, r5, r6, r7, lr}}
     bl trget
@@ -336,7 +337,7 @@ ez_n:
     adds r7, #{EZ[1] - EZ[0]}
     cmp r7, #{EZ[1] + 1}
     bls ez_l
-    {mov32('r0', VS + 40)}
+    {mov32('r0', VS + V_TILES)}
     ldrb r4, [r0]
     movs r5, #{EZY}
     ldrb.w r7, [r6, #{RIMV}]
@@ -374,7 +375,7 @@ LINES = f"""
 
 PEDAL_TILE = f"""
 pdtile:
-    @ 0.19: (x0: 0 the hi-hat's tile, 120 the kick's; bar width): the bar's outline and its fill, 'Hi-Hat Pedal' / 'Kick Pedal'
+    @ (x0: 0 the hi-hat's tile, 120 the kick's; bar width): the bar's outline and its fill, 'Hi-Hat Pedal' / 'Kick Pedal'
     push {{r4, lr}}
     mov r4, r1
     adds r0, #{PDX - 1}
@@ -398,7 +399,7 @@ ph_t:
     pop {{r4, pc}}
 
 pdmark:
-    @ 0.19: (fill width m): the bar's mark where the pedal's state changes: 2 px wide, 2 px past the bar above and below, a
+    @ (fill width m): the bar's mark where the pedal's state changes: 2 px wide, 2 px past the bar above and below, a
     @ clear column either side of it inside the bar, so it shows on the fill as well
     push {{lr}}
     adds r0, #{PDX - 1}
@@ -415,7 +416,7 @@ pdmark:
     pop {{pc}}
 
 pdword:
-    @ 0.19: (state 0 open, 1 half, 2 closed; non-zero: inverted) its word right-aligned to x {PDR}
+    @ (state 0 open, 1 half, 2 closed; non-zero: inverted) its word right-aligned to x {PDR}
     push {{r1, r4, lr}}
     add.w r0, r0, r0, lsl #2
     adr r2, pdstr
@@ -442,6 +443,8 @@ pw_out:
 
 GRID = f"""
 vgrid:
+    @ the whole play view into a cleared framebuffer: the fixed lines, Ext 1 and Ext 2, the kick, the hi-hat pedal, the pads, the
+    @ kit
     push {{r4, r5, r6, r7, lr}}
     sub sp, #20
     adr r4, gridlines
@@ -455,7 +458,7 @@ vg_gl:
     adds r4, #4
     subs r5, #1
     bne vg_gl
-    @ Ext1, Ext2 (0.15A: one loop): r4 = g (0 Ext1, 1 Ext2), r5 = x0 (0, 160), r6 = the first input (8, 10),
+    @ Ext1, Ext2: r4 = g (0 Ext1, 1 Ext2), r5 = x0 (0, 160), r6 = the first input (8, 10),
     @ its inputs 2 - g
     movs r4, #0
 vg_ext:
@@ -463,18 +466,18 @@ vg_ext:
     muls r5, r4, r5
     lsls r6, r4, #1
     adds r6, #8
-    @ 0.3S: the same two lines loading or loaded: r7 = the bar (the group's load progress while any of it is
+    @ the same two lines loading or loaded: r7 = the bar (the group's load progress while any of it is
     @ still to load, else the velocity), sp + 16: non-zero while loading
     mov r0, r6
     rsb r1, r4, #2
-    {mov32('r2', VS + 40)}
+    {mov32('r2', VS + V_TILES)}
     ldrb r2, [r2, r4]
     movs r3, #{PBAR}
     bl sidelvl
     mov r7, r0
     str r1, [sp, #16]
     @ line 1: 'E1' / 'E2' and the role (title; Ext 1's is its head's, whichever zone was hit), right-aligned the last
-    @ velocity (0.12A; 0.3S: while loading 'A...' / 'B...' / '...'); line 2 (0.12, no 'V:'): the bar, the velocity or
+    @ velocity (while loading 'A...' / 'B...' / '...'); line 2: the bar, the velocity or
     @ while loading the group's progress, then free play's verdict
     cbnz r1, vg_el
     {mov32('r0', TR + EXTV)}
@@ -494,7 +497,7 @@ vg_er:
     adds r1, r5, #3
     movs r2, #{L1}
     bl title
-    @ 0.18: a dual-zone Ext 1: the H / R markers and the split bar (e1zones), free play's verdict over the bar
+    @ a dual-zone Ext 1: the H / R markers and the split bar (e1zones), free play's verdict over the bar
     ldr r0, [sp, #16]
     orrs r0, r4
     bl e1dual
@@ -510,11 +513,11 @@ vg_e1b:
     bl tbar
     adds r1, r5, #5
 vg_evd:
-    @ 0.9A: free play's verdict (trvtxt), over the bar's left end
+    @ free play's verdict (trvtxt), over the bar's left end
     add.w r0, r4, #8
     movs r2, #{L2}
     bl trvtxt
-    @ 0.9: out of time, or a training hit due (trflash): the tile inverted, 79 wide (Ext2: 78, the right border)
+    @ out of time, or a training hit due (trflash): the tile inverted, 79 wide (Ext2: 78, the right border)
     mov r0, r4
     bl trflash
     cbz r0, vg_enf
@@ -527,11 +530,11 @@ vg_enf:
     adds r4, #1
     cmp r4, #2
     blo vg_ext
-    @ Kick (0.19): 'Kick Pedal', the hit tempo (metronome on: the count and offset) or while loading the load field,
+    @ Kick: 'Kick Pedal', the hit tempo (metronome on: the count and offset) or while loading the load field,
     @ the bar: the last velocity, or the load progress; free play's verdict over its left end; inverted by trflash
     movs r0, #11
     movs r1, #1
-    {mov32('r2', VS + 40)}
+    {mov32('r2', VS + V_TILES)}
     ldrb r2, [r2, #2]
     movs r3, #{PDW}
     bl sidelvl
@@ -565,10 +568,11 @@ vg_kb:
     movs r3, #{CH - 1}
     bl xfill
 vg_knf:
-    @ the hi-hat pedal (0.19): 'Hi-Hat Pedal', the stock's state in a word (what a hat hit plays), the bar filled as far as
-    @ the pedal is pressed (pfill) and, on VARIABLE, a mark (pdmark) at each raw threshold the stock switches at:
-    @ HHTHR + 0 (open / half), + 1 (half / closed). The marks are kept in the bar (r5, r6; r5 = 0: none) and the fill (r4) on the
-    @ state's side of them, so the word, the fill and the marks agree whatever the calibration. While loading the load field and bar
+    @ the hi-hat pedal: 'Hi-Hat Pedal', the stock's state in a word (what a hat hit plays), the bar filled as far as the
+    @ pedal is pressed (pfill) and, on VARIABLE, a mark (pdmark) at each raw threshold the stock switches at: HHTHR + 0
+    @ (open / half), + 1 (half / closed). The marks are kept in the bar (r5, r6; r5 = 0: none) and the fill (r4) on the
+    @ state's side of them, so the word, the fill and the marks agree whatever the calibration. While loading the load
+    @ field and bar
     movs r5, #0
     movs r0, #12
     movs r1, #5
@@ -586,7 +590,7 @@ vg_knf:
 vg_hs:
     bl hhptr
     ldrb r7, [r0]
-    @ 0.9: the hi-hat state a training note needs: its word, inverted, half of the time (trhh)
+    @ the hi-hat state a training note needs: its word, inverted, half of the time (trhh)
     bl trhh
     movs r1, #1
     cmp r0, #3
@@ -622,7 +626,7 @@ vg_hv:
     cmp r0, r6
     it hi
     movhi r6, r0
-    {mov32('r0', VS + 33)}
+    {mov32('r0', VS + V_PEDAL)}
     ldrb r0, [r0]
     bl pfill
     mov r4, r0
@@ -667,7 +671,7 @@ vg_pad:
     movs r6, #{CH}
     muls r6, r2
     adds r6, #{GY}
-    @ 0.3S: one layout loading or loaded. r7 = the bar's width: lstate's while loading, else the velocity's; the
+    @ one layout loading or loaded. r7 = the bar's width: lstate's while loading, else the velocity's; the
     @ right field is the hit tempo, or while loading 'A...' / 'B...' (the loader on it) / '...' (waiting)
     mov r0, r4
     bl lstate
@@ -685,7 +689,7 @@ vg_norm:
     add.w r1, r5, #77
     adds r2, r6, #{L1}
     bl pbpm
-    {mov32('r0', VS + 8)}
+    {mov32('r0', VS + V_PADS)}
     ldrb r7, [r0, r4]
     movs r0, #{PBAR}
     muls r7, r0
@@ -695,23 +699,23 @@ vg_norm:
     it hi
     movhi r7, #{PBAR}
 vg_role:
-    @ 0.19: 'P1 ' .. 'P8 ' and the role (title), the same whatever was hit
+    @ 'P1 ' .. 'P8 ' and the role (title), the same whatever was hit
     mov r0, r4
     adds r1, r5, #3
     adds r2, r6, #{L1}
     bl title
-    @ 0.12: no 'V:', the bar across the tile
+    @ the bar across the tile
     adds r0, r5, #3
     add.w r1, r6, #{L2}
     mov r2, r7
     movs r3, #{PBAR + 4}
     bl tbar
-    @ 0.9A: free play's verdict (trvtxt), over the bar's left end
+    @ free play's verdict (trvtxt), over the bar's left end
     mov r0, r4
     adds r1, r5, #5
     add.w r2, r6, #{L2}
     bl trvtxt
-    @ 0.3P: a hit out of time inverts the cell for FLASH ticks (0.16: not while a lesson runs, oot)
+    @ a hit out of time inverts the cell for FLASH ticks (not while a lesson runs, oot)
     mov r0, r4
     bl vbcell
     cbz r0, vg_nofl
@@ -727,9 +731,9 @@ vg_nofl:
     adds r4, #1
     cmp r4, #8
     blo vg_pad
-    @ the kit tile (0.12: two rows tall), five lines: at KY + 3 the number (with the Left / Right arrows once loaded),
-    @ at 11 the name, at 20 the stat line ('120 BPM' while the metronome is on, a lesson's bar result right-aligned,
-    @ or (0.3S) the kit-wide load bar while the kit loads), at 29 a circle per beat of the bar, at 39 the four icons
+    @ the kit tile, two rows tall: at KY + 3 the number and the name (with the Left / Right arrows once loaded), at KY + 14
+    @ the stat line ('120 BPM' while the metronome is on, a lesson's bar result right-aligned, or the kit-wide load bar
+    @ while the kit loads), at KY + 24 a circle per beat of the bar, at KY + 33 the five icons
     bl kitprog
     mov r5, r0
     {mov32('r0', KITP)}
@@ -737,7 +741,7 @@ vg_nofl:
     cmp r7, #0
     beq vg_out
     @ r6 the kit's name: a card kit's at + 0x7EC6, a built-in's from its settings
-    movw r1, #0x7ec3
+    movw r1, #{KIT_CARD}
     ldrb r0, [r7, r1]
     adds r1, #3
     adds r6, r7, r1
@@ -746,15 +750,15 @@ vg_nofl:
     cbz r6, vg_nm
     ldr r6, [r6, #4]
 vg_nm:
-    @ 0.15: the number and the name on one line, '15 SALAMNDR' (one 3 px space), centred, rows KY + 3..9
-    movw r1, #0x7ec4
+    @ the number and the name on one line, '15 SALAMNDR' (one 3 px space), centred, rows KY + 3..9
+    movw r1, #{KIT_NUM}
     ldrb r4, [r7, r1]
     adds r0, r4, #1
     mov r1, sp
     bl trdec
     movs r1, #0x20
     strb r1, [r0], #1
-    @ 0.15A: up to 8 letters of the name (r6, none when 0) copied until its NUL, in one loop (0.15 measured it first)
+    @ up to 8 letters of the name (r6, none when 0) copied until its NUL
     movs r2, #0
     cbz r6, vg_ncd
 vg_nc:
@@ -772,12 +776,11 @@ vg_ncd:
     bl pcentre
     cmp r5, #0
     bge vg_kbar
-    @ 0.14: locked: no arrows (the lock icon shows it; 0.4 to 0.13 pointed them in, >12<)
+    @ locked: no arrows (the lock icon shows it)
     bl lklocked
     cbnz r0, vg_nor
-    @ arrows where Left / Right can switch, at the tile's sides (0.14) level with the number and the name: Left while
-    @ the number is above 1, Right while a later kit exists (built-in 1..10, then the card's kits when a card is in: 0x157C0's
-    @ handlers; 0.19A: from kitcount)
+    @ arrows where Left / Right can switch, at the tile's sides level with the number and the name: Left while
+    @ the number is above 1, Right while a later kit exists (kitcount)
     cbz r4, vg_nol
     movs r0, #{KAL}
     movs r1, #{KAY - 3}
@@ -799,7 +802,7 @@ vg_nor:
     ldrb r0, [r0]
     cmp r0, #1
     bne vg_out
-    @ metronome on: '120 BPM' (0.12, was 'BPM: 120')
+    @ metronome on: '120 BPM'
     {mov32('r0', TEMPO)}
     ldrh r0, [r0]
     mov r1, sp
@@ -813,13 +816,13 @@ vg_nor:
     ldrb r1, [r0, #{T_MODE}]
     cmp r1, #4
     beq vg_les
-    @ 0.15: centred, no up / down arrows, rows KY + 14..20
+    @ centred, no up / down arrows, rows KY + 14..20
     mov r2, sp
     movs r1, #{KY + 14}
     bl pcentre
     b vg_beats
 vg_kbar:
-    @ 0.3S: loading: the kit-wide bar on the stat line
+    @ loading: the kit-wide bar on the stat line
     movs r0, #{KX + 4}
     movs r1, #{KY + 14}
     mov r2, r5
@@ -829,7 +832,7 @@ vg_kbar:
 vg_les:
     @ a lesson runs: the tempo at the left, the bar's result (bpmpre: 'matched/expected', PASS, GOAL, COUNT n) right-aligned;
     @ ' BPM' is left out when the two would come closer than a space (only past 99 notes a bar or at 280 BPM in the count-in).
-    @ 0.17: with NOTES set, ' 1/4', ' 1/8' or ' 1/16' in place of ' BPM' (left out the same way); bpmpre's text at sp + 12
+    @ with NOTES set, ' 1/4', ' 1/8' or ' 1/16' in place of ' BPM' (left out the same way); bpmpre's text at sp + 12
     ldrb.w r1, [r0, #{S_NOTES}]
     cbz r1, vg_lb
     {text32('r2', ' 1/')}
@@ -861,8 +864,8 @@ vg_lbt:
     add r2, sp, #12
     bl ptext
 vg_beats:
-    @ 0.12: a circle per beat of the metronome's bar (nbeats: the stock time signature, 1..9), the beat of the last
-    @ beat click filled; 0.15: always 6 px circles 8 px apart, centred as 5 px ones (1..9: 5..69 px), rows KY + 24..29
+    @ a circle per beat of the metronome's bar (nbeats: the stock time signature, 1..9), the beat of the last
+    @ beat click filled: 6 px circles 8 px apart, centred as 5 px ones (1..9: 5..69 px), rows KY + 24..29
     bl mbeat1
     mov r7, r1
     bl nbeats
@@ -882,9 +885,8 @@ vg_bl:
     subs r6, #1
     bne vg_bl
 vg_out:
-    @ 0.18: five 13x13 icons along the bottom (rows KY + 33..45; 0.15 to 0.17: four 11x11), each from its own on or off
-    @ bitmap (I13USED): the pan mirror (0.8), S+ (0.3V), the lock (0.4), the training target (0.9), the velocity curve
-    @ (0.18: one bitmap a curve). pmon, lklocked and SBON give 0 or 1
+    @ five 13x13 icons along the bottom (rows KY + 33..45), each from its own on or off bitmap (I13USED): the pan mirror,
+    @ S+, the lock, the training target, the velocity curve (one bitmap a curve). pmon, lklocked and SBON give 0 or 1
     bl pmon
     mov r1, r0
     movs r0, #{ICON13_X[0]}
@@ -926,7 +928,7 @@ ICONS = f"""
     .align 1
 
 icon13:
-    @ 0.18: (x, bitmap, I13USED) a 13x13 icon at rows ICON13_Y..: a halfword a column (i13cols; 0.15: icon11)
+    @ (x, bitmap, I13USED) a 13x13 icon at rows ICON13_Y..: a halfword a column (i13cols)
     push {{r4, r5, lr}}
     adr.w r4, icons13
     movs r2, #{2 * N13}
@@ -942,9 +944,8 @@ ic_l:
     pop {{r4, r5, pc}}
 
 bmp:
-    @ 0.12: (x, y, columns, width 1..) a bitmap of byte columns (bit 0 the top row) through col -> r0 x after it, r1 kept.
-    @ 0.15A: no dotted flag (0x100; its last callers, the 7x7 and 9x7 icons, went in 0.15). The kit arrows (0.15A) are the
-    @ font's 0x80 / 0x81 glyphs drawn here, the same pixels as 0.15's arrow routine
+    @ (x, y, columns, width 1..) a bitmap of byte columns (bit 0 the top row) through col -> r0 x after it, r1 kept.
+    @ The kit arrows are the font's 0x80 / 0x81 glyphs drawn here
     push {{r4, lr}}
     mov r4, r2
 bm_l:

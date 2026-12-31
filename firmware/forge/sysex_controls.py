@@ -1,22 +1,23 @@
 """SysEx: reading and changing what the unit does (kits, pad settings, tempo, globals) through the stock's own handlers."""
 from .asm import mov32
 from .stock import (
-    CARDIN, DIRCTX, FSSET, FSW, HHCH, HHCLOSE, HHOPEN, IRQOFF, IRQON, KITLINE, KITP, KITREQ, KREQ, METRO, MPAGE,
-    MSEND, MTEMPOFN, PADP, PAGE, SCRQ, SENSTAB, SHUTSET, TEMPO, TEMPODN, TEMPOUP, TIMER1, TMAX, TMIN, TSIG)
-from .state import HHPMODE, SBON, T_CUR, T_MODE, T_PASS, T_WAIT, X_INJ
+    CARDIN, DIRCTX, FSSET, FSW, HHCH, HHCLOSE, HHOPEN, INPUT_CH, IRQOFF, IRQON, KITLINE, KITLIST, KITNAMES, KITP,
+    KITREQ, KIT_NUM, KREQ, LIST_HEAD, LIST_N, METRO, MPAGE, MSEND, MTEMPOFN, PADP, PAD_NOW, PAGE, REC_NAME,
+    REC_NEXT, SCRQ, SENSTAB, SHUTSET, TEMPO, TEMPODN, TEMPOUP, TIMER1, TMAX, TMIN, TSIG)
+from .state import HHPMODE, SBON, T_CUR, T_MODE, T_PASS, T_WAIT, V_ON, V_REDRAW, X_INJ
 from .protocol import ST_BUSY, ST_OK, ST_RANGE, ST_UNSUP
 
 CONTROLS = f"""
 kitcount:
-    @ 0.6: r0 = kits there are: the 10 built-in ones and, with a card, its kits (to kit 99)
+    @ r0 = kits there are: the 10 built-in ones and, with a card, its kits (to kit 99)
     movs r0, #10
     {mov32('r1', CARDIN)}
     ldrb r1, [r1]
     cbz r1, kc_out
     {mov32('r1', DIRCTX)}
-    ldr.w r1, [r1, #0x218]
+    ldr.w r1, [r1, #{KITLIST}]
     cbz r1, kc_out
-    ldrh.w r1, [r1, #0x108]
+    ldrh.w r1, [r1, #{LIST_N}]
     cmp r1, #89
     it hi
     movhi r1, #89
@@ -25,25 +26,25 @@ kc_out:
     bx lr
 
 kitname:
-    @ 0.6: (kit number, 0-based) -> r0 its name (a built-in kit's from the stock table 0x34688 + 256 x n + 4, a card
+    @ (kit number, 0-based) -> r0 its name (a built-in kit's from the stock table 0x34688 + 256 x n + 4, a card
     @ kit's from its list entry + 0x0D: the stock list order, as kit numbers count), r1 = 1 for a card kit; r0 = 0 if none
     push {{r4, r5, r6, lr}}
     cmp r0, #10
     bhs kn_card
     lsls r0, r0, #8
-    {mov32('r1', 0x34688 + 4)}
+    {mov32('r1', KITNAMES + 4)}
     ldr r0, [r1, r0]
     movs r1, #0
     b kn_out
 kn_card:
     subs r5, r0, #10
     {mov32('r0', DIRCTX)}
-    ldr.w r4, [r0, #0x218]
+    ldr.w r4, [r0, #{KITLIST}]
     cbz r4, kn_none
-    ldrh.w r1, [r4, #0x108]
+    ldrh.w r1, [r4, #{LIST_N}]
     cmp r5, r1
     bhs kn_none
-    ldrh.w r0, [r4, #0x10e]
+    ldrh.w r0, [r4, #{LIST_HEAD}]
     movs r6, #0
 kn_walk:
     cmp r0, #1024
@@ -51,7 +52,7 @@ kn_walk:
     bl entry
     cmp r6, r5
     beq kn_hit
-    ldrh r0, [r0, #0x2a]
+    ldrh r0, [r0, #{REC_NEXT}]
     adds r6, #1
     cmp r6, #128
     blo kn_walk
@@ -60,13 +61,13 @@ kn_none:
     movs r1, #0
     b kn_out
 kn_hit:
-    adds r0, #0xd
+    adds r0, #{REC_NAME}
     movs r1, #1
 kn_out:
     pop {{r4, r5, r6, pc}}
 
 kitsel:
-    @ 0.6: (kit number, 0-based) -> r0 status. The stock select-by-number request (KITREQ: refused unless home, no
+    @ (kit number, 0-based) -> r0 status. The stock select-by-number request (KITREQ: refused unless home, no
     @ load and no request pending), the same the Program Change path makes; taken (kitask): the number + 1
     @ in MXBYP lets it through the kit lock's gate (kgsel), and the lock stays as it is
     push {{r4, lr}}
@@ -77,7 +78,7 @@ kitsel:
     {mov32('r0', KITP)}
     ldr r0, [r0]
     cbz r0, ks_busy
-    movw r1, #0x7ec4
+    movw r1, #{KIT_NUM}
     ldrb r0, [r0, r1]
     cmp r0, r4
     beq ks_ok
@@ -101,7 +102,7 @@ ks_busy:
     pop {{r4, pc}}
 
 kitask:
-    @ 0.19A: (kit number): KITREQ; eq when the stock took the request (KREQ = 1, 2, the number)
+    @ (kit number): KITREQ; eq when the stock took the request (KREQ = 1, 2, the number)
     push {{r4, lr}}
     mov r4, r0
     bl #{KITREQ:#x}
@@ -118,17 +119,17 @@ ka_out:
     pop {{r4, pc}}
 
 homest:
-    @ 0.19A: eq while the home screen shows with the play view off
+    @ eq while the home screen shows with the play view off
     push {{lr}}
     bl vsget
-    ldrb r0, [r0, #4]
+    ldrb r0, [r0, #{V_ON}]
     {mov32('r1', PAGE)}
     ldrb r1, [r1]
     orrs r0, r1
     pop {{pc}}
 
 homeln:
-    @ 0.19A: the stock kit line again (its 'L'), when homest says it shows
+    @ the stock kit line again (its 'L'), when homest says it shows
     push {{lr}}
     bl homest
     bne hl_out
@@ -137,14 +138,14 @@ hl_out:
     pop {{pc}}
 
 padent:
-    @ 0.19A: (r1 a pad field) -> r3 its padtab entry - 4 (r2 changes)
+    @ (r1 a pad field) -> r3 its padtab entry - 4 (r2 changes)
     movs r2, #12
     muls r2, r1
     adr.w r3, padtab - 8
     add r3, r2
     bx lr
 padrd:
-    @ 0.6: (input, field 1..12) -> r0 the value as the stock home screen shows it (signed for tune and pan): fields
+    @ (input, field 1..12) -> r0 the value as the stock home screen shows it (signed for tune and pan): fields
     @ 1..8 from the input's record (**KITP + 0x12 + 14 x input), sensitivity from the trigger table as 0x11590 reads
     @ it, 9..12 the layers' velocity ranges (*(kit + 4) + 0x26 + 4 x input; 0 without the record)
     push {{r4, lr}}
@@ -165,7 +166,7 @@ padrd:
 pd_out:
     pop {{r4, pc}}
 pd_sens:
-    {mov32('r2', 0x345ED)}
+    {mov32('r2', INPUT_CH)}
     ldrb r1, [r2, r0]
     subs r0, #12
     cmp r0, #3
@@ -195,7 +196,7 @@ pd_vel:
 pd_none:
     pop {{r4, pc}}
 padstep:
-    @ 0.6: (input, field 1..8, value) -> r0 the value after: the stock home screen's own Left / Right handlers for the
+    @ (input, field 1..8, value) -> r0 the value after: the stock home screen's own Left / Right handlers for the
     @ field, called with the input made the one being edited (PADP + 0x20C, the pad hit last) until the value is reached,
     @ stops moving, or 140 steps. Timer 1 (the hits, which set PADP + 0x20C) is held off meanwhile. The screen
     @ commands the handlers queue are dropped while the play view is on, which redraws instead
@@ -210,8 +211,8 @@ padstep:
     bl #{IRQOFF:#x}
     {mov32('r8', PADP)}
     ldr r8, [r8]
-    ldrb.w r9, [r8, #0x20c]
-    strb.w r4, [r8, #0x20c]
+    ldrb.w r9, [r8, #{PAD_NOW}]
+    strb.w r4, [r8, #{PAD_NOW}]
     {mov32('r0', SCRQ)}
     ldrb r10, [r0]
     mov.w r11, #0
@@ -237,13 +238,13 @@ ps_l:
     cmp r0, r1
     bne ps_l
 ps_done:
-    strb.w r9, [r8, #0x20c]
+    strb.w r9, [r8, #{PAD_NOW}]
     bl vsget
-    ldrb r1, [r0, #4]
+    ldrb r1, [r0, #{V_ON}]
     cmp r1, #1
     bne ps_q
     movs r1, #1
-    strb r1, [r0, #7]
+    strb r1, [r0, #{V_REDRAW}]
     {mov32('r0', SCRQ)}
     strb r10, [r0]
 ps_q:
@@ -256,7 +257,7 @@ ps_q:
     pop {{r4, r5, r6, r7, r8, r9, r10, r11, pc}}
 
 qfix:
-    @ 0.6: (page, saved queue index): the stock handler just called queued a redraw of that page; drop it unless that
+    @ (page, saved queue index): the stock handler just called queued a redraw of that page; drop it unless that
     @ page is the one shown (command n draws page n's fields whatever is on screen)
     {mov32('r2', PAGE)}
     ldrb r2, [r2]
@@ -268,8 +269,8 @@ qf_out:
     bx lr
 
 settempo:
-    @ 0.6: (BPM 30..280): through the stock tempo step (TEMPOUP from BPM - 1, or TEMPODN from 31), which clamps,
-    @ applies it ([*0x10000A4C + 0x10]) and queues the metronome page's field (0.6 to 0.9 logged T; event 6 reports it)
+    @ (BPM 30..280): through the stock tempo step (TEMPOUP from BPM - 1, or TEMPODN from 31), which clamps,
+    @ applies it ([*0x10000A4C + 0x10]) and queues the metronome page's field
     {mov32('r1', TEMPO)}
     cmp r0, #{TMIN}
     bls st_dn
@@ -282,7 +283,7 @@ st_dn:
     strh r0, [r1]
     movs r0, #0
 tstep:
-    @ 0.19A: (1 up, 0 down): the stock tempo step, the page's field dropped off that page, the view's redrawn
+    @ (1 up, 0 down): the stock tempo step, the page's field dropped off that page, the view's redrawn
     push {{r4, lr}}
     {mov32('r1', SCRQ)}
     ldrb r4, [r1]
@@ -297,10 +298,10 @@ ts_q:
     bl qfix
     bl vsget
     movs r1, #1
-    strb r1, [r0, #7]
+    strb r1, [r0, #{V_REDRAW}]
     pop {{r4, pc}}
 globaddr:
-    @ 0.6: (id 1..NGLOB) -> r0 the byte's address (0 when there is none), r1 the table entry
+    @ (id 1..NGLOB) -> r0 the byte's address (0 when there is none), r1 the table entry
     adr.w r1, globtab - 4
     add.w r1, r1, r0, lsl #3
     ldrb r2, [r1]
@@ -326,7 +327,7 @@ ga_out:
     bx lr
 
 globrd:
-    @ 0.6: (id) -> r0 the setting (0x3FFF when it cannot be read)
+    @ (id) -> r0 the setting (0x3FFF when it cannot be read)
     push {{r4, lr}}
     cmp r0, #2
     bne gr_b
@@ -343,7 +344,7 @@ gr_out:
     pop {{r4, pc}}
 
 globset:
-    @ 0.6: (id, value) -> r0 status: checked as the stock Options page's own Left / Right handlers bound it, written,
+    @ (id, value) -> r0 status: checked as the stock Options page's own Left / Right handlers bound it, written,
     @ and applied the way those handlers do (no screen command: the page's own fields are not redrawn)
     push {{r4, r5, r6, r7, lr}}
     sub sp, #4
@@ -446,10 +447,10 @@ gs_out:
     pop {{r4, r5, r6, r7, pc}}
 
 evval:
-    @ 0.6: (event field 1..11) -> r0 its value now: kit number (1-based), lock, S+ (0.18: 0 off, 1 S+; the curve is
-    @ global 23), play view, metronome, tempo, the stock Ext. Clock (0 off, 1 send, 2 receive), the pedal mode (0 none
-    @ yet, 1 SWITCH, 2 VARIABLE), 0.8: the pan mirror, 0.9: training: mode | lesson index << 3 (0.9A: | the kind << 8 |
-    @ graduation passed << 10), 0.10: the keys injected
+    @ (event field 1..11) -> r0 its value now: kit number (1-based), lock, S+, play view,
+    @ metronome, tempo, the stock Ext. Clock (0 off, 1 send, 2 receive), the pedal mode (0 none
+    @ yet, 1 SWITCH, 2 VARIABLE), the pan mirror, training: mode | lesson index << 3 | the kind << 8 |
+    @ graduation passed << 10, the keys injected
     push {{r4, lr}}
     {mov32('r3', KITP)}
     ldr r3, [r3]
@@ -468,7 +469,7 @@ ev_7:
 ev_1:
     movs r0, #0
     cbz r3, ev_out
-    movw r1, #0x7ec4
+    movw r1, #{KIT_NUM}
     ldrb r0, [r3, r1]
     adds r0, #1
 ev_out:
@@ -489,7 +490,7 @@ ev_b:
     pop {{r4, pc}}
 ev_4:
     bl vsget
-    ldrb r0, [r0, #4]
+    ldrb r0, [r0, #{V_ON}]
     b ev_is1
 ev_5:
     {mov32('r0', METRO)}

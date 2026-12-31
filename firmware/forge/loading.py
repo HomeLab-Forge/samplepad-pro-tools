@@ -1,6 +1,7 @@
 """How far a kit is loaded: load fields and bars, and which layers an input has."""
 from .asm import mov32, udiv
-from .stock import INTNAMES, KITP, LDDONE, LDSTATE, LDTOTAL, NIN, NINT, PADP
+from .stock import (
+    INTNAMES, KITP, LAYERS, LAYER_B, LAYER_ON, LAYER_REC, LDDONE, LDSTATE, LDTOTAL, NIN, NINT, PADP, PAD_NOW)
 from .tuning import WSTEP
 from .layout import KBAR, PBAR
 from .font import LFW
@@ -58,13 +59,13 @@ lweight:
     cbz r1, lw_none
     ldr r1, [r1, #4]
     cbz r1, lw_none
-    movs r2, #0x88
+    movs r2, #{LAYER_REC}
     mla r1, r0, r2, r1
-    ldrb.w r0, [r1, #{0x6C + 0x1D}]
+    ldrb.w r0, [r1, #{LAYERS + LAYER_ON}]
     cmp r0, #0
     it ne
     movne r0, #1
-    ldrb.w r1, [r1, #{0x6C + 0x44 + 0x1D}]
+    ldrb.w r1, [r1, #{LAYERS + LAYER_B + LAYER_ON}]
     cbz r1, lw_out
     adds r0, #1
 lw_out:
@@ -74,7 +75,7 @@ lw_none:
     bx lr
 
 ldfld:
-    @ (first input, inputs, right x, y). 0.3T: a fixed field LFW wide
+    @ (first input, inputs, right x, y): a fixed field LFW wide
     @ (the width of 'B.....') ending at the right x, like the tempo. The loader on one of them: its layer
     @ letter at the field's left edge and a dot per 20 % of that layer's file after it ('A', 'A.' ..
     @ 'A.....'); otherwise (waiting) one 2x2 dot stepping over three places across the field (left edge,
@@ -87,7 +88,7 @@ ldfld:
     {mov32('r3', PADP)}
     ldr r3, [r3]
     cbz r3, lf_wait
-    ldrb.w r4, [r3, #0x20c]
+    ldrb.w r4, [r3, #{PAD_NOW}]
     subs r4, r4, r0
     cmp r4, r1
     bhs lf_wait
@@ -132,8 +133,7 @@ lf_out:
     pop {{r2, r3, r4, r5, r6, r7, pc}}
 
 ldots:
-    @ () -> 0..5: a dot per 20 % of the file the loader streams (0x10000350 of 0x10000354 chunks while
-    @ 0x10000370 is 4; 0 otherwise). 0.15A: from ldchunk; r0..r2 change
+    @ () -> 0..5: a dot per 20 % of the file the loader streams (ldchunk). r0..r2 change
     push {{lr}}
     bl ldchunk
     add.w r0, r1, r1, lsl #2
@@ -141,7 +141,7 @@ ldots:
     pop {{pc}}
 
 ldchunk:
-    @ 0.15A (was written out in kitprog and lstate): -> r1 the chunks of the streaming file read (LDDONE, 0 unless
+    @ -> r1 the chunks of the streaming file read (LDDONE, 0 unless
     @ LDSTATE is 4, at most the total), r2 its chunks (LDTOTAL; 1, and r1 0, when that is 0). r0 changes
     {mov32('r0', LDTOTAL)}
     ldr r2, [r0]
@@ -162,7 +162,7 @@ ldchunk:
     bx lr
 
 wphase:
-    @ () -> now() / WSTEP (0.3T: the waiting dot's step)
+    @ () -> now() / WSTEP, the waiting dot's step
     push {{lr}}
     bl now
     movw r1, #{WSTEP}
@@ -175,14 +175,14 @@ kitprog:
     @ r0 = width (0..KBAR) of the kit-wide load bar while the kit loads, else -1. Only layers that
     @ exist count (present byte +0x1D of each input's layer record at *(kit + 4) + 0x6C + 0x88 x input
     @ + 0x44 x layer): (layers done + the current layer's chunks done / total) / layers present
-    @ 0.19A: one loop over the {2 * NIN} layers, layer n = 2 x input + layer
+    @ one loop over the {2 * NIN} layers, layer n = 2 x input + layer
     push {{r4, r5, r6, r7, lr}}
     bl kloading
     cbz r0, kp_none
     {mov32('r0', PADP)}
     ldr r0, [r0]
     cbz r0, kp_none
-    ldrb.w r4, [r0, #0x20c]
+    ldrb.w r4, [r0, #{PAD_NOW}]
     ldrb.w r6, [r0, #0x20d]
     cmp r4, #{NIN}
     bhs kp_full
@@ -195,7 +195,7 @@ kitprog:
     it hi
     movhi r6, #2
     add.w r6, r6, r4, lsl #1
-    adds r5, #{0x6C + 0x1D}
+    adds r5, #{LAYERS + LAYER_ON}
     movs r7, #0
     movs r4, #0
     movs r0, #0
@@ -234,7 +234,7 @@ kp_none:
 
 INPUT_STATE = f"""
 inrec:
-    @ 0.19A: (input) -> r0 its settings record (0 without a kit or its settings), r1 *KITP. r2, r3 change
+    @ (input) -> r0 its settings record (0 without a kit or its settings), r1 *KITP. r2, r3 change
     {mov32('r1', KITP)}
     ldr r1, [r1]
     cbz r1, ir_none
@@ -261,7 +261,7 @@ lstate:
     {mov32('r0', PADP)}
     ldr r0, [r0]
     cbz r0, ls_none
-    ldrb.w r3, [r0, #0x20c]
+    ldrb.w r3, [r0, #{PAD_NOW}]
     ldrb.w r6, [r0, #0x20d]
     movs r0, #0
     cmp r4, r3
@@ -273,9 +273,9 @@ lstate:
     ldr r0, [r0]
     ldr r0, [r0, #4]
     cbz r0, ls_nl
-    movs r1, #0x88
+    movs r1, #{LAYER_REC}
     mla r0, r4, r1, r0
-    ldrb.w r0, [r0, #0x6c + 0x44 + 0x1d]
+    ldrb.w r0, [r0, #{LAYERS + LAYER_B + LAYER_ON}]
     cbz r0, ls_nl
     movs r5, #2
 ls_nl:
@@ -306,6 +306,8 @@ ls_none:
     pop {{r4, r5, r6, pc}}
 
 sname:
+    @ (input) -> r0 the name of the sample it plays, 0 without one: a built-in sample's from the stock table, a card sample's the
+    @ name in its layer record
     push {{r4, lr}}
     mov r4, r0
     bl inrec
@@ -322,10 +324,10 @@ sname:
 sn_card:
     ldr r0, [r1, #4]
     cbz r0, sn_out
-    movs r2, #0x88
+    movs r2, #{LAYER_REC}
     mla r0, r4, r2, r0
     adds r0, #0x70
-    @ 0.19: layer B's name only when A is not there (+0x1D of the layer records); 0.3L to 0.18: the layer hit last
+    @ layer B's name only when A is not there (+0x1D of the layer records)
     ldrb r2, [r0, #0x19]
     cbnz r2, sn_out
     ldrb.w r3, [r0, #0x5D]

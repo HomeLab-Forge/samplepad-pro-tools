@@ -6,7 +6,7 @@ from .protocol import C_SCREEN, XRING
 
 TEST_HOOKS = f"""
 xget:
-    @ 0.10: r0 = X10; a state without X10MAGIC (power-on garbage, or cleared by the banner) is cleared: no keys
+    @ r0 = X10; a state without X10MAGIC (power-on garbage, or cleared by the banner) is cleared: no keys
     @ injected, no velocity pending, no screen dump. Only r0 changes
     push {{r1, r2, r3, lr}}
     {mov32('r0', X10)}
@@ -25,7 +25,7 @@ xz_out:
     pop {{r1, r2, r3, pc}}
 
 keyscan:
-    @ 0.10: in place of the key scanner's call (0x14F2E; the main, menu and USB storage loops). With keys injected the
+    @ in place of the key scanner's call (0x14F2E; the main, menu and USB storage loops). With keys injected the
     @ scanner reads the raw byte OR them: KEYPTR points at a copy for the call. A timed injection ends here, so it
     @ ends in any loop. Nothing injected: the stock call alone
     push {{r4, r5, r6, lr}}
@@ -59,7 +59,7 @@ kj_inj:
     pop {{r4, r5, r6, pc}}
 
 xpack:
-    @ 0.10: (bytes, out, n) -> r0 past the last byte written: 7 bytes at a time as their top bits (bit i = byte i's
+    @ (bytes, out, n) -> r0 past the last byte written: 7 bytes at a time as their top bits (bit i = byte i's
     @ bit 7), then the 7 bytes' low 7 bits; the last group shorter
     push {{r4, r5, r6, lr}}
 xpk_g:
@@ -88,7 +88,7 @@ xpk_out:
     pop {{r4, r5, r6, pc}}
 
 xband:
-    @ 0.10: (band 0..14) -> r0 1 sent, 0 no room yet: F0 7D 53 seq 'r' 72 00 band, the frame counter u14, the band's
+    @ (band 0..14) -> r0 1 sent, 0 no room yet: F0 7D 53 seq 'r' 72 00 band, the frame counter u14, the band's
     @ 240 framebuffer bytes packed (xpack), F7, to where the dump was asked from. Room: XRING reply-ring packets (an
     @ event's kept free), or the whole message in the 5-pin out queue
     push {{r4, r5, r6, lr}}
@@ -138,7 +138,7 @@ xb_no:
     pop {{r4, r5, r6, pc}}
 
 xpoll:
-    @ 0.10, from mxpoll and the screen command: the screen dump's next band, when there is room for it
+    @ from mxpoll and the screen command: the screen dump's next band, when there is room for it
     push {{r4, lr}}
     bl xget
     mov r4, r0

@@ -1,13 +1,13 @@
 """The kit lock, and the short Left+Right press beside it."""
 from .asm import mov32
-from .stock import FONTST, KEYS, KITNEXT, KITP, KITPREV, KITSEL, TEXT
+from .stock import FONTST, KEYS, KITNEXT, KITP, KITPREV, KITSEL, KIT_LOAD, KIT_NUM, TEXT
 from .state import LKMAGIC, LOCK
 from .tuning import LKHOLD, LKLONG
 from .protocol import TAG_LOCK
 
 LOCK_STATE = f"""
 lkget:
-    @ 0.4: r0 = LOCK; a state without LKMAGIC (power-on garbage) becomes unlocked and not ready. Only r0 and ip change
+    @ r0 = LOCK; a state without LKMAGIC (power-on garbage) becomes unlocked and not ready. Only r0 and ip change
     {mov32('r0', LOCK)}
     ldrh ip, [r0, #2]
     sub ip, ip, #{LKMAGIC & 0xFF00}
@@ -21,7 +21,7 @@ lkget:
     bx lr
 
 lklocked:
-    @ 0.10B: r0 = 1 while the kit is locked, else 0. Only r0 and ip change
+    @ r0 = 1 while the kit is locked, else 0. Only r0 and ip change
     push {{lr}}
     bl lkget
     ldrb r0, [r0]
@@ -29,11 +29,11 @@ lklocked:
     pop {{pc}}
 
 kloading:
-    @ 0.4: r0 = 1 while the current kit loads (its flag *kit + 8 is 2), else 0. Only r0 changes
+    @ r0 = 1 while the current kit loads (its flag *kit + 8 is 2), else 0. Only r0 changes
     {mov32('r0', KITP)}
     ldr r0, [r0]
     cbz r0, kl_out
-    ldrb r0, [r0, #8]
+    ldrb r0, [r0, #{KIT_LOAD}]
     cmp r0, #2
     ite eq
     moveq r0, #1
@@ -44,7 +44,7 @@ kl_out:
 
 LOCK_KEYS = f"""
 lkpoll:
-    @ 0.8: once a vloop pass. Left+Right physically down (KEYS bits 2 and 3), after they were seen not both down since
+    @ once a vloop pass. Left+Right physically down (KEYS bits 2 and 3), after they were seen not both down since
     @ start-up (so a power-on hold, the stock factory reset, never switches): a press begins (flags bit 3, now() in
     @ PM + 8) and LKARM is held at LKHOLD; it counts down only once both keys are up. Held LKLONG ticks (1 s): the
     @ lock switches once (bit 4), k(locked, kit number) is logged and with the view off on home the stock kit line is
@@ -120,7 +120,7 @@ lp_held:
     ldr r0, [r0]
     cbz r0, lp_log
     add.w r0, r0, #0x7000
-    ldrb.w r2, [r0, #0xec4]
+    ldrb.w r2, [r0, #{KIT_NUM - 0x7000}]
     adds r2, #1
 lp_log:
     movs r0, #{TAG_LOCK}
@@ -135,7 +135,7 @@ lp_out:
 
 KIT_CHANGES = f"""
 kgnext:
-    @ 0.4: the kit request state machine's and a page handler's calls of the stock kit steps: nothing while locked
+    @ the kit request state machine's and a page handler's calls of the stock kit steps: nothing while locked
     push {{r4, lr}}
     bl lklocked
     cbnz r0, kg_n
@@ -144,6 +144,7 @@ kg_n:
     pop {{r4, pc}}
 
 kgprev:
+    @ the same for the previous kit
     push {{r4, lr}}
     bl lklocked
     cbnz r0, kg_p
@@ -152,7 +153,7 @@ kg_p:
     pop {{r4, pc}}
 
 kgsel:
-    @ 0.6: while locked, only the kit a SysEx select asked for (MXBYP = its number + 1) passes; it is cleared then
+    @ while locked, only the kit a SysEx select asked for (MXBYP = its number + 1) passes; it is cleared then
     push {{r4, lr}}
     mov r4, r0
     bl lklocked
@@ -172,7 +173,7 @@ kg_s:
     pop {{r4, pc}}
 
 lctext:
-    @ 0.4: the home kit line's card indicator, TEXT(0x68, 0xEF, 0, "C") inverted and right-aligned: "LC" while locked
+    @ the home kit line's card indicator, TEXT(0x68, 0xEF, 0, "C") inverted and right-aligned: "LC" while locked
     push {{r0, r1, r2, r3, r4, lr}}
     bl lkget
     ldrb r4, [r0]
@@ -189,7 +190,7 @@ lc_draw:
     pop {{r4, pc}}
 
 lbtext:
-    @ 0.4: the home kit line's built-in kit name; then, while locked, an 'L' where a card kit has its 'L' (left of
+    @ the home kit line's built-in kit name; then, while locked, an 'L' where a card kit has its 'L' (left of
     @ the 'C' place), in the same font, inverted and right-aligned at 0xE7 (the text state's inversion and alignment
     @ put back after)
     push {{r4, r5, lr}}

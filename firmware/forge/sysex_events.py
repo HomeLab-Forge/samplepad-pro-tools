@@ -1,13 +1,13 @@
 """SysEx: metrics and the hit stream from each hit, and the events a change of state sends."""
 from .asm import mov32
-from .stock import KITP, KREQ, NIN
-from .state import HQN, MX, MXHQ, MXMAGIC, MXMET, VS, VS2
+from .stock import KITP, KIT_LOAD, KREQ, NIN
+from .state import HQN, MX, MXHQ, MXMAGIC, MXMET, VS, VS2, V_LAYERB
 from .protocol import EVFIELDS, EVMIN, HQMIN
 
 EVENTS = f"""
 mxhit:
-    @ 0.6, from velhook in the timer 1 interrupt: (input, velocity). Counts the hit in the metrics; with the
-    @ metronome's 16th count (VS2 + 44 flag 4, from hitbpm just before) in time or out of time and |surplus|; and with the
+    @ from velhook in the timer 1 interrupt: (input, velocity). Counts the hit in the metrics; with the
+    @ metronome's 16th count (H_FLAGS flag 4, from hitbpm just before) in time or out of time and |surplus|; and with the
     @ stream on queues it for mxpoll. Nothing here sends: the main loop does
     push {{r4, r5, r6, r7, r8, r9, lr}}
     {mov32('r4', MX)}
@@ -72,8 +72,8 @@ mh_in:
     adds r0, #1
     strh r0, [r7, #2]
 mh_ly:
-    @ the layer: bit 'input' of VS + 45.. (lyset): 1 B alone
-    {mov32('r1', VS + 45)}
+    @ the layer: bit 'input' of V_LAYERB (lyset): 1 B alone
+    {mov32('r1', VS + V_LAYERB)}
     lsrs r0, r5, #3
     ldrb r0, [r1, r0]
     and r1, r5, #7
@@ -107,7 +107,7 @@ mh_out:
     pop {{r4, r5, r6, r7, r8, r9, pc}}
 
 mxpoll:
-    @ 0.6, every vloop pass: the kit select bypass ends with its request; the load time; one event per pass for a
+    @ every vloop pass: the kit select bypass ends with its request; the load time; one event per pass for a
     @ field whose value changed since it was last sent (events on); up to two queued hits (stream on). Events and
     @ hits wait while the reply ring is short of room (EVMIN, HQMIN packets), so replies are never crowded out
     push {{r4, r5, r6, r7, lr}}
@@ -129,7 +129,7 @@ mp_load:
     {mov32('r5', KITP)}
     ldr r5, [r5]
     cbz r5, mp_ev
-    ldrb r6, [r5, #8]
+    ldrb r6, [r5, #{KIT_LOAD}]
     ldrb r7, [r4, #14]
     cmp r6, r7
     beq mp_ev

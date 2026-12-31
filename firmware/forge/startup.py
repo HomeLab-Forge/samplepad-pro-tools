@@ -1,8 +1,10 @@
 """Start-up: the version screen, ORDER.TXT found and read, the start-up kit of its @LOCK line."""
 from .asm import mov32, table
 from .version import PATCHNAME, SRC
-from .stock import BUF, BUSY_RC, DIRCTX, FONTST, INSERT, KITP, MAXKIT, OPENKITS, READ, SECS, SKIP_TO, TEXT
-from .state import MAGIC, MX, PM, SK, TCMAGIC, TR, T_TCM, VS, VS2, X10
+from .stock import (
+    BUF, BUSY_RC, DIRCTX, FONTST, INSERT, KITLIST, KITP, KIT_LOAD, KIT_NUM, LIST_HEAD, LIST_N, LIST_RECS, MAXKIT,
+    OPENKITS, READ, REC_NAME, REC_NEXT, SECS, SKIP_TO, TEXT)
+from .state import H_REST, MAGIC, MX, PM, SK, TCMAGIC, TR, T_TCM, VS, VS2, V_UNUSED, X10
 from .tuning import MAX_TRIES, SKWAIT
 from .protocol import TAG_CARD, TAG_ORDER, TAG_REBUILD, TAG_SCAN, TAG_SCANNED, TAG_STARTED, TAG_STARTKIT
 
@@ -11,6 +13,9 @@ assert SRCX + 6 * len(SRC) - 2 <= 239
 
 CARD_SCAN = f"""
 capture:
+    @ in place of the kit scan's test of a folder entry's type (r5; r4 = the entry): KITS/ORDER.TXT's first cluster and size
+    @ kept for orderread. With 3 and up the scan goes on past the entry (SKIP_TO); below 3 back after the test, a folder
+    @ looked at first
     cmp r5, #3
     blt cap_dir
     push {{r0, r1, r2, r3, lr}}
@@ -47,7 +52,7 @@ cap_done:
 cap_known:
     bx lr
 cap_dir:
-    @ 0.9: a folder (type 0) named TRAIN: its first cluster, for the lesson list (trscan)
+    @ a folder (type 0) named TRAIN: its first cluster, for the lesson list (trscan)
     cmp r5, #0
     bne cap_known
     push {{r0, r1, r2, r3, lr}}
@@ -81,8 +86,10 @@ trname:
     .byte 0
 
 post:
+    @ in place of bl OPENKITS (the KITS folder opened and scanned): the scan, logged before and after, then ORDER.TXT may
+    @ be read
     push {{r4, lr}}
-    @ 0.9: the TRAIN folder is looked for again in this scan
+    @ the TRAIN folder is looked for again in this scan
     {mov32('r0', TR + T_TCM)}
     movs r1, #0
     str r1, [r0]
@@ -106,6 +113,8 @@ post:
     pop {{r4, pc}}
 
 inshook:
+    @ in place of the scan's bl INSERT (r0 the list, r1 its record): the first insert into the card kits' list says that the
+    @ list was rebuilt, and ORDER.TXT may be read again
     push {{r0, r1, r4, lr}}
     mov r4, r0
     bl #{INSERT:#x}
@@ -113,10 +122,10 @@ inshook:
     cmp r4, #2
     bne ih_out
     ldr r1, [sp, #4]
-    ldrh.w r2, [r1, #0x108]
+    ldrh.w r2, [r1, #{LIST_N}]
     cmp r2, #1
     bne ih_out
-    ldrh.w r2, [r1, #0x10e]
+    ldrh.w r2, [r1, #{LIST_HEAD}]
     movs r1, #1
     movs r0, #{TAG_REBUILD}
     bl log
@@ -130,9 +139,10 @@ ih_out:
 
 ORDER_TXT = f"""
 orderread:
-    @ 0.5 (0.2B..0.4A sorted the card kits here by NAME=PRIORITY lines; those lines are ignored now): after a
-    @ rebuild, reads KITS/ORDER.TXT for its @LOCK line (skparse, on the list in the stock order), once a boot:
-    @ with the start-up kit settled (SK state not 0) the record is dropped unread. -> r0 1 while the read waits
+    @ after a rebuild, reads KITS/ORDER.TXT for its @LOCK line (skparse, on the list in the stock order), once a boot:
+    @ with the start-up kit settled (SK state not 0) the record is dropped unread. The read asks for a total of 512 bytes
+    @ whatever the file's size, as READ refuses a chunk larger than the total. -> r0 1 while the card layer is busy: again
+    @ on the next pass
     push {{r4, r5, r6, r7, r8, r9, r10, r11, lr}}
     sub sp, #12
     bl lsget
@@ -195,9 +205,9 @@ s_tried:
     movs r1, #0
     strb r1, [r0, r6]
     {mov32('r0', DIRCTX)}
-    ldr.w r4, [r0, #0x218]
+    ldr.w r4, [r0, #{KITLIST}]
     cbz r4, s_out
-    ldrh.w r5, [r4, #0x108]
+    ldrh.w r5, [r4, #{LIST_N}]
     cbz r5, s_out
     cmp r5, #256
     bhi s_out
@@ -217,16 +227,17 @@ s_pend:
 
 START_KIT = f"""
 entry:
+    @ (slot): r0 = its record, 44 bytes each, in the kit list r4
     add.w r1, r0, r0, lsl #1
     add.w r1, r1, r0, lsl #3
-    add.w r0, r4, #0x158
+    add.w r0, r4, #{LIST_RECS}
     add.w r0, r0, r1, lsl #2
     bx lr
 
 skparse:
-    @ 0.4: once a boot, after the first read of ORDER.TXT (r4 = the kit list, BUF its text): a line '@LOCK=NAME'
+    @ once a boot, after the first read of ORDER.TXT (r4 = the kit list, BUF its text): a line '@LOCK=NAME'
     @ (any case, spaces around '='; NAME as the kit file name, without .KIT) gives the start-up kit: its number
-    @ is 10 + its place in the card list (0.5: the stock order, by file name). '@' logged; SK state 1 (the request, from vloop) or 5
+    @ is 10 + its place in the card list (the stock order, by file name). '@' logged; SK state 1 (the request, from vloop) or 5
     push {{r4, r5, r6, r7, lr}}
     {mov32('r0', SK)}
     ldrb r1, [r0]
@@ -271,7 +282,7 @@ skp_sp2:
     adds r5, #1
     b skp_sp2
 skp_name:
-    ldrh.w r6, [r4, #0x10e]
+    ldrh.w r6, [r4, #{LIST_HEAD}]
     movs r7, #0
 skp_walk:
     movw r1, #0xffff
@@ -281,7 +292,7 @@ skp_walk:
     bhs skp_miss
     mov r0, r6
     bl entry
-    adds r0, #0xd
+    adds r0, #{REC_NAME}
     movs r3, #0
 skp_cmp:
     ldrb r1, [r0, r3]
@@ -305,7 +316,7 @@ skp_kend:
     cmp r2, #0x2e
     beq skp_hit
 skp_next:
-    ldrh r6, [r0, #{0x2a - 0xd}]
+    ldrh r6, [r0, #{REC_NEXT - REC_NAME}]
     adds r7, #1
     b skp_walk
 skp_hit:
@@ -340,7 +351,7 @@ skp_skip:
     bne skp_skip
     b skp_line
 skp_none:
-    @ no '@LOCK' line: nothing logged (the ring keeps room for the list dump)
+    @ no '@LOCK' line: nothing logged
     {mov32('r0', SK)}
     movs r2, #5
     strb r2, [r0]
@@ -350,7 +361,7 @@ skp_none:
     .align 1
 
 upc:
-    @ 0.19A: r1 in upper case; nothing else changes
+    @ r1 in upper case; nothing else changes
     cmp r1, #0x61
     blo up_out
     cmp r1, #0x7a
@@ -360,7 +371,7 @@ up_out:
     bx lr
 
 skpoll:
-    @ 0.4: once a vloop pass while the start-up kit is on its way (SK state 1..3). 1: ask the stock for the kit
+    @ once a vloop pass while the start-up kit is on its way (SK state 1..3). 1: ask the stock for the kit
     @ (KITREQ) until it takes the request (KREQ = 1, 2, number); 1 and 2 give up after SKWAIT SECS steps, and move
     @ to 3 once the kit number is the one asked for. 3: once that kit has loaded (flag 3) the lock goes on (so the
     @ gates never stand in the request's way); a kit change before that gives up. '#' logs the outcome
@@ -376,7 +387,7 @@ skpoll:
     cmp r6, #0
     beq sk_out
     add.w r5, r6, #0x7000
-    ldrb.w r1, [r5, #0xec4]
+    ldrb.w r1, [r5, #{KIT_NUM - 0x7000}]
     ldrb r2, [r4, #1]
     cmp r0, #3
     beq sk_load
@@ -404,7 +415,7 @@ sk_sel:
 sk_load:
     cmp r1, r2
     bne sk_abort
-    ldrb r0, [r6, #8]
+    ldrb r0, [r6, #{KIT_LOAD}]
     cmp r0, #3
     bne sk_out
     bl lkget
@@ -439,27 +450,27 @@ sk_out:
 
 BANNER = f"""
 banner:
-    @ replaces the start-up screen's 'bl 0x10D0A' for the version line (0x142B2, string in r3):
-    @ two left-aligned lines, labels at x 2 and values at x 54 (8 px per character).
-    @ 0.3V: the sensitivity boost starts off at every start-up, and SARR is filled
+    @ in place of the start-up screen's bl TEXT for the version line (string in r3): three left-aligned lines, labels at
+    @ x 2 and values at x 54 (8 px per character). RAM may hold the last session's state here, so all that must not
+    @ outlive it goes: S+ and the kit lock off (sbinit), and the magic of each block below, which its get routine takes
+    @ as garbage and clears
     push {{r4, r5, lr}}
     mov r4, r3
-    @ sbinit: 0.4: the kit lock starts off and not ready (no LKMAGIC) at every start-up
     bl sbinit
-    {mov32('r0', VS2 + 62)}
+    {mov32('r0', VS2 + H_REST)}
     strb r1, [r0]
-    {mov32('r0', VS + 38)}
+    {mov32('r0', VS + V_UNUSED)}
     strb r1, [r0]
-    @ 0.6: the SysEx state starts fresh (events on, everything else off, metrics zero)
+    @ the SysEx state starts fresh (events on, everything else off, metrics zero)
     {mov32('r0', MX)}
     str r1, [r0]
-    @ 0.8: the pan mirror starts off
+    @ the pan mirror starts off
     {mov32('r0', PM)}
     str r1, [r0]
-    @ 0.9: training off
+    @ training off
     {mov32('r0', TR)}
     str r1, [r0]
-    @ 0.10: no keys injected, no hit velocity pending, the frame counter at 0
+    @ no keys injected, no hit velocity pending, the frame counter at 0
     {mov32('r0', X10)}
     str r1, [r0]
     str r1, [r0, #4]
@@ -484,8 +495,7 @@ banner:
     bl bn_l
     movs r1, #1
     strb r1, [r5, #5]
-    @ the route is 33 characters: in the 5x7 font (6 px) from one stock space after 'Src:'
-    @ (x 42, ends at x 238), centred on the 16 px line. 0.19A: drawn here (textl had this one caller)
+    @ the route is 33 characters: in the 5x7 font (6 px a character) from x 42 to 238, centred on the 16 px line
     movs r0, #{SRCX}
     movs r1, #0x58 + 4
     adr r4, bn_route
@@ -503,7 +513,7 @@ bn_r:
     bne bn_r
     pop {{r4, r5, pc}}
 bn_v:
-    @ 0.19A: (y in r2, string in r3) a value at x 54; bn_l: a label at x 2
+    @ (y in r2, string in r3) a value at x 54; bn_l: a label at x 2
     movs r0, #54
     b bn_t
 bn_l:

@@ -2,12 +2,13 @@
 from .asm import byte_list, mov32, table, udiv
 from .version import HELLO_NAME, VER
 from .stock import (
-    CARDIN, FB, GSAVE, INHAND, IRQOFF, IRQON, KITP, LDDONE, LDTOTAL, METROPAGE, METROSTART, METROSTOP, MPAGE, NIN,
-    PADP, PAGE, PEDAL, PSTATE, SECS, SENSDRAW, SPLASH, TEMPO, TIMER1, TMAX, TMIN)
+    CARDIN, FB, GSAVE, INHAND, IRQOFF, IRQON, KITP, KIT_CARD, KIT_LOAD, LDBUSY, LDDONE, LDTOTAL, METROPAGE,
+    METROSTART, METROSTOP, MPAGE, NIN, PADP, PAD_NOW, PAGE, PEDAL, PSTATE, SECS, SENSDRAW, SPLASH, TEMPO, TIMER1,
+    TMAX, TMIN)
 from .state import (
     MX, MXMET, MXSRC, SBON, SK, S_WIN, T_BEATS, T_BM, T_BPMHI, T_BPMLO, T_CUR, T_DR, T_ELINE, T_ERR, T_FR, T_GRID,
     T_LASTP, T_LES, T_LIST, T_LOW, T_MODE, T_N, T_NAME, T_NBARS, T_NHIT, T_PASS, T_RE, T_RM, T_STRK, T_TOT, T_WAIT,
-    XSNAP, X_DB, X_DL, X_DLON, X_DN, X_DSRC, X_EV, X_FRAME, X_INJ, X_OVR, X_SFR)
+    V_LEAVE, V_ON, V_REDRAW, XSNAP, X_DB, X_DL, X_DLON, X_DN, X_DSRC, X_EV, X_FRAME, X_INJ, X_OVR, X_SFR)
 from .lessondata import K_FREE
 from .protocol import (
     C_KITNEXT, GLOBTAB_BIN, HANDLERS, NGLOB, PADTAB_BIN, PROTO, QUERY, ST_BAD, ST_BUSY, ST_LEN, ST_NOTFOUND, ST_OK,
@@ -29,7 +30,7 @@ METRIC_FIELDS = field_lists(
     [(0, 3, 'h'), (8, 4, 'w'), (6, 1), (2, 3, 'h'), (4, 3, 'h'), (12, 4, 'w')])
 
 TABLES = f"""
-    @ 0.10B: the field tables, 1-based: entry n at padtab + 4 + 12 x (n - 1), globtab + 4 + 8 x (n - 1)
+    @ the field tables, 1-based: entry n at padtab + 4 + 12 x (n - 1), globtab + 4 + 8 x (n - 1)
     .align 2
 {table('padtab', PADTAB_BIN)}
     .align 2
@@ -38,8 +39,8 @@ TABLES = f"""
 
 COMMANDS = f"""
 mxexec:
-    @ 0.6: runs the command in the record r0 (+1 its length, +4 7D 43 cmd args); every command gets a reply.
-    @ 0.19A: the handlers find r4 the first argument (QUERY without one), r6 the arguments, r7 how many, r8 the command
+    @ runs the command in the record r0 (+1 its length, +4 7D 43 cmd args); every command gets a reply.
+    @ the handlers find r4 the first argument (QUERY without one), r6 the arguments, r7 how many, r8 the command
     push {{r4, r5, r6, r7, r8, r9, r10, lr}}
     ldrb.w r8, [r0, #6]
     adds r6, r0, #7
@@ -49,7 +50,7 @@ mxexec:
     bne x_arg
     movs r4, #{QUERY}
 x_arg:
-    @ 0.10B: the handler from the table: xcmds the command bytes (0 ends it), dat_xtab the handlers in the same order
+    @ the handler from the table: xcmds the command bytes (0 ends it), dat_xtab the handlers in the same order
     adr r0, xcmds
     movs r1, #0
 x_find:
@@ -97,7 +98,7 @@ x_state:
     bl evbyte
     movs r0, #0
     cbz r7, xs_nc
-    movw r0, #0x7ec3
+    movw r0, #{KIT_CARD}
     ldrb r0, [r7, r0]
 xs_nc:
     bl rbyte
@@ -126,7 +127,7 @@ xs_e:
     @ loading: flag, the input, the file's percentage
     movs r5, #0
     cbz r7, xs_ld
-    ldrb r0, [r7, #8]
+    ldrb r0, [r7, #{KIT_LOAD}]
     cmp r0, #2
     bne xs_ld
     movs r5, #1
@@ -138,7 +139,7 @@ xs_ld:
     {mov32('r0', PADP)}
     ldr r0, [r0]
     cbz r0, xs_li
-    ldrb.w r0, [r0, #0x20c]
+    ldrb.w r0, [r0, #{PAD_NOW}]
 xs_li:
     bl rbyte
     movs r0, #0
@@ -191,10 +192,10 @@ xs_lp:
     bl kitname
 xs_sk:
     bl rname
-    @ 0.8: the pan mirror, after the names
+    @ the pan mirror, after the names
     movs r0, #9
     bl evbyte
-    @ 0.11: the window, pulse off, accent off, drop-out, the settings row, the bar count; then free play's drift and
+    @ the window, pulse off, accent off, drop-out, the settings row, the bar count; then free play's drift and
     @ the run's: the last bar's hits and its mean error in ms + 8192 (u14)
     bl trget
     add.w r6, r0, #{S_WIN}
@@ -215,7 +216,7 @@ xs_d:
     subs r6, #{T_FR - T_DR}
     subs r5, #3
     bhi xs_d
-    @ 0.18: the velocity curve, last
+    @ the velocity curve, last
     bl vcget
     b x_rbend
 
@@ -329,7 +330,7 @@ xk_nak:
     b x_nak
 
 xtog:
-    @ 0.19A: (event field) for a command 0 / 1 / none that sets what the field reports: returns only for a change, r5 the
+    @ (event field) for a command 0 / 1 / none that sets what the field reports: returns only for a change, r5 the
     @ new value; else the reply is sent from here (r5 the value, or a range NAK). r7 changes
     mov r7, lr
     bl evval
@@ -406,7 +407,7 @@ xf_0:
     b x_ack1
 
 x_boost:
-    @ 0.18: 0 off, 1 S+ (0.14 to 0.17 took 2, full level: now the velocity curve, global 23)
+    @ 0 off, 1 S+; 2 (0.14 to 0.17: every hit at 127) is out of range since the velocity curve does that (global 23)
     movs r0, #3
     bl xtog
     {mov32('r0', SBON)}
@@ -418,7 +419,7 @@ x_boost:
     b x_ack1
 
 x_mirror:
-    @ 0.8: the pan mirror, as the short Left+Right press switches it
+    @ the pan mirror, as the short Left+Right press switches it
     movs r0, #9
     bl xtog
     movs r0, #1
@@ -429,13 +430,13 @@ x_grid:
     movs r0, #4
     bl xtog
     bl vsget
-    strb r5, [r0, #4]
+    strb r5, [r0, #{V_ON}]
     movs r1, #1
     cbz r5, xg_off
-    strb r1, [r0, #7]
+    strb r1, [r0, #{V_REDRAW}]
     b x_ack1
 xg_off:
-    strb r1, [r0, #6]
+    strb r1, [r0, #{V_LEAVE}]
     b x_ack1
 
 x_mpage:
@@ -443,19 +444,19 @@ x_mpage:
     ldrb r0, [r0]
     cmp r0, #0
     bne x_busy
-    {mov32('r0', 0x10002AA4)}
+    {mov32('r0', LDBUSY)}
     ldrb r0, [r0]
     cmp r0, #0
     bne x_busy
     bl vsget
     movs r1, #1
-    strb r1, [r0, #7]
+    strb r1, [r0, #{V_REDRAW}]
     bl fbclear
     bl #{METROPAGE:#x}
     b x_one
 
 x_tstart:
-    @ 0.9: (lesson 1.., [the kind: 0 guided, 1 wait for me; 0.9A: 2 graduation, 3 free]) training on (if off), the
+    @ (lesson 1.., [the kind: 0 guided, 1 wait for me, 2 graduation, 3 free]) training on (if off), the
     @ lesson read and its run started
     subs r0, r7, #1
     cmp r0, #1
@@ -484,7 +485,7 @@ xts_2:
     bl trstart
     mov r5, r4
     b x_ack1
-    @ 0.10B: the exits, in the middle of the handlers so that their branches reach
+    @ the exits, in the middle of the handlers so that their branches reach
 x_nf:
     movs r1, #{ST_NOTFOUND}
     b x_nak
@@ -507,7 +508,7 @@ x_nak:
     bl nakmsg
     b x_out
 x_tstop:
-    @ 0.9: training off (the tempo and metronome back) -> 0
+    @ training off (the tempo and metronome back) -> 0
     bl trget
     ldrb r0, [r0, #{T_MODE}]
     cbz r0, xtp_0
@@ -522,7 +523,7 @@ x_ack1:
     bl rackok
     mov r0, r5
 x_rbend:
-    @ 0.10B: the handlers' shared ends: a last byte (x_rbend) or 14-bit value (x_r14end), then the reply is sent
+    @ the handlers' shared ends: a last byte (x_rbend) or 14-bit value (x_r14end), then the reply is sent
     bl rbyte
     b x_send
 x_r14end:
@@ -559,7 +560,7 @@ xt_rep:
     b x_r14end
 
 x_tlist:
-    @ 0.9: the lessons (read from the card when training is off): count, error; per lesson (7F) number, bad, name
+    @ the lessons (read from the card when training is off): count, error; per lesson (7F) number, bad, name
     bl trget
     mov r6, r0
     ldrb r0, [r6, #{T_MODE}]
@@ -592,10 +593,10 @@ xtl_l:
     b xtl_l
 
 x_tstate:
-    @ 0.9: mode, lesson, lessons, wait, error, its line u14, tempo u14, BPM start u14, goal u14, beats, steps a bar,
+    @ mode, lesson, lessons, wait, error, its line u14, tempo u14, BPM start u14, goal u14, beats, steps a bar,
     @ bars, the step (127 none), the last bar's result (on time, expected), the totals u14 (bars, on time, early,
     @ late, wrong, expected), this bar's counters (on time, early, late, wrong), the lesson's name (16)
-    @ 0.19A: most of them from the lists at x_tst
+    @ most of them from the lists at x_tst
     bl trget
     mov r6, r0
     bl rackok
@@ -626,14 +627,14 @@ xst_p:
     adds r0, #{T_NAME}
     movs r1, #16
     bl rnamen
-    @ 0.9A: graduation passed, passing bars in a row, low bars in a row, the hits the scorer took u14
+    @ graduation passed, passing bars in a row, low bars in a row, the hits the scorer took u14
     bl rfmt
     add.w r6, r6, #{T_STRK}
     bl rfmt
     b x_send
 
 xpadv:
-    @ 0.19A: (r5 input, r6 field) -> r0 the value as the messages carry it: tune and pan + 64
+    @ (r5 input, r6 field) -> r0 the value as the messages carry it: tune and pan + 64
     push {{lr}}
     mov r0, r5
     mov r1, r6
@@ -747,7 +748,7 @@ xp_rep:
     b x_rbend
 
 xidle:
-    @ 0.19A: returns on the home screen with no kit loading, else the reply is busy (r0..r3 change)
+    @ returns on the home screen with no kit loading, else the reply is busy (r0..r3 change)
     push {{lr}}
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
@@ -804,7 +805,7 @@ x_setglob:
     b x_r14end
 
 x_metrics:
-    @ 0.19A: the values from the lists at x_mxt
+    @ the values from the lists at x_mxt
     bl mxget
     mov r6, r0
     bl rackok
@@ -855,7 +856,7 @@ xmr_l:
     b x_one
 
 x_keys:
-    @ 0.10: [keys 0..15 (bit 0 Up, 1 Down, 2 Right, 3 Left) [ms u14]] -> the keys injected, ms until they are
+    @ [keys 0..15 (bit 0 Up, 1 Down, 2 Right, 3 Left) [ms u14]] -> the keys injected, ms until they are
     @ released (0: held until 70 00). The keys are OR'ed into what the key scanner reads, as if held
     bl xget
     mov r5, r0
@@ -903,7 +904,7 @@ xj_r:
     b x_r14end
 
 x_hit:
-    @ 0.10: (location 1..17, velocity 1..127): a hit as the trigger scan delivers one, to the page's input handler
+    @ (location 1..17, velocity 1..127): a hit as the trigger scan delivers one, to the page's input handler
     @ (INHAND) with timer 1 held off, and velhook giving it this velocity -> location, velocity, the input the
     @ handler took + 1 (PADP + 0x20C), 1 if the velocity stage ran. The event as 0x283A4 builds it: byte 0 the input
     @ (1..12), 0x0C with the pedal state 0..2 at +0x19 (13..15, the hi-hat open, half, closed), 0x0F (16 the pedal
@@ -962,7 +963,7 @@ xh_ev:
     strb r0, [r6, #{X_OVR}]
     {mov32('r0', PADP)}
     ldr r0, [r0]
-    ldrb.w r5, [r0, #0x20c]
+    ldrb.w r5, [r0, #{PAD_NOW}]
     movs r0, #{TIMER1}
     bl #{IRQON:#x}
     bl rackok
@@ -976,7 +977,7 @@ xh_ev:
     b x_rbend
 
 x_screen:
-    @ 0.10: [band 0..14] -> that band of the framebuffer, else all 15 in turn, each its own reply (xband): the first
+    @ [band 0..14] -> that band of the framebuffer, else all 15 in turn, each its own reply (xband): the first
     @ now if there is room, the rest from mxpoll. A new request replaces one still running
     cmp r7, #1
     bhi x_len
@@ -989,7 +990,7 @@ x_screen:
     mov r5, r4
     movs r6, #1
 xsc_go:
-    @ 0.10A: the bands go out from a copy taken now, with the frame counter of now, so they are one picture
+    @ the bands go out from a copy taken now, with the frame counter of now, so they are one picture
     bl xget
     ldrh r1, [r0, #{X_FRAME}]
     strh r1, [r0, #{X_SFR}]

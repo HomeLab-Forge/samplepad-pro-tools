@@ -1,12 +1,14 @@
 """The debug log: messages into a ring, the ring out over USB MIDI when the endpoint is free (spadlog.py decodes it)."""
 from .asm import mov32
 from .version import VER
-from .stock import BUSY, DIRCTX, EPWRITE, IRQOFF, IRQON, PKTICK
+from .stock import BUSY, DIRCTX, EPWRITE, IRQOFF, IRQON, KITLIST, LIST_N, PKTICK
 from .state import LMAGIC, LOGPKTS, LS, RING, SENDBUF, SENDN, SK
 from .protocol import TAG_BOOT
 
 USB_LOG = f"""
 flush:
+    @ in place of the main loop's bl PKTICK (the USB step), after it: the once-a-boot work, ORDER.TXT when it is due, then
+    @ up to SENDN bytes of the rings to USB when the last transfer is done
     push {{r4, r5, r6, r7, r8, lr}}
     bl #{PKTICK:#x}
     bl lsget
@@ -16,7 +18,7 @@ flush:
     bne fl_booted
     orr r0, r0, #1
     strb r0, [r7, #10]
-    @ 0.4: the start-up kit state, on the first main-loop pass (before any ORDER.TXT read)
+    @ the start-up kit state, on the first main-loop pass (before any ORDER.TXT read)
     {mov32('r1', SK)}
     movs r0, #0
     str r0, [r1]
@@ -25,8 +27,7 @@ flush:
     ldrb r2, [r7, #9]
     bl log
 fl_booted:
-    @ the ORDER.TXT read does not wait for the log: with no host reading the USB port the
-    @ busy flag never clears, and 0.2B..0.3G then never sorted (0.3H)
+    @ the ORDER.TXT read does not wait for the log: with no host reading the USB port the busy flag never clears
     ldrb r0, [r7, #10]
     tst r0, #2
     beq fl_log
@@ -42,7 +43,7 @@ fl_log:
     ldrh r4, [r7, #6]
     ldrh r5, [r7, #4]
 fl_send:
-    @ 0.6: a reply-ring message left open by the last transfer is finished first; then the log ring; then, once
+    @ a reply-ring message left open by the last transfer is finished first; then the log ring; then, once
     @ that is empty, the reply ring. So messages of the two never interleave
     {mov32('r6', SENDBUF)}
     movs r3, #0
@@ -90,16 +91,19 @@ fl_out:
     pop {{r4, r5, r6, r7, r8, pc}}
 
 l2count:
+    @ -> r2 the kits in the card list, 0xFFFF without one. The others kept
     push {{r0, r1, lr}}
     {mov32('r0', DIRCTX)}
-    ldr.w r0, [r0, #0x218]
+    ldr.w r0, [r0, #{KITLIST}]
     movw r2, #0xffff
     cbz r0, l2_out
-    ldrh.w r2, [r0, #0x108]
+    ldrh.w r2, [r0, #{LIST_N}]
 l2_out:
     pop {{r0, r1, pc}}
 
 lsget:
+    @ -> r0 = LS; a state without LMAGIC or with an index out of the ring is started afresh: empty, ORDER.TXT to be read
+    @ (flag 2). r1, r2 change
     {mov32('r0', LS)}
     ldr r1, [r0]
     {mov32('r2', LMAGIC)}
@@ -124,6 +128,7 @@ ls_init:
     bx lr
 
 log:
+    @ (tag, a, b): a message with two values (16 bits each) into the ring. All registers kept
     push {{r0, r1, r2, r3, r4, r5, r6, r7, lr}}
     sub sp, #16
     mov r4, r0
@@ -165,6 +170,7 @@ lg_v:
     pop {{r0, r1, r2, r3, r4, r5, r6, r7, pc}}
 
 emit:
+    @ (bytes, n): one whole SysEx message into the ring as USB-MIDI packets, or, when they do not fit, one more drop counted
     push {{r4, r5, r6, r7, lr}}
     mov r4, r0
     mov r5, r1
@@ -209,8 +215,7 @@ em_out:
 
 mkpk:
     @ (r4 = the bytes, r5 = how many are left, 1 or more) -> r2 the next USB-MIDI packet (code index 4: three bytes of a
-    @ message that goes on, 5..7: its last one to three), r3 the bytes it takes; r0 changes. emit and remit (0.9 clean:
-    @ shared, 0.6 to 0.9 had a copy in each)
+    @ message that goes on, 5..7: its last one to three), r3 the bytes it takes; r0 changes
     movs r3, #3
     cmp r5, #3
     it lo

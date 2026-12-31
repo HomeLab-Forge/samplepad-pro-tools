@@ -8,8 +8,10 @@ and its `...get` routine clears a block without it.
 from .stock import FB_SIZE
 
 # ==== main SRAM ======================================================================================================
-LS = 0x1000FE20           # log state: +0 LMAGIC, then wr, rd, seq, drops, flags; +0x0C the ORDER.TXT directory entry seen in the
-                          # card scan (MAGIC, first cluster, size, a digit, a flag byte)
+LS = 0x1000FE20           # log state: +0 LMAGIC, +4 the ring's write and +6 read index, +8 the last sequence number, +9 messages dropped,
+                          # +10 flags (1 booted: 'B' sent, 2 ORDER.TXT is to be read); +0x0C the ORDER.TXT entry seen in the card
+                          # scan: MAGIC, its first cluster, its size, +0x18 how far it got ('0' .. '4', spadlog.STATUS), +0x1A
+                          # passes the card layer was busy
 LMAGIC = 0x33474F4C       # 'LOG3'
 MAGIC = 0x5244524F        # 'ORDR'
 SK = LS + 0x1C            # the start-up kit from '@LOCK=NAME' in ORDER.TXT: +0 state (0 not parsed, 1 request pending, 2 request taken,
@@ -35,16 +37,34 @@ RPTN = SARR + 28          # halfword, now() & 0xFFFF of the next step (or, once 
 RPTC = SARR + 30          # repeat steps so far (to RPTFASTN)
 MBEAT = SARR + 31         # the beat in the bar (0-based, taken mod the bar's beats where read) of the last beat click
 
-VS = 0x1000FE80           # play view state, 48 bytes: +0 VMAGIC, +8 the pads' velocities as shown (8 bytes), +33 the pedal's reading for
-                          # the bar, +40 the velocities of Ext 1, Ext 2, Kick, Hi-Hat, +45.. bit per input: the hit played layer B
+VS = 0x1000FE80           # play view state, 48 bytes
 VMAGIC = 0x34574956       # 'VIW4'
-VS2 = 0x1000FEB0          # hit state, 64 bytes, per group (pads 1..8, Ext1, Ext2, Kick): +0 last hit time (11 halfwords, timer ticks
-                          # mod 65536), +22 the value shown (11 halfwords: with the metronome on the offset in ms, flag 4, else the
-                          # running mean of the hit intervals in ticks, averaged over up to 4), +44 flags (11 bytes: 1 value shown, 2
-                          # out of time (cell inverted), 4 value is an offset in ms, 8 hit within HITWIN, bits 6-7: how many
-                          # intervals the mean has - 1), +55 the Ext1 input hit last (8 or 9), +56 last click time (word), +60 clicks
-                          # since the last Q log, +61 the stock pedal state last logged, +62 the pedal's rest reference (the raw reading
-                          # it is steady at when open), +63 unused
+V_ON = 4                  # 0 the view is off, 1 on, 2 waiting for the home screen's first draw (or 3 SECS steps) to come on
+V_LATCH = 5               # set by a toggle: key events are swallowed until every key is up
+V_LEAVE = 6               # the view was switched off: the screen to be cleared and the home screen asked for
+V_REDRAW = 7              # to be drawn whether or not the signature changed
+V_PADS = 8                # the pads' velocities as shown, fading (8 bytes)
+V_SIG = 16                # what vsig gave at the last draw (word)
+V_SECS, V_PASS, V_AGE = 28, 29, 30   # SECS at the last pass, passes up to EVERY, SECS steps since the state was fresh (to 255)
+V_UPRIGHT = 32            # a short Up+Right waits for the keys to be up
+V_PEDAL = 33              # the pedal's reading for the bar
+V_FADED = 34              # TICK of the last fade step (halfword)
+V_KIT = 36                # the kit's number and card flag at the last pass (halfword)
+V_UNUSED = 38             # only cleared
+V_PAGE = 39               # the page shown at the last check
+V_TILES = 40              # the velocities of Ext 1, Ext 2, Kick, Hi-Hat, fading (4 bytes)
+V_HAT = 44                # the hi-hat location hit last (12..16)
+V_LAYERB = 45             # a bit per input: the hit played layer B alone (3 bytes)
+
+VS2 = 0x1000FEB0          # hit state, VS2SIZE bytes; a group is one of the pads 1..8, Ext 1, Ext 2, Kick
+VS2SIZE = 64
+#   +0 each group's last hit time (11 halfwords, timer ticks mod 65536), +22 its value shown (11 halfwords: the offset in ms, flag 4;
+#   else the running mean of the hit intervals in ticks, averaged over up to 4)
+H_FLAGS = 44              # each group's flags: 1 value shown, 2 out of time (cell inverted), 4 the value is an offset in ms, 8 hit
+                          # within HITWIN, bits 6-7: how many intervals the mean has - 1
+H_ZONE = 55               # the Ext 1 input hit last (8 or 9)
+H_CLICK = 56              # last beat click's time (word); then +60 a count of the clicks
+H_REST = 62               # the pedal's rest reference: the raw reading it is steady at when open
 RING = 0x1000FEF0         # the log ring: LOGPKTS packets of 4 bytes, up to LOCK
 LOGPKTS = 67
 LOCK = RING + 4 * LOGPKTS # kit lock, 4 bytes to 0x10010000: +0 flags (bit 0 locked, bit 1 ready: Left+Right seen not both down
@@ -104,15 +124,26 @@ PMMAGIC = 0x384D4950      # 'PIM8'
 # ---- training -------------------------------------------------------------------------------------------------------
 TR = PM + PMSIZE          # TRSIZE bytes
 TRMAGIC = 0x394E5254      # 'TRN9'
-T_MODE, T_CUR, T_N, T_MCUR, T_ERR, T_HOLD, T_SMET, T_WAIT = 4, 5, 6, 7, 8, 9, 10, 11
-T_TPRESS, T_STEMPO, T_ELINE, T_CLK, T_BEAT, T_LASTP, T_WPOS, T_FM, T_WMASK = 12, 16, 18, 20, 24, 26, 28, 29, 30
-T_BM, T_BEA, T_BLA, T_BWR, T_RM, T_RE, T_HQ, T_LES = 32, 33, 34, 35, 36, 37, 38, 39
-T_RT, T_FT, T_DSIG, T_HW, T_HR = 40, 44, 48, 52, 53
+T_MODE, T_CUR, T_N, T_MCUR = 4, 5, 6, 7        # the screen (0 training off, 1 the list, 2 the mode screen with the demo playing, 3
+                          # without, 4 a run on the play view, MSET the settings), the list's cursor, lessons, the mode screen's cursor
+T_ERR, T_HOLD, T_SMET, T_WAIT = 8, 9, 10, 11   # the last lesson error (E_...), Left + Down (bit 0 seen not both down, 1 a press
+                          # is on, 2 it has acted), the metronome's switch to put back, the kind of run (K_...)
+T_TPRESS, T_STEMPO, T_ELINE = 12, 16, 18       # when that press began, the tempo to put back, the error's line in the file
+T_CLK, T_BEAT, T_LASTP = 20, 24, 26            # the beat click last taken (or the demo's start), the beat of the run (s16, negative
+                          # before the lesson), the step last played
+T_WPOS, T_FM, T_WMASK = 28, 29, 30             # wait for me: the step waited for; the strips whose hit is due (trfmap); the roles hit
+T_BM, T_BEA, T_BLA, T_BWR = 32, 33, 34, 35     # this bar's hits: on time, early, late, wrong
+T_RM, T_RE, T_HQ, T_LES = 36, 37, 38, 39       # the last bar's result: on time, expected; the pedal state the hi-hat's tile asks for
+                          # + 1; the lesson that is loaded (0xFF none)
+T_RT, T_FT, T_DSIG, T_HW, T_HR = 40, 44, 48, 52, 53   # when that result came, when T_FM's flash began, the redraw signature, the hit
+                          # ring's write and read index
 T_TOT = 56                # halfwords: bars, matched, early, late, wrong, expected (free play and graduation score from these)
 T_GUIDE = 68              # the guide level per pad (0..LBMAX), ledtick takes the larger of it and its own
 T_HITS = 76               # hit ring, 8 x (time u32, input u8, velocity u8, T_DBLF u8, spare)
 T_DBLF = 6                #   its byte set when the scorer took the hit as a double
-T_NAME, T_BPMLO, T_BPMHI, T_BEATS, T_GRID, T_SPB, T_NBARS, T_NSTEPS, T_BEXP, T_CNT = 140, 156, 158, 160, 161, 162, 163, 164, 166, 170
+T_NAME, T_BPMLO, T_BPMHI = 140, 156, 158       # the loaded lesson: its name (15 + NUL), start tempo, goal tempo (0: none),
+T_BEATS, T_GRID, T_SPB, T_NBARS = 160, 161, 162, 163   # beats a bar, steps a bar and a beat, bars,
+T_NSTEPS, T_CNT = 164, 170                     # steps, and while it is parsed the cells each role has (MAXR bytes)
 T_PASS = 182              # graduation passed (events read it)
 TRCLR = 184               # bytes a fresh state clears from the start; then T_DR .. TRCLR11
 T_TCM, T_TCL = 184, 188   # TCMAGIC and the KITS/TRAIN folder's first cluster. Not cleared with the state: the card scan sets them
@@ -132,7 +163,7 @@ S_WIN, S_NOPULSE, S_NOACC, S_DROP, S_CUR, T_BAR = 1000, 1001, 1002, 1003, 1004, 
 EXTV = 1006               # the last velocity of Ext 1, Ext 2 as hit (not faded), for their tiles
 VC = 1008                 # the velocity curve, tuning.VCURVES[n]
 S_NOTES, W_GRID = 1009, 1010   # the NOTES setting (lessondata.NOTEVALS), the lesson's own GRID (trnotes)
-RIMV = 1011               # Ext 1B's (the rim's) velocity, for the dual-zone tile's lower bar, fading as VS + 40..43 do
+RIMV = 1011               # Ext 1B's (the rim's) velocity, for the dual-zone tile's lower bar, fading as V_TILES do
 UD_F, UD_T = 1012, 1014   # Up+Down: flags (bit 0 a press is on, bit 1 it was held UDLONG: S+ switched), now() & 0xFFFF when the
                           # press began (halfword)
 EXM, EXT = 1016, 1018     # the Ext 1 zones hit last (bit 0 the head, 1 the rim; both for a rimshot), now() & 0xFFFF of the last Ext 1
@@ -159,6 +190,6 @@ XSNAP = X10 + X10SIZE     # the copy of the framebuffer a screen dump sends from
 
 # ---- the pedal chick ------------------------------------------------------------------------------------------------
 CHK = XSNAP + FB_SIZE     # the pedal chick on the hi-hat tiles, 8 bytes: +0 the value (halfword: the velocity, or the offset in ms),
-                          # +2 now() & 0xFFFF, +4 its flags as VS2 + 44 (1, or 13 / 15 with the metronome's grid), +5 the pads
+                          # +2 now() & 0xFFFF, +4 its flags as H_FLAGS (1, or 13 / 15 with the metronome's grid), +5 the pads
                           # showing it (bit = pad; a hit on the pad clears its bit); cleared with a fresh training state
 assert XSNAP % 4 == CHK % 4 == 0 and CHK + 8 <= 0x20004000

@@ -3367,6 +3367,54 @@ training session and the training list are the same.
 
 Not checked on the unit: everything above.
 
+### 0.19A
+
+The same firmware as 0.19 in less code. The screens, keys, sound, commands and
+replies, events, the hit stream, the log, metrics and stored state are as in
+0.19. Only the version (`0x0531`, `V0.19A` on the start-up screen and in the
+hello reply) differs.
+
+Code: 23292 bytes to `0x3E9FC`, 2376 fewer than 0.19; 5636 bytes left below
+`0x40000` (was 3260). By step, each measured on the build before it:
+
+| Change | Bytes |
+|---|---|
+| The hooks call their routines directly. 0.19 went through a table of branches at the start of the code. The tests now read the entry points from the build's hook sites (`entries`) | 140 |
+| Drawing: `fill`, `xfill`, `frame`, `ptext` and `col` keep most of their arguments, so callers no longer save and reload them; shared routines for a tile's bar (`tbar`), centred text (`pcentre`), an input's settings record (`inrec`) and a tile's title (`pdtile`); small buffers pushed instead of reserved | 1088 |
+| SysEx: the command handlers use the low registers, which have 2-byte instructions; `metrics` and `tstate` build their replies from lists of fields (`rfmt`); the 0 / 1 / query commands share one check (`xtog`), as do the argument and page checks and the NAK exits; the event values come from a jump table; one upper-case routine for `@LOCK` and the kit name search | 972 |
+| Lessons and the log: one file reader (`trrd`) for the folder and the lessons; the lesson parser addresses its fields from `TR + T_NAME`; `log` packs its two values in a loop | 180 |
+| The version text, a letter longer | -4 |
+
+No state field moved: tools and tests read them by address. The redraw
+signature (`vsig`) keeps its exact value, because two states that collide in it
+skip a redraw, and another hash would skip different ones. `trtick` (the
+scorer) and the routines on the hit, metronome and LED interrupt paths are not
+rewritten.
+
+How identity was shown:
+
+- The source at 0.19's VER `0x0530` passes `test_same.py` against the 0.19
+  build with no difference: 100 pictures, 160 random play view states, the
+  SysEx session's 215 messages, the 5-pin queue and the peripheral SRAM, the
+  training session and list. Each step did before it was committed.
+- At `0x0531` it differs only in `start.png` (the version line) and the
+  session's two hello replies (`0.19A`, a byte longer), which shift what follows
+  them in the 5-pin out queue and the reply ring.
+- 300 random sessions on both builds: commands with good and bad arguments from
+  either port, broken framing, hits, random lesson files and `@LOCK` lines. The
+  replies, framebuffer, queues, state and stock calls compared after each step;
+  no difference. Six of them stop early in the test harness, on both builds.
+- Instructions counted in the emulator over the same 5445 calls into the new
+  code: every hit, metronome click, LED interrupt and USB flush takes one fewer
+  than 0.19, none takes more. A play view redraw takes 0.2 % fewer on average;
+  some take up to 387 more, of about 72000. Single SysEx commands take up to 488
+  more, most fewer. All of that runs in the main loop.
+- The deepest stack seen: 164 bytes, 200 in 0.19.
+- `test_forge_patch.py` and `test_spadctl.py` pass. Two builds give the same
+  bytes.
+
+Not checked on the unit: everything above.
+
 ### Velocity
 
 `0x2B9B4(event, raw)` turns a raw hit into the 0..127 velocity. It is called

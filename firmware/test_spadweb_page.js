@@ -80,6 +80,10 @@ function seedLog(file) {
   const hint = await page.$$eval('.hint', (e) => e.map((x) => x.textContent));
   check('Today: a suggestion to move on, not a move', hint.some((x) => /went well twice/.test(x)), hint);
   check('Today: yesterday from the log', /minutes/.test(await page.textContent('#yday')), await page.textContent('#yday'));
+  // the seeded runs of lesson 12 had their tempo moved by hand and have no recording: only the start, 40, is sure
+  check('Today: Continue names the last lesson, its mode, notes and tempo',
+    (await page.textContent('#contwhat')) === 'Basic rock · Guided · As written · 40 BPM', await page.textContent('#contwhat'));
+  check('Today: nothing runs off the page', await S(() => document.querySelector('#v-today').scrollHeight <= document.querySelector('#v-today').clientHeight + 2), null);
   await snap('today', 'today');
 
   // Lessons: 24, pick lesson 12, start it
@@ -227,6 +231,7 @@ function seedLog(file) {
   await view('progress');
   const rows = await page.$$eval('#pgtable tr', (e) => e.length);
   check('Progress: a row a lesson played', rows >= 3, rows);
+  check('Progress: what moved since last week', (await page.$$('#pgmoved .moved')).length >= 1, await page.textContent('#pgmoved'));
   check('Progress: the run played today listed with Replay', (await page.$$('#pgruns .runitem')).length === 1, (await page.$$('#pgruns .runitem')).length);
   await page.click('#pgruns .runitem .btn');
   await page.waitForTimeout(400);

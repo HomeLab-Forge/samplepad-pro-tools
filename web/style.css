@@ -130,6 +130,12 @@ th { text-align: left; font-size: 16px; color: var(--muted); text-transform: upp
 td { padding: 12px 10px; border-top: 2px solid var(--line); }
 td.num { font-variant-numeric: tabular-nums; }
 
+/* what moved since last week */
+.moved { padding: 8px 0; border-top: 2px solid var(--line); font-size: 19px; }
+.moved:first-child { border-top: 0; }
+.moved b, .moved span { display: block; }
+.moved span { color: var(--on); font-weight: 600; }
+
 /* today */
 .plan { display: flex; flex-direction: column; gap: 12px; }
 .pstep { display: flex; align-items: center; gap: 18px; padding: 14px 20px; border-radius: 16px; background: var(--panel);

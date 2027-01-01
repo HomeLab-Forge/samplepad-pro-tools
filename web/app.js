@@ -25,7 +25,7 @@ const S = {
   lessons: [], run: null, lastBar: null, tip: null, jam: null, jamTip: null, settings: {}, plan: null, records: [],
   offset: null, hits: [], view: 'today', pick: { lesson: 1, kind: 'guided', notes: '1/4', bpm: null },
   planChoice: {}, planDone: {}, planRun: null, sessionStart: null, breakShown: false,
-  feed: [], feedClearedAt: 0, jamPane: 'now', lastTake: null, replay: null, jamHits: [], jamRaf: null,
+  memory: null, picked: false, feed: [], feedClearedAt: 0, jamPane: 'now', lastTake: null, replay: null, jamHits: [], jamRaf: null,
 };
 
 // --- talking to the box ---------------------------------------------------------------------------------------------
@@ -77,11 +77,15 @@ function on(ev) {
     case 'hit': onHit(ev); break;
     case 'bar': S.lastBar = ev; renderPractice(); break;
     case 'run': S.run = ev.active ? ev : null; renderPractice(); break;
-    case 'run_end': saveRecord(ev.record); if (ev.take) { S.lastTake = ev.take; renderPractice(); } break;
+    case 'run_end': saveRecord(ev.record); loadMemory(); if (ev.take) { S.lastTake = ev.take; renderPractice(); } break;
     case 'feed': onFeed(ev); break;
     case 'feed_item': addFeed([ev.item]); if (ev.item.kind === 'idea') Speech.say('An idea to try: ' + ev.item.text, ev.item.ts); break;
     case 'tip': S.tip = ev; if (ev.by === 'jam') S.jamTip = ev.text; renderTips(); Speech.say(ev.text, ev.ts); break;
-    case 'news': note(ev.text, '', null, 6000); break;
+    case 'news':
+      if (ev.key === 'resume') note(ev.text, 'Close to where you left off.',
+        [{ label: 'Start at ' + ev.start, go: () => post('tempo', { bpm: ev.start }) }], 8000);
+      else note(ev.text, '', null, 6000);
+      break;
     case 'jam': S.jam = ev; if (ev.suggestion) S.jamTip = ev.suggestion.text; renderJam(); break;
     case 'settings': S.settings = ev; renderSettings(); break;
     default: break;
@@ -341,6 +345,7 @@ function show(v) {
   if (location.hash.slice(1) !== v) history.replaceState(null, '', location.pathname + location.search + '#' + v);
   if (v === 'today') loadPlan();
   if (v === 'progress') loadProgress();
+  if (v === 'today' || v === 'lessons' || v === 'progress') loadMemory();
   if (v === 'lessons') renderLessons();
   if (v === 'jam') { renderJam(); renderJamPane(); }
   if (v === 'practice') renderPractice();
@@ -379,7 +384,49 @@ function lessonList() {
   return unit.map((u) => Object.assign({}, lessonFile(u.number) || {}, { number: u.number, name: u.name, bad: u.bad }));
 }
 
-function mastered(n) { return S.records.some((r) => r.file === n && r.bars >= 8 && r.good_bars >= 0.7 * r.bars); }
+// What the box remembers of each lesson (api/memory, worked out from the practice log): status, mode, notes, tempo
+async function loadMemory() {
+  try {
+    const m = await getJSON('api/memory');
+    if (m && m.lessons) { S.memory = m; if (!DEMO) LS.set('memory', m); }
+  } catch (e) { /* the box is away: keep the last one */ }
+  renderMemory();
+}
+function renderMemory() {
+  const last = S.memory && S.memory.last;
+  if (last && !S.picked) pickLesson(last.lesson, true);
+  renderContinue(); renderLessons();
+  if (S.view === 'progress') renderProgress();
+}
+function memo(n) { return ((S.memory && S.memory.lessons) || []).find((m) => m.lesson === n && m.runs) || null; }
+function startBpm(n) { return (lessonFile(n) || {}).bpm_start || 40; }
+function tempoFor(n, notes) { const m = memo(n); return (m && m.by_notes[notes]) || startBpm(n); }
+
+// Pick a lesson as it was last played; one never played starts Guided, a rudiment at 1/4, a groove as written
+function pickLesson(n, auto) {
+  const m = memo(n);
+  if (!auto) S.picked = true;
+  S.pick = { lesson: n, kind: m ? m.kind : 'guided', notes: m ? m.notes : n < 10 ? '1/4' : 'as_written', bpm: null };
+  S.pick.bpm = tempoFor(n, S.pick.notes);
+}
+
+// Start a lesson; the tempo is sent only when it is not the lesson's own (bpm null: from the beginning)
+function startAt(n, kind, notes, bpm) {
+  const o = { lesson: n, kind, notes };
+  if (bpm && bpm !== (lessonFile(n) || {}).bpm_start) o.bpm = bpm;
+  return startLesson(o);
+}
+
+// Today's one big button: the last lesson, as it was played
+function renderContinue() {
+  const m = S.memory && S.memory.last, start = $('#planstart');
+  $('#controw').hidden = !m;
+  start.classList.toggle('go', !m); start.classList.toggle('primary', !!m);
+  start.style.minHeight = m ? '110px' : '150px';
+  if (!m) return;
+  $('#contwhat').textContent = [niceName(m.name), KIND_NAMES[m.kind] || m.kind, notesLabel(m.notes), m.bpm + ' BPM'].join(' · ');
+  $('#contfresh').hidden = m.bpm <= m.start;
+}
 
 function renderLessons() {
   const el = $('#lessonlist');
@@ -388,12 +435,13 @@ function renderLessons() {
   const groups = { 1: 'Rudiments: one pad, the sticking in the name', 10: 'Grooves: one new thing at a time', 22: 'Further on' };
   for (const l of lessonList()) {
     if (groups[l.number]) el.appendChild(h('div', 'label group', groups[l.number]));
-    const b = h('button', 'lesson' + (l.number === S.pick.lesson ? ' sel' : '') + (mastered(l.number) ? ' done' : ''));
-    b.appendChild(h('b', '', mastered(l.number) ? '✓' : String(l.number)));
+    const m = memo(l.number), done = m && m.status === 'done';
+    const b = h('button', 'lesson' + (l.number === S.pick.lesson ? ' sel' : '') + (done ? ' done' : ''));
+    b.appendChild(h('b', '', done ? '✓' : String(l.number)));
     const s = h('span', '', niceName(l.name));
-    s.appendChild(h('small', '', l.bad ? 'this file has an error' : l.bpm_start ? l.bpm_start + '-' + l.bpm_goal + ' BPM' : ''));
+    s.appendChild(h('small', '', l.bad ? 'this file has an error' : m ? m.status + ' · ' + m.last_bpm : l.bpm_start ? l.bpm_start + '-' + l.bpm_goal + ' BPM' : ''));
     b.appendChild(s);
-    b.addEventListener('click', () => { S.pick.lesson = l.number; S.pick.bpm = null; renderLessons(); demoAgain(); });
+    b.addEventListener('click', () => { pickLesson(l.number); renderLessons(); demoAgain(); });
     el.appendChild(b);
   }
   const L = lessonFile(S.pick.lesson) || {};
@@ -403,6 +451,7 @@ function renderLessons() {
   $('#pkmore').textContent = L.bpm_start ? (L.beats + '/4 · ' + L.bpm_start + ' to ' + L.bpm_goal + ' BPM · ' + L.bars +
     (L.bars === 1 ? ' bar' : ' bars')) : '';
   $('#pkbpm').textContent = S.pick.bpm || L.bpm_start || 40;
+  $('#pkfresh').hidden = !S.pick.bpm || S.pick.bpm <= (L.bpm_start || 40);
   selectSeg('kind', S.pick.kind); selectSeg('notes', S.pick.notes);
   if (S.view === 'lessons' && L.rows)
     drawGrid($('#preview'), { lanes: lanesOf(L.rows), start: 0, steps: Math.min(L.steps, 32), spb: L.grid,
@@ -598,7 +647,7 @@ async function runStep(s) {
     show('jam');
     return;
   }
-  await startLesson({ lesson: s.lesson, kind: s.kind, notes: s.notes });
+  await startAt(s.lesson, s.kind, s.notes, tempoFor(s.lesson, s.notes));
 }
 
 function checkPlanRun() {
@@ -638,10 +687,12 @@ async function loadProgress() {
 
 function dayKey(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
+function playedS(r) { return r.played_s != null ? r.played_s : r.seconds || 0; }
+
 function renderProgress() {
-  const recs = S.records, today = new Date();
+  const recs = S.records.filter((r) => r.played_s !== 0), today = new Date();      // 0: nobody played in it
   const byDay = {};
-  for (const r of recs) { const d = byDay[r.day] || (byDay[r.day] = { s: 0, good: 0 }); d.s += r.seconds || 0; d.good += r.good_bars || 0; }
+  for (const r of recs) { const d = byDay[r.day] || (byDay[r.day] = { s: 0, good: 0 }); d.s += playedS(r); d.good += r.good_bars || 0; }
   let wmin = 0, wdays = 0, wgood = 0;
   const days = $('#days'); days.innerHTML = '';
   const mins = [];
@@ -667,19 +718,28 @@ function renderProgress() {
   for (const r of recs) {
     const k = r.file || r.lesson;
     const x = by[k] || (by[k] = { name: r.name, notes: new Set(), days: new Set(), s: 0, good: 0, lo: 999, hi: 0 });
-    x.notes.add(notesLabel(r.notes)); x.days.add(r.day); x.s += r.seconds || 0; x.good += r.good_bars || 0;
+    x.notes.add(notesLabel(r.notes)); x.days.add(r.day); x.s += playedS(r); x.good += r.good_bars || 0;
     x.lo = Math.min(x.lo, r.bpm_start || 999); x.hi = Math.max(x.hi, r.bpm_top || 0);
   }
   const tb = $('#pgtable'); tb.innerHTML = '';
   for (const k of Object.keys(by).sort((a, b) => a - b)) {
-    const x = by[k], tr = h('tr');
+    const x = by[k], tr = h('tr'), m = memo(Number(k));
+    const hi = m ? m.best_bpm || 0 : x.hi;                     // the best tempo played well, not one only tried
     for (const [v, num] of [[k + ' · ' + niceName(x.name), 0], [[...x.notes].join(' · '), 0], [x.days.size, 1],
-      [Math.round(x.s / 60), 1], [x.good, 1], [x.lo < 999 ? x.lo + ' → ' + x.hi : '–', 1]]) {
+      [Math.round(x.s / 60), 1], [x.good, 1], [x.lo < 999 ? (hi > x.lo ? x.lo + ' → ' + hi : x.lo) : '–', 1]]) {
       const td = h('td', num ? 'num' : '', String(v)); tr.appendChild(td);
     }
     tb.appendChild(tr);
   }
   $('#pgempty').hidden = recs.length > 0;
+  const mv = $('#pgmoved'), moved = ((S.memory && S.memory.moved) || []).slice(0, 3);
+  mv.innerHTML = '';
+  for (const x of moved) {
+    const el = h('div', 'moved');
+    el.appendChild(h('b', '', niceName(x.name))); el.appendChild(h('span', '', cap(x.text)));
+    mv.appendChild(el);
+  }
+  if (!moved.length) mv.appendChild(h('div', 'muted', 'Play a little and it shows up here.'));
   const runs = $('#pgruns'); runs.innerHTML = '';
   const playable = recs.filter((r) => r.replay).slice(-30).reverse();
   for (const r of playable) {
@@ -987,7 +1047,11 @@ function wire() {
     seg.addEventListener('click', async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       const group = seg.dataset.pick, val = b.dataset.val;
-      if (group === 'kind' || group === 'notes') { S.pick[group] = val; renderLessons(); if (group === 'notes') demoAgain(); }
+      if (group === 'kind' || group === 'notes') {
+        S.pick[group] = val; S.picked = true;
+        if (group === 'notes') S.pick.bpm = tempoFor(S.pick.lesson, val);      // each note value has its own tempo
+        renderLessons(); if (group === 'notes') demoAgain();
+      }
       else if (group === 'boost') { selectSeg(group, val); await post('boost', { value: val }); }
       else if (group === 'window') { selectSeg(group, val); await post('window', { value: val }); }
       else if (group === 'often') { selectSeg(group, val); await post('coach', { often: val }); }
@@ -998,14 +1062,14 @@ function wire() {
       }
     });
   }
-  $('#pkminus').addEventListener('click', () => { const L = lessonFile(S.pick.lesson) || {}; S.pick.bpm = Math.max(30, (S.pick.bpm || L.bpm_start || 40) - 2); renderLessons(); demoAgain(); });
-  $('#pkplus').addEventListener('click', () => { const L = lessonFile(S.pick.lesson) || {}; S.pick.bpm = Math.min(280, (S.pick.bpm || L.bpm_start || 40) + 2); renderLessons(); demoAgain(); });
+  $('#pkminus').addEventListener('click', () => { S.picked = true; const L = lessonFile(S.pick.lesson) || {}; S.pick.bpm = Math.max(30, (S.pick.bpm || L.bpm_start || 40) - 2); renderLessons(); demoAgain(); });
+  $('#pkplus').addEventListener('click', () => { S.picked = true; const L = lessonFile(S.pick.lesson) || {}; S.pick.bpm = Math.min(280, (S.pick.bpm || L.bpm_start || 40) + 2); renderLessons(); demoAgain(); });
   $('#pkdemo').addEventListener('click', toggleDemo); renderDemo();
-  $('#pkstart').addEventListener('click', () => {
-    const L = lessonFile(S.pick.lesson) || {};
-    const o = { lesson: S.pick.lesson, kind: S.pick.kind, notes: S.pick.notes };
-    if (S.pick.bpm && S.pick.bpm !== L.bpm_start) o.bpm = S.pick.bpm;
-    startLesson(o);
+  $('#pkstart').addEventListener('click', () => startAt(S.pick.lesson, S.pick.kind, S.pick.notes, S.pick.bpm));
+  $('#pkfresh').addEventListener('click', () => startAt(S.pick.lesson, S.pick.kind, S.pick.notes, null));
+  for (const [id, fresh] of [['#continue', false], ['#contfresh', true]]) $(id).addEventListener('click', () => {
+    const m = S.memory && S.memory.last;
+    if (m) { S.planRun = null; startAt(m.lesson, m.kind, m.notes, fresh ? null : m.bpm); }
   });
   $('#slower').addEventListener('click', () => { const t = (S.train && S.train.tempo) || S.state.tempo; if (t) post('tempo', { bpm: Math.max(30, t - 4) }); });
   $('#easier').addEventListener('click', () => {
@@ -1056,6 +1120,8 @@ async function boot() {
     await new Promise((ok) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ok; document.head.appendChild(s); });
   try { const j = await getJSON('api/lessons'); S.lessons = j.lessons || []; } catch (e) { /* offline */ }
   mergeRecords(LS.get('runs', []));
+  if (!DEMO) S.memory = LS.get('memory', null);
+  renderMemory();
   S.feedClearedAt = LS.get('feedClearedAt', 0);
   addFeed(LS.get('feed', []), true);
   connect();

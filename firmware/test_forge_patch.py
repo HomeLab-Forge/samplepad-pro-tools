@@ -3342,6 +3342,24 @@ check('0.10 runner: guided: lesson 12 of lessons/ on the card, play takes its fi
 fails, out, d = scen('graduation', starter=True, **J)
 check('0.10A runner: graduation with USB latency and jitter: the stream times the hits (metronome on), play stops at the '
       'bar after the tempo steps, lesson 12 at 40 -> 42 (0.16)', (fails, 'timed by the unit' in note(out, 10), 'stopped at bar' in note(out, 10), note(out, 12)), (0, True, True, 'got 42'))
+# the tempo set in the count-in, as spadweb does for a lesson started on the unit (docs/web.md, Where you left off)
+for kind in ('guided', 'wait', 'grad', 'free'):
+    text = ('set tempo 100\nset window gentle\ntrain start 12 %s\nexpect train.mode == run within 1000\nwait 300\n'
+            'set tempo 68\nexpect train.tempo == 68\nexpect train.total_bars_done == 0\n' % kind)
+    if kind != 'wait':
+        text += ('play current %d\nexpect train.total_bars_done >= 2\nexpect train.total_on_time == train.total_expected - 12\n'
+                 'expect train.total_wrong == 0\n' % (8 if kind == 'grad' else 2))
+    text += 'expect train.tempo == %d within 3000\ntrain stop\nexpect tempo == 100 within 2000\n' % (70 if kind == 'grad' else 68)
+    fails, out, d = scen(text=text, starter=True, **J)
+    check('runner: 68 BPM set in the count-in, %s: kept, the count-in not scored, every note played on time (play joins at the second bar)%s, '
+          'the tempo from before training back at the end' % (kind, ', then up to 70' if kind == 'grad' else ''),
+          [l for l in out if l.startswith('FAIL')] or fails, 0)
+em = Emu(hm(sx(trm({fn.split('.')[0]: open(os.path.join(LDIR, fn), 'rb').read() for fn in LFILES}))), **J)
+u, got = C.Unit(em), []
+for kind in range(4):
+    u.ask('tstart', 12, kind); em.sleep(0.3)
+    t = u.train(); got.append((t['step'], t['tempo'], t['bpm_start'], t['total_bars_done'])); u.ask('tstop')
+check('runner: in the count-in the trainer reports no step, the lesson\'s start tempo and no bars, in each kind of run', got, [(None, 40, 40, 0)] * 4)
 fails, out, d = scen('chords', starter=True, **J)
 check('0.10C runner: chords: 2 bars of lesson 12, each step\'s notes back to back with USB latency and jitter: all 24 '
       'scored on time, none wrong, early or late', (fails, note(out, 9).split(',')[0], note(out, 11)), (0, 'hits 24', 'got 24'))

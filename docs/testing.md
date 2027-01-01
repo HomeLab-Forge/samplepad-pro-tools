@@ -33,6 +33,31 @@ counters agree or two reads in a row give the same picture.
 
 `spadctl.py` also runs as `python3 -I firmware/spadctl.py ...`.
 
+## A kit as a file
+
+```
+python3 firmware/spadctl.py backup kit1.json              # the current kit, read only; never overwrites a file
+python3 firmware/spadctl.py restore kit1.json --dry-run   # what would change
+python3 firmware/spadctl.py restore kit1.json             # writes what differs, reads all of it back
+```
+
+1.0RC3. The file holds each location's fields by name, a location a line: the
+built-in sound's number, mode, sensitivity, level, tune, pan, reverb, note,
+mute group, and the velocity ranges of card samples. A location or field left
+out is not touched, and a key that starts with `_` is a comment. The file names
+its kit, and `restore` refuses when the unit is on another one.
+
+`restore` stops at the first refusal and says how many changes it had made. At
+the end it reads every field of the file again; a field that differs is named
+and the command fails. It never saves. When all is as asked it prints the keys
+for the unit's own Save Kit ([why](firmware.md#10rc3)). Until you save, choosing
+another kit and coming back does not undo the changes of a built-in kit: the unit
+keeps the ten kits in memory. Switching it off does.
+
+Some locations share one sensitivity on the unit: Ext 1's head and rim; open, mid
+and closed hi-hat with the first pad in HAT mode; pedal and splash. A file with
+different values for them is refused before anything is written.
+
 ## Scenarios
 
 ```
@@ -54,6 +79,7 @@ every step passed and everything was put back. Screenshots go to
 
 | Scenario | Checks |
 |---|---|
+| `sample` | 1.0RC3: on a built-in kit: pad 7 heard, set to sound 20, heard, the other fields unchanged, its own sound back and heard. Nothing is saved |
 | `smoke` | reads only: version, state (waits up to 15 s for a kit load), training mode, keys, one screenshot |
 | `hotkeys` | Up + Down five times (0.18: the velocity curve round, Soft to Full and back to Linear), Up + Down held 1 s twice (S+ on, off), Left + Right short (mirror), held 1 s (lock), each on and off; 1.0RC2: Left + Down short in each key order (play view), held 1 s twice (training in and out, no play view event), Up + Right short (metronome on, off) and held 1 s (the metronome page, `state.page` 2), then home by Up + Left held twice; the curve put back |
 | `ext1` | 0.18: a head hit, a rim hit and a bar of rimshots on Ext 1, each counted in `metrics`, a screenshot after each; with a dual-zone pad on Ext 1 the screenshots show the H / R markers and the two bars |
@@ -83,6 +109,7 @@ One step a line; `#` starts a comment.
 | `hold KEYS MS` | the same, MS required: for holds (1 s or more opens what a real hold opens) |
 | `hit LOC VEL` | one hit; the reply must name the input asked |
 | `wait MS` | waits |
+| `set LOCATION FIELD VALUE` | 1.0RC3: a pad field as a raw number (`set pad7 sample 20`, `set pad7 level @pad7.level`); put it back in the restore steps |
 | `set tempo N`, `set NAME on\|off` | NAME one of `metro lock boost grid mirror stream events` |
 | `set window gentle\|easy\|normal\|tight`, `set pulse\|accent\|dropout on\|off` | 0.11's metronome help (SysEx globals 18..21; 0.16: `gentle`, raw 3); the runner puts them back at the end |
 | `set notes as_written\|1/4\|1/8\|1/16` | 0.17: the training NOTES setting (global 22), put back at the end too |
@@ -100,7 +127,7 @@ Sources: `state.FIELD` and `train.FIELD` (the fields `spadctl.py state` and
 `train state` print), `metrics.FIELD` (the summary, `hits`, `vel_max` and
 `vel_avg` in all, `LOCATION_hits`, `LOCATION_vel_max`, `LOCATION_vel_avg`),
 `screen.ink` (the dark pixels), `seen.FIELD` (1.0RC2: the state events of a field, such as `grid`, since the
-last `press` or `hold` began; needs `events` on, not with `--via amidi`), `version.protocol`, `version.name`, `tempo`, `keys`, and
+last `press` or `hold` began; needs `events` on, not with `--via amidi`), `version.protocol`, `version.name`, `tempo`, `keys`, a location's pad fields (1.0RC3: `pad7.sample`, `kick.level`; mode as its number), and
 the switches `metro lock boost grid mirror stream events` (1 on, 0 off).
 VALUE is a number, `on` or `off`, a word (`list`, `guided`), another field
 (`train.bpm_start + 5`), or a marked one (`@train.lesson - 1`). `in` takes a

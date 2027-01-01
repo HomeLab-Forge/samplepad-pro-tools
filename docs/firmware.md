@@ -1,11 +1,11 @@
-# Firmware notes and the patch (1.0RC2)
+# Firmware notes and the patch (1.0RC3)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
 ARM app's own address space. Nothing here is official, and the patch is
 experimental.
 
-The sections from 0.2E to 1.0RC2 below say what each build added and why, in
+The sections from 0.2E to 1.0RC3 below say what each build added and why, in
 the order they were made. A later section can replace what an earlier one says.
 The source describes the present code.
 
@@ -1670,11 +1670,11 @@ one reply, or a summary (status 0) and its items (status `7F`).
 | `30` | S+ (sensitivity boost) | 0, 1, ? | on |
 | `31` | play view (grid) | 0, 1, ? | on |
 | `32` | pan mirror (0.8) | 0, 1, ? | on |
-| `40` | get pad | location 1..17 | location, the 12 fields below, card sample |
-| `41` | set pad | location, field 1..12, value | location, field, value |
+| `40` | get pad | location 1..17 | location, the fields 1..12 below, card sample, field 13 u14 (1.0RC3; 0 for a card sample) |
+| `41` | set pad | location, field 1..12, value; or location, 13, number u14 (1.0RC3) | location, field, value as sent |
 | `42` | get globals | | count (17), 17 values u14 |
 | `43` | set global | id 1..17, value u14 | id, value u14 |
-| `44` | save | 1 globals (0 kit: not supported) | 1 |
+| `44` | save | 1 globals (0 kit: not supported; why: 1.0RC3) | 1 |
 | `50` | metrics | | summary; then per location (`7F`) |
 | `51` | metrics reset | | none |
 | `52` | hit stream | 0, 1, ? | on |
@@ -1715,9 +1715,10 @@ grid redraws; with it off on the home page the stock redraws its own fields.
 | 7 | mode | 0 MONO, 1 POLY, 2 LOOP, 3 STOP, 4 TMP, 5 CLK, 6 HAT | `0x17406` / `0x17512` |
 | 8 | mute group | 0..16 | `0x16D16` / `0x16F02` |
 | 9..12 | velocity A min, A max, B min, B max | 0..127, A min ≤ A max, B min ≤ B max | written to `*(kit + 4) + 0x26 + 4 x input`; card samples only |
+| 13 | sample (1.0RC3) | 1..200, a u14: the number of a built-in sound as the home screen shows it | `0x1541C` / `0x154FC`; built-in inputs only |
 
-Changing the sample itself is not offered: the stock picks a sample by
-browsing the card and loading it, which is not a field step. Set pad and save
+Changing a card sample is not offered: the stock picks one by browsing the
+card and loading it, which is not a field step. Set pad and save
 are busy off the home page and while a kit loads.
 
 **Globals** (the Options pages), id, name, values:
@@ -3619,6 +3620,10 @@ kit. What follows from the code:
   default sensitivities (`0x28640`, `0x2869E`), so a power cut between that erase and
   the last byte costs the sensitivities of every built-in kit. A cut during
   the first half spoils one kit.
+- The unit keeps all ten kits and their sensitivities in memory, and an edit
+  changes that copy. Going to another kit and back keeps it; switching off loses
+  it. Saving one kit therefore also saves every other built-in kit's
+  sensitivities as they stand, edited or not.
 - A save is two sector erases; ten kits saved in a row erase `0xA000` ten
   times and each kit's sector once. How many erases the chip stands is not in
   the code, nor which chip it is. Ten are far below what SPI flash is normally
@@ -3651,6 +3656,75 @@ So a host that switched the unit into this mode could not switch it back.
 The loop does call the key scanner through the patch's `keyscan`, so keys
 injected with a time still work there; that is a possible way out, not built
 yet.
+
+**A pad's built-in sound: field 13.** `41 location 13 hi lo` sets the number
+the home screen shows, 1 to 200. It writes the number one above into the
+input's record and calls the stock's Left handler (`0x1541C`) once, through the
+same path as the other fields: input put back after, timer 1 held off, the
+screen command taken back while the play view is on. The handler stores the
+number and tells the sound engine (`0x292D0`, then `0x29428` and its message 9:
+the input's voice and the sound's two index bytes). So any number takes one
+step; stepping there would send up to 199 messages. Left is used because Right
+wraps at 200.
+
+- A card input is refused with "not supported" before anything is written: its
+  handlers would open the card. The card paths are not called.
+- 0 and above 200: out of range. Off the home page or while a kit loads: busy.
+- Of the 209 sound records the last nine are names of hi-hat sets, which the
+  home screen does not offer either.
+- On the five hi-hat inputs the stock turns numbers 199 and 200 (CBell 2, Mute)
+  into hi-hat sets when it loads the kit (`0x289BC`, the table at `0x35A54`), but
+  sends them as they are after an edit. So those two can sound different after
+  a kit change. That is the stock's, by its own keys too.
+
+`40` reports the number as two more bytes at the end. A host from before reads
+the reply by position and does not look past the card byte; `spadctl.py`
+decoded it that way from the start, and `spadweb.py` uses it.
+
+**HAT mode without taking it from another pad.** The stock's own mode field
+allows one HAT pad: setting a second puts the first back to MONO. A `.KIT` file
+may hold two (pad 8 and Ext 2 in ours), and a load accepts them: `0x1904C` takes
+the first input in HAT mode as the hi-hats' trigger channel (`0x10000454`) and
+gives it their sensitivity; the other works by its mode byte. Until 1.0RC2 `set pad N
+mode HAT` went through the stock's Right handler and undid the other pad, so
+such a kit could not be written over SysEx. Now HAT is entered by the Left handler
+from one above, which tells the engine and touches no other pad, and after every
+change of mode `0x1904C` runs, as on a load. An input that cannot be HAT
+(Ext 1's rim, Kick, the hi-hats) is refused with "busy", as before.
+
+**Sensitivities that are shared.** The unit keeps one per input but plays one per
+trigger channel. Ext 1's head and rim are one channel, and a load applies the rim's
+last. Open, mid and closed hi-hat and the first HAT pad are one; pedal and splash
+are one. Setting Ext 1's head alone therefore reads back right and is gone after
+the next load. `restore` refuses a file with different values for one channel and
+stores the value under the input the load takes.
+
+**The sensitivity byte in `.KIT` files.** The stock reads and writes it raw
+(`0x2B1A4`, `0x2AC20`) and shows (raw - 12) / 2, 14 to 28 for 1 to 8 (`0x11590`,
+steps of 2 in `0x17A64` / `0x17D92`). `kits/kitfile.py` and
+[kit-format.md](kit-format.md) say `0x0E` + level. By the code a kit built with
+level 8 shows 5, and 4 and 5 both show 3. This is not settled on the unit: look at SENS
+of a card kit's kick. Nothing was changed there.
+
+**A whole kit as a file.** `spadctl.py backup FILE` and `restore FILE`
+(`firmware/spadkit.py`) read and write the 17 locations with every field: see
+[testing.md](testing.md#a-kit-as-a-file). Restore writes only what differs,
+reads every field back and names what is not as asked. It never saves.
+
+Code: 23724 bytes to `0x3EBAC`, 192 more than 1.0RC2; 5204 left below
+`0x40000`.
+
+Tests: field 13 on all 17 inputs with the numbers 1, 2, 127, 128, 129, 199 and
+200, the stock handlers running for real up to the sound engine's send, and the
+message compared with the one the stock's Right key sends; the refusals with
+nothing changed. Backup, dry run, restore, restore of the backup byte for byte,
+a unit that does not keep a value, the kit
+loaded again after a restore, two HAT inputs, and the scenario `sample`.
+
+Against 1.0RC2, the version apart: the get pad reply is two bytes longer, and setting
+HAT leaves another HAT pad alone.
+
+Not checked on the unit: everything above.
 
 **Mode names in the host tool.** The unit's modes are 0 MONO, 1 POLY: the stock
 prints them so (strings at `0x332B4`), and 0.5 above has them right. `spadctl.py`

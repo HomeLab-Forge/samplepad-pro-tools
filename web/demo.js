@@ -23,6 +23,14 @@
     [1, 12, 'AS WRITTEN', 14, 36, 40, 52]].forEach(([k, n, notes, min, good, lo, hi], i) => records.push({
     id: 'demo-' + i, day: day(k), start: Date.now() / 1000 - k * 86400, file: n, lesson: n, name: NAMES[n - 1], kind: 'guided',
     notes, seconds: min * 60, bars: Math.round(good / 0.8), good_bars: good, bpm_start: lo, bpm_top: hi, replay: k <= 3 }));
+  const INSIGHTS = { day: day(1), strokes: 320, part: false,
+    now: { on: 78, bias: -22, spread: 48, bounces: 9 }, usual: { on: 71, spread: 55 },
+    course: [[46, 70], [46, 78], [48, 80], [48, 86], [50, 82], [50, 79], [52, 76], [54, 52]].map(([bpm, on]) => ({ bpm, on })),
+    patterns: [{ good: true, text: '78 of 100 strokes right on the click. Lovely.' },
+      { good: false, text: '52 BPM was steady. 54 was a bit quick for now.' },
+      { good: false, text: 'The stick often touches twice: 9 times in 100 strokes. Try a looser grip and a lower, slower stroke.' }],
+    next: { lesson: 12, kind: 'guided', notes: 'as_written', bpm: 50, title: 'Back to where it was steady',
+      why: '50 BPM went well. Let it settle there before going up.' } };
   const FEED = window.DemoFeed || { items: [], run: null };
   const feedItems = () => FEED.items.map((it) => Object.assign({}, it, { ts: Date.now() - it.ago * 1000 }));
 
@@ -127,6 +135,7 @@
     if (path === 'api/memory') return memory();
     if (path === 'api/lessons') return { lessons };
     if (path === 'api/plan') return plan();
+    if (path === 'api/insights') return { insights: INSIGHTS };
     if (path === 'api/progress') return { records };
     if (path.startsWith('api/take')) return { ok: true, take: FEED.run };
     return {};

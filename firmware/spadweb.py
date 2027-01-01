@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spadctl as C
 import spadjam as J
+import spadinsight as I
 import spadtake as T
 import spaddemo as D
 import spadseq as Q
@@ -166,10 +167,11 @@ def window_ms(window, bpm, step_ms=None):
     return min(ms, step_ms / 2.0) if step_ms else ms
 
 
-def verdict(off_ms, w):
-    """A calm word for how far a hit was off: 'on' (inside the window), 'near' (inside twice it) or 'loose'."""
+def verdict(off_ms, w, close=None):
+    """A calm word for how far a hit was off: 'on' the click (within close), 'near' (inside the trainer's window, so it
+    counts) or 'loose'."""
     a = abs(off_ms)
-    return 'on' if a <= w else 'near' if a <= 2 * w else 'loose'
+    return 'on' if a <= (w if close is None else close) else 'near' if a <= w else 'loose'
 
 
 def good_bar(d, window):
@@ -327,6 +329,7 @@ class Link:
         self.run_rec = None
         self.good_total = 0
         self.feed = T.Feed(log, hub.publish, out)       # the jam feed, kept in --log
+        self.run_bars, self.struck = {}, {}
         self.take_bars, self.run_geom = {}, None        # the bars of the run being played, for its replay
         self.last_phrase, self.last_idea, self.jam_bars = None, None, 0
         self.resume_on, self.from_page = True, False    # go on at the remembered tempo; the run was started by the page
@@ -574,6 +577,7 @@ class Link:
             self.end_run()
         if run:
             if t['tempo'] and t['tempo'] != self.clock.tempo:    # a run starts at its lesson's tempo
+                self.bar_retimed(now, t)
                 self.clock.retime(now, tempo=t['tempo'])
                 self.clock_last = None
             self.track_step(t, now)
@@ -704,7 +708,7 @@ class Link:
                         'bars': 0, 'good_bars': 0, 'streak': 0, 'best_streak': 0, 'on_time': 0, 'expected': 0,
                         'seconds': 0, 'played_bars': 0, 'played_s': 0.0, 'tempos': []}
         self.heard_t = self.now()
-        self.take_bars = {}
+        self.take_bars, self.run_bars, self.struck = {}, {}, {}
         self.run_geom = {'spb': t['steps_per_bar'], 'bars': max(1, t['bars'] or 1), 'beats': t['beats'] or 4,
                          'file': t.get('file'), 'kind': t['kind'], 'window': self.state['window'], 'bpm': t['tempo']}
         self.publish_run()
@@ -722,6 +726,7 @@ class Link:
         r['seconds'] = round(time.time() - r['start'])
         r['played_s'] = math.ceil(r['played_s'])
         r.pop('streak', None)
+        r['stats'] = self.run_stats()
         take = self.run_take(r)
         if take:
             r['take'] = take
@@ -732,10 +737,33 @@ class Link:
                         f.write(json.dumps(r, sort_keys=True) + '\n')
                 except OSError as e:
                     self.out('spadweb: cannot write %s: %s' % (self.log, e.strerror))
-            rec = {k: v for k, v in r.items() if k != 'take'}
+            rec = {k: v for k, v in r.items() if k not in ('take', 'stats')}
             rec['replay'] = bool(take)
             self.hub.publish('run_end', {'record': rec, 'take': T.with_marks({'take': take})['take'] if take else None})
         self.publish_run()
+
+    def bar_retimed(self, now, t):
+        """Graduation steps the tempo on a bar's first click, and the next read sees it a moment later: the hits kept
+        since then were laid out at the old tempo. Lay them out at the new one."""
+        k, b = self.clock.index(now), None
+        if k is not None and t['kind'] == 'grad' and self.run_geom:
+            b = self.take_bars.get(k)
+        if not b:
+            return
+        ms, spb = self.clock.beats * 60000.0 / t['tempo'], self.run_geom['spb']
+        for x in b['hits']:
+            x[0] = round(x[0] + round(x[0] * spb / b['ms']) * (ms - b['ms']) / spb, 1)
+        b.update(ms=round(ms, 1), w=round(window_ms(self.state['window'], t['tempo'], ms / spb), 1))
+
+    def run_stats(self):
+        """All the run's played bars measured (spadinsight.measure), not only the ones its recording keeps."""
+        bars, self.run_bars = self.run_bars, {}
+        g = self.run_geom
+        L = self.lessons[g['file'] - 1] if g and g['file'] and 0 < g['file'] <= len(self.lessons) else None
+        if not bars or g['kind'] == 'wait' or not g['spb'] or not L or not L.get('rows'):
+            return []
+        return I.measure({'title': L['name'], 'beats': g['beats'], 'steps_per_bar': g['spb'], 'window': g['window'],
+                          'rows': L['rows'], 'bars': [bars[k] for k in sorted(bars)]})
 
     def run_take(self, r):
         """The run's last bars as played, against its lesson (a take, see spadtake.py), or None."""
@@ -858,13 +886,27 @@ class Link:
                     self.lbar = (k, ((tr['step'] or 0) // spb) % bars)
                 lb = self.lesson_bar(k)
                 w = window_ms(self.state['window'], self.clock.tempo, step_s * 1000)
+                v = verdict(off, w, T.click_ms(w, self.clock.tempo, step_s * 1000))
+                again = self.again(role, t, k * spb + j, step_s * 1000)
                 ev.update({'step': ((lb * spb + j) % (spb * bars)), 'offset_ms': round(off, 1),
-                           'window_ms': round(w), 'verdict': verdict(off, w)})
+                           'window_ms': round(w), 'verdict': again or v})
                 if self.run_rec is not None and role:
                     self.record(k, x, j, spb, w, role, h['vel'])
             if not getattr(self, 'clock_sent_exact', False) or self.clock_moved(k):
                 self.publish_clock()
         self.hub.publish('hit', ev)
+
+    def again(self, role, t, note, step_ms):
+        """A stroke that follows another on the same pad: 'double' (a bounce of the stick), 'extra' (a second one on a
+        note already played) or None. Neither takes the note's place, and the first one stays what it was."""
+        last = self.struck.get(T.lane(role)) if role else None
+        if last and 0 <= (t - last[0]) * 1000 <= T.double_ms(step_ms):
+            return 'double'
+        if last and last[1] == note:
+            return 'extra'
+        if role:
+            self.struck[T.lane(role)] = (t, note)
+        return None
 
     def record(self, k, x, j, spb, w, role, vel):
         """A hit of the run, kept by bar for the replay: ms from its bar's start (a hit on a bar's last half step
@@ -874,7 +916,7 @@ class Link:
         b = self.take_bars.get(k)
         if b is None:
             lb = self.lesson_bar(k)
-            b = self.take_bars[k] = {'ms': round(self.clock.bar_s * 1000, 1), 'lb': lb or 0, 'w': round(w, 1), 'hits': []}
+            b = self.take_bars[k] = self.run_bars[k] = {'ms': round(self.clock.bar_s * 1000, 1), 'lb': lb or 0, 'w': round(w, 1), 'hits': []}
             if len(self.take_bars) > T.MAX_RUN_BARS + 8:
                 del self.take_bars[min(self.take_bars)]
         b['hits'].append([round(x * 1000, 1), role, vel])
@@ -1535,6 +1577,7 @@ class App:
                 continue
             rec = measured(rec)                                # needs the take of an older run
             tk = rec.pop('take', None)
+            rec.pop('stats', None)
             rec['replay'] = bool(tk)
             out.append(rec)
         return out[-limit:]
@@ -1542,6 +1585,11 @@ class App:
     def memory(self):
         """Each lesson as the log remembers it (lesson_memory)."""
         return lesson_memory(T.read_log(self.log), self.lessons, time.strftime('%Y-%m-%d'))
+
+
+    def insights(self):
+        """The last session measured, what keeps coming back in it and one suggestion (spadinsight.py)."""
+        return {'insights': I.insights(T.read_log(self.log), self.lessons, self.memory())}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1579,6 +1627,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {'records': self.app.progress()})
         if path == '/api/plan':
             return self.send(200, make_plan(self.app.progress(), self.app.lessons, time.strftime('%Y-%m-%d')))
+        if path == '/api/insights':
+            return self.send(200, self.app.insights())
         if path == '/api/memory':
             return self.send(200, self.app.memory())
         if path == '/api/feed':

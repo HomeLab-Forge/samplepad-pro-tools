@@ -431,7 +431,7 @@ def test_lessons():
           [(round(W.window_ms(w, 60)), round(W.window_ms(w, 120))) for w in ('GENTLE', 'EASY', 'NORMAL', 'TIGHT')],
           [(200, 120), (100, 60), (50, 44), (25, 22)])
     check('a window is never over half a step', W.window_ms('GENTLE', 60, 250), 125)
-    check('verdicts: on, near, loose (no fail)', [W.verdict(x, 50) for x in (0, -50, 80, -101, 300)],
+    check('verdicts: on the click, near (it counts), loose (no fail)', [W.verdict(x, 100, 50) for x in (0, -50, 80, -101, 300)],
           ['on', 'on', 'near', 'loose', 'loose'])
 
 
@@ -526,7 +526,7 @@ def test_server():
     for e in hs[:7]:
         first.setdefault(e['step'], (round(e['offset_ms']), e['verdict']))
     check('bar 1: +30 and -150 ms on time (window 227 ms at 40 BPM), 300 ms late on step 3 near',
-          (first.get(1), first.get(2), first.get(3)), ((30, 'on'), (-150, 'on'), (300, 'near')))
+          (first.get(1), first.get(2), first.get(3)), ((30, 'on'), (-150, 'near'), (300, 'loose')))
     later = [(e['step'], round(e['offset_ms']), e['verdict']) for e in hs if abs(e['offset_ms'] - 10) < 1][:3]
     check('later bars: each hit on its step, 10 ms late, on time', [x[1:] for x in later], [(10, 'on')] * 3)
     bars = ev.of('bar')

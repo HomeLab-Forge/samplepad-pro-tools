@@ -17,7 +17,7 @@ ALIAS = {'KP': 'KK', 'E1A': 'E1', 'E1B': 'E1'}         # one lane and one pad no
 WORD = {'CR': 'crash', 'RD': 'ride', 'HH': 'hi-hat', 'T1': 'tom 1', 'T2': 'tom 2', 'SN': 'snare', 'FT': 'floor tom',
         'KK': 'kick', 'E1': 'ext 1', 'E2': 'ext 2'}
 NUM = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
-DOUBLE_MS = 60                                         # the same pad again within this: a double, never an extra
+DOUBLE_MS = 120                                        # the same pad again within this: a bounce, never an extra
 MAX_RUN_BARS = 32
 
 
@@ -30,6 +30,17 @@ def plural(word, n): return word if n == 1 else word + 's'
 def window_bars(take):
     """How many bars the replay shows at once: 2 of 16ths, 4 of anything coarser."""
     return 2 if take['steps_per_bar'] >= 12 else 4
+
+
+def double_ms(step):
+    """How soon after a stroke the same pad again is a bounce of the stick: a third of a step at most, as the trainer."""
+    return min(DOUBLE_MS, step / 3.0)
+
+
+def click_ms(w, bpm, step):
+    """How close a stroke must be to be drawn as on the click (green). The trainer's GENTLE window is wide, so that a
+    bar passes; at 8ths it covers most of the time there is. What is inside it but not this close is 'near' (amber)."""
+    return min(w, max(40.0, (420 - 2 * bpm) / 3.0), step / 4.0)
 
 
 def on_ms(take, bar):
@@ -68,6 +79,7 @@ def match_bar(take, b):
     spb = take['steps_per_bar']
     step = bar['ms'] / spb
     w = on_ms(take, bar)
+    close = click_ms(w, (take.get('beats') or 4) * 60000.0 / bar['ms'], step)
     exp = expected(take, b)
     hits = sorted(bar['hits'])
     beat = spb / float(take.get('beats') or 4)
@@ -94,7 +106,8 @@ def match_bar(take, b):
             hi, off = e_used[ei]
             t, hr, v = hits[hi]
             st = 'on' if abs(off) <= w else 'early' if off < 0 else 'late'
-            notes.append({'s': j, 'r': r, 'st': st, 'off': round(off), 'v': v, 't': round(t, 1), 'far': abs(off) > 2 * w})
+            notes.append({'s': j, 'r': r, 'st': st, 'off': round(off), 'v': v, 't': round(t, 1), 'far': abs(off) > 2 * w,
+                          'near': st == 'on' and abs(off) > close})
         else:
             notes.append({'s': j, 'r': r, 'st': 'missed'})
     extras = []
@@ -102,7 +115,7 @@ def match_bar(take, b):
     for hi, (t, hr, v) in enumerate(hits):
         if hi in h_used:
             continue
-        if any(lane(kr) == lane(hr) and abs(kt - t) <= DOUBLE_MS for kt, kr, _ in kept):
+        if any(lane(kr) == lane(hr) and abs(kt - t) <= double_ms(step) for kt, kr, _ in kept):
             continue                                   # a bounce or a flam: not counted against anyone
         extras.append({'t': round(t, 1), 'r': hr, 'v': v})
         kept.append((t, hr, v))
@@ -200,6 +213,9 @@ def words(take, bars, first):
             if sd > 18:
                 details.append('%s force a little uneven' % WORD.get(ln, ln))
                 break
+    near = sum(1 for _, n in notes if n.get('near'))
+    if near * 4 >= total:
+        details.append('%d of those close to the click rather than on it' % near)
     if extras >= 2:
         details.append('a couple of extra notes' if extras == 2 else 'a few extra notes')
     ratio = on / total

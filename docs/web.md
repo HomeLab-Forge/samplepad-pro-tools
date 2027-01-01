@@ -76,12 +76,12 @@ serve it with `--cert`/`--key` and a certificate the iPad trusts. Practice runs 
 
 | View | What it shows |
 |---|---|
-| Today | **Continue** starts the last lesson again with its mode, notes and tempo; a smaller button starts it from the beginning. Below it, a plan from the practice log: a warm-up, the rudiment being learned, the groove being learned, a jam, about 15 minutes. One big Start runs the next step; when its minutes are up the page offers the next one and never moves on by itself. When a lesson went well twice it *suggests* moving on ("1/4 went well twice. Try 1/8?") with Keep and Try buttons. |
+| Today | **Continue** starts the last lesson again with its mode, notes and tempo; a smaller button starts it from the beginning. Below it, a plan from the practice log: a warm-up, the rudiment being learned, the groove being learned, a jam, about 15 minutes. One big Start runs the next step; when its minutes are up the page offers the next one and never moves on by itself. When a lesson went well twice it *suggests* moving on ("1/4 went well twice. Try 1/8?") with Keep and Try buttons. Beside the plan: the last session in numbers, its course, what kept coming back in it, and one suggestion (see **The last session, measured**). |
 | Lessons | The unit's 24 lessons (from the card), a preview grid, Guided / Wait / Graduation / Free, NOTES (as written, 1/4, 1/8, 1/16), a start tempo, Start. A lesson played before shows how it is going and its last tempo, and is picked as it was last played; **Start from the beginning** uses the lesson's own tempo. |
-| Practice | The lesson as lanes of steps scrolling past a fixed playhead on the bar clock, each hit a dot placed early or late, beat circles, BPM, good bars and the streak, the last coach tip in large text; big **Slower** (tempo −4), **Easier** (NOTES one step longer: 1/16 → 1/8 → 1/4, restarting the run at the same tempo), **Replay** (the run just played) and **Stop**. |
+| Practice | The lesson as lanes of steps scrolling past a fixed playhead on the bar clock, each hit a dot placed early or late, beat circles, BPM, good bars and the streak, the last coach tip in large text; big **Slower** (tempo −4), **Easier** (NOTES one step longer: 1/16 → 1/8 → 1/4, restarting the run at the same tempo), **Replay** (the run just played) and **Stop**. A dot is green on the click, amber when it is close enough to count, violet further off, small and grey for a double touch or a second stroke on one note. In Graduation a notice says when the click gets faster, with a button to stay at the old tempo. |
 | Jam: Now | Free playing with no lesson, metronome on or off: the tempo the coach hears and how steady it is, what each pad is doing, the groove being repeated with its name, one suggestion, an idea for a variation with exactly one note changed, and **Hear it**, which plays the idea on the unit for 2 bars. |
 | Jam: Feed | Everything the jam coach found, kept and newest on top: each groove (with a fresh recording every 12 bars of the same groove), each idea (with Hear it) and each tip, with the time and tempo. Nothing goes when a new phrase comes in. **Hold to clear the feed** clears it after a 1.5 s press; a tap does nothing. |
-| Replay | A recorded groove or lesson run on its grid: the playhead moves at the tempo it was played, each hit appears where it landed (on time green, early amber, late violet, never red; a missed note a dashed ring, an extra note a small grey dot, a harder hit a bigger dot), with a short summary under it ("Nearly all on time (21 of 24). Kick a touch late on 3, one snare missed in bar 2."). **On the unit: as played** plays the recording back through the SamplePad; **Hear it right** plays it as written, for comparison. A long run is shown 2 bars (16ths) or 4 bars at a time, opening on the bars with most to look at. |
+| Replay | A recorded groove or lesson run on its grid: the playhead moves at the tempo it was played, each hit appears where it landed (on the click green, close amber, early or late violet, never red; a missed note a dashed ring, an extra note a small grey dot, a harder hit a bigger dot), with a short summary under it ("Nearly all on time (21 of 24). Kick a touch late on 3, one snare missed in bar 2."). **On the unit: as played** plays the recording back through the SamplePad; **Hear it right** plays it as written, for comparison. A long run is shown 2 bars (16ths) or 4 bars at a time, opening on the bars with most to look at. |
 | Free play | The pads laid out as on the unit's play view (pad 1, the kit, pad 2; pads 3 to 5; pads 6 to 8; Ext on top; hi-hat pedal and kick below), lighting with each hit's velocity; the kit number with ◀ ▶; As played / S+ / Full level. |
 | Metronome | Tempo (± 1, ± 5), the click on and off, accent, pulse and drop-out, the timing window. |
 | Progress | Minutes and good bars this week, minutes a day for 14 days, per lesson the note values played, days, minutes, good bars and the best tempo played well, what moved since last week in a few words, and the recent runs with Replay. |
@@ -161,7 +161,7 @@ velocity) next to the grid they were played against.
   window at that bar; the last 32 finished bars go into the run's line in `--log`.
 - **Highlights.** Per bar, each written note is matched with the nearest hit on its pad (no further than half way to
   that pad's next note): on time inside the window, else early or late; a note with no hit is missed; a hit with no
-  note is extra, unless it is a bounce within 60 ms of a matched one. The summary praises first and names at most two
+  note is extra, unless it is a bounce: within 120 ms of a matched one, a third of a step at most. The summary praises first and names at most two
   things: a note early or late in at least half the bars it comes in ("kick a touch late on 3"), else the odd one by
   bar, missed notes ("one snare missed in bar 2"), uneven force on a pad, a few extra notes. It never says "wrong".
 - **On the unit.** A replay is sent as MIDI notes like Hear it: as played, each hit at its recorded time and velocity;
@@ -180,6 +180,24 @@ was played of it: the bars with a hit in them (`played_bars`), the seconds with 
 bars or more played and at least 70 % of them good. The plan takes the first rudiment (lessons 1 to 9) not yet
 done well twice at 1/16, at the note value last played (1/4 at first), and the first groove (10 to 24) not yet done
 well twice in Graduation; it only ever suggests the next value, the next lesson or Graduation.
+
+## The last session, measured
+
+`firmware/spadinsight.py` reads the practice log (`GET /api/insights`). Each lesson run keeps `stats` in its line: blocks
+of up to 8 played bars at one tempo, as sums of what was measured for every stroke of the run, not only the recorded
+bars. An older line is measured from its recording. A session is one day's lesson runs.
+
+- **On the click.** The trainer's `GENTLE` window is wide on purpose, so that a bar passes: with 8th notes it covers 60 %
+  of the time at 40 BPM and about 90 % at 74. The page's green is narrower: the `EASY` window, a quarter of a step at
+  most. Amber is the rest of the trainer's window: it counts, it is just not on the click. This changes the colours
+  and the numbers here, not what passes a lesson.
+- **The numbers**: strokes on the click, early or late on average, the spread, double touches in 100 strokes.
+- **What keeps coming back**, something good first, then at most two to look at: a top tempo that was a bit quick, strokes
+  that are even with each other but slide off the click and back, double touches, always early or late, one hand
+  softer or later than the other (lessons with a sticking in the name that uses both hands alike).
+- **Good to play next**: one lesson, note value and tempo, always Guided, where the click keeps one tempo. Three
+  quarters of the strokes on the click and few double touches: 2 BPM up. Looser at the top tempo: back to the one
+  that was steady. Loose all through: a little slower. With under 24 strokes it says nothing but to go on.
 
 ## Where you left off
 

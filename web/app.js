@@ -75,7 +75,7 @@ function on(ev) {
     case 'kits': S.kits = ev.kits || []; renderState(); break;
     case 'unit_lessons': S.unitLessons = ev.lessons || []; renderLessons(); break;
     case 'hit': onHit(ev); break;
-    case 'bar': S.lastBar = ev; renderPractice(); break;
+    case 'bar': tempoUp(ev); S.lastBar = ev; renderPractice(); break;
     case 'run': S.run = ev.active ? ev : null; renderPractice(); break;
     case 'run_end': saveRecord(ev.record); loadMemory(); if (ev.take) { S.lastTake = ev.take; renderPractice(); } break;
     case 'feed': onFeed(ev); break;
@@ -160,13 +160,13 @@ function drawGrid(cv, o) {
     const cx = x(h.pos + 0.5), cy = h.lane * lh + lh / 2;
     if (cx < L + 4 || cx > W + 20) continue;
     let rad = h.v != null ? base * (0.6 + 0.4 * Math.min(127, h.v) / 127) : base;   // a harder hit, a bigger dot
-    if (h.cls === 'extra') rad = Math.max(4, base * 0.45);
+    if (h.cls === 'extra' || h.cls === 'double') rad = Math.max(4, base * 0.45);
     g.beginPath(); g.arc(cx, cy, rad, 0, Math.PI * 2);
     if (h.ring) {                                              // a note not played: a hollow ring where it belongs
       g.lineWidth = 3; g.strokeStyle = C.text; g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]);
       continue;
     }
-    g.fillStyle = { on: C.on, near: C.near, early: C.near, late: C.loose, extra: '#8090a8' }[h.cls] || C.loose; g.fill();
+    g.fillStyle = { on: C.on, near: C.near, early: C.loose, late: C.loose, extra: '#8090a8', double: '#8090a8' }[h.cls] || C.loose; g.fill();
     g.lineWidth = rad > 8 ? 3 : 2; g.strokeStyle = '#0e1726'; g.stroke();
   }
   g.restore();
@@ -422,7 +422,6 @@ function renderContinue() {
   const m = S.memory && S.memory.last, start = $('#planstart');
   $('#controw').hidden = !m;
   start.classList.toggle('go', !m); start.classList.toggle('primary', !!m);
-  start.style.minHeight = m ? '110px' : '150px';
   if (!m) return;
   $('#contwhat').textContent = [niceName(m.name), KIND_NAMES[m.kind] || m.kind, notesLabel(m.notes), m.bpm + ' BPM'].join(' · ');
   $('#contfresh').hidden = m.bpm <= m.start;
@@ -458,6 +457,51 @@ function renderLessons() {
       spbeat: L.grid / L.beats, head: null, label: Object.keys(L.rows).length > 1 });
   const running = S.train && S.train.mode === 'run';
   $('#pkstart').textContent = running ? '▶ Start this one instead' : '▶ Start';
+}
+
+// Graduation raises the tempo by itself: say so, and offer to stay. In Guided the click keeps one tempo.
+function tempoUp(ev) {
+  const was = S.lastBar, t = S.train;
+  if (!t || t.mode !== 'run' || t.kind !== 'grad' || !was || !(ev.tempo > was.tempo) || ev.bars <= was.bars) return;
+  const o = [t.file, 'guided', notesKey(S.state.notes), ev.tempo - 2];
+  note('The click is now a little faster: ' + ev.tempo + ' BPM', 'Graduation goes up 2 after a row of good bars.',
+    [{ label: 'Stay at ' + (ev.tempo - 2), go: () => startAt(...o) }, { label: 'OK' }], 9000);
+}
+
+// The last session, measured (api/insights): the numbers, its course, what keeps coming back, one suggestion
+async function loadInsights() {
+  try { const r = await getJSON('api/insights'); if (r && 'insights' in r) S.insights = r.insights; } catch (e) { /* keep the last one */ }
+  renderInsights();
+}
+function handWords(t) { return t.replace(/\{([LR])\}/g, (_, c) => (swapHands(c) === 'L' ? 'left' : 'right')); }
+function renderInsights() {
+  const x = S.insights;
+  $('#insight').hidden = $('#nextcard').hidden = !x;
+  if (!x) return;
+  const n = x.now, u = x.usual, today = S.plan && S.plan.day === x.day;
+  $('#insday').textContent = 'How you played ' + (today ? 'today' : 'last time');
+  const box = $('#insnums'); box.innerHTML = '';
+  const num = (val, what, sub) => {
+    const d = h('div', 'num'); d.appendChild(h('b', '', val)); d.appendChild(h('span', '', what));
+    d.appendChild(h('small', '', sub || '')); box.appendChild(d);
+  };
+  num(n.on + ' %', 'on the click', u && 'was ' + u.on + '\u00a0%');
+  num(Math.abs(n.bias) < 10 ? 'centred' : Math.abs(n.bias) + ' ms', Math.abs(n.bias) < 10 ? 'on average' : n.bias < 0 ? 'early on average' : 'late on average');
+  num('±' + n.spread + ' ms', 'spread', u && 'was ±' + u.spread);
+  num(String(n.bounces), 'double touches', 'per 100');
+  const c = $('#inscourse'); c.innerHTML = '';
+  x.course.forEach((p, i) => {
+    const d = h('div'), bar = h('i'); bar.style.height = Math.max(4, p.on * 0.44) + 'px'; bar.className = p.on >= 75 ? 'good' : '';
+    d.title = p.bpm + ' BPM: ' + p.on + ' % on the click';
+    d.appendChild(bar); d.appendChild(h('small', '', i && x.course[i - 1].bpm === p.bpm ? ' ' : String(p.bpm))); c.appendChild(d);
+  });
+  $('#inscap').textContent = 'on the click, by tempo through the session' + (x.part ? ' (recorded part)' : '');
+  const l = $('#insfound'); l.innerHTML = '';
+  for (const f of x.patterns.slice(0, 3)) l.appendChild(h('div', f.good ? 'good' : '', handWords(f.text)));
+  if (!x.patterns.length) l.appendChild(h('div', '', 'A few more minutes of a lesson and there is more to say.'));
+  const s = x.next, L = lessonFile(s.lesson) || {};
+  $('#nexttitle').textContent = s.title; $('#nextwhy').textContent = s.why;
+  $('#nextgo').textContent = '▶ ' + niceName(L.name) + ' · ' + notesLabel(s.notes) + ' · ' + s.bpm;
 }
 
 async function startLesson(o) {
@@ -586,6 +630,7 @@ function renderJam() {
 
 // Today
 async function loadPlan() {
+  loadInsights();
   try { S.plan = await getJSON('api/plan'); } catch (e) { /* offline: keep the last one */ }
   renderPlan();
 }
@@ -604,7 +649,7 @@ function renderPlan() {
   const box = $('#plansteps'); box.innerHTML = '';
   const steps = planSteps();
   const cur = steps.find((s) => !s.done);
-  $('#plantitle').textContent = 'Today\'s plan · about ' + p.minutes + ' minutes';
+  $('#plantitle').textContent = 'Today\'s plan · ' + p.minutes + ' minutes';
   for (const s of steps) {
     const el = h('div', 'pstep' + (s.done ? ' done' : s === cur ? ' now' : ''));
     el.appendChild(h('span', 'k', s.done ? '✓' : String(s.idx + 1)));
@@ -615,7 +660,7 @@ function renderPlan() {
     body.appendChild(h('div', 'd', s.type === 'jam' ? s.what + ' · ' + s.minutes + ' minutes'
       : notesLabel(s.notes) + ' · ' + (KIND_NAMES[s.kind] || s.kind) + ' · ' + s.minutes + ' minutes'));
     if (s.hint && !s.done) {
-      const row = h('div', 'row'); row.style.marginTop = '8px';
+      const row = h('div', 'row hints');
       row.appendChild(h('span', 'hint', s.hint.text));
       for (const [label, val] of [[s.hint.keep, 'keep'], [s.hint.label, 'try']]) {
         const b = h('button', 'btn small' + ((S.planChoice[s.idx] || 'keep') === val ? ' sel' : ''), label);
@@ -627,8 +672,7 @@ function renderPlan() {
     el.appendChild(body);
     box.appendChild(el);
   }
-  $('#planstartwhat').textContent = cur ? 'step ' + (cur.idx + 1) + ': ' + (cur.type === 'jam' ? 'Jam' : niceName((lessonFile(cur.lesson) || cur).name))
-    : 'all done for today';
+  $('#planstartwhat').textContent = cur ? 'step ' + (cur.idx + 1) : ': all done for today';
   $('#planstart').classList.toggle('dim', !cur);
   const y = p.yesterday;
   $('#yday').textContent = y ? y.minutes + ' minutes' : 'A fresh start';
@@ -871,7 +915,7 @@ function takeView(take, first, count, ideal) {
       const lane = laneIdx(lanes, n.r); if (lane < 0) continue;
       if (ideal) marks.push({ lane, pos: k * spb + n.s, cls: 'on', v: n.v || 96, at: t0 + n.s * step });
       else if (n.st === 'missed') marks.push({ lane, pos: k * spb + n.s, ring: true, at: t0 + n.s * step });
-      else marks.push({ lane, pos: k * spb + n.t / step, cls: n.st, v: n.v, at: t0 + n.t });
+      else marks.push({ lane, pos: k * spb + n.t / step, cls: n.near ? 'near' : n.st, v: n.v, at: t0 + n.t });
     }
     if (!ideal) for (const x of mk.extras) {
       const lane = laneIdx(lanes, x.r); if (lane < 0) continue;
@@ -1067,6 +1111,7 @@ function wire() {
   $('#pkdemo').addEventListener('click', toggleDemo); renderDemo();
   $('#pkstart').addEventListener('click', () => startAt(S.pick.lesson, S.pick.kind, S.pick.notes, S.pick.bpm));
   $('#pkfresh').addEventListener('click', () => startAt(S.pick.lesson, S.pick.kind, S.pick.notes, null));
+  $('#nextgo').addEventListener('click', () => { const s = S.insights && S.insights.next; if (s) startAt(s.lesson, s.kind, s.notes, s.bpm); });
   for (const [id, fresh] of [['#continue', false], ['#contfresh', true]]) $(id).addEventListener('click', () => {
     const m = S.memory && S.memory.last;
     if (m) { S.planRun = null; startAt(m.lesson, m.kind, m.notes, fresh ? null : m.bpm); }

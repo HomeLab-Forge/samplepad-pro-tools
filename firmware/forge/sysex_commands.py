@@ -2,7 +2,7 @@
 from .asm import byte_list, mov32, table, udiv
 from .version import HELLO_NAME, VER
 from .stock import (
-    CARDIN, FB, FREETICK, GSAVE, INHAND, IRQOFF, IRQON, KITP, KIT_CARD, KIT_LOAD, LDBUSY, LDDONE, LDTOTAL, METROPAGE,
+    CARDIN, FB, FREETICK, GSAVE, INHAND, IRQOFF, IRQON, KITP, KIT_CARD, KIT_LOAD, LDBUSY, LDDONE, LAYERS, LAYER_B, LAYER_ON, LAYER_REC, LDTOTAL, METROPAGE,
     METROSTART, METROSTOP, MPAGE, NIN, PADP, PAD_NOW, PAGE, PEDAL, PSTATE, SECS, SENSDRAW, SPLASH, TEMPO, TIMER1,
     TMAX, TMIN)
 from .state import (
@@ -12,7 +12,7 @@ from .state import (
 from .lessondata import K_FREE
 from .tuning import UDMAX, UDMIN, UDTOKEN
 from .protocol import (
-    C_KITNEXT, GLOBTAB_BIN, HANDLERS, NGLOB, NSAMPLE, PADTAB_BIN, PROTO, QUERY, SAMPLEF, ST_BAD, ST_BUSY, ST_LEN, ST_NOTFOUND, ST_OK,
+    C_KITNEXT, GLOBTAB_BIN, HANDLERS, LOCF, NGLOB, NSAMPLE, PADTAB_BIN, PROTO, QUERY, SAMPLEF, ST_BAD, ST_BUSY, ST_LEN, ST_NOTFOUND, ST_OK,
     ST_RANGE, ST_UNKNOWN, ST_UNSUP, TAG_LOCK)
 
 def field_lists(*lists):
@@ -729,16 +729,22 @@ x_setpad:
     bhs x_range
     ldrb r7, [r6, #2]
     ldrb r6, [r6, #1]
+    cmp r6, #{LOCF}
+    beq xp_fld
     subs r0, r6, #1
     cmp r0, #12
     bhs x_range
+xp_fld:
     bl xidle
     mov r0, r5
     bl inrec
     cmp r0, #0
     beq x_busy
+    cmp r6, #{LOCF}
+    beq xp_loc
     cmp r6, #9
     bhs xp_vel
+xp_step:
     mov r1, r6
     bl padent
     ldrb r0, [r3, #11]
@@ -758,6 +764,41 @@ xp_u:
     cmp r0, r7
     bne x_busy
     b xp_rep
+xp_loc:
+    @ the card: in a card kit whose load left a layer of this input in memory (present and loaded, as the message to the sound
+    @ engine, 0x29580, takes a layer), else not found; a built-in kit: not supported. The stock reads no file for it
+    cmp r7, #1
+    bhi x_range
+    bne xp_step
+    ldrb r2, [r0, #0xd]
+    cmp r2, #1
+    beq xp_step
+    movw r2, #{KIT_CARD}
+    ldrb r2, [r1, r2]
+    cmp r2, #0
+    beq x_unsup
+    {mov32('r2', CARDIN)}
+    ldrb r2, [r2]
+    cmp r2, #0
+    beq x_nf
+    ldr r1, [r1, #4]
+    cmp r1, #0
+    beq x_nf
+    movs r2, #{LAYER_REC}
+    mla r1, r5, r2, r1
+    adds r1, #{LAYERS}
+    movs r2, #2
+xl_l:
+    ldrb r0, [r1, #{LAYER_ON}]
+    cbz r0, xl_next
+    ldrb r0, [r1, #{LAYER_ON + 1}]
+    cmp r0, #0
+    bne xp_step
+xl_next:
+    adds r1, #{LAYER_B}
+    subs r2, #1
+    bne xl_l
+    b x_nf
 xp_vel:
     @ velocity ranges: card samples only, each layer's min not above its max
     ldrb r2, [r0, #0xd]

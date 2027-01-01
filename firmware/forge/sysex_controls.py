@@ -5,7 +5,7 @@ from .stock import (
     KITREQ, KIT_NUM, KREQ, HATCH, HATFIND, HATMODE, LIST_HEAD, LIST_N, METRO, MPAGE, MSEND, MTEMPOFN, PADP, PAD_NOW, PAGE, REC_NAME,
     REC_NEXT, SCRQ, SENSTAB, SHUTSET, TEMPO, TEMPODN, TEMPOUP, TIMER1, TMAX, TMIN, TSIG)
 from .state import HHPMODE, SBON, T_CUR, T_MODE, T_PASS, T_WAIT, V_ON, V_REDRAW, X_INJ
-from .protocol import MODEF, SAMPLEF, ST_BUSY, ST_OK, ST_RANGE, ST_UNSUP
+from .protocol import LOCF, MODEF, SAMPLEF, ST_BUSY, ST_OK, ST_RANGE, ST_UNSUP
 
 CONTROLS = f"""
 kitcount:
@@ -138,10 +138,11 @@ hl_out:
     pop {{pc}}
 
 padent:
-    @ (r1 a pad field) -> r3 its padtab entry (r1, r2 change): entry 9 is the sample's, field SAMPLEF
+    @ (r1 a pad field) -> r3 its padtab entry (r1, r2 change): entries 9 and 10 are the sample's and the location's, fields
+    @ SAMPLEF and LOCF
     cmp r1, #{SAMPLEF}
-    it eq
-    moveq r1, #9
+    it hs
+    subhs r1, #{SAMPLEF - 9}
     movs r2, #12
     muls r2, r1
     adr.w r3, padtab - 8
@@ -151,10 +152,11 @@ padrd:
     @ (input, field 1..12) -> r0 the value as the stock home screen shows it (signed for tune and pan): fields
     @ 1..8 from the input's record (**KITP + 0x12 + 14 x input), sensitivity from the trigger table as 0x11590 reads
     @ it, 9..12 the layers' velocity ranges (*(kit + 4) + 0x26 + 4 x input; 0 without the record), SAMPLEF the built-in
-    @ sound's number from 0
+    @ sound's number from 0, LOCF its location
     push {{r4, lr}}
     cmp r1, #{SAMPLEF}
     beq pd_smp
+    bhi pd_loc
     cmp r1, #9
     bhs pd_vel
     cmp r1, #2
@@ -193,6 +195,10 @@ pd_smp:
     bl inrec
     ldrh r0, [r0]
     pop {{r4, pc}}
+pd_loc:
+    bl inrec
+    ldrb r0, [r0, #0xd]
+    pop {{r4, pc}}
 pd_vel:
     {mov32('r2', KITP)}
     ldr r2, [r2]
@@ -206,7 +212,7 @@ pd_vel:
 pd_none:
     pop {{r4, pc}}
 padstep:
-    @ (input, field 1..8, value) -> r0 the value after: the stock home screen's own Left / Right handlers for the
+    @ (input, field 1..8, SAMPLEF or LOCF, value) -> r0 the value after: the stock home screen's own Left / Right handlers for the
     @ field, called with the input made the one being edited (PADP + 0x20C, the pad hit last) until the value is reached,
     @ stops moving, or 140 steps. Timer 1 (the hits, which set PADP + 0x20C) is held off meanwhile. The screen
     @ commands the handlers queue are dropped while the play view is on, which redraws instead

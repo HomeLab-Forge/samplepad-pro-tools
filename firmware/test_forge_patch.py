@@ -4668,6 +4668,35 @@ for i in range(17):
 d = K.read(u); w_ = copy.deepcopy(d); w_['locations']['pad1'].update(vel_a_min=60, vel_a_max=90, vel_b_min=0, vel_b_max=30); K.write(u, w_); up = bytes(m.mu.mem_read(KIT + 0x1000 + 0x26, 4)); K.write(u, d)
 check('1.0RC3 a card kit: no sound number in the file, the velocity ranges moved up and down past each other and back',
       ('sample' in d['locations']['pad1'], up, bytes(m.mu.mem_read(KIT + 0x1000 + 0x26, 4))), (False, bytes([60, 90, 0, 30]), bytes([0, 40, 41, 127])))
+# ---- 1.0RC4: a pad's location, INT or CARD, through the stock's own handlers (0x18232, 0x18190)
+def locm(view=0, card=1, a=(1, 1), b=(0, 0), loc=1):
+    """a kit, input 3 with layers A and B (present, loaded), the location set; 0x2A0F6 (the layers' message) recorded"""
+    m = builtinkit(view=view); m.mu.mem_write(KIT + 0x7EC3, bytes([card])); stubs(m, (0x2A0F6, 0x2950A, 0x145C4))
+    m.mu.mem_write(KIT + 4, struct.pack('<I', KIT + 0x1000))
+    for off, v in ((0, a), (0x44, b)): m.mu.mem_write(KIT + 0x1000 + 0x6C + 0x88 * 3 + off + 0x1D, bytes(v))
+    m.mu.mem_write(REC + 14 * 3 + 0xD, bytes([loc])); del m.stub[:], m.sounds[:]; return m
+def setloc(m, v, i=4):
+    k_ = bytearray(m.mu.mem_read(REC, 14 * 17)); d = one(m, B.C_SETPAD, i, B.LOCF, v); n = bytes(m.mu.mem_read(REC, 14 * 17)); was = k_[14 * 3 + 0xD]
+    k_[14 * 3 + 0xD] = n[14 * 3 + 0xD]; return d[1:], was, n[14 * 3 + 0xD], n == bytes(k_), [s[:2] for s in m.stub if s[0] in (0x2A0F6, 0x29428, 0x145C4)], len(m.sounds)
+m = locm(); a = setloc(m, 0); del m.stub[:], m.sounds[:]; b = setloc(m, 1); del m.stub[:], m.sounds[:]; c = setloc(m, 1)
+check('1.0RC4 location: CARD to INT tells the engine the built-in sound; INT to CARD sends the loaded layers; the same again does nothing; nothing else in the kit changes',
+      (a, b, c), (((OKS, 4, B.LOCF, 0), 1, 0, True, [(0x29428, 3)], 1), ((OKS, 4, B.LOCF, 1), 0, 1, True, [(0x2A0F6, 3)], 0), ((OKS, 4, B.LOCF, 1), 1, 1, True, [], 0)))
+check('1.0RC4 location: get pad shows it', (one(m, B.C_GETPAD, 4)[15], one(m, B.C_GETPAD, 4)[16:]), (1, (0, 0)))
+def lst(**kw): m = locm(loc=0, **kw); x = setloc(m, 1); return x[0][0], x[2]
+check('1.0RC4 location CARD: layer A or B present and loaded will do; present but not loaded, loaded but not present, none: not found; a built-in kit: not supported',
+      [lst(), lst(a=(0, 0), b=(1, 1)), lst(a=(1, 0)), lst(a=(0, 1), b=(1, 0)), lst(a=(0, 0)), lst(card=0)],
+      [(OKS, 1), (OKS, 1), (B.ST_NOTFOUND, 0), (B.ST_NOTFOUND, 0), (B.ST_NOTFOUND, 0), (B.ST_UNSUP, 0)])
+m = locm(loc=0); m.mu.mem_write(B.CARDIN, b'\0'); a = setloc(m, 1)[0][0]; m.mu.mem_write(B.CARDIN, b'\1'); b = [setloc(m, 2)[0][0], setloc(m, 1, 18)[0][0]]; m.mu.mem_write(B.PAGE, b'\3'); b.append(setloc(m, 1)[0][0])
+check('1.0RC4 location: no card: not found; value 2, input 18: range; off home: busy', (a, b, m.mu.mem_read(REC + 14 * 3 + 0xD, 1)[0]), (B.ST_NOTFOUND, [B.ST_RANGE, B.ST_RANGE, B.ST_BUSY], 0))
+m = locm(view=1); q0 = m.mu.mem_read(B.SCRQ, 1)[0]; m.mu.mem_write(B.VS + 7, b'\0'); setloc(m, 0)
+check('1.0RC4 location, view on: the stock\'s screen command dropped, the grid redrawn', (m.mu.mem_read(B.SCRQ, 1)[0], VS(m, 7)), (q0, 1))
+m = locm(); u = kunit(m); d = K.read(u); w_ = copy.deepcopy(d); del w_['locations']['pad4'][C.VELF[0]], w_['locations']['pad4'][C.VELF[1]], w_['locations']['pad4'][C.VELF[2]], w_['locations']['pad4'][C.VELF[3]]
+w_['locations']['pad4'].update(card=0, sample=130)
+ch = K.describe(K.plan(u, w_)); K.write(u, w_); a = (u.pad(4)['card'], u.pad(4)['sample']); K.write(u, d)
+check('1.0RC4 restore: a location to INT with its sound, then back to the card sample', (ch[0].split(), a, u.pad(4)['card'], K.read(u) == d), (['pad4', 'card', '1', '->', '0'], (0, 130), 1, True))
+m2 = builtinkit(); u2 = kunit(m2); w2 = {**wants, 'locations': {'pad1': {'card': 1}}}
+check('1.0RC4 restore: a card sample in a built-in kit, a sound number with the card: refused before anything is written',
+      (kerr(K.plan, u2, w2), bool(kerr(K.plan, u, {**d, 'locations': {'pad4': {'card': 1, 'sample': 3}}}))), ('pad1: a card sample needs a card kit', True))
 # the unit's scenario
 m = builtinkit(); m.vel_ret = 90; u = kunit(hm(m)); out_ = []
 steps, restore = spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'sample.txt')).read()); kb = bytes(m.mu.mem_read(REC, 14 * 17)); del m.sounds[:]

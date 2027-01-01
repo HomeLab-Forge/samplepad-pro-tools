@@ -5,8 +5,8 @@ restore). Needs a SamplePad Pro on 1.0RC3 or later for the built-in sounds.
      "locations": {"pad1": {"sample": 130, "mode": "POLY", "sens": 2, "level": 6, ...}, ...}}
 
 The locations are spadctl.LOCS, the fields those of `spadctl.py get pad`: `sample` is a built-in sound's number as the unit's
-screen shows it, tune and pan -4..4, mode a name or its number, `card` (1 the input plays a card sample) for information
-only. A file may leave out locations and fields: what it does not name is not touched. A key that starts with `_` is a
+screen shows it, tune and pan -4..4, mode a name or its number, `card` where the sound comes from: 0 built-in (INT), 1 the card
+(only in a card kit, and for an input whose card sample that kit loaded; 1.0RC4 or later can change it). A file may leave out locations and fields: what it does not name is not touched. A key that starts with `_` is a
 comment. restore never saves: the unit's own Save Kit does that (SAVE_STEPS).
 
 Some locations share one sensitivity (shared()): a file that gives them different ones is refused.
@@ -15,9 +15,9 @@ import json
 import spadctl as C
 
 FORMAT, VERSION = 'spad-kit', 1
-RANGE = {'tune': (-4, 4), 'sens': (1, 8), 'level': (0, 10), 'pan': (-4, 4), 'reverb': (0, 10), 'note': (0, 127), 'mode': (0, 6),
+RANGE = {'card': (0, 1), 'tune': (-4, 4), 'sens': (1, 8), 'level': (0, 10), 'pan': (-4, 4), 'reverb': (0, 10), 'note': (0, 127), 'mode': (0, 6),
          'mgroup': (0, 16), 'sample': (1, C.NSAMPLE), **{k: (0, 127) for k in C.VELF}}
-ORDER = ['sample', 'mode', 'sens', 'level', 'tune', 'pan', 'reverb', 'note', 'mgroup', *C.VELF]
+ORDER = ['card', 'sample', 'mode', 'sens', 'level', 'tune', 'pan', 'reverb', 'note', 'mgroup', *C.VELF]
 HAT = C.MODES.index('HAT')
 SAVE_STEPS = """To keep it, save on the unit (the kit must still be this one):
   1. on the home screen or in the play view hold Down + Right for over 1 s: the SAVE menu
@@ -36,7 +36,7 @@ def read(u):
         p = u.pad(i + 1)
         if 'sample' not in p:
             raise C.SpadError('this firmware does not report the built-in sound (1.0RC3 or later does)')
-        d = {k: p[k] for k in ORDER if k != 'sample' and not (k in C.VELF and not p['card'])}
+        d = {k: p[k] for k in ORDER if k not in ('card', 'sample') and not (k in C.VELF and not p['card'])}
         d['mode'] = C.MODES[p['mode']] if p['mode'] < len(C.MODES) else p['mode']
         locs[loc] = {'card': p['card'], **({} if p['card'] else {'sample': p['sample']}), **d}
     if u.state()['kit'] != s['kit']:
@@ -65,7 +65,7 @@ def check(d):
             bad('%s: not a list of fields' % loc)
         want = {}
         for f, v in fields.items():
-            if f.startswith('_') or f == 'card':
+            if f.startswith('_'):
                 continue
             if f not in RANGE:
                 bad('%s: unknown field %r' % (loc, f))
@@ -118,15 +118,18 @@ def plan(u, d):
     first, rest = [], []
     for loc, fields in want.items():
         now = every[loc]
+        card = fields.get('card', now['card'])
+        if card and not now['card'] and not s['card_kit']:
+            raise C.SpadError('%s: a card sample needs a card kit' % C.LOCS[loc - 1])
         for f in ORDER:
             if f not in fields:
                 continue
             if f == 'sample' and f not in now:
                 raise C.SpadError('this firmware cannot set the built-in sound (1.0RC3 or later can)')
-            if f == 'sample' and now['card'] or f in C.VELF and not now['card']:
-                raise C.SpadError('%s plays a %s: its %s cannot be set' % (C.LOCS[loc - 1], 'card sample' if now['card'] else 'built-in sound', f))
+            if f == 'sample' and card or f in C.VELF and not card:
+                raise C.SpadError('%s plays a %s: its %s cannot be set' % (C.LOCS[loc - 1], 'card sample' if card else 'built-in sound', f))
             if now[f] != fields[f]:
-                (first if f in ('sample', 'mode') else rest).append((loc, f, now[f], fields[f]))
+                (first if f in ('card', 'sample', 'mode') else rest).append((loc, f, now[f], fields[f]))
         # a layer's range moves up by its end first, so that its start never passes its end
         for a, b in (C.VELF[:2], C.VELF[2:]):
             i = [k for k, c in enumerate(rest) if c[0] == loc and c[1] in (a, b)]

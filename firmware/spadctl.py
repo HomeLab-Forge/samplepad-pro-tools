@@ -8,6 +8,7 @@
     python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
     python3 spadctl.py set pad 1 sample 130                  (1.0RC3: a built-in sound, by the number on the unit's screen)
+    python3 spadctl.py set pad 1 location int|card          (1.0RC4: card only in a card kit that loaded a sample for it)
     python3 spadctl.py backup FILE.json  restore FILE.json [--dry-run]   (1.0RC3: the current kit's pad settings; restore
                                            reads every field back and never saves: it prints the unit's Save Kit keys)
     python3 spadctl.py get globals       set global hh_open 100
@@ -58,6 +59,7 @@ PADF = [('tune', 1, True), ('sens', 2, False), ('level', 3, False), ('pan', 4, T
         ('note', 6, False), ('mode', 7, False), ('mgroup', 8, False), ('vel_a_min', 9, False),
         ('vel_a_max', 10, False), ('vel_b_min', 11, False), ('vel_b_max', 12, False)]
 VELF = ['vel_a_min', 'vel_a_max', 'vel_b_min', 'vel_b_max']
+LOCF = 14                    # 1.0RC4: field 14, decode_pad's `card`: 0 built-in (INT), 1 the card
 SAMPLEF, NSAMPLE = 13, 200   # 1.0RC3: field 13, a built-in sound's number 1..200 as a u14
 SOUNDS = ['VOICE', 'METRONOME', 'CLAVES', 'STICKS', 'COWBELL', 'BEEP']
 FOOT = ['STOP ALL', 'NEXT KIT', 'PREV KIT', 'TEMPO', 'CLICK']
@@ -540,6 +542,8 @@ class Unit:
         """A pad field set to its value as decode_pad gives it -> the value the unit has then."""
         if field == 'sample':
             return get14(self.ask('setpad', loc, SAMPLEF, *u14(v)), 2)
+        if field == 'card':
+            return self.ask('setpad', loc, LOCF, v)[2]
         num, signed = next((n, s) for f, n, s in PADF if f == field)
         return self.ask('setpad', loc, num, v + 64 if signed else v)[2] - (64 if signed else 0)
 
@@ -704,6 +708,12 @@ def commands(args, a, verb, u, port, wait):
         f = a[3].lower()
         if f == 'sample':
             print(f, u.setpad(location(a[2]), f, int(a[4])))
+            return
+        if f in ('location', 'card'):
+            v = {'int': 0, 'card': 1, '0': 0, '1': 1}.get(a[4].lower())
+            if v is None:
+                raise ValueError('set pad N location int|card')
+            print('location', ['int', 'card'][u.setpad(location(a[2]), 'card', v)])
             return
         num = dict((n, x) for n, x, _ in PADF)[f]
         d = ask('setpad', location(a[2]), num, pad_value(f, a[4]))

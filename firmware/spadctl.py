@@ -11,6 +11,8 @@
     python3 spadctl.py set pad 1 location int|card          (1.0RC4: card only in a card kit that loaded a sample for it)
     python3 spadctl.py backup FILE.json  restore FILE.json [--dry-run]   (1.0RC3: the current kit's pad settings; restore
                                            reads every field back and never saves: it prints the unit's Save Kit keys)
+    python3 spadctl.py drive put FILE... CARD_FOLDER [--go]  drive get CARD_PATH... FOLDER [--go]  drive on SECONDS [--go]
+                       drive why      (1.0RC4: the SD card through the unit, in USB storage mode: spaddrive.py)
     python3 spadctl.py get globals       set global hh_open 100
     python3 spadctl.py set window gentle|easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help;
                                            power-on: gentle (0.16; easy before), pulse, accent and dropout off;
@@ -38,7 +40,7 @@ QUERY = 0x7F
 CMD = {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11, 'kitnext': 0x12, 'kitprev': 0x13,
        'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24,
        'boost': 0x30, 'grid': 0x31, 'mirror': 0x32, 'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43,
-       'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
+       'save': 0x44, 'drive': 0x45, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
        'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63,
        'keys': 0x70, 'hit': 0x71, 'screen': 0x72}   # 0.10: test hooks (docs/firmware.md, 0.10)
 CMDNAME = {v: k for k, v in CMD.items()}
@@ -547,6 +549,17 @@ class Unit:
         num, signed = next((n, s) for f, n, s in PADF if f == field)
         return self.ask('setpad', loc, num, v + 64 if signed else v)[2] - (64 if signed else 0)
 
+    def drive(self, secs=None, token=None):
+        """1.0RC4: USB storage mode: () -> why the last stay ended; (seconds) -> a token, good for 10 s and one try;
+        (seconds, token) starts it."""
+        if secs is None:
+            return self.ask('drive')[0]
+        try:
+            return get14(self.ask('drive', *u14(secs), *(u14(token) if token is not None else ())), 0)
+        except SpadError as e:
+            raise SpadError('%s%s' % (e, ' (no card with kits in the unit, or the token is used up)' if 'not found' in str(e) else
+                                      ' (or training is on)' if 'busy' in str(e) else ''))
+
     def keys(self, mask=None, ms=0):
         """0.10: inject keys (held ms, 0 until released), or query: -> (keys, ms left)."""
         d = self.ask('keys', *([] if mask is None else [mask] + (u14(ms) if ms else [])))
@@ -597,7 +610,8 @@ def open_transport(via, port):
 def run(args, port, wait, tr=None):
     a = args.words
     verb = a[0]
-    tr = tr or open_transport(getattr(args, 'via', None) or ('raw' if verb in ('test', 'backup', 'restore') else 'amidi'), port)
+    # the unit's MIDI port goes away under drive: no open device then
+    tr = tr or open_transport('amidi' if verb == 'drive' else getattr(args, 'via', None) or ('raw' if verb in ('test', 'backup', 'restore') else 'amidi'), port)
     u = Unit(tr, wait)
     try:
         return commands(args, a, verb, u, port, wait)
@@ -732,6 +746,9 @@ def commands(args, a, verb, u, port, wait):
         # 1.0RC3: the current kit's pad settings as JSON (spadkit.py)
         import spadkit
         spadkit.main(u, verb, a[1], dry=args.dry_run)
+    elif verb == 'drive':
+        import spaddrive
+        spaddrive.main(u, a[1:], spaddrive.Host(args.port), go=args.go, replace=args.replace, rate=args.rate)
     elif verb == 'save' and a[1] == 'globals':
         ask('save', 1); print('globals saved (the stock Save Global Settings)')
     elif verb == 'metrics':
@@ -790,6 +807,9 @@ def main():
     ap.add_argument('--half', action='store_true', help='screen: the text at half size (120 x 60)')
     ap.add_argument('--shots', help='test: the folder for screenshots (default: shots/SCENARIO)')
     ap.add_argument('--dry-run', action='store_true', help='restore: print the changes, write nothing')
+    ap.add_argument('--go', action='store_true', help='drive: do it (without it only the plan is printed)')
+    ap.add_argument('--replace', action='store_true', help='drive put: overwrite files that differ')
+    ap.add_argument('--rate', type=int, help='drive: the KB/s to count with (default 50)')
     ap.add_argument('words', nargs='+')
     args = ap.parse_args()
     if args.words[0] == 'test' and args.words[1:2] in ([], ['list']):

@@ -101,7 +101,7 @@ check('metrics: summary and an item', (m['loads'], m['last_load_ms'], m['command
       (2, 100, 7, 1, {'loc': 1, 'hits': 3, 'vel_sum': 240, 'vel_max': 100, 'in_time': 2, 'out_of_time': 1, 'abs_surplus_ms': 54}))
 check('the command bytes match the firmware', C.CMD, {'hello': 0x01, 'state': 0x02, 'kits': 0x03, 'kit': 0x10, 'kitname': 0x11, 'kitnext': 0x12, 'kitprev': 0x13,
       'lock': 0x14, 'metro': 0x20, 'tempo': 0x21, 'tstep': 0x22, 'mpage': 0x23, 'transport': 0x24, 'boost': 0x30, 'grid': 0x31, 'mirror': 0x32,
-      'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43, 'save': 0x44, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
+      'getpad': 0x40, 'setpad': 0x41, 'getglob': 0x42, 'setglob': 0x43, 'save': 0x44, 'drive': 0x45, 'metrics': 0x50, 'mreset': 0x51, 'stream': 0x52, 'events': 0x53,
       'tlist': 0x60, 'tstart': 0x61, 'tstop': 0x62, 'tstate': 0x63, 'keys': 0x70, 'hit': 0x71, 'screen': 0x72})
 raw = bytes(range(0, 256, 3))[:80] + bytes([0xFF, 0x80, 0x7F] * 54)[:160]
 packed, k = [], 0
@@ -267,7 +267,7 @@ f = Fake([frm('r', 0x41, 0, 7, 13, 1, 2)])
 check('pad (1.0RC3): set sample 130 goes out as field 13 and a u14', (C.Unit(f).setpad(7, 'sample', 130), f.sent), (130, [bytes(C.build('setpad', 7, 13, 1, 2))]))
 import spadkit as K
 kf = lambda **fs: {'format': 'spad-kit', 'version': 1, 'kit': {'number': 1}, 'locations': {'pad1': fs}}
-check('kit file (1.0RC3): location and mode names, comments left out', K.check(kf(mode='POLY', sens=2, card=0, _sound='Claves')), {1: {'mode': 1, 'sens': 2}})
+check('kit file (1.0RC3): location and mode names, comments left out; 1.0RC4: the location (card) is a wish too', K.check(kf(mode='POLY', sens=2, card=0, _sound='Claves')), {1: {'mode': 1, 'sens': 2, 'card': 0}})
 def refuses(d):
     try: K.check(d); return False
     except C.SpadError: return True

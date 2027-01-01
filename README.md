@@ -40,7 +40,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The patch (1.0RC3) adds a play view, an adjustable hi-hat pedal, a sensitivity
+The patch (1.0RC4) adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a velocity curve, a kit lock with a start-up kit, a left/right pan mirror, the metronome
 count of each hit, pad backlights that follow hits, a training mode with
 lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
@@ -197,6 +197,8 @@ port: switch off a DAW's SamplePad controller (Bitwig's, for one) first.
 | `keys left+down --ms 1200`, `keys left>down`, `hit sn 90`, `screen --out home.png` | keys pressed (together, or in order), a hit played, the screen read back (0.10, 0.10A) |
 | `set pad 7 sample 130` | a built-in sound by its number on the unit's screen (1.0RC3) |
 | `backup kit1.json`, `restore kit1.json [--dry-run]` | the current kit's pad settings as a file, each field read back after writing; saving stays on the unit: [docs/testing.md](docs/testing.md#a-kit-as-a-file) |
+| `set pad 4 location int\|card` | the built-in sound, or the card sample its kit loaded (1.0RC4) |
+| `drive put FILE... FOLDER`, `drive get PATH... FOLDER` | files to and from the SD card through the unit, without taking it out (1.0RC4, not tried on a unit yet): [docs/testing.md](docs/testing.md#the-card-over-usb) |
 | `test smoke` | a test scenario from `firmware/scenarios/`: [docs/testing.md](docs/testing.md) |
 
 Protocol: [docs/firmware.md, 0.6](docs/firmware.md#06).
@@ -220,11 +222,11 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A, 0.10A (fixes from those runs), 0.10B (the same in less code) and 0.10C (the bar score shown steadily; docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. 0.19A ran on the unit, where Left + Down held switched the play view before training opened and Up + Right held did nothing. 1.0RC is the same firmware with its source split into modules; 1.0RC2 corrects both keys, 1.0RC3 adds the built-in sounds over SysEx; neither has run on the unit. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A, 0.10A (fixes from those runs), 0.10B (the same in less code) and 0.10C (the bar score shown steadily; docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. 0.19A ran on the unit, where Left + Down held switched the play view before training opened and Up + Right held did nothing. 1.0RC is the same firmware with its source split into modules; 1.0RC2 corrects both keys, 1.0RC3 adds the built-in sounds over SysEx, 1.0RC4 the SD card over USB and a pad's location; none of the three has run on the unit. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and
-`python3 firmware/test_spadctl.py`. A change that must not change behaviour:
+`python3 firmware/test_spadctl.py` and `test_spaddrive.py`. A change that must not change behaviour:
 `python3 firmware/test_same.py old/LDSP_UPD.DAT out/LDSP_UPD.DAT` compares the
 two builds' screens and SysEx answers. Images:
 `python3 firmware/render_docs.py out/LDSP_UPD.DAT`. Build history:

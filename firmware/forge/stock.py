@@ -64,7 +64,8 @@ KITP = 0x100001E0         # pointer to the current kit (0 before one is there): 
 KIT_LOAD = 8              # in it: the load flag, 2 while it loads, 3 loaded
 KIT_CARD, KIT_NUM = 0x7EC3, 0x7EC4   # 1 a card kit; its number (0-based, card kits from 10); then a card kit's name
 LAYERS, LAYER_REC, LAYER_B = 0x6C, 0x88, 0x44   # in its samples: a record per input, LAYER_REC bytes, of layer A and (+ LAYER_B) B
-LAYER_ON, LAYER_BAD = 0x1D, 0x1E     # in a layer: it has a sample, it failed to load
+LAYER_ON, LAYER_BAD = 0x1D, 0x1E     # in a layer: it has a sample; a byte 0x2B518 wants 0 for the layer to play, though the loader
+                          # writes 1 there on a complete load and 0x29580 wants 1 (open question: docs/firmware.md, 1.0RC4)
 KITNAMES = 0x34688        # the built-in kits' names: + 256 x n + 4 a pointer
 KREQ = 0x100001FF         # the kit request state machine 0x1A7B6: state, mode (2 by number), number
 KITREQ = 0x1A784          # the select-by-number request (r0 = kit number): refuses unless home, no load, no request pending

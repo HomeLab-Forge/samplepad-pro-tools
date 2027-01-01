@@ -45,7 +45,9 @@ python3 firmware/spadctl.py restore kit1.json             # writes what differs,
 built-in sound's number, mode, sensitivity, level, tune, pan, reverb, note,
 mute group, and the velocity ranges of card samples. A location or field left
 out is not touched, and a key that starts with `_` is a comment. The file names
-its kit, and `restore` refuses when the unit is on another one.
+its kit, and `restore` refuses when the unit is on another one. `card` is the location:
+0 the built-in sound, 1 the card sample; since 1.0RC4 `restore` sets it, to 1 only
+where the card kit loaded a sample.
 
 `restore` stops at the first refusal and says how many changes it had made. At
 the end it reads every field of the file again; a field that differs is named
@@ -57,6 +59,38 @@ keeps the ten kits in memory. Switching it off does.
 Some locations share one sensitivity on the unit: Ext 1's head and rim; open, mid
 and closed hi-hat with the first pad in HAT mode; pedal and splash. A file with
 different values for them is refused before anything is written.
+
+## The card over USB
+
+```
+python3 firmware/spadctl.py drive put out/LDSP_UPD.DAT out/LDSP2UPD.DAT /        # the plan: size and time
+python3 firmware/spadctl.py drive put out/LDSP_UPD.DAT out/LDSP2UPD.DAT / --go   # does it
+python3 firmware/spadctl.py drive get KITS/USER_001.KIT backup --go
+python3 firmware/spadctl.py drive on 60 --go       # only the mode; you mount, unmount and eject
+python3 firmware/spadctl.py drive why              # how the last stay ended
+```
+
+1.0RC4, on Linux with `udisks2` and `lsblk`. Not tried on a unit yet: keep a copy of
+the card before the first `--go`. The unit becomes a USB disk; it has no sound
+and no MIDI until it comes back, on kit 1, and the tool then selects the kit it was
+on.
+
+The unit gives the disk back when it is ejected, after a minute without use, or
+when the time is up ([the rules](firmware.md#10rc4)). A disk that goes while the
+computer still has something to write leaves a damaged file system. So `drive put`
+counts the time first (50 KB/s, or `--rate`) and refuses more than fits in 1800 s;
+writes under a temporary name with a sync every 128 KB; starts no file that the
+measured speed cannot finish; and stops 30 s before the end. It mounts the card
+again and compares every file, because the unit does not report a write that failed.
+Then it unmounts and ejects, after an error too. If the unmount fails it says
+so loudly and does not eject: unmount by hand before the time is up.
+
+A file that is there already is left alone when it is the same, and stops the
+command when it differs, before anything is copied; `--replace` overwrites. `get`
+never overwrites.
+
+Programs that write to any new disk (a desktop's indexer, a virus
+scanner) can keep the unit from going idle. The time limit holds all the same.
 
 ## Scenarios
 
@@ -216,6 +250,7 @@ key names and ordered presses, the screen files and tearing, the hit reply
 check, the lesson and pattern parsers, that every scenario parses, `python3
 -I`, and the timing correction against a simulated clock with jitter,
 uncounted hits, lost stream messages, spikes and a jump in latency.
+`test_spaddrive.py` checks `drive` against a made-up unit, computer and card: no disk is touched.
 
 ## spadweb
 

@@ -1,11 +1,11 @@
-# Firmware notes and the patch (1.0RC3)
+# Firmware notes and the patch (1.0RC4)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
 ARM app's own address space. Nothing here is official, and the patch is
 experimental.
 
-The sections from 0.2E to 1.0RC3 below say what each build added and why, in
+The sections from 0.2E to 1.0RC4 below say what each build added and why, in
 the order they were made. A later section can replace what an earlier one says.
 The source describes the present code.
 
@@ -29,7 +29,7 @@ name of the modules (`import forge_patch as B`). The patch itself is in
 | `playview`, `titles`, `loading`, `draw` | the tiles, what they say, load progress, the drawing routines |
 | `lessons`, `training_control`, `training_run`, `training_screens` | lesson files; entering and starting; clock, scoring, graduation; the screens |
 | `sysex_input`, `sysex_commands`, `sysex_controls`, `sysex_messages`, `sysex_events` | receiving, the handlers, what they reach, replies, hit stream and events |
-| `usblog`, `testhooks` | the debug log; injected keys and the screen dump |
+| `usblog`, `testhooks`, `usbdrive` | the debug log; injected keys and the screen dump; USB storage mode by command |
 | `asm`, `hooks`, `image` | assembler helpers, literal pools and checks; the changed sites of the stock; the build |
 
 The first five rows are data and import no code module. A code module holds
@@ -1675,6 +1675,7 @@ one reply, or a summary (status 0) and its items (status `7F`).
 | `42` | get globals | | count (17), 17 values u14 |
 | `43` | set global | id 1..17, value u14 | id, value u14 |
 | `44` | save | 1 globals (0 kit: not supported; why: 1.0RC3) | 1 |
+| `45` | USB storage mode (1.0RC4) | seconds u14; then seconds, token u14; or none | token, seconds; or how the last stay ended |
 | `50` | metrics | | summary; then per location (`7F`) |
 | `51` | metrics reset | | none |
 | `52` | hit stream | 0, 1, ? | on |
@@ -3585,9 +3586,9 @@ on its own screens, what of it SysEx reaches, and what it should not.
 |---|---|---|
 | Kit select, next, previous | yes, `10`..`13` | `0x1A784` |
 | Input select, layer select | not needed: every command names its input | home cursor only |
-| Location CARD / INT | missing | to INT `0x18232` (stores the byte, tells the engine); to CARD `0x18190` (needs a card, loads through `0x2A0F6`, which is not traced) |
+| Location CARD / INT | field 14 (1.0RC4) | to INT `0x18232` (stores the byte, tells the engine); to CARD `0x18190` (needs a card, sends the loaded layers, `0x2A0F6`) |
 | Sample, built-in | new, field 13 | `0x1541C` / `0x154FC` |
-| Sample, card | missing | the same handlers browse the card and load; not traced |
+| Sample, card | not offered (1.0RC4) | the same handlers browse the card and load |
 | Tune, sensitivity, pan, reverb, level, note, mode, mute group | yes, fields 1..8 | the table at `0x19454` |
 | Velocity ranges | yes, fields 9..12 | `0x17263` / `0x17317`, `0x170B9` / `0x171B3` |
 | Save Kit, built-in | not offered, see below | `0x2B2C2` |
@@ -3599,7 +3600,7 @@ on its own screens, what of it SysEx reaches, and what it should not.
 | Options: Metronome | yes, globals 1..5 and `20`..`23` | page 2, `0x1678A` |
 | Options: MIDI | yes, globals 11..15 | page 5, `0x163D6` |
 | Options: Other (pad curve, auto-shutdown) | yes, globals 16, 17 | page 6, `0x16004` |
-| Options: load samples and kits via USB (storage mode) | missing, see below | page 7, `0x1608E`, left by `0x1603A` |
+| Options: load samples and kits via USB (storage mode) | command `45` (1.0RC4) | page 7, `0x1608E`, left by `0x1603A` |
 | Memory card: reread, kit order | happens on its own when a card goes in | `0x26ED6`, `0x1E66E` |
 | Trigger calibration | the unit has none; sensitivity, S+ and the pad curve are all there is | |
 | Restore To Default (Left + Right at power-on) | not advisable: erases every saved kit | `0xDB6E`, `0x28F74`, `0x2873C`, `0x2FA32` |
@@ -3653,9 +3654,7 @@ work, its screen, the card, the key scanner and the auto-shutdown, until
 pad plays. Only Up + Left held leaves it (`0x1603A`: MIDI again, the card read
 again, home). No exit was found for a host that ejects the drive or goes away.
 So a host that switched the unit into this mode could not switch it back.
-The loop does call the key scanner through the patch's `keyscan`, so keys
-injected with a time still work there; that is a possible way out, not built
-yet.
+1.0RC4 adds the command and other ways out.
 
 **A pad's built-in sound: field 13.** `41 location 13 hi lo` sets the number
 the home screen shows, 1 to 200. It writes the number one above into the
@@ -3731,6 +3730,153 @@ prints them so (strings at `0x332B4`), and 0.5 above has them right. `spadctl.py
 had the two the wrong way round since 0.6, in `get pad` and in
 `set pad N mode poly`, which set MONO. Corrected; numbers were always passed
 through unchanged.
+
+### 1.0RC4
+
+VER `0x0603` (`V1.0RC4`). The SD card through the unit: USB storage mode
+started over SysEx, with ways out that need no key. And a pad's location, INT
+or CARD.
+
+**USB storage mode, command `45`.** From USB only; on the 5-pin In it answers
+"not supported", as there is no disk to see there.
+
+| Data | Reply | |
+|---|---|---|
+| `s s` (seconds as u14, 30 to 1800) | `token token s s` | a token for that many seconds; nothing starts |
+| `s s t t` | `0 0 s s` | confirmed: starts once the reply has gone out (0.3 s; given up after 2 s) |
+| none | one byte | how the last stay ended: 0 none since power-on, 1 ejected, 2 idle, 3 time up, 4 time up and still busy, 5 the keys |
+
+A token holds for 10 s and one try; a wrong one uses it up ("not found"). Both
+steps need the home screen or play view, no kit loading and training off (else
+"busy") and a card with kits (else "not found"). `udpoll` then calls the stock
+page's own entry (`0x1608E`), which returns when the mode has ended. What the
+mode stops, and that the unit comes back on kit 1, is the stock's (1.0RC3).
+
+Mode entered this way ends when the first of these is true (`udleave`, called
+from the storage loop's own key scan every 10 ms; it calls the stock's exit
+`0x1603A`):
+
+1. The computer ejected the disk (START STOP UNIT with stop) at least 0.5 s
+   ago and has not written since. The unit answers that command with an error,
+   as the stock does; it is taken all the same.
+2. No read or write for 60 s, and none under way. Polling (TEST UNIT READY) does
+   not count. Linux writes held data back after 30 to 35 s, so an idle minute
+   means there is none.
+3. The time is up, no command is under way, and none has been for 3 s.
+4. 60 s past the time, whatever goes on. So 31 minutes is the longest stay.
+
+Up + Left held works as ever. Storage mode opened on the unit, from its
+Options, has no time and ends by the keys only, as the stock has it.
+
+The time runs on `0x100000D8`, half milliseconds counted by the timer 0
+interrupt and never taken back. The main loop's clock (`0x1000602C`,
+`0x10006030`) stands still in the storage loop, which has its own clock step
+(`0x152F4`): an Up + Left injected with a time, the way out 1.0RC3 thought
+of, would never have been let go. The exit calls the stock's routine
+instead of pressing its keys. Were an interrupt late during a card write, the
+clock would run slow and the unit would stay longer, not shorter.
+
+**Can leaving damage the file system?** From the code:
+
+- Mass storage runs wholly in the USB interrupt. A write is taken 512 bytes at
+  a time, each given to the card and waited for (`0xC89D`, until `0xC634` says
+  the card is ready) before more is taken, and the status goes out last. The
+  exit runs in the main loop, which an interrupt of this kind never leaves half
+  done. So no sector is cut, and every write the computer was told is done is
+  on the card.
+- The unit cannot know what the computer still holds back. Leaving with a
+  file half copied, or a FAT not written yet, leaves what pulling the card
+  leaves. That happened once with the stock's mode (see the history: copy cut off,
+  FAT repaired). Ways 3 and 4 can do it to a computer that ignores the time.
+- The result of a card write is thrown away (`0xFE56`): the computer is told it
+  worked. Only reading back shows a write that failed. This is the stock's.
+
+So the computer's side does the rest: `spadctl.py drive`
+([testing.md](testing.md#the-card-over-usb)) asks for a time the copy fits in,
+refuses one that does not, syncs every 128 KB, stops 30 s early, mounts again to
+compare, unmounts and ejects.
+
+**A pad's location: field 14.** `41 location 0E 0` is INT, `1` is CARD, through the
+stock's Left and Right handlers (`0x18232`, `0x18190`). To INT stores the byte and
+sends the built-in sound. To CARD stores it and tells the sound engine which
+layers to play (`0x2A0F6`, `0x29580`); it reads nothing from the card, so it
+can only bring back what the kit load left in memory. Hence: "not supported"
+in a built-in kit, "not found" when neither layer of the input is present and
+loaded (`+0x1D` and `+0x1E` of its record, the two `0x29580` asks for). The stock's
+key allows both, and the engine is then given no layer. `40` reports the location since 0.6.
+`restore` now applies a file's `card`.
+
+**Left out: a card sample by name.** The stock has no routine that takes a
+name. Its keys step to the next or previous file of the folder list it has open
+(`0x1F31E`, `0x1F61C`, the entry at `0x10005DEC + 0x21C`) and load it in the
+background (`0x10000370`). The code does not settle whether that list is still
+the right folder when no one has browsed, nor what happens to sample memory
+when one sample replaces another ("SOUND TOO LARGE"). The way round it is a `.KIT`
+file: build it, copy it over with `drive put`, select the kit.
+
+**Left out: Copy Kit.** It does not have Save Kit's problem: the target is always a
+card kit or a new one (`USER_nnn`), written as a file (`0x24942`, operations
+9 and 10), and no flash sector is erased. But what the file system writes, and
+what it does when a write fails, is not traced. On the unit:
+
+1. Hold Down + Right for over 1 s: the SAVE menu. Up / Down to COPY KIT, then Right.
+2. The page has four rows: the kit to copy, the kit to copy to (card kits or
+   NEW), Confirm, Exit. Up / Down moves, Left / Right changes a kit.
+3. Right on Confirm copies: "Kit ... has been copied to ...".
+4. Hold Up + Left for over 1 s until the home screen is back.
+
+**Sensitivity in `.KIT` files, value by value.** The stock copies the byte as it
+is, shows (raw - 12) / 2 rounded down (`0x11590`), and the trigger scan takes
+peak x raw / 16, at most 255, into the velocity table (`0x28092`, `0x2837A`,
+`0x28422`).
+
+| Level in `kitfile.py` | Byte written | The unit should show | Gain (raw / 16) | The stock's own byte for that level | Its gain |
+|---|---|---|---|---|---|
+| 1 | 15 `0x0F` | 1 | 0.94 | 14 `0x0E` | 0.88 |
+| 2 | 16 `0x10` | 2 | 1.00 | 16 `0x10` | 1.00 |
+| 3 | 17 `0x11` | 2 | 1.06 | 18 `0x12` | 1.13 |
+| 4 | 18 `0x12` | 3 | 1.13 | 20 `0x14` | 1.25 |
+| 5 | 19 `0x13` | 3 | 1.19 | 22 `0x16` | 1.38 |
+| 6 | 20 `0x14` | 4 | 1.25 | 24 `0x18` | 1.50 |
+| 7 | 21 `0x15` | 4 | 1.31 | 26 `0x1A` | 1.63 |
+| 8 | 22 `0x16` | 5 | 1.38 | 28 `0x1C` | 1.75 |
+
+The measurement against this is the history's row of Dec 19, "Set one kit's
+sensitivities on the unit, saved it, and compared the file with ours": 1 to 8
+saved as `0x0F` to `0x16`. [kit-format.md](kit-format.md) has a third reading, `0x0E` shown as
+1, which fits the code. They cannot all be right. `kitfile.py` is unchanged
+until the unit's screen has been read: a card kit's kick, level 8 in our file,
+shows 5 if the code is read right and 8 if the measurement is.
+
+**A question about the layer mark.** `lyset` (`hits.py`) sets the mark "layer B
+played alone" and skips a layer whose byte `+0x1E` is not 0, taking it for
+"failed to load", as `0x2B518` tests it. But the loader writes 1 there when a
+sample is complete (`0x197C0`, `0x1A270`) and 0 when it failed (`0x199C8`,
+`0x19B60`), and `0x29580` asks for 1. If so, no loaded card sample ever gets the
+mark, and the hit stream always says layer A. Not changed; a hit
+above a kit's split with `stream on` settles it.
+
+Code: 24408 bytes to `0x3EE58`, 684 more than 1.0RC3; 4520 left below
+`0x40000`.
+
+Tests: the stock's page entry, loop, key scanner, dispatcher and exit run for
+real in the emulator; the USB device, the card and the sound engine are stubs,
+and command blocks come in between two passes of the loop. Each way out, with
+its time; a write after an eject; a single command longer than the idle time; a
+transfer that never ends; the clock running over; Up + Left by the real keys;
+storage mode opened on the unit; every refusal. `test_spaddrive.py` runs the
+host tool against a made-up unit, computer and card.
+
+Against 1.0RC3, the version apart, nothing the unit drew or answered before
+has changed.
+
+Only the unit can show: that the stock's entry works when called from the home
+screen and not from its Options page; that the USB device comes back as a disk and
+then as MIDI without the cable being pulled; that timer 0 runs at full rate
+during card writes; that a computer's eject reaches the unit (and which command
+it sends); the speed; and that the kit and card come back as after the keys.
+The first try: `drive on 60 --go` with nothing to copy, hands off. The unit has to be back
+60 s later.
 
 ### Velocity
 

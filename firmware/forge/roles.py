@@ -5,9 +5,10 @@ ROLES = [('CRS', 'Crash'), ('CR2', 'Crash 2'), ('RID', 'Ride'), ('RDB', 'Ride'),
          ('HHO', 'Hi-Hat'), ('HHC', 'Hi-Hat'), ('HCF', 'Hi-Hat'), ('HTM', 'Hi Tom'), ('LTM', 'Lo Tom'), ('SPL', 'Splash'),
          ('CHN', 'China'), ('CWB', 'Cowbell'), ('STK', 'Stick'), ('CLP', 'Clap'), ('RIM', 'Rim'),
          ('SST', 'Stick'), ('CRE', 'Crash'), ('RDE', 'Ride'), ('HHM', 'Hi-Hat'), ('RSH', 'Rim')]
-# by the first of these patterns found anywhere in a built-in sample's name (stock.INTNAMES: '14AcHHOp', '22AcBd1')
-BROLES = [('HH', 'Hi-Hat'), ('Bd', 'Kick'), ('Sn', 'Snare'), ('Tm', 'Tom'), ('Tom', 'Tom'), ('Cr', 'Crash'), ('Rd', 'Ride'),
-          ('Spl', 'Splash'), ('Chn', 'China')]
+# by the first of these patterns found anywhere in a built-in sample's name (stock.INTNAMES: '14AcHHOp', '22AcBd1'). The rim
+# sounds ('14AcSnR1', 'ElSnS') come before the snares
+BROLES = [('HH', 'Hi-Hat'), ('Bd', 'Kick'), ('SnR', 'Rim'), ('SnS', 'Rim'), ('Sn', 'Snare'), ('Tm', 'Tom'), ('Tom', 'Tom'), ('Cr', 'Crash'), ('Rd', 'Ride'),
+          ('Spl', 'Splash'), ('Chn', 'China'), ('Cla', 'Stick'), ('CBe', 'Cowbell')]
 
 def _names():
     """The role names once each, NUL-terminated; one that ends another is that one's end. The order is fixed, so that the

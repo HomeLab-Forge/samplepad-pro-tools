@@ -23,6 +23,7 @@ import it for the same helpers. Sections by heading, and the modules they test:
     # ---- 0.15      the kit tile                                       forge/playview
     # ---- 0.19      power-on tempo, titles, the pedal chick             forge/metronome, titles, playview
     # ---- 1.0RC2    Left + Down, Up + Right, on the stock key scanner   forge/keys, training_control
+                     a card kit with built-in sounds only                forge/roles, titles, loading
 
 The version in a heading is the build the section was written for.
 """
@@ -683,6 +684,13 @@ for k in range(B.NINT):
     if shows(m, 0, want) != drawn('P1' if want == 'P1' else cut('P1 ' + want, B.TITLEW)[3:]):
         bad.append((k, nm, want))
 check(f'role: all {B.NINT} built-in samples read the role of their name (or the name)', bad, [])
+def builtin(k):                               # the name of built-in sample k (counted from 0)
+    p = struct.unpack('<I', app[B.INTNAMES + 12 * k - B.BASE:B.INTNAMES + 12 * k - B.BASE + 4])[0]
+    return app[p - B.BASE:app.index(b'\0', p - B.BASE)].decode().rstrip(' ')
+def reads(role): return [builtin(k) for k in range(B.NINT) if brole(builtin(k).encode()) == role]
+check('role: the built-in rim sounds, and nothing else, read Rim (1.0RC2)', reads('Rim'),
+      ['14AcSnR1', '14FkSnR1', '14FkSnR2', 'BrusSnR1', 'BrshSnR2', '14JzSnR', '14RkSnR', '1980SnR', '1984SnR', 'ElSnS'])
+check('role: the built-in claves alone read Stick, the two cowbells Cowbell (1.0RC2)', (reads('Stick'), reads('Cowbell')), (['Claves'], ['CBell 1', 'CBell 2']))
 
 # main-loop hook (0.3D): the screen manager runs on every pass, the view after it on every EVERY-th pass
 def cycle(m, k=1):                 # k full check periods, the view check on the last pass of each
@@ -4480,6 +4488,73 @@ def writepng(m, path):
     def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
     open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 240 * S, 120 * S, 8, 0, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(rows))) + chunk(b'IEND', b''))
     print('rendered', path)
+
+# ---- 1.0RC2: a card kit with built-in sounds only ----------------------------------------------------------------------
+# read and loaded by the stock's own code: the .KIT parser (0x2AD88), the start of a load (0x18DB8) and a step of it (0x19612).
+# The sounds of an acoustic kit, counted from 0: Claves, a cowbell, crash, ride, splash, tom, snare, closed hats, snare and its
+# rim, closed hats, kick, then the five hi-hat locations
+BKIT = [129, 197, 83, 78, 89, 33, 12, 90, 12, 13, 90, 0, 91, 91, 90, 92, 96]
+BTITLES = {0: 'P1 Stick', 1: 'P2 Cowbell', 2: 'P3 Crash', 3: 'P4 Ride', 4: 'P5 Splash', 5: 'P6 Tom', 6: 'P7 Snare', 7: 'P8 Hi-Hat', 8: 'E1 Snare', 10: 'E2 Hi-Hat'}
+def kitfile(sounds):
+    """a .KIT file (docs/kit-format.md) with location 0, the sound at 0x21 and no layer (ff ff 00 7f) on every input"""
+    b = bytearray(0x80 + 0x200 * B.NIN); b[:4] = b'KITH'; b[0x47:0x4F] = b'\7BUILTIN'
+    for i, n in enumerate(sounds):
+        p, q = 0x80 + 0x100 * i, 0x80 + 0x100 * (B.NIN + i)
+        b[p:p + 4] = b[q:q + 4] = b'KITI'
+        b[p + 0x21], b[p + 0x29], b[p + 0x35], b[p + 0x39], b[p + 0x3D], b[p + 0x41] = n, 9, 0, 36 + i, B.HATMODE if i in HATS else 1, 0x12
+        for k in (0x80, 0xA0): b[q + k:q + k + 4] = b'\xff\xff\0\x7f'
+    b[8] = sum(b[10:]) & 0xFF
+    return bytes(b)
+def loadbuiltin(m):
+    """loads it over a kit whose layers were all there -> (the parser's answer, steps, files opened, what each step showed)"""
+    opened, shown = [], []
+    stub = lambda uc, a, sz, _: uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    # sent to the sound engine, the screen requests, the message box, the key page
+    for a in (0x29350, 0x15CB4, 0x15C64, 0x29370, 0x1A8F8, 0x1A8E2, 0x189CE, 0x10934, 0x145C4, 0x216AA): m.mu.hook_add(UC_HOOK_CODE, stub, begin=a, end=a)
+    def fopen(uc, a, sz, _): opened.append(1); uc.reg_write(UC_ARM_REG_R0, 0); stub(uc, a, sz, _)
+    m.mu.hook_add(UC_HOOK_CODE, fopen, begin=0x1F900, end=0x1F900)
+    setkit(m, num=15, name=b'BUILTIN'); m.mu.mem_write(B.PADP, struct.pack('<I', PADS))
+    for l in range(2 * B.NIN): m.mu.mem_write(KIT + 0x7308 + 0x100 + 0x6C + 0x44 * l + 0x1D, b'\1')
+    m.mu.mem_write(0xA00D1300, kitfile(BKIT)); rc = m.run(0x2AD88)[0]
+    m.mu.mem_write(B.LDBUSY, b'\3'); m.mu.mem_write(0x10002A60 + 0x3C, bytes(2)); m.mu.mem_write(B.LDSTATE, b'\0')
+    m.mu.reg_write(UC_ARM_REG_SP, 0x1000F800); m.mu.emu_start(0x18DB8 | 1, 0x18E62)
+    n = 0
+    while n < 100 and m.mu.mem_read(KIT + 8, 1)[0] == 2:
+        draw(m)
+        shown.append((kitbar(m), bool(m.mu.mem_read(B.LDBUSY, 1)[0]))); m.run(0x19612); n += 1
+    draw(m); return rc, n, len(opened), shown
+m = grid(); rc, steps, opened, shown = loadbuiltin(m)
+check('1.0RC2 built-in kit: the stock takes the file, goes through all 34 absent layers a step each, opens no sample file, and the kit counts as loaded',
+      (rc, steps, opened, m.mu.mem_read(KIT + 8, 1)[0], m.mu.mem_read(B.LDBUSY, 1)[0]), (0, 2 * B.NIN, 0, 3, 0))
+ent = lambda i: KIT + 0x7308 + 0x12 + 14 * i
+check('1.0RC2 built-in kit: every input is built-in (location 0) with the sound at 0x21, and no layer is left from the kit before',
+      ([rd(m.mu, ent(i)) for i in range(B.NIN)], [m.mu.mem_read(ent(i) + 0xD, 1)[0] for i in range(B.NIN)],
+       [m.mu.mem_read(KIT + 0x7308 + 0x100 + 0x6C + 0x44 * l + 0x1D, 1)[0] for l in range(2 * B.NIN)]), (BKIT, [0] * B.NIN, [0] * (2 * B.NIN)))
+check('1.0RC2 built-in kit: with no layer to count the kit bar is full at every step (no division by 0), the loader\'s byte 0', set(shown), {(KB, False)})
+def ezboxes(m): return [all(px(m, x, EZY + 5 * k) for x in range(EZ[2], EZ[3] + 1)) for k in (0, 1)]   # the top lines of its two bars
+check('1.0RC2 built-in kit: the titles, no N/A, and Ext 1 as two zones, head and rim', (titles(m, BTITLES), ezboxes(m)), ([True] * 10, [True, True]))
+single9 = ent(9); m.mu.mem_write(single9, struct.pack('<H', 300)); draw(m)
+check('1.0RC2 built-in kit: a rim number past the table makes Ext 1 single-zone', ezboxes(m), [False, False])
+m.mu.mem_write(single9, struct.pack('<H', 13)); hitat(m, 9, 20000, 127); draw(m); z = ezbars(m); hitat(m, 8, 20400, 127); draw(m)
+check('1.0RC2 built-in kit: input 9 moves the rim bar alone, input 8 then the head\'s', (z, ezbars(m)[0]), ([0, EZ[3] - EZ[2] - 1], EZ[3] - EZ[2] - 1))
+def hatloc(m, pad, pedal):
+    """the stock's hat branch (0x2B9DA up to its call of the velocity stage) for a hit in this pad's slot -> the input it plays"""
+    ev = B.EVSLOT + 32 * pad; m.mu.mem_write(ev, b'\x0c'); m.mu.mem_write(ev + 0x19, bytes([pedal])); m.mu.mem_write(0x10000458, b'\0')
+    hk = m.mu.hook_add(UC_HOOK_CODE, lambda uc, a, sz, _: uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR)), begin=0x15EFA, end=0x15EFA)
+    m.mu.reg_write(REGS[0], ev); m.mu.reg_write(UC_ARM_REG_SP, 0x1000F800); m.mu.reg_write(UC_ARM_REG_LR, STOP | 1)
+    m.mu.emu_start(0x2B9DA | 1, 0x2BAC4, count=5000); m.mu.hook_del(hk)
+    assert m.mu.reg_read(UC_ARM_REG_PC) == 0x2BAC4
+    return m.mu.mem_read(rd(m.mu, B.PADP, '<I') + 0x20C, 1)[0]
+res = []
+for pad, name in ((7, 'P8'), (9, 'E2')):
+    for pedal in (0, 1, 2):
+        m = grid(); loadbuiltin(m); at(m, 30000); loc = hatloc(m, pad, pedal); hathit(m, pad, loc, v=100, t=30000); draw(m)
+        res.append((name, pedal, loc, VS(m, 15) if pad == 7 else VS(m, 41), all(titles(m, BTITLES))))
+check('1.0RC2 built-in kit: P8 and E2 in HAT mode play hh_ope, hh_mid, hh_clo as the pedal is open, mid, closed; the bar shows the hit, the titles stay',
+      res, [(n, p, 12 + p, 100, True) for n in ('P8', 'E2') for p in (0, 1, 2)])
+m = grid(); loadbuiltin(m); m.mu.mem_write(B.VS + 8, bytes(8)); m.mu.mem_write(B.VS + 40, bytes(3)); chickat(m, 30000); draw(m)
+check('1.0RC2 built-in kit: the pedal\'s chick shows on P8 and E2', (bars19(m), right(m, 7, '74'), right(m, 0, '74', x0=160)), (([0] * 7 + [74], [0, 74], [0, 74]), True, True))
+
 def render(path):
     d = os.path.dirname(path)
     writepng(startup(), os.path.join(d, 'start.png'))

@@ -3525,13 +3525,42 @@ samples. Every end of a load found in the code, the errors included, writes 0.
 State: Up + Right's flags at `TR + 1017` and its time at `TR + 1020`; `VS + 32`
 is free.
 
-Code: 23516 bytes to `0x3EADC`, 224 more than 1.0RC; 5412 left below `0x40000`.
+**Titles of built-in sounds.** Four more patterns of `BROLES`: `Cla` (Claves)
+Stick, `CBe` (CBell 1, CBell 2) Cowbell, and `SnR` and `SnS`, tried before `Sn`,
+Rim: 14AcSnR1, 14FkSnR1, 14FkSnR2, BrusSnR1, BrshSnR2, 14JzSnR, 14RkSnR,
+1980SnR, 1984SnR and ElSnS. No other of the 209 names holds one of the four.
+Ext 1's rim on the ten built-in kits therefore reads Rim, no longer Snare.
+
+A card kit whose inputs are all built-in sounds (location 0, the number at
+`0x21` of the sound block, layer bytes `ff ff 00 7f`) works as it is:
+
+- The parser (`0x2AD88`) takes a layer only for the byte `0xAA` and clears the
+  present byte of the others, so none is left from the kit before.
+- The load (`0x19612`) goes through the 34 layers one per queued step, opens no
+  file for an absent one (`0x15AFA`) and then marks the kit loaded (3). The
+  loader's byte (`0x10002AA4`) is 0 before the first step.
+- With no layer to count the kit bar is full for those few steps, and the load
+  fields show no file. There is no division by zero.
+- `N/A` needs a card input, so none appears. Ext 1 is drawn with two zones,
+  since input 9 has a sound name.
+- HAT mode goes by the mode byte and the pedal, not by where the sound lives:
+  P8 and Ext 2 play inputs 12, 13, 14 for open, mid, closed, and the chick shows
+  on both.
+
+The stock's parser reads the sound's number from the byte at `0x21` alone: it
+adds the byte at `0x20` shifted right by 8, which is always 0. The 209 sounds
+fit in one byte.
+
+Code: 23532 bytes to `0x3EAEC`, 240 more than 1.0RC (16 for the patterns);
+5396 left below `0x40000`.
 
 Tests: the stock's scanner and dispatcher run for real. Both pairs, three key
 orders, five ways of letting go, 200, 980, 1020 and 3000 ms, the view and the
 metronome on and off; the kit lock; a hold from power-on, a bounce, a third
 key, other pages, the training screens and a run, a kit loading; the metronome
 page opened by the stock's own code and left for home by Up + Left held twice.
+The built-in kit: a `.KIT` file made in the test, through the stock's parser,
+load steps and hat branch, over a kit whose layers were all there.
 
 Against 1.0RC, the version apart: the same replies, events and hits, the same
 160 random play view states, training session and lesson list. In the

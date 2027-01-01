@@ -24,7 +24,7 @@ import it for the same helpers. Sections by heading, and the modules they test:
     # ---- 0.19      power-on tempo, titles, the pedal chick             forge/metronome, titles, playview
     # ---- 1.0RC2    Left + Down, Up + Right, on the stock key scanner   forge/keys, training_control
                      a card kit with built-in sounds only                forge/roles, titles, loading
-    # ---- 1.0RC3    the built-in sound over SysEx                      forge/sysex_*
+    # ---- 1.0RC3    the built-in sound over SysEx; backup, restore      forge/sysex_*, spadkit.py
 
 The version in a heading is the build the section was written for.
 """
@@ -4556,8 +4556,9 @@ check('1.0RC2 built-in kit: P8 and E2 in HAT mode play hh_ope, hh_mid, hh_clo as
 m = grid(); loadbuiltin(m); m.mu.mem_write(B.VS + 8, bytes(8)); m.mu.mem_write(B.VS + 40, bytes(3)); chickat(m, 30000); draw(m)
 check('1.0RC2 built-in kit: the pedal\'s chick shows on P8 and E2', (bars19(m), right(m, 7, '74'), right(m, 0, '74', x0=160)), (([0] * 7 + [74], [0, 74], [0, 74]), True, True))
 
-# ---- 1.0RC3: the built-in sound over SysEx --------------------------------------------------------------------------
+# ---- 1.0RC3: the built-in sound over SysEx, and a kit's settings as a file -----------------------------------------------
 # the stock's own handlers run for real up to the sound engine's send (0x2918E), whose message is kept here
+import spadkit as K
 ROW = 0x10002AF8                              # the ten built-in kits' sensitivities, one byte per input: what a kit load applies and Save Kit writes
 def builtinkit(k=0, view=0):
     """on built-in kit k (from 0) with the settings the stock ships it with; what goes to the sound engine in m.sounds"""
@@ -4606,7 +4607,65 @@ m = builtinkit(view=1); q0 = m.mu.mem_read(B.SCRQ, 1)[0]; m.mu.mem_write(B.VS + 
 check('1.0RC3 view on: the stock\'s screen command dropped, the grid redrawn with the new title (Claves: Stick)', (m.mu.mem_read(B.SCRQ, 1)[0], VS(m, 7), (loop(m, B.EVERY), shows(m, 0, 'Stick'))[1]), (q0, 1, drawn('Stick')))
 check('1.0RC3 save 0 (a kit) is still refused: the stock\'s Save Kit also erases the sector with all ten kits\' sensitivities', one(m, B.C_SAVE, 0)[1], B.ST_UNSUP)
 
+# the host's backup and restore (spadkit.py) against the emulated unit
 def kunit(m): return C.Unit(Emu(m))
+m = builtinkit(); u = kunit(m); base = K.read(u)
+check('1.0RC3 backup: kit 1, 17 locations, 9 fields each and the card byte (no velocity ranges: built-in sounds)',
+      (base['kit'], list(base['locations']) == C.LOCS, {tuple(v) for v in base['locations'].values()}),
+      ({'number': 1, 'name': 'Acoustic', 'card': 0}, True, {('card', 'sample', 'mode', 'sens', 'level', 'tune', 'pan', 'reverb', 'note', 'mgroup')}))
+p1 = base['locations']['pad1']
+check('1.0RC3 backup: pad 1 as the stock ships it', p1, {'card': 0, 'sample': 84, 'mode': 'MONO', 'sens': 4, 'level': 8, 'tune': 0, 'pan': -2, 'reverb': 3, 'note': 49, 'mgroup': 0})
+import json, copy
+check('1.0RC3 backup: the file reads back the same', json.loads(K.dump(base)), base)
+kb = bytes(m.mu.mem_read(REC, 14 * 17)); wants = {'format': 'spad-kit', 'version': 1, 'kit': {'number': 1}, 'locations': {
+    'pad1': {'sample': 130, 'mode': 'POLY', 'sens': 2, 'level': 6, 'tune': -3, 'pan': 0, 'reverb': 4, 'note': 56, 'mgroup': 0},
+    'pad8': {'sample': 91, 'mode': 'HAT', 'sens': 6, 'note': 62, 'mgroup': 1, '_why': 'a comment'}, 'hh_open': {'sens': 6, 'sample': 92, 'mode': 'MONO'},
+    'hh_splash': {'sample': 97, 'pan': 4}}}
+ch = K.plan(u, wants)
+check('1.0RC3 restore, dry run: the changes, sounds and modes first; nothing written', (K.describe(ch)[:3], len(ch), bytes(m.mu.mem_read(REC, 14 * 17)) == kb),
+      (['pad1       sample     84 -> 130', 'pad1       mode       MONO -> POLY', 'pad8       mode       POLY -> HAT'], len(ch), True))
+K.write(u, wants); now = K.read(u)
+check('1.0RC3 restore: every field of the file, and no other, changed (open, mid, closed hi-hat and the HAT pad have one sensitivity)', [(l, f) for l in C.LOCS for f in base['locations'][l] if now['locations'][l][f] != wants['locations'].get(l, {}).get(f, 6 if f == 'sens' and l in ('hh_open', 'hh_mid', 'hh_closed') else base['locations'][l][f])], [])
+check('1.0RC3 restore again: nothing left to write', K.plan(u, wants), [])
+# what a load of kit 1 would apply
+def reload(m):
+    for i in range(17): m.mu.mem_write(B.SENSTAB + 8 * app[B.INPUT_CH - B.BASE + i] + 1, bytes(m.mu.mem_read(ROW + i, 1)))
+    m.mu.mem_write(B.SENS, bytes(m.mu.mem_read(ROW, 17))); m.run(B.HATFIND)
+reload(m); check('1.0RC3 restore, then the kit loaded again: the same settings', K.read(u) == now, True)
+two = copy.deepcopy(wants); two['locations'].update(ext1a={'sens': 3}, ext1b={'sens': 3}, ext2={'mode': 'HAT', 'sens': 5}, hh_pedal={'sens': 7}); K.write(u, two); a = K.read(u); h = m.mu.mem_read(B.HHCH, 1)[0]; reload(m)
+check('1.0RC3 two inputs in HAT mode, as a kit file may have: both kept, the hi-hats on the first (pad 8); Ext 1 head and rim, all the same after a load',
+      ([a['locations'][l][f] for l, f in (('pad8', 'mode'), ('ext2', 'mode'), ('pad8', 'sens'), ('ext2', 'sens'), ('hh_mid', 'sens'), ('ext1a', 'sens'), ('ext1b', 'sens'), ('hh_splash', 'sens'))], h, m.mu.mem_read(B.HHCH, 1)[0], K.read(u) == a),
+      (['HAT', 'HAT', 6, 5, 6, 3, 3, 7], 7, 7, True))
+u.setpad(8, 'mode', 1); h = m.mu.mem_read(B.HHCH, 1)[0]; u.setpad(11, 'mode', 0)
+check('1.0RC3 pad 8 out of HAT: the hi-hats go to Ext 2 (channel 9), then to none (10)', (h, m.mu.mem_read(B.HHCH, 1)[0]), (9, 10))
+check('1.0RC3 an input that cannot be HAT (Ext 1 rim, kick, a hi-hat): busy as before, its mode below it', [(one(m, B.C_SETPAD, i, B.MODEF, 6)[1], u.pad(i)['mode'] < 6) for i in (10, 12, 13)], [(B.ST_BUSY, True)] * 3)
+K.write(u, base); check('1.0RC3 restore of the backup: the kit byte for byte as it was, the sensitivities too', (bytes(m.mu.mem_read(REC, 14 * 17)) == kb, K.read(u) == base), (True, True))
+def kerr(f, *a):
+    try: f(*a)
+    except C.SpadError as e: return str(e)
+def wish(**f): return {**wants, 'locations': {'pad1': f}}
+check('1.0RC3 restore refuses, before it writes: another kit\'s file, a card sample\'s velocity range on a built-in sound, an unknown location, field, a value out of range, no format, two sensitivities for one trigger channel',
+      [bool(x) for x in (kerr(K.plan, u, {**wants, 'kit': {'number': 2}}), kerr(K.plan, u, wish(vel_a_min=3)), kerr(K.plan, u, {**wants, 'locations': {'pad9': {}}}), kerr(K.plan, u, wish(loud=3)),
+       kerr(K.plan, u, wish(sample=201)), kerr(K.plan, u, {'locations': {}}),
+       kerr(K.plan, u, {**wants, 'locations': {'ext1a': {'sens': 3}, 'ext1b': {'sens': 4}}}), kerr(K.plan, u, {**wants, 'locations': {'pad8': {'mode': 'HAT', 'sens': 3}, 'hh_mid': {'sens': 4}}}))] + [bytes(m.mu.mem_read(REC, 14 * 17)) == kb], [True] * 9)
+class Lossy(C.Unit):                          # a unit that says yes and does not keep pad 1's level
+    def setpad(s, loc, f, v): return v if (loc, f) == (1, 'level') else C.Unit.setpad(s, loc, f, v)
+e_ = kerr(K.write, Lossy(Emu(m)), wants)
+check('1.0RC3 restore: a field that does not read back is named, and no save is offered', e_, 'NOT as the file has it, do not save:\n  pad1 level is 8, wanted 6')
+msgs = []; K.write(u, base); import tempfile
+with tempfile.TemporaryDirectory() as td:
+    fn = os.path.join(td, 'k.json'); K.main(u, 'backup', fn, out=msgs.append); e_ = kerr(K.main, u, 'backup', fn); K.main(u, 'restore', fn, out=msgs.append)
+    open(fn, 'w').write(json.dumps(wants)); K.main(u, 'restore', fn, dry=True, out=msgs.append); K.main(u, 'restore', fn, out=msgs.append)
+check('1.0RC3 backup and restore as commands: a file there is not overwritten; no change, no save steps; changes: the Save Kit steps last',
+      (bool(e_), msgs[0].startswith('kit 1 Acoustic: 17 locations'), msgs[1].startswith('0 changes'), msgs[2].endswith('nothing written (dry run)'), msgs[-1]), (True, True, True, True, K.SAVE_STEPS))
+# a card kit: the velocity ranges, each way
+m = mxm(); u = kunit(m)
+for i in range(17):
+    m.mu.mem_write(B.SENSTAB + 8 * i + 1, bytes([20]))
+    m.mu.mem_write(REC + 14 * i, bytes([0, 0, 5, 0, 0, 0, 4, 49, 0, 0, 1, 0, 0, 1])); m.mu.mem_write(KIT + 0x1000 + 0x26 + 4 * i, bytes([0, 40, 41, 127]))
+d = K.read(u); w_ = copy.deepcopy(d); w_['locations']['pad1'].update(vel_a_min=60, vel_a_max=90, vel_b_min=0, vel_b_max=30); K.write(u, w_); up = bytes(m.mu.mem_read(KIT + 0x1000 + 0x26, 4)); K.write(u, d)
+check('1.0RC3 a card kit: no sound number in the file, the velocity ranges moved up and down past each other and back',
+      ('sample' in d['locations']['pad1'], up, bytes(m.mu.mem_read(KIT + 0x1000 + 0x26, 4))), (False, bytes([60, 90, 0, 30]), bytes([0, 40, 41, 127])))
 # the unit's scenario
 m = builtinkit(); m.vel_ret = 90; u = kunit(hm(m)); out_ = []
 steps, restore = spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'sample.txt')).read()); kb = bytes(m.mu.mem_read(REC, 14 * 17)); del m.sounds[:]

@@ -260,11 +260,19 @@ r = T.Runner(C.Unit(tr), out=lambda *a: None)
 r.perform([(b, k / 8, 7, 96) for b in range(5) for k in range(8)], 2.0, 12.0, 2000 / 8, tempo=120)
 check('play timing (0.10A): a lasting jump in latency is taken up after 4 outliers (the median started afresh)',
       [round(e) for e in tr.err[16:40]] == [0] * 24, True)
-# 1.0RC3: the built-in sound's number
+# 1.0RC3: the built-in sound's number, kit files
 check('pad (1.0RC3): the built-in sound after the card byte; an older unit sends none', ([C.decode_pad([1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127, 0] + x).get('sample') for x in ([1, 2], [])]), [130, None])
 check('pad (1.0RC3): the mode names in the stock\'s order', [C.pad_value('mode', x) for x in ('mono', 'poly', 'hat')], [0, 1, 6])
 f = Fake([frm('r', 0x41, 0, 7, 13, 1, 2)])
 check('pad (1.0RC3): set sample 130 goes out as field 13 and a u14', (C.Unit(f).setpad(7, 'sample', 130), f.sent), (130, [bytes(C.build('setpad', 7, 13, 1, 2))]))
+import spadkit as K
+kf = lambda **fs: {'format': 'spad-kit', 'version': 1, 'kit': {'number': 1}, 'locations': {'pad1': fs}}
+check('kit file (1.0RC3): location and mode names, comments left out', K.check(kf(mode='POLY', sens=2, card=0, _sound='Claves')), {1: {'mode': 1, 'sens': 2}})
+def refuses(d):
+    try: K.check(d); return False
+    except C.SpadError: return True
+check('kit file (1.0RC3): refused: not an object, another format, a true or text value, sens 0, sample 201, tune 5, a range upside down',
+      [refuses(d) for d in ([], {'format': 'x'}, kf(level=True), kf(level='5'), kf(sens=0), kf(sample=201), kf(tune=5), kf(vel_a_min=9, vel_a_max=8))], [True] * 8)
 try:
     import forge_patch as B
     check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),

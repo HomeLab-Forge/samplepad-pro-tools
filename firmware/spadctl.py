@@ -8,6 +8,8 @@
     python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
     python3 spadctl.py set pad 1 sample 130                  (1.0RC3: a built-in sound, by the number on the unit's screen)
+    python3 spadctl.py backup FILE.json  restore FILE.json [--dry-run]   (1.0RC3: the current kit's pad settings; restore
+                                           reads every field back and never saves: it prints the unit's Save Kit keys)
     python3 spadctl.py get globals       set global hh_open 100
     python3 spadctl.py set window gentle|easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help;
                                            power-on: gentle (0.16; easy before), pulse, accent and dropout off;
@@ -591,7 +593,7 @@ def open_transport(via, port):
 def run(args, port, wait, tr=None):
     a = args.words
     verb = a[0]
-    tr = tr or open_transport(getattr(args, 'via', None) or ('raw' if verb == 'test' else 'amidi'), port)
+    tr = tr or open_transport(getattr(args, 'via', None) or ('raw' if verb in ('test', 'backup', 'restore') else 'amidi'), port)
     u = Unit(tr, wait)
     try:
         return commands(args, a, verb, u, port, wait)
@@ -716,6 +718,10 @@ def commands(args, a, verb, u, port, wait):
         i, v = global_value(a[2], a[3])
         d = ask('setglob', i, *u14(v))
         print(a[2], show_global(i - 1, get14(d, 1)))
+    elif verb in ('backup', 'restore') and len(a) == 2:
+        # 1.0RC3: the current kit's pad settings as JSON (spadkit.py)
+        import spadkit
+        spadkit.main(u, verb, a[1], dry=args.dry_run)
     elif verb == 'save' and a[1] == 'globals':
         ask('save', 1); print('globals saved (the stock Save Global Settings)')
     elif verb == 'metrics':
@@ -767,12 +773,13 @@ def main():
     ap.add_argument('-p', '--port', help='amidi port (default: the "SamplePad Pro" one)')
     ap.add_argument('-t', '--wait', type=float, default=1.0, help='seconds to wait for replies (default 1)')
     ap.add_argument('--via', choices=('amidi', 'raw'), help='amidi (one call a command; the default) or raw (the '
-                    'ALSA device held open; the default for test, which needs it to play in time)')
+                    'ALSA device held open; the default for test, which needs it to play in time, backup and restore)')
     ap.add_argument('--ms', type=int, default=0, help='keys: release after N ms (default: held until keys none)')
     ap.add_argument('--out', help='screen: write a PNG (or a PBM if the name ends in .pbm)')
     ap.add_argument('--text', action='store_true', help='screen: print it as # and . (the default without --out)')
     ap.add_argument('--half', action='store_true', help='screen: the text at half size (120 x 60)')
     ap.add_argument('--shots', help='test: the folder for screenshots (default: shots/SCENARIO)')
+    ap.add_argument('--dry-run', action='store_true', help='restore: print the changes, write nothing')
     ap.add_argument('words', nargs='+')
     args = ap.parse_args()
     if args.words[0] == 'test' and args.words[1:2] in ([], ['list']):

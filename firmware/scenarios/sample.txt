@@ -1,0 +1,21 @@
+# A built-in sound changed over SysEx and put back (1.0RC3). Select a built-in kit (1..10) first and stay on the home
+# screen or the play view. Nothing is saved. Pad 7 is heard with its own sound, with sound 20, then with its own again.
+mark pad7
+expect state.card_kit == 0
+expect state.page == 0
+expect state.loading == 0 within 15000
+expect pad7.card == 0
+hit pad7 100
+wait 800
+set pad7 sample 20
+expect pad7.sample == 20
+expect pad7.level == @pad7.level
+expect pad7.note == @pad7.note
+expect pad7.mode == @pad7.mode
+expect pad7.sens == @pad7.sens
+hit pad7 100
+wait 800
+restore:
+set pad7 sample @pad7.sample
+expect pad7.sample == @pad7.sample
+hit pad7 100

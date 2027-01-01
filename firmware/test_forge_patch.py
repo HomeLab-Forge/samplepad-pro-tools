@@ -24,6 +24,7 @@ import it for the same helpers. Sections by heading, and the modules they test:
     # ---- 0.19      power-on tempo, titles, the pedal chick             forge/metronome, titles, playview
     # ---- 1.0RC2    Left + Down, Up + Right, on the stock key scanner   forge/keys, training_control
                      a card kit with built-in sounds only                forge/roles, titles, loading
+    # ---- 1.0RC3    the built-in sound over SysEx                      forge/sysex_*
 
 The version in a heading is the build the section was written for.
 """
@@ -903,7 +904,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18', 0x0530: '0.19', 0x0531: '0.19A', 0x0600: '1.0RC', 0x0601: '1.0RC2'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18', 0x0530: '0.19', 0x0531: '0.19A', 0x0600: '1.0RC', 0x0601: '1.0RC2', 0x0602: '1.0RC3'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -2392,7 +2393,7 @@ m.mu.mem_write(PSET, bytes([0, 0, 5, 0xFE, 3, 0, 4, 49, 0, 0, 1, 0, 2, 1]))   # 
 m.mu.mem_write(B.SENSTAB + 8 * 0 + 1, bytes([20]))                             # sensitivity 4
 m.mu.mem_write(KIT + 0x1000 + 0x26, bytes([0, 89, 90, 127]))
 check('0.6 get pad 1: tune +3, sens 4, level 5, pan L2, rev 4, note 49, mode 1, mgrp 2, velocity A 0-89 B 90-127, card',
-      pad(m), (B.C_GETPAD, OKS, 1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127, 1))
+      pad(m), (B.C_GETPAD, OKS, 1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127, 1, 0, 0))   # 1.0RC3: no built-in sound's number
 def setp(m, f, v): return one(m, B.C_SETPAD, 1, f, v)
 del m.stub[:]
 check('0.6 set level 9: 4 steps of the stock Right handler, the engine told each time', (setp(m, 3, 9), [s[0] for s in m.stub].count(0x2918E), m.mu.mem_read(PSET + 2, 1)[0]), ((B.C_SETPAD, OKS, 1, 3, 9), 4, 9))
@@ -4554,6 +4555,64 @@ check('1.0RC2 built-in kit: P8 and E2 in HAT mode play hh_ope, hh_mid, hh_clo as
       res, [(n, p, 12 + p, 100, True) for n in ('P8', 'E2') for p in (0, 1, 2)])
 m = grid(); loadbuiltin(m); m.mu.mem_write(B.VS + 8, bytes(8)); m.mu.mem_write(B.VS + 40, bytes(3)); chickat(m, 30000); draw(m)
 check('1.0RC2 built-in kit: the pedal\'s chick shows on P8 and E2', (bars19(m), right(m, 7, '74'), right(m, 0, '74', x0=160)), (([0] * 7 + [74], [0, 74], [0, 74]), True, True))
+
+# ---- 1.0RC3: the built-in sound over SysEx --------------------------------------------------------------------------
+# the stock's own handlers run for real up to the sound engine's send (0x2918E), whose message is kept here
+ROW = 0x10002AF8                              # the ten built-in kits' sensitivities, one byte per input: what a kit load applies and Save Kit writes
+def builtinkit(k=0, view=0):
+    """on built-in kit k (from 0) with the settings the stock ships it with; what goes to the sound engine in m.sounds"""
+    m = mxm(view=view); rec = 0x34688 + 256 * k
+    m.mu.mem_write(KIT + 0x7EC3, bytes([0, k])); m.mu.mem_write(KIT, struct.pack('<I', KIT + 0x100))
+    m.mu.mem_write(KIT + 0x100, app[rec - B.BASE:rec - B.BASE + 256])
+    for ch in range(17): m.mu.mem_write(B.SENSTAB + 8 * ch + 1, bytes([20]))
+    m.mu.mem_write(ROW + 17 * k, bytes([20] * 17)); m.mu.mem_write(B.SENS, bytes([20] * 17))
+    m.mu.mem_write(B.HHCH, bytes([10])); m.sounds = []
+    m.mu.hook_add(UC_HOOK_CODE, lambda uc, a, sz, _: m.sounds.append((uc.reg_read(REGS[0]), bytes(uc.mem_read(uc.reg_read(REGS[1]), uc.reg_read(REGS[2]))))), begin=0x2918E, end=0x2918E)
+    return m
+REC = KIT + 0x100 + 0x12
+def smp(m, loc, n): return one(m, B.C_SETPAD, loc, B.SAMPLEF, n >> 7, n & 127)
+def getsmp(m, loc): d = one(m, B.C_GETPAD, loc); return d[16] << 7 | d[17]
+def engine(i, n):                             # the stock's message for input i on sound n: its voice, then bytes 6 and 7 of the sound's record
+    r_ = B.INTNAMES + 12 * (n - 1) - B.BASE; return (9, bytes([0, app[B.VOICETAB - B.BASE + i], app[r_ + 6], app[r_ + 7]]))
+m = builtinkit()
+check('1.0RC3 get pad: the built-in sound last, as the home screen counts it (pad 1 of kit 1: 84), after the card byte 0',
+      (len(one(m, B.C_GETPAD, 1)), one(m, B.C_GETPAD, 1)[15], [getsmp(m, i) for i in range(1, 18)]),
+      (18, 0, [1 + rd(m.mu, REC + 14 * i) for i in range(17)]))
+bad = []
+for loc in range(1, 18):
+    for n in (1, 2, 127, 128, 129, 199, 200):
+        before = bytearray(m.mu.mem_read(REC, 14 * 17)); del m.sounds[:], m.stub[:]
+        got = smp(m, loc, n); before[14 * (loc - 1):14 * (loc - 1) + 2] = struct.pack('<H', n - 1)
+        if (got, bytes(m.mu.mem_read(REC, 14 * 17)) == bytes(before), m.sounds, [s[1] for s in m.stub if s[0] == 0x29428]) != \
+           ((B.C_SETPAD, OKS, loc, B.SAMPLEF, n >> 7, n & 127), True, [engine(loc - 1, n)], [loc - 1]): bad.append((loc, n, got, m.sounds))
+check('1.0RC3 set pad sample: 1, 2, 127..129, 199, 200 on all 17 inputs: the number stored, nothing else in the kit changed, the engine told once '
+      'by the stock\'s own message', bad, [])
+m2 = builtinkit(); m2.mu.mem_write(0xA00D10D0 + 0x20C, b'\6'); m2.mu.mem_write(REC + 14 * 6, struct.pack('<H', 40)); del m2.sounds[:]; m2.run(0x154FC)
+del m.sounds[:]; smp(m, 7, 42)
+check('1.0RC3 set pad sample: the same message as the stock\'s Right key from the sound before', m.sounds, m2.sounds)
+m.mu.mem_write(0xA00D10D0 + 0x20C, b'\5'); del m.irq[:]; smp(m, 3, 9)
+check('1.0RC3 set pad sample: the input being edited put back, timer 1 held off around it', (m.mu.mem_read(0xA00D10D0 + 0x20C, 1)[0], [x for x in m.irq if len(x) == 2 and x[1] == 2]), (5, [(False, 2), (True, 2)]))
+def refused(m, *d):
+    k_, del_ = bytes(m.mu.mem_read(REC, 14 * 17)), m.sounds.clear(); a = one(m, B.C_SETPAD, *d)[1]
+    return a, bytes(m.mu.mem_read(REC, 14 * 17)) == k_ and not m.sounds
+check('1.0RC3 set pad sample: 0, 201, 16383, input 18: range; field 12 or 14 with two value bytes, field 13 with one, five bytes: length, length, range, length; nothing changed',
+      [refused(m, *d) for d in ((1, 13, 0, 0), (1, 13, 1, 73), (1, 13, 127, 127), (18, 13, 0, 5), (1, 12, 0, 5), (1, 14, 0, 5), (1, 13, 5), (1, 13, 0, 5, 0))],
+      [(x, True) for x in (B.ST_RANGE, B.ST_RANGE, B.ST_RANGE, B.ST_RANGE, B.ST_LEN, B.ST_LEN, B.ST_RANGE, B.ST_LEN)])
+m.mu.mem_write(REC + 0xD, b'\1')
+check('1.0RC3 set pad sample on a card input: not supported, nothing changed; get gives 0 after the card byte 1', (refused(m, 1, 13, 0, 5), one(m, B.C_GETPAD, 1)[15:]), ((B.ST_UNSUP, True), (1, 0, 0)))
+m.mu.mem_write(REC + 0xD, b'\0'); m.mu.mem_write(B.PAGE, b'\3'); a = refused(m, 1, 13, 0, 5); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(KIT + 8, b'\2')
+check('1.0RC3 set pad sample off the home page, or while a kit loads: busy', (a, refused(m, 1, 13, 0, 5)), ((B.ST_BUSY, True), (B.ST_BUSY, True)))
+m = builtinkit(view=1); q0 = m.mu.mem_read(B.SCRQ, 1)[0]; m.mu.mem_write(B.VS + 7, b'\0'); smp(m, 1, 130)
+check('1.0RC3 view on: the stock\'s screen command dropped, the grid redrawn with the new title (Claves: Stick)', (m.mu.mem_read(B.SCRQ, 1)[0], VS(m, 7), (loop(m, B.EVERY), shows(m, 0, 'Stick'))[1]), (q0, 1, drawn('Stick')))
+check('1.0RC3 save 0 (a kit) is still refused: the stock\'s Save Kit also erases the sector with all ten kits\' sensitivities', one(m, B.C_SAVE, 0)[1], B.ST_UNSUP)
+
+def kunit(m): return C.Unit(Emu(m))
+# the unit's scenario
+m = builtinkit(); m.vel_ret = 90; u = kunit(hm(m)); out_ = []
+steps, restore = spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'sample.txt')).read()); kb = bytes(m.mu.mem_read(REC, 14 * 17)); del m.sounds[:]
+fails = spadtest.Runner(u, out=out_.append).run(steps, restore, 'sample')
+check('1.0RC3 runner: sample whole: pad 7 to sound 20 and back, two engine messages for it, the kit as it was', (fails, m.sounds, bytes(m.mu.mem_read(REC, 14 * 17)) == kb), (0, [engine(6, 20), engine(6, struct.unpack_from('<H', kb, 14 * 6)[0] + 1)], True))
+if fails: print('\n'.join(out_))
 
 def render(path):
     d = os.path.dirname(path)

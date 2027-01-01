@@ -47,9 +47,12 @@ PADF = [('tune', 0x180BA, 0x18126, 4, 1, -4, 4), ('sens', 0x17A64, 0x17D92, 0xFF
         ('level', 0x177EE, 0x17856, 2, 0, 0, 10), ('pan', 0x1798E, 0x179FA, 3, 1, -4, 4),
         ('reverb', 0x178BE, 0x17926, 6, 0, 0, 10), ('note', 0x17726, 0x1778A, 7, 0, 0, 127),
         ('mode', 0x17406, 0x17512, 0x0A, 0, 0, 6), ('mgroup', 0x16D16, 0x16F02, 0x0C, 0, 0, 16)]
+MODEF = 7
+SAMPLEF, NSAMPLE = 13, 200   # field 13: a built-in sound's number, 1.. as the home screen counts it; its handlers wrap past 200
+SAMPLE = (0x1541C, 0x154FC)   # its Left / Right handlers, which tell the sound engine (0x292D0, 0x29428). A card input's open the card
 VELF = ['vel_a_min', 'vel_a_max', 'vel_b_min', 'vel_b_max']   # fields 9..12: *(kit + 4) + 0x26 + 4 x input, card samples only
 PADTAB_BIN = b'PADT' + b''.join(struct.pack('<IIBbbB', left | 1, right | 1, o, lo, hi, signed)
-                                for _, left, right, o, signed, lo, hi in PADF)
+                                for _, left, right, o, signed, lo, hi in PADF + [('sample', *SAMPLE, 0, 0, 0, 0)])
 
 # The global settings, 1.. (the Options pages, then ours): (name, kind, apply, min, max, address). kind 0 a byte at the address, 1 a
 # byte at kit + the offset (*KITP + 0x7000 + ...), 2 the byte the pointer at the address points at, 3 the tempo halfword. apply:

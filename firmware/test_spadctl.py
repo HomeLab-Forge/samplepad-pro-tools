@@ -187,8 +187,8 @@ check('lesson files (0.10): every starter lesson parses, steps = grid x bars, ev
       [x['name'] for x in ls if len(x['steps']) != x['grid'] * x['bars'] or any(not 1 <= l <= 17 for st in x['steps'] for l, _ in st)], [])
 VERBS = set(T.VERBS)
 sc = {n: T.parse(open(T.find(n)).read()) for n in T.names()}
-check('scenarios (0.10A, 0.10C chords, 0.11 metronome, 0.13 metro-menu, 0.17 notes): the eleven, each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
-      (['chick', 'chords', 'ext1', 'free', 'graduation', 'guided', 'hotkeys', 'metro-menu', 'metronome', 'notes', 'smoke', 'solo', 'training-menu'], []))
+check('scenarios (0.10A, 0.10C chords, 0.11 metronome, 0.13 metro-menu, 0.17 notes, 1.0RC3 sample): each with steps, every step a known verb', (sorted(sc), [n for n, (st, re_) in sc.items() if not st or any(w[0] not in VERBS for _, w in st + re_)]),
+      (['chick', 'chords', 'ext1', 'free', 'graduation', 'guided', 'hotkeys', 'metro-menu', 'metronome', 'notes', 'sample', 'smoke', 'solo', 'training-menu'], []))
 check('scenario text (0.10): comments, blank lines, the restore section', T.parse('# x\npress up\n\nwait 10  # ms\nrestore:\nset tempo 90\n'),
       ([(2, ['press', 'up']), (4, ['wait', '10'])], [(6, ['set', 'tempo', '90'])]))
 check('values (0.10): on/off as 1/0, numbers, words', [T.literal(x) for x in ('on', 'OFF', '-3', 'list', '0.10')], [1, 0, -3, 'list', '0.10'])
@@ -260,7 +260,11 @@ r = T.Runner(C.Unit(tr), out=lambda *a: None)
 r.perform([(b, k / 8, 7, 96) for b in range(5) for k in range(8)], 2.0, 12.0, 2000 / 8, tempo=120)
 check('play timing (0.10A): a lasting jump in latency is taken up after 4 outliers (the median started afresh)',
       [round(e) for e in tr.err[16:40]] == [0] * 24, True)
+# 1.0RC3: the built-in sound's number
+check('pad (1.0RC3): the built-in sound after the card byte; an older unit sends none', ([C.decode_pad([1, 67, 4, 5, 62, 4, 49, 1, 2, 0, 89, 90, 127, 0] + x).get('sample') for x in ([1, 2], [])]), [130, None])
 check('pad (1.0RC3): the mode names in the stock\'s order', [C.pad_value('mode', x) for x in ('mono', 'poly', 'hat')], [0, 1, 6])
+f = Fake([frm('r', 0x41, 0, 7, 13, 1, 2)])
+check('pad (1.0RC3): set sample 130 goes out as field 13 and a u14', (C.Unit(f).setpad(7, 'sample', 130), f.sent), (130, [bytes(C.build('setpad', 7, 13, 1, 2))]))
 try:
     import forge_patch as B
     check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),

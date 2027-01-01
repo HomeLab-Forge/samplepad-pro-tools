@@ -196,11 +196,13 @@ class Runner:
             return {'ink': sum(bin(b).count('1') for b in fb)}
         if src in SWITCHES:
             return {'': u.onoff(src)}
+        if src in C.LOCS:
+            return u.pad(C.location(src))
         if src == 'tempo':
             return {'': u.tempo()}
         if src == 'keys':
             return {'': u.keys()[0]}
-        raise Fail('unknown source %r (state, train, metrics, version, tempo, keys, seen, screen, %s)' % (src, ', '.join(SWITCHES)))
+        raise Fail('unknown source %r (state, train, metrics, version, tempo, keys, seen, screen, a location, %s)' % (src, ', '.join(SWITCHES)))
 
     def get(self, ref):
         marked = ref.startswith('@')
@@ -214,7 +216,7 @@ class Runner:
 
     def value(self, t):
         """The right side of an expect: a literal, SRC.FIELD, @SRC.FIELD (marked), either +/- N."""
-        m = re.fullmatch(r'(@?[a-z]+(?:\.[a-z0-9_]+)?)\s*(?:([+-])\s*(\d+))?', t.strip())
+        m = re.fullmatch(r'(@?[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)?)\s*(?:([+-])\s*(\d+))?', t.strip())
         if m and (m.group(1).startswith('@') or '.' in m.group(1)):
             v = self.get(m.group(1))
             return v + (int(m.group(3)) * (1 if m.group(2) == '+' else -1) if m.group(2) else 0)
@@ -463,12 +465,14 @@ class Runner:
         elif v == 'set':
             if a[0] == 'tempo':
                 u.tempo(int(a[1]))
+            elif a[0] in C.LOCS:                # 1.0RC3: set LOCATION FIELD VALUE, the restore steps put it back
+                u.setpad(C.location(a[0]), a[1], self.value(a[2]))
             elif a[0] in SWITCHES:
                 u.onoff(a[0], C.onoff(a[1]))
             elif a[0] in C.SETTINGS:
                 u.setting(a[0], a[1])          # 0.11: set window easy|normal|tight (0.16: gentle), set pulse|accent|dropout on|off
             else:
-                raise Fail('set tempo N | set %s on|off | set window gentle|easy|normal|tight | set pulse|accent|dropout on|off | set notes as_written|1/4|1/8|1/16 | set vcurve linear|soft|vsoft|weak|full' % '|'.join(SWITCHES))
+                raise Fail('set tempo N | set LOCATION FIELD VALUE | set %s on|off | set window gentle|easy|normal|tight | set pulse|accent|dropout on|off | set notes as_written|1/4|1/8|1/16 | set vcurve linear|soft|vsoft|weak|full' % '|'.join(SWITCHES))
         elif v == 'train':
             if a[0] == 'start':
                 k = a[2].lower() if len(a) > 2 else 'guided'

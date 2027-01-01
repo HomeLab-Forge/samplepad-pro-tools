@@ -2,10 +2,10 @@
 from .asm import mov32
 from .stock import (
     CARDIN, DIRCTX, FSSET, FSW, HHCH, HHCLOSE, HHOPEN, INPUT_CH, IRQOFF, IRQON, KITLINE, KITLIST, KITNAMES, KITP,
-    KITREQ, KIT_NUM, KREQ, LIST_HEAD, LIST_N, METRO, MPAGE, MSEND, MTEMPOFN, PADP, PAD_NOW, PAGE, REC_NAME,
+    KITREQ, KIT_NUM, KREQ, HATCH, HATFIND, HATMODE, LIST_HEAD, LIST_N, METRO, MPAGE, MSEND, MTEMPOFN, PADP, PAD_NOW, PAGE, REC_NAME,
     REC_NEXT, SCRQ, SENSTAB, SHUTSET, TEMPO, TEMPODN, TEMPOUP, TIMER1, TMAX, TMIN, TSIG)
 from .state import HHPMODE, SBON, T_CUR, T_MODE, T_PASS, T_WAIT, V_ON, V_REDRAW, X_INJ
-from .protocol import ST_BUSY, ST_OK, ST_RANGE, ST_UNSUP
+from .protocol import MODEF, SAMPLEF, ST_BUSY, ST_OK, ST_RANGE, ST_UNSUP
 
 CONTROLS = f"""
 kitcount:
@@ -138,7 +138,10 @@ hl_out:
     pop {{pc}}
 
 padent:
-    @ (r1 a pad field) -> r3 its padtab entry - 4 (r2 changes)
+    @ (r1 a pad field) -> r3 its padtab entry (r1, r2 change): entry 9 is the sample's, field SAMPLEF
+    cmp r1, #{SAMPLEF}
+    it eq
+    moveq r1, #9
     movs r2, #12
     muls r2, r1
     adr.w r3, padtab - 8
@@ -147,8 +150,11 @@ padent:
 padrd:
     @ (input, field 1..12) -> r0 the value as the stock home screen shows it (signed for tune and pan): fields
     @ 1..8 from the input's record (**KITP + 0x12 + 14 x input), sensitivity from the trigger table as 0x11590 reads
-    @ it, 9..12 the layers' velocity ranges (*(kit + 4) + 0x26 + 4 x input; 0 without the record)
+    @ it, 9..12 the layers' velocity ranges (*(kit + 4) + 0x26 + 4 x input; 0 without the record), SAMPLEF the built-in
+    @ sound's number from 0
     push {{r4, lr}}
+    cmp r1, #{SAMPLEF}
+    beq pd_smp
     cmp r1, #9
     bhs pd_vel
     cmp r1, #2
@@ -183,6 +189,10 @@ pd_s2:
     subs r0, #12
     asrs r0, r0, #1
     pop {{r4, pc}}
+pd_smp:
+    bl inrec
+    ldrh r0, [r0]
+    pop {{r4, pc}}
 pd_vel:
     {mov32('r2', KITP)}
     ldr r2, [r2]
@@ -216,6 +226,28 @@ padstep:
     {mov32('r0', SCRQ)}
     ldrb r10, [r0]
     mov.w r11, #0
+    @ two fields go in from one above with a single Left: the sample, which would pass every sound between, and HAT,
+    @ whose Right handler takes the mode from the pad that has it (a kit file may hold two). Only inputs that can be HAT
+    mov r0, r4
+    bl inrec
+    adds r1, r6, #1
+    cmp r5, #{SAMPLEF}
+    beq ps_smp
+    cmp r5, #{MODEF}
+    bne ps_l
+    cmp r6, #{HATMODE}
+    bne ps_l
+    {mov32('r2', HATCH)}
+    ldrb r2, [r2, r4]
+    cmp r2, #10
+    beq ps_l
+    ldrb r2, [r0, #0xa]
+    cmp r2, r6
+    beq ps_l
+    strb r1, [r0, #0xa]
+    b ps_l
+ps_smp:
+    strh r1, [r0]
 ps_l:
     mov r0, r4
     mov r1, r5
@@ -238,6 +270,10 @@ ps_l:
     cmp r0, r1
     bne ps_l
 ps_done:
+    @ after a mode: the hi-hats' channel found afresh, as a kit load does
+    cmp r5, #{MODEF}
+    it eq
+    bleq #{HATFIND:#x}
     strb.w r9, [r8, #{PAD_NOW}]
     bl vsget
     ldrb r1, [r0, #{V_ON}]

@@ -85,7 +85,7 @@ LDBUSY = 0x10002AA4       # the kit loader's state (0x18A0C, once a main-loop pa
                           # path 0x1C5E4 plays nothing, nor do we, and the Options entry 0x16CCE refuses, and so do we
 
 # ---- sensitivity ----------------------------------------------------------------------------------------------------
-SENS = 0x10002BA2         # sensitivity per pad, raw 0x0F..0x16 = 1..8
+SENS = 0x10002BA2         # the current kit's sensitivity per input, raw as in SENSTAB
 SENSTAB = 0xA0008CF0      # trigger parameters, 8 bytes per channel; +1 the sensitivity, raw 12 + 2 x level (14..28)
 INPUT_CH = 0x345ED        # input -> its channel in that table
 SMAX = 28                 # level 8
@@ -114,6 +114,8 @@ PEDAL_RECS = 0x10000600   # the trigger channels' records, 48 bytes each
 PEDAL = PEDAL_RECS + 48 * 17 + 0x1D   # the pedal channel's record (0x283A4 reads its state at +0x1C), +0x1D = last raw reading
 PSTATE = PEDAL - 1        # +0x1C: the pedal state, 0 open, 1 mid, 2 closed (0x2724C; what 0x283A4 gives a hat hit)
 HHCH = 0x10000454         # the hi-hat inputs' (12..14) trigger channel, 10 = their own
+HATCH = 0x34674           # input -> its channel when it is the HAT pad, 10 = it cannot be
+HATFIND = 0x1904C         # HHCH from the first input in HAT mode, whose channel takes the hi-hats' sensitivity (a kit load)
 HHSET = 0x10000455        # Position Settings (0..127): +0 OPEN from (default 100), +1 CLOSE up to (default 20), never above OPEN
 HHOPEN, HHCLOSE = HHSET, HHSET + 1
 HHTHR = 0x1000045D        # the raw thresholds 0x2724C derives from them: +0 open above, +1 closed below

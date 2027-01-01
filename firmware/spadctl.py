@@ -7,6 +7,7 @@
     python3 spadctl.py mirror on|off|toggle|query            (0.8: left/right pan flip)
     python3 spadctl.py train list|start N [guided|wait|grad|free]|stop|state  (0.9: lessons from KITS/TRAIN)
     python3 spadctl.py get pad 1         set pad 1 sens 6   set pad 1 pan L2
+    python3 spadctl.py set pad 1 sample 130                  (1.0RC3: a built-in sound, by the number on the unit's screen)
     python3 spadctl.py get globals       set global hh_open 100
     python3 spadctl.py set window gentle|easy|normal|tight   set pulse|accent|dropout on|off  (0.11: metronome help;
                                            power-on: gentle (0.16; easy before), pulse, accent and dropout off;
@@ -54,6 +55,8 @@ MODES = ['MONO', 'POLY', 'LOOP', 'STOP', 'TMP', 'CLK', 'HAT']
 PADF = [('tune', 1, True), ('sens', 2, False), ('level', 3, False), ('pan', 4, True), ('reverb', 5, False),
         ('note', 6, False), ('mode', 7, False), ('mgroup', 8, False), ('vel_a_min', 9, False),
         ('vel_a_max', 10, False), ('vel_b_min', 11, False), ('vel_b_max', 12, False)]
+VELF = ['vel_a_min', 'vel_a_max', 'vel_b_min', 'vel_b_max']
+SAMPLEF, NSAMPLE = 13, 200   # 1.0RC3: field 13, a built-in sound's number 1..200 as a u14
 SOUNDS = ['VOICE', 'METRONOME', 'CLAVES', 'STICKS', 'COWBELL', 'BEEP']
 FOOT = ['STOP ALL', 'NEXT KIT', 'PREV KIT', 'TEMPO', 'CLICK']
 YESNO = ['YES', 'NO']
@@ -225,6 +228,8 @@ def decode_pad(d):
     for (n, f, signed), v in zip(PADF, d[1:13]):
         p[n] = v - 64 if signed else v
     p['card'] = d[13]
+    if len(d) > 15:                       # 1.0RC3: the built-in sound's number, 0 for a card sample
+        p['sample'] = get14(d, 14)
     return p
 
 
@@ -527,6 +532,15 @@ class Unit:
             return show_global(i, get14(self.ask('setglob', k, *u14(v)), 1))
         return show_global(i, decode_globals(self.ask('getglob'))[n])
 
+    def pad(self, loc): return decode_pad(self.ask('getpad', loc))
+
+    def setpad(self, loc, field, v):
+        """A pad field set to its value as decode_pad gives it -> the value the unit has then."""
+        if field == 'sample':
+            return get14(self.ask('setpad', loc, SAMPLEF, *u14(v)), 2)
+        num, signed = next((n, s) for f, n, s in PADF if f == field)
+        return self.ask('setpad', loc, num, v + 64 if signed else v)[2] - (64 if signed else 0)
+
     def keys(self, mask=None, ms=0):
         """0.10: inject keys (held ms, 0 until released), or query: -> (keys, ms left)."""
         d = self.ask('keys', *([] if mask is None else [mask] + (u14(ms) if ms else [])))
@@ -682,9 +696,13 @@ def commands(args, a, verb, u, port, wait):
         p['mode'] = MODES[p['mode']] if p['mode'] < len(MODES) else p['mode']
         p['pan'] = 'C' if p['pan'] == 0 else ('L%d' % -p['pan'] if p['pan'] < 0 else 'R%d' % p['pan'])
         for k, v in p.items():
-            print('%-10s %s' % (k, v))
+            if not (k == 'sample' and p['card']):
+                print('%-10s %s' % (k, v))
     elif verb == 'set' and a[1] == 'pad':
         f = a[3].lower()
+        if f == 'sample':
+            print(f, u.setpad(location(a[2]), f, int(a[4])))
+            return
         num = dict((n, x) for n, x, _ in PADF)[f]
         d = ask('setpad', location(a[2]), num, pad_value(f, a[4]))
         print(f, d[2] - 64 if dict((n, s) for n, _, s in PADF)[f] else d[2])

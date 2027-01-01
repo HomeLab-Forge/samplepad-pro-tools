@@ -11,7 +11,7 @@ from .state import (
     V_LEAVE, V_ON, V_REDRAW, XSNAP, X_DB, X_DL, X_DLON, X_DN, X_DSRC, X_EV, X_FRAME, X_INJ, X_OVR, X_SFR)
 from .lessondata import K_FREE
 from .protocol import (
-    C_KITNEXT, GLOBTAB_BIN, HANDLERS, NGLOB, PADTAB_BIN, PROTO, QUERY, ST_BAD, ST_BUSY, ST_LEN, ST_NOTFOUND, ST_OK,
+    C_KITNEXT, GLOBTAB_BIN, HANDLERS, NGLOB, NSAMPLE, PADTAB_BIN, PROTO, QUERY, SAMPLEF, ST_BAD, ST_BUSY, ST_LEN, ST_NOTFOUND, ST_OK,
     ST_RANGE, ST_UNKNOWN, ST_UNSUP, TAG_LOCK)
 
 def field_lists(*lists):
@@ -669,11 +669,58 @@ xg_l:
     adds r6, #1
     cmp r6, #13
     blo xg_l
-    @ the sample's location: 1 card, 0 built-in (the record's + 0x0D)
-    ldrb r0, [r7, #0xd]
-    b x_rbend
+    @ the sample's location: 1 card, 0 built-in (the record's + 0x0D); then a built-in sound's number u14, 0 for a card one
+    ldrb r4, [r7, #0xd]
+    mov r0, r4
+    bl rbyte
+    movs r0, #0
+    cbnz r4, xg_smp
+    ldrh r0, [r7]
+    adds r0, #1
+xg_smp:
+    b x_r14end
+
+xp_smp:
+    @ (location, SAMPLEF, number u14): built-in inputs only. padstep has the stock's Left handler store
+    @ it and send it to the sound engine
+    ldrb r0, [r6, #1]
+    cmp r0, #{SAMPLEF}
+    bne x_len
+    subs r5, r4, #1
+    cmp r5, #{NIN}
+    bhs x_range
+    ldrb r7, [r6, #2]
+    ldrb r0, [r6, #3]
+    lsls r7, r7, #7
+    orrs r7, r0
+    subs r0, r7, #1
+    cmp r0, #{NSAMPLE}
+    bhs x_range
+    bl xidle
+    mov r0, r5
+    bl inrec
+    cmp r0, #0
+    beq x_busy
+    ldrb r1, [r0, #0xd]
+    cmp r1, #0
+    bne x_unsup
+    subs r7, #1
+    mov r0, r5
+    movs r1, #{SAMPLEF}
+    mov r2, r7
+    bl padstep
+    mov r7, r0
+    bl rackok
+    mov r0, r4
+    bl rbyte
+    movs r0, #{SAMPLEF}
+    bl rbyte
+    adds r0, r7, #1
+    b x_r14end
 
 x_setpad:
+    cmp r7, #4
+    beq xp_smp
     cmp r7, #3
     bne x_len
     subs r5, r4, #1

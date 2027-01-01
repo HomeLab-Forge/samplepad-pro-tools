@@ -37,6 +37,7 @@ KEYPTR = 0x100027D0
 KEYS = 0x100027D4         # the scanner's raw state, bit k = key k down
 HELD = 0x100001A4         # key held first, NOKEY = none (key scanner 0x14856 / 0x14912)
 K_UP, K_DOWN, K_RIGHT, K_LEFT, NOKEY = 0, 1, 2, 3, 5
+LEFTDOWN, UPRIGHT = 1 << K_LEFT | 1 << K_DOWN, 1 << K_UP | 1 << K_RIGHT   # two combinations as KEYS has them
 SHUTSET = 0x15EFA         # applies the auto-shutdown time from SHUT
 KEYNEXT = SHUTSET         # the key dispatcher 0x14D40 calls it right after it dequeues an event (r4 = event): our hook
 HOMELR = 0x157C0          # installs the home page's Right / Left click handlers for the cursor field
@@ -79,8 +80,9 @@ NINT = 209                # records in that table
 LDDONE = 0x10000350       # chunks of the current sample file read (0x1A5D2 shows LDDONE * 100 / LDTOTAL)
 LDTOTAL = 0x10000354      # chunks in that file (0x20E12..0x211E0)
 LDSTATE = 0x10000370      # card sample stream state, 4 = reading chunks
-LDBUSY = 0x10002AA4       # set while the stock loads (the MIDI note path 0x1C5E4 plays nothing then, nor do we; the Options entry
-                          # 0x16CCE refuses, and so do we)
+LDBUSY = 0x10002AA4       # the kit loader's state (0x18A0C, once a main-loop pass): 0 idle, 1 waiting 2 s after a kit step, then the
+                          # .KIT file and its samples; every end of a load, errors too, writes 0. While it is set the MIDI note
+                          # path 0x1C5E4 plays nothing, nor do we, and the Options entry 0x16CCE refuses, and so do we
 
 # ---- sensitivity ----------------------------------------------------------------------------------------------------
 SENS = 0x10002BA2         # sensitivity per pad, raw 0x0F..0x16 = 1..8

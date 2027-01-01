@@ -1,10 +1,10 @@
 """The keys the play view takes over, and the tempo's repeat while Up or Down is held."""
 from .asm import mov32
 from .stock import (
-    FIELD, HELD, HOMELR, KEYNEXT, KEYS, KITNEXT, KITP, KITPREV, KIT_LOAD, K_DOWN, K_LEFT, K_RIGHT, LDBUSY, METRO,
-    METROPAGE, NOKEY, PAGE, PAGEST, TEMPODN, TEMPOUP)
-from .state import RPTS, SBARM, V_LATCH, V_LEAVE, V_ON, V_REDRAW, V_UPRIGHT
-from .tuning import RPTDLY, RPTEXP, RPTFASTN, RPTIV, RPTIVF
+    FIELD, HELD, HOMELR, KEYNEXT, KEYS, KITNEXT, KITP, KITPREV, KIT_LOAD, K_DOWN, K_LEFT, K_RIGHT, LDBUSY, LEFTDOWN,
+    METRO, METROPAGE, METROSTART, METROSTOP, NOKEY, PAGE, PAGEST, TEMPODN, TEMPOUP, UPRIGHT)
+from .state import RPTS, SBARM, T_HOLD, T_MODE, UR_F, V_LATCH, V_LEAVE, V_ON, V_REDRAW
+from .tuning import LKLONG, RPTDLY, RPTEXP, RPTFASTN, RPTIV, RPTIVF
 
 KEY_EVENT = f"""
 evlog:
@@ -70,6 +70,15 @@ rp_key:
     ldrb r1, [r1]
     cmp r1, #0
     bne rp_none
+    @ nor the key that is left of a Left + Down or Up + Right still being let go
+    mov r3, r0
+    bl trget
+    ldrb r1, [r0, #{T_HOLD}]
+    ldrb.w r2, [r0, #{UR_F}]
+    orrs r1, r2
+    mov r0, r3
+    tst r1, #2
+    bne rp_none
     ldrb r2, [r5]
     and r1, r2, #0x7F
     cmp r1, r0
@@ -115,6 +124,199 @@ rp_out:
     pop {{r5, pc}}
 """
 
+COMBINATIONS = f"""
+chord:
+    @ (r0 = a combination's state: a flags byte, at + 3 the word now() when its press began; r1 = its two keys as KEYS bits)
+    @ once a vloop pass -> r0: 3 a press begins, 2 held LKLONG (every pass until the caller sets bit 2), 1 let go before
+    @ that, both keys up, 0 nothing; r1 = the flags before. It reads the scanner's raw key bits: the stock queues one event for
+    @ these pairs, at the press, and none for a hold (that is for Up+Left and Down+Right only, its table at 0x100001B6).
+    @ Flags: bit 0 ready (at most one key was down: not held since power-on, nor what is left of three keys), 1 a press is
+    @ on, until both keys are up, 2 it has acted, 3 one key is up: pressed again (a bounce) the second starts over, 4 the
+    @ caller's. A third key cancels the press. r2, r3, ip change
+    push {{r4, r5, r6, lr}}
+    mov r4, r0
+    mov r5, r1
+    {mov32('r6', KEYS)}
+    ldrb r6, [r6]
+    and r6, r6, #0xF
+    ldrb r3, [r4]
+    tst r3, #2
+    bne ch_on
+    cmp r6, r5
+    beq ch_new
+    subs r0, r6, #1
+    ands r0, r6
+    ite eq
+    moveq r3, #1
+    movne r3, #0
+ch_flags:
+    strb r3, [r4]
+ch_none:
+    movs r0, #0
+    pop {{r4, r5, r6, pc}}
+ch_new:
+    tst r3, #1
+    beq ch_none
+    movs r3, #3
+    strb r3, [r4]
+    bl now
+    str.w r0, [r4, #3]
+    movs r0, #3
+    pop {{r4, r5, r6, pc}}
+ch_on:
+    cmp r6, r5
+    beq ch_both
+    ands r6, r5
+    beq ch_up
+    cmp r6, r5
+    ite eq
+    orreq r3, r3, #4
+    orrne r3, r3, #8
+    b ch_flags
+ch_up:
+    movs r0, #1
+    strb r0, [r4]
+    mov r1, r3
+    tst r3, #4
+    it ne
+    movne r0, #0
+    pop {{r4, r5, r6, pc}}
+ch_both:
+    tst r3, #8
+    beq ch_held
+    bic r3, r3, #8
+    strb r3, [r4]
+    bl now
+    str.w r0, [r4, #3]
+    b ch_none
+ch_held:
+    tst r3, #4
+    bne ch_none
+    bl now
+    ldr.w r1, [r4, #3]
+    subs r0, r0, r1
+    movw r1, #{LKLONG}
+    cmp r0, r1
+    blo ch_none
+    movs r0, #2
+    pop {{r4, r5, r6, pc}}
+
+chkey:
+    @ (r2 = the key of an event) -> r0 1: it belongs to a Left + Down or Up + Right press and is swallowed: from the
+    @ scan both are down (the event comes before vloop sees them) until both are up. Flag bit 4: the page's, it passes, as
+    @ Up + Right does off home. Only r0 changes
+    push {{r1, r2, r3, lr}}
+    cmp r2, #{K_LEFT}
+    bhi ck_no
+    bl trget
+    movs r1, #{T_HOLD}
+    movs r3, #{LEFTDOWN}
+    tst r2, #1
+    itt eq
+    movweq r1, #{UR_F}
+    moveq r3, #{UPRIGHT}
+    ldrb r1, [r0, r1]
+    tst r1, #0x10
+    bne ck_no
+    tst r1, #2
+    bne ck_yes
+    tst r1, #1
+    beq ck_no
+    {mov32('r0', KEYS)}
+    ldrb r0, [r0]
+    and r0, r0, #0xF
+    cmp r0, r3
+    bne ck_no
+    cmp r3, #{UPRIGHT}
+    bne ck_yes
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cbnz r0, ck_no
+ck_yes:
+    movs r0, #1
+    pop {{r1, r2, r3, pc}}
+ck_no:
+    movs r0, #0
+    pop {{r1, r2, r3, pc}}
+
+urpoll:
+    @ once a vloop pass: Up + Right on home, view on or off, a shortcut of ours. Short: the metronome switched the way its page's
+    @ SWITCH field does, once both keys are up (the engine's answer sets METRO, and the BPM line follows through the redraw
+    @ signature). Held LKLONG: the stock metronome page (Options -> Metronome), and nothing when they come up. While a
+    @ lesson runs there is no hold: the metronome switches on release however long it was. A press that begins on another
+    @ page is the page's, one on a training screen nobody's
+    push {{r4, lr}}
+    bl trget
+    mov r4, r0
+    addw r0, r0, #{UR_F}
+    movs r1, #{UPRIGHT}
+    bl chord
+    cbz r0, ur_out
+    ldrb r2, [r4, #{T_MODE}]
+    {mov32('r3', PAGE)}
+    ldrb r3, [r3]
+    cmp r0, #2
+    blo ur_short
+    beq ur_long
+    movs r1, #3
+    cbz r3, ur_home
+    movs r1, #0x17
+ur_home:
+    cbz r2, ur_set
+    cmp r2, #4
+    it ne
+    orrne r1, r1, #4
+ur_set:
+    strb.w r1, [r4, #{UR_F}]
+    pop {{r4, pc}}
+ur_long:
+    cmp r2, #4
+    beq ur_out
+    movs r1, #7
+    strb.w r1, [r4, #{UR_F}]
+    cbnz r2, ur_out
+    cbnz r3, ur_out
+    @ the Options entry (0x16CCE) refuses while byte 0x10002AA4 is set; so do we
+    {mov32('r0', LDBUSY)}
+    ldrb r0, [r0]
+    cbnz r0, ur_out
+    bl fbclear
+    bl vsget
+    movs r1, #1
+    strb r1, [r0, #{V_REDRAW}]
+    bl #{METROPAGE:#x}
+    pop {{r4, pc}}
+ur_short:
+    cbnz r3, ur_out
+    {mov32('r0', METRO)}
+    ldrb r0, [r0]
+    cmp r0, #1
+    beq ur_stop
+    bl #{METROSTART:#x}
+    pop {{r4, pc}}
+ur_stop:
+    bl #{METROSTOP:#x}
+ur_out:
+    pop {{r4, pc}}
+
+vtoggle:
+    @ the play view on, or off: the screen cleared and the home screen asked for (V_LEAVE)
+    push {{lr}}
+    bl vsget
+    movs r2, #1
+    ldrb r1, [r0, #{V_ON}]
+    cmp r1, #1
+    beq vt_off
+    strb r2, [r0, #{V_ON}]
+    strb r2, [r0, #{V_REDRAW}]
+    pop {{pc}}
+vt_off:
+    movs r1, #0
+    strb r1, [r0, #{V_ON}]
+    strb r2, [r0, #{V_LEAVE}]
+    pop {{pc}}
+"""
+
 VIEW_KEYS = f"""
 vkey:
     @ (r4 = the event: its type at +0, the key at +1): a key the play view, training or a shortcut takes is swallowed by
@@ -127,7 +329,7 @@ vkey:
     ldrb r2, [r4, #1]
     {mov32('r3', HELD)}
     ldrb r3, [r3]
-    @ latch: after a toggle, events are swallowed while a key is still held; once none
+    @ latch: after training came or went, events are swallowed while a key is still held; once none
     @ is held it is over (the firmware queues no click after a combination, 0x100001A5)
     ldrb r6, [r5, #{V_LATCH}]
     cbz r6, vk_main
@@ -138,6 +340,9 @@ vkey:
 vk_main:
     @ the training screens take every key; while a lesson runs, Left + Down
     bl trkey
+    cbnz r0, vk_swa
+    @ the keys of Left + Down and Up + Right, which trpoll and urpoll act on
+    bl chkey
     cbnz r0, vk_swa
     @ Up+Down is read from the scanner's raw key bits (KEYS, bit k = key k down), not from
     @ HELD: on home Up/Down need not be "held" keys, so the stock queues no combination event for
@@ -159,40 +364,41 @@ vk_nud:
     @ (flags bit 2): then the stock's Right with Left held cancels the load. Not ready (bit 1 clear: held since
     @ power-on, the stock factory reset) passes everything
     cmp r2, #{K_RIGHT}
-    blo vk_nlr
+    blo vk_other
     cmp r2, #{K_LEFT}
-    bhi vk_nlr
+    bhi vk_other
     bl lkget
     ldrb r6, [r0]
     tst r6, #4
-    bne vk_nlr
+    bne vk_other
     ldrb r0, [r0, #1]
     cbnz r0, vk_swa
     tst r6, #2
-    beq vk_nlr
+    beq vk_other
     {mov32('r0', KEYS)}
     ldrb r0, [r0]
     and r0, r0, #0xC
     cmp r0, #0xC
     bne vk_lkblk
     bl kloading
-    cbnz r0, vk_nlr
-vk_swa:                   @ vk_swa, vk_swb: a b vk_swallow in narrow reach of the branches before it
+    cbnz r0, vk_other
+vk_swa:                   @ in narrow reach of the branches before it
     b vk_swallow
 vk_lkblk:
     @ locked: a Left/Right click (or repeat) that would change the kit does nothing. With the view on, on home,
     @ Left/Right are the kit keys whatever the cursor field; elsewhere the click is dropped when the
     @ page's handler for it is the stock kit step (0x1580F / 0x15673: the home kit field, and pages that reuse it)
     tst r6, #1
-    beq vk_nlr
+    beq vk_other
     cmp r1, #1
-    bne vk_nlr
+    bne vk_other
     ldrb r0, [r5, #{V_ON}]
     cmp r0, #1
     bne vk_lktab
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
-    cbz r0, vk_swb
+    cmp r0, #0
+    beq vk_swallow
 vk_lktab:
     {mov32('r0', PAGEST)}
     cmp r2, #{K_RIGHT}
@@ -201,72 +407,14 @@ vk_lktab:
     ldrne r0, [r0, #0x24]
     {mov32('r6', KITNEXT | 1)}
     cmp r0, r6
-    beq vk_swb
+    beq vk_swallow
     {mov32('r6', KITPREV | 1)}
     cmp r0, r6
-    beq vk_swb
-vk_nlr:
-    @ Up+Right on home, view on or off (the stock has no such shortcut: it arrives as type 2, the
-    @ second key while the other is held, and the pages ignore it). Short: armed here, the metronome is
-    @ switched when both keys are up (vloop), so that holding on is not a switch too. Held (type 4):
-    @ the stock metronome page (Options -> Metronome), the pending switch dropped
-    cmp r1, #2
-    beq vk_ur
-    cmp r1, #4
-    bne vk_nur
-vk_ur:
-    {mov32('r0', PAGE)}
-    ldrb r0, [r0]
-    cbnz r0, vk_nur
-    cbnz r2, vk_ur1
-    cmp r3, #{K_RIGHT}
-    beq vk_urok
-    b vk_nur
-vk_ur1:
-    cmp r2, #{K_RIGHT}
-    bne vk_nur
-    cbnz r3, vk_nur
-vk_urok:
-    cmp r1, #4
-    beq vk_urlong
-    movs r0, #1
-    strb r0, [r5, #{V_UPRIGHT}]
-vk_swb:
-    b vk_swallow
-vk_urlong:
-    movs r0, #0
-    strb r0, [r5, #{V_UPRIGHT}]
-    @ the Options entry (0x16CCE) refuses while byte 0x10002AA4 is set; so do we
-    {mov32('r0', LDBUSY)}
-    ldrb r0, [r0]
-    cmp r0, #0
-    bne vk_swallow
-    bl fbclear
-    movs r0, #1
-    strb r0, [r5, #{V_REDRAW}]
-    bl #{METROPAGE:#x}
-    b vk_swallow
-vk_nur:
-    cmp r2, #{K_DOWN}
-    bne vk_other
-    cmp r1, #1
-    beq vk_other
-    cmp r1, #2
-    bhi vk_other
-    cmp r3, #{K_LEFT}
-    bne vk_other
-    ldrb r6, [r5, #{V_ON}]
-    cmp r6, #1
-    beq vk_off
-    movs r6, #1
-    strb r6, [r5, #{V_ON}]
-    strb r6, [r5, #{V_REDRAW}]
-    b vk_latch
+    beq vk_swallow
 vk_other:
-    @ with the view on only the combo closes it. On a page other than home everything passes.
-    @ Other combinations and long holds pass (Up+Left held: Options); the grid is
-    @ cleared first so a page the stock opens draws on a clean screen (the grid comes back
-    @ on the next check if it stays on home). Left/Right pass; Up/Down presses are swallowed and
+    @ on a page other than home, or with the view off, everything passes. With it on, combinations that are not ours
+    @ and long holds pass too (Up+Left held: Options), the grid cleared first, so that a page the stock opens draws on a
+    @ clean screen (the grid comes back on the next check if it stays on home). Left/Right pass; Up/Down presses are swallowed and
     @ their clicks and repeats step the metronome tempo through the stock handlers while it is on.
     ldrb r6, [r5, #{V_ON}]
     cmp r6, #1
@@ -336,17 +484,6 @@ vk_lr:
     movs r0, #1
     strb r0, [r5, #{V_REDRAW}]
     b vk_out
-vk_off:
-    movs r6, #0
-    strb r6, [r5, #{V_ON}]
-    movs r6, #1
-    strb r6, [r5, #{V_LEAVE}]
-vk_latch:
-    movs r6, #0
-    cmp r3, #{NOKEY}
-    it ne
-    movne r6, #1
-    strb r6, [r5, #{V_LATCH}]
 vk_swallow:
     movs r6, #0xff
     strb r6, [r4, #1]

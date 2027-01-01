@@ -23,7 +23,7 @@ FRAGMENTS = (
     mainloop.VIEW_STATE, hits.VELOCITY, hits.CHICK, metronome.TIMER_START, hits.HIT_TEMPO, playview.HIT_VALUES,
     backlight.BACKLIGHT, metronome.CLICK_ENTRY, pedal.CALIBRATION, keys.TEMPO_REPEAT, pedal.MODE_CHECK,
     sensitivity.HOME_FIELD, metronome.CLICK, hits.LAYER, kitlock.LOCK_STATE, hits.CURVE, kitlock.LOCK_KEYS,
-    panmirror.PAN_MIRROR, kitlock.KIT_CHANGES, keys.VIEW_KEYS, mainloop.MAIN_LOOP, playview.CHANGES,
+    panmirror.PAN_MIRROR, kitlock.KIT_CHANGES, keys.COMBINATIONS, keys.VIEW_KEYS, mainloop.MAIN_LOOP, playview.CHANGES,
     playview.EXT1_ZONES, draw.OUTLINES, playview.LINES, draw.SCREEN, playview.PEDAL_TILE, playview.GRID,
     playview.ICONS, loading.LOAD_FIELDS, titles.TITLES, loading.KIT_BAR, startup.BANNER, draw.TEXT_5X7,
     loading.INPUT_STATE, draw.FILL, metronome.BEATS, titles.TABLES,

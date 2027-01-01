@@ -1,5 +1,6 @@
 # The patch's key combinations on the home page, injected with 70. Starts from S+, mirror,
-# lock and the play view off and the velocity curve Linear; the runner puts them back as they were.
+# lock and the play view off and the velocity curve Linear; the runner puts them back as they were. It ends on the home
+# page; a run that fails on the metronome page stays there: Up + Left held, twice, goes home.
 expect train.mode == off
 set boost off
 set mirror off
@@ -35,10 +36,43 @@ expect lock == on within 500
 expect mirror == off
 hold left+right 1300
 expect lock == off within 500
-# Left, then Down with Left held: the play view. The order matters: the toggle is Down while Left is held, and
-# keys set in one scan reach the stock Down first, so left>down presses Left a scan before Down
+# Left + Down let go within 1 s: the play view, when both keys are up, whichever came first. seen.grid counts the
+# unit's play view events since the keys went down
+set events on
 press left>down
 expect grid == on within 500
+expect seen.grid == 1
 screenshot grid
+press down>left
+expect grid == off within 500
+press left+down
+expect grid == on within 500
+# Left + Down held 1 s: training, and out of it again; the play view stays on all the time
+hold left>down 1300
+expect train.mode == list within 500
+expect seen.grid == 0
+expect grid == on
+hold left>down 1300
+expect train.mode == off within 500
+expect seen.grid == 0
+expect grid == on
 press left>down
 expect grid == off within 500
+# Up + Right let go within 1 s: the metronome on, off
+set metro off
+press up+right
+expect metro == on within 1000
+press up+right
+expect metro == off within 1000
+# Up + Right held 1 s: the metronome page (2), the metronome and the tempo as they were. Up + Left held, the stock's
+# way out, opens Options (1), and again home (0)
+mark state
+hold up>right 1300
+expect state.page == 2 within 500
+screenshot metro-page
+hold up+left 1600
+expect state.page == 1 within 500
+hold up+left 1600
+expect state.page == 0 within 500
+expect state.metro == @state.metro
+expect state.tempo == @state.tempo

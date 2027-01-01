@@ -1,11 +1,11 @@
 """The main loop's pass, and when the play view draws."""
 from .asm import mov32, udiv
 from .stock import (
-    HELD, KEYS, KITP, KIT_CARD, KIT_NUM, METRO, METROSTART, METROSTOP, NOKEY, PAGE, PUSH, SCRMGR, SCRREQ, SECS,
+    HELD, KEYS, KITP, KIT_CARD, KIT_NUM, NOKEY, PAGE, PUSH, SCRMGR, SCRREQ, SECS,
     SENSDRAW, TICK)
 from .state import (
     HHLOW, HHMODE, LOCK, RIMV, SBARM, SBON, TR, UD_F, UD_T, VMAGIC, VS, VS2, VS2SIZE, V_AGE, V_FADED, V_KIT,
-    V_LATCH, V_LEAVE, V_ON, V_PADS, V_PAGE, V_PASS, V_PEDAL, V_REDRAW, V_SECS, V_SIG, V_TILES, V_UPRIGHT, X10,
+    V_LATCH, V_LEAVE, V_ON, V_PADS, V_PAGE, V_PASS, V_PEDAL, V_REDRAW, V_SECS, V_SIG, V_TILES, X10,
     X_FRAME)
 from .tuning import EVERY, FADEQ, SBHOLD, UDLONG, VSTEP
 
@@ -53,8 +53,7 @@ vloop:
     bl #{SCRMGR:#x}
     bl vsget
     mov r4, r0
-    @ the latch goes here as well as in vdraw, which stops running once the view is off: else turning the view off with
-    @ Left still held would leave it set, and the next Left+Down would be swallowed
+    @ the latch (trview) goes here as well as in vdraw, which does not run while the view is off
     ldrb r0, [r4, #{V_LATCH}]
     cbz r0, vl_nolatch
     {mov32('r1', HELD)}
@@ -64,29 +63,6 @@ vloop:
     movs r0, #0
     strb r0, [r4, #{V_LATCH}]
 vl_nolatch:
-    @ a short Up+Right armed in vkey: once both keys are up, switch the metronome the way its page's
-    @ SWITCH field does. The engine's answer sets METRO and the BPM line follows through the redraw
-    @ signature
-    ldrb r0, [r4, #{V_UPRIGHT}]
-    cbz r0, vl_nour
-    {mov32('r1', HELD)}
-    ldrb r1, [r1]
-    cmp r1, #{NOKEY}
-    bne vl_nour
-    movs r0, #0
-    strb r0, [r4, #{V_UPRIGHT}]
-    {mov32('r0', PAGE)}
-    ldrb r0, [r0]
-    cbnz r0, vl_nour
-    {mov32('r0', METRO)}
-    ldrb r0, [r0]
-    cmp r0, #1
-    beq vl_stop
-    bl #{METROSTART:#x}
-    b vl_nour
-vl_stop:
-    bl #{METROSTOP:#x}
-vl_nour:
     @ Up+Down physically down (KEYS bits 0 and 1): SBARM is held at SBHOLD while both are down and counts down
     @ once both are up, so the release clicks the scanner queues are still swallowed by vkey. A press begins
     @ when both go down with SBARM run out (TR + UD_F bit 0, now() in UD_T). Held UDLONG ticks: S+ switches, once
@@ -157,6 +133,7 @@ vl_nosb:
     bl ledtick
     bl mxpoll
     bl trpoll
+    bl urpoll
     bl trtick
     @ once FADEQ timer ticks have gone by, the stored velocities (pads V_PADS, Ext, Kick, hat V_TILES)
     @ fall by one per VSTEP ticks (127 to 0 in FADE_MS; the ticks left over carry to the next step), and the hi-hat pedal

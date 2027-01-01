@@ -22,6 +22,7 @@ import it for the same helpers. Sections by heading, and the modules they test:
     # ---- 0.18      the velocity curve                                 forge/hits
     # ---- 0.15      the kit tile                                       forge/playview
     # ---- 0.19      power-on tempo, titles, the pedal chick             forge/metronome, titles, playview
+    # ---- 1.0RC2    Left + Down, Up + Right, on the stock key scanner   forge/keys, training_control
 
 The version in a heading is the build the section was written for.
 """
@@ -429,6 +430,16 @@ def key(m, typ, k, held):
     m.run(ENT['evlog'], regs={4: ev})
     assert len([c for c in m.calls if c[0] == 'handler']) == n + 1   # the idle timer routine still runs
     return bytes(m.mu.mem_read(ev, 2))
+def keys(m, *ks): m.mu.mem_write(B.KEYS, bytes([sum(1 << k for k in ks)]))   # the scanner's raw key bits
+def loop(m, n):
+    for _ in range(n):
+        m.run(ENT['vloop'])
+def pair(m, a, b, up=True):
+    """a pressed, b with it, both let go (up), as the scanner shows them: -> the two events as the page gets them"""
+    keys(m); loop(m, 1); keys(m, a); e0 = key(m, 0, a, a); loop(m, 1); keys(m, a, b); e1 = key(m, 2, b, a); loop(m, 1)
+    if up: letgo(m)
+    return e0, e1
+def letgo(m): keys(m); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
 def draw(m, entry='vdraw'):
     n = len(m.pushes)
     m.run(ENT[entry])
@@ -489,22 +500,21 @@ def on(m):
     return m
 # 10b. toggle
 m = on(M()); sample(m)
-check('view off: Left press passes', key(m, 0, LEFT, LEFT), bytes([0, LEFT]))
-check('Left+Down: swallowed', key(m, 2, DOWN, LEFT), bytes([2, 0xFF]))
-check('Left+Down: view on, redraw forced, gesture latched', (VS(m, 4), VS(m, 7), VS(m, 5)), (1, 1, 1))
-check('gesture: further events while held are swallowed', key(m, 3, LEFT, LEFT), bytes([3, 0xFF]))
-check('gesture: view still on', VS(m, 4), 1)
-m.mu.mem_write(B.HELD, bytes([5])); draw(m)
-check('gesture: latch over once no key is held', VS(m, 5), 0)
+check('view off: Left press passes, Down with it is swallowed', pair(m, LEFT, DOWN, up=False), (bytes([0, LEFT]), bytes([2, 0xFF])))
+check('Left+Down held: nothing switches yet, no latch', (VS(m, 4), VS(m, 5)), (0, 0))
+check('gesture: further events while held are swallowed', (key(m, 3, LEFT, LEFT), key(m, 1, LEFT, LEFT), key(m, 1, DOWN, LEFT)), (bytes([3, 0xFF]), bytes([1, 0xFF]), bytes([1, 0xFF])))
+keys(m, LEFT); loop(m, 1)
+check('gesture: one key up: still nothing, its events swallowed', (VS(m, 4), key(m, 1, LEFT, 5)), (0, bytes([1, 0xFF])))
+letgo(m)
+check('gesture: both up -> view on, redraw forced', (VS(m, 4), VS(m, 7)), (1, 1))
 check('view on: long-hold types pass untouched, view stays', (key(m, 3, RIGHT, RIGHT), VS(m, 4)), (bytes([3, RIGHT]), 1))
 check('view on: Right with Left held (type 2: the stock load cancel) passes, view stays', (key(m, 2, RIGHT, LEFT), VS(m, 4)), (bytes([2, RIGHT]), 1))
 check('view on: combination long hold (type 4) passes, view stays', (key(m, 4, DOWN, RIGHT), VS(m, 4)), (bytes([4, DOWN]), 1))
 m.mu.mem_write(B.HELD, b'\5')
 m.mu.mem_write(B.VS + 5, b'\0')
 check('view on: Up press is swallowed, the view stays (0.3G: only Left+Down closes it)', (key(m, 0, UP, UP), VS(m, 4)), (bytes([0, 0xFF]), 1))
-key(m, 0, LEFT, LEFT)
-check('view on: Left then Down turns it off and is swallowed', key(m, 2, DOWN, LEFT), bytes([2, 0xFF]))
-check('off: exit requested, latched while Left is held', (VS(m, 4), VS(m, 6), VS(m, 5)), (0, 1, 1))
+check('view on: Left then Down turns it off once both are up, Down is swallowed', (pair(m, LEFT, DOWN), VS(m, 4)), ((bytes([0, LEFT]), bytes([2, 0xFF])), 0))
+check('off: exit requested, nothing latched', (VS(m, 6), VS(m, 5)), (1, 0))
 check('off: once released the next event passes (no click follows a combination)', key(m, 1, LEFT, 5), bytes([1, LEFT]))
 check('off: latch cleared by the release', VS(m, 5), 0)
 m.mu.mem_write(B.FB, b'\xAA' * 3600)
@@ -515,10 +525,9 @@ mask = draw(m)
 check('exit: done once', (len(m.scrreq), mask), (1, 0))
 # toggle off with the same combo: Left's press passes (Left switches kits, 0.3F), the Down that follows toggles off
 m = on(M()); sample(m)
-key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, bytes([5])); draw(m)
-m.mu.mem_write(B.VS + 5, b'\0')
-check('combo off: Left press passes, view stays on', (key(m, 0, LEFT, LEFT), VS(m, 4)), (bytes([0, LEFT]), 1))
-check('combo off: Down with Left held is swallowed and turns the view off', (key(m, 2, DOWN, LEFT), VS(m, 4), VS(m, 6)), (bytes([2, 0xFF]), 0, 1))
+pair(m, LEFT, DOWN); draw(m)
+check('combo off: Left press passes, Down is swallowed, view stays on', (pair(m, LEFT, DOWN, up=False), VS(m, 4)), ((bytes([0, LEFT]), bytes([2, 0xFF])), 1))
+letgo(m); loop(m, B.EVERY); check('combo off: both up turns the view off, the home screen is asked for', (VS(m, 4), m.scrreq), (0, [(0, 0, 0)]))
 # Left and Right clicks switch kits with the view on (0.3F); Up and Down clicks move the level offset (0.3G)
 m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1')
 check('view on: Right click passes, view stays', (key(m, 1, RIGHT, 5), VS(m, 4)), (bytes([1, RIGHT]), 1))
@@ -531,7 +540,7 @@ m = on(M())
 check('Left released: Down passes, no toggle', (key(m, 2, DOWN, 5), VS(m, 4)), (bytes([2, DOWN]), 0))
 check('Right held: Down passes, no toggle', (key(m, 2, DOWN, RIGHT), VS(m, 4)), (bytes([2, DOWN]), 0))
 check('Left held, Down click (type 1) is not the combo', (key(m, 1, DOWN, LEFT), VS(m, 4)), (bytes([1, DOWN]), 0))
-m = on(M()); key(m, 2, DOWN, LEFT); m.flush_all()
+m = on(M()); pair(m, LEFT, DOWN); m.flush_all()
 check('toggle: the view on, nothing logged (0.3 to 0.9 logged V)', (VS(m, 4), [e for e in decode(m.sent) if e[1] != 'B']), (1, []))
 
 # 10c. velocity capture
@@ -676,18 +685,15 @@ for k in range(B.NINT):
 check(f'role: all {B.NINT} built-in samples read the role of their name (or the name)', bad, [])
 
 # main-loop hook (0.3D): the screen manager runs on every pass, the view after it on every EVERY-th pass
-def loop(m, n):
-    for _ in range(n):
-        m.run(ENT['vloop'])
 def cycle(m, k=1):                 # k full check periods, the view check on the last pass of each
     m.mu.mem_write(B.VS + 29, b'\0')
     loop(m, k * B.EVERY)
 m = on(M()); sample(m)
 m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
-key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5')
-p0 = len(m.pushes)
+pair(m, LEFT, DOWN)
+p0, n0 = len(m.pushes), len(m.mgr)
 cycle(m)
-check('loop: the manager runs every pass', len(m.mgr), B.EVERY + 1)
+check('loop: the manager runs every pass', len(m.mgr) - n0, B.EVERY)
 check('loop: Left+Down -> grid drawn and pushed within EVERY passes, without any stock screen command', (len(m.pushes) - p0, m.pushes[-1], px(m, 0, 0), px(m, 80, 30)), (1, 0x7FFF, 1, 1))
 grid_fb = fb(m)
 m.mgr_draw = (240 * 5 + 100, 0xAA)
@@ -697,7 +703,7 @@ check('loop: stock drawing in the manager is painted over after it, in the same 
 m.mgr_draw = None
 p0 = len(m.pushes); cycle(m)
 check('loop: nothing changed -> push with nothing dirty', (len(m.pushes) - p0, m.pushes[-1]), (1, 0))
-key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5')
+pair(m, LEFT, DOWN)
 cycle(m)
 check('loop: leaving the view clears and asks for the home screen within EVERY passes', (m.scrreq, fb(m) == bytes(3600)), ([(0, 0, 0)], True))
 p0 = len(m.pushes); m.mu.mem_write(B.FB, b'\x77' * 3600); cycle(m, 3)
@@ -770,19 +776,15 @@ before = fb(m)
 m.mu.mem_write(KIT + 0x7EC4, bytes([4])); m.mu.mem_write(KIT + 0x7EC6, b'TR808\0')
 check('kit switch: redrawn', (draw(m), fb(m) != before), (0x7FFF, True))
 
-# 0.3H bug: view turned off with Left still held when the exit was drawn -> the latch stayed set (only the
-# draw hook cleared it, and it stops running once the view is off) and the next Left+Down was swallowed
-m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1')
-key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT)
-cycle(m)                                       # exit drawn while Left is still held
-check('latch: view off, latched while Left is held', (VS(m, 4), VS(m, 5)), (0, 1))
+# the latch (training coming or going sets it, trview): the main loop clears it once no key is held, also with the view
+# off, when the draw hook does not run (0.3H); then keys work as ever
+m = on(M()); sample(m); m.mu.mem_write(B.VS + 5, b'\1'); m.mu.mem_write(B.HELD, bytes([LEFT])); loop(m, 1)
+check('latch: a key still held: events swallowed', (VS(m, 5), key(m, 0, LEFT, LEFT)), (1, bytes([0, 0xFF])))
 m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
 check('latch: released -> cleared by the main loop', VS(m, 5), 0)
-check('latch: the next Left press passes', key(m, 0, LEFT, LEFT), bytes([0, LEFT]))
-check('latch: ...and Left+Down turns the view on again', (key(m, 2, DOWN, LEFT), VS(m, 4)), (bytes([2, 0xFF]), 1))
-m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+check('latch: the next Left+Down turns the view on', (pair(m, LEFT, DOWN), VS(m, 4)), ((bytes([0, LEFT]), bytes([2, 0xFF])), 1))
 m.mu.mem_write(B.METRO, b'\1')
-check('latch: on, released -> cleared too, the next Up click steps the tempo', (key(m, 1, UP, 5), m.tempo), (bytes([1, 0xFF]), ['+']))
+check('latch: ...and the next Up click steps the tempo', (key(m, 1, UP, 5), m.tempo), (bytes([1, 0xFF]), ['+']))
 
 # no auto-return (0.3G): the view the user chose stays, on or off
 def tick(m, n=1):
@@ -886,7 +888,7 @@ check('start-up: both lines start at the label column (x 2..3)', (min(l1) in (2,
 check('start-up: values start at x 54 on both lines', (min(x for x in l1 if x >= 50), min(x for x in l2 if x >= 50)), (min(x for x in l1 if x >= 50), min(x for x in l1 if x >= 50)))
 check('start-up: value column aligned (first value pixel within x 54..57)', 54 <= min(x for x in l2 if x >= 50) <= 57, True)
 check('start-up: base line not wrapped (ends before x 240, nothing on the next text row)', (max(l1) < 240, rowink(m, 0x40, 4) == []), (True, True))
-check('start-up: patch line ends where 20 characters end (x < 54 + 160; 0.10A is the first with 20)', max(l2) < 54 + 160, True)
+check('start-up: patch line ends where its characters end, on the screen (21 of 8 px from x 54 is the longest so far, 1.0RC2)', max(l2) < 54 + 8 * len(B.PATCHNAME) <= 240, True)
 l3 = rowink(m, 0x58)
 check('start-up: Src label in the label column', min(l3) in (2, 3), True)
 check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x62', (min(x for x in l3 if x >= 40), max(l3) <= 238, rowink(m, 0x5C, 7)[-1] == max(l3), [y for y in range(0x58, 0x68) if px(m, 200, y) or px(m, 230, y)] and min(y for y in range(0x58, 0x68) for x in range(150, 239) if px(m, x, y)) >= 0x5C), (42, True, True, True))
@@ -943,38 +945,29 @@ check('combo: the two-key long hold (type 4) passes too', key(m, 4, LEFT, UP), b
 m.mu.mem_write(B.HELD, b'\5')
 check('combo: no Up click after it, so no tempo step', m.tempo, [])
 check('combo: grid back at the next draw on home', (draw(m), px(m, 0, 0)), (0x7FFF, 1))
-# 0.3M: Up+Right, our own shortcut (the stock has none: it arrives as type 2, the second key while the other is
-# held). Short: armed, swallowed; once both keys are up the main loop calls the metronome page's SWITCH routines
-# (start 0x166A0 when off, stop 0x15E1C when on) and logs U. Held (type 4): the stock metronome page.
-def ur(m, *evs):
-    out = [key(m, t, k, h) for t, k, h in evs]
-    return out
+# 0.3M: Up+Right, our own shortcut (the stock has none: it queues type 2, the second key while the other is held, and
+# nothing for a hold). Short: once both keys are up the main loop calls the metronome page's SWITCH routines (start
+# 0x166A0 when off, stop 0x15E1C when on). Held 1 s: the stock metronome page (1.0RC2, at the end of this file)
 for view in (1, 0):
     m = grid(); m.mu.mem_write(B.VS + 4, bytes([view])); m.mu.mem_write(B.METRO, b'\0')
     m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
-    got = ur(m, (2, RIGHT, UP))
-    loop(m, 1)
-    held = list(m.metro)
-    m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+    got = pair(m, UP, RIGHT, up=False)[1]; held = list(m.metro); letgo(m)
     check(f'up+right (view {view}): Right with Up held swallowed, nothing until both keys are up, then start',
-          (got, held, m.metro), ([bytes([2, 0xFF])], [], ['start']))
+          (got, held, m.metro), (bytes([2, 0xFF]), [], ['start']))
     m.mu.mem_write(B.METRO, b'\1')
-    got = ur(m, (2, UP, RIGHT)); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
-    check(f'up+right (view {view}): Up with Right held, metronome on -> stop', (got, m.metro), ([bytes([2, 0xFF])], ['start', 'stop']))
+    check(f'up+right (view {view}): Up with Right held, metronome on -> stop', (pair(m, RIGHT, UP)[1], m.metro), (bytes([2, 0xFF]), ['start', 'stop']))
 m = grid(); m.mu.mem_write(B.METRO, b'\0'); draw(m)
-got = ur(m, (2, RIGHT, UP), (4, RIGHT, UP)); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
-check('up+right held: type 4 opens the stock metronome page, no switch, grid cleared', (got, m.metro, fb(m) == bytes(3600), VS(m, 7)),
-      ([bytes([2, 0xFF]), bytes([4, 0xFF])], ['page'], True, 1))
-m = grid(); m.mu.mem_write(0x10002AA4, b'\1')
-check('up+right held while 0x10002AA4 is set (the Options entry refuses then): swallowed, no page', (key(m, 4, RIGHT, UP), m.metro), (bytes([4, 0xFF]), []))
+pair(m, UP, RIGHT, up=False); m.mu.mem_write(B.SECS, struct.pack('<I', rd(m.mu, B.SECS, '<I') + B.LKLONG // 2000)); loop(m, 1)
+got = list(m.metro), fb(m) == bytes(3600), VS(m, 7); letgo(m)
+check('up+right held 1 s: opens the stock metronome page, grid cleared, no switch after', (got, m.metro), ((['page'], True, 1), ['page']))
 m = grid(); m.mu.mem_write(B.PAGE, b'\5')
-check('up+right on another page: passes, nothing called', (key(m, 2, RIGHT, UP), m.metro), (bytes([2, RIGHT]), []))
-m = grid(); m.mu.mem_write(B.METRO, b'\0'); key(m, 2, RIGHT, UP); m.mu.mem_write(B.PAGE, b'\5'); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+check('up+right on another page: passes, nothing called', (pair(m, UP, RIGHT), m.metro), ((bytes([0, UP]), bytes([2, RIGHT])), []))
+m = grid(); m.mu.mem_write(B.METRO, b'\0'); pair(m, UP, RIGHT, up=False); m.mu.mem_write(B.PAGE, b'\5'); letgo(m)
 check('up+right: no switch if the page changed before the keys came up', m.metro, [])
 m = grid()
 check('other combos still pass (Left+Up, Down+Right)', (key(m, 2, UP, LEFT), key(m, 2, RIGHT, DOWN), m.metro), (bytes([2, UP]), bytes([2, RIGHT]), []))
 m = grid(); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
-ur(m, (0, UP, UP), (2, RIGHT, UP)); m.mu.mem_write(B.HELD, b'\5'); loop(m, 1)
+pair(m, UP, RIGHT)
 check('up+right: no tempo step around the combo (Up press, then Right)', (m.tempo, rd(m.mu, B.TEMPO), m.metro), ([], 120, ['stop']))
 m = grid(); m.mu.mem_write(B.METRO, b'\0'); draw(m)
 m.mu.mem_write(B.METRO, b'\1')
@@ -1509,7 +1502,6 @@ check('boost off: SARR mirrors the table', sarr(m), TABV)
 check('boost off: the scan reads the table value (0x27E62: r6 for channel r2; 0x27018: r1)', [scanread(m, 0x27E62, 0x27E6A, 2, ch, 6) for ch in (0, 7, 13)] + [scanread(m, 0x27018, 0x27020, 1, 5, 1)], [14, 28, 30, 24])
 # 0.3X: Up+Down is read from the scanner's raw key bits (B.KEYS, bit k = key k down), whatever HELD says and
 # whether or not the stock queues an event for it (on home it queued none: 0.3V never fired on the unit)
-def keys(m, *ks): m.mu.mem_write(B.KEYS, bytes([sum(1 << k for k in ks)]))
 def sbon(m): return m.mu.mem_read(B.SBON, 1)[0]
 def vc(m): return m.mu.mem_read(B.TR + B.VC, 1)[0]
 def combo(m, first, second, typ=2, held=None, event=True, hold=None):
@@ -1549,13 +1541,12 @@ combo(m, UP, DOWN, hold=B.UDLONG)   # S+ off
 check('boost: a long hold (type 4) of Up+Down is swallowed too', combo(m, UP, DOWN, typ=4)[:3], (bytes([4, 0xFF]), (0, 1), (0, 2)))
 # the unit's 0.3V log: 0x0102 (Down second) with HELD left at Left, 0x0002 (Up second) with HELD at Right; both keys
 # physically Up+Down must step the curve, never the view (V) or the metronome (U)
-nv, nu = VS(m, 4), VS(m, 32)
+nv, nu = VS(m, 4), list(m.metro)
 check('boost: log sequence 0x0102 with a stale HELD (Left): the curve (0.18), not the view', combo(m, UP, DOWN, held=LEFT)[:3] + (VS(m, 4),), (bytes([2, 0xFF]), (0, 2), (0, 3), nv))
-check('boost: log sequence 0x0002 with a stale HELD (Right): the curve, not the metronome', combo(m, DOWN, UP, held=RIGHT)[:3] + (VS(m, 32),), (bytes([2, 0xFF]), (0, 3), (0, 4), nu))
+check('boost: log sequence 0x0002 with a stale HELD (Right): the curve, not the metronome', combo(m, DOWN, UP, held=RIGHT)[:3] + (m.metro,), (bytes([2, 0xFF]), (0, 3), (0, 4), nu))
 check('boost: no event at all (Up/Down not held keys on the page): still read from the key bits (0.18: the curve wraps to Linear)', combo(m, UP, DOWN, event=False)[1:3], ((0, 4), (0, 0)))
 combo(m, UP, DOWN, event=False, hold=B.UDLONG); keys(m)   # S+ back on for the kit-switch checks
-check('boost: Down+Right (the stock Save, type 4) passes untouched; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
-m.mu.mem_write(B.HELD, bytes([5])); m.mu.mem_write(B.VS + 32, b'\0'); loop(m, 1)
+check('boost: Down+Right (the stock Save, type 4) passes untouched; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), pair(m, UP, RIGHT)[1], m.metro), (bytes([4, DOWN]), bytes([2, 0xFF]), nu + ['start']))
 # a kit switch: the stock writes the new kit's values into the table; the boost stays on and follows them
 settab(m, [16] * 17); loop(m, 1)
 check('boost: a new kit\'s values (level 2) boosted to level 5, the boost still on', (sarr(m), m.mu.mem_read(B.SBON, 1)[0]), ([22] * 17, 1))
@@ -1895,8 +1886,8 @@ m.mu.mem_write(B.FIELD, b'\4'); m.run(B.HOMELR); SH = struct.unpack('<II', m.mu.
 check('kit lock (0.4): stock home screen, the sample field: Left / Right pass (not a kit change)', [kitkey(m, k, 4, SH)[0] for k in (RIGHT, LEFT)], [bytes([1, RIGHT]), bytes([1, LEFT])])
 check('kit lock (0.4): a Left / Right press (type 0) passes; other pages\' handlers pass', (kitkey(m, LEFT, 0, KH, typ=0)[0], (m.mu.mem_write(B.PAGE, b'\3'), kitkey(m, RIGHT, 2, NOH)[0])[1]), (bytes([0, LEFT]), bytes([1, RIGHT])))
 m = locked()
-check('kit lock (0.4): Down+Right (Save, type 4) passes; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), key(m, 2, RIGHT, UP)), (bytes([4, DOWN]), bytes([2, 0xFF])))
-m.mu.mem_write(B.HELD, b'\5'); m.mu.mem_write(B.VS + 32, b'\0'); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 100))
+check('kit lock (0.4): Down+Right (Save, type 4) passes; Up+Right still the metronome', (key(m, 4, DOWN, RIGHT), pair(m, UP, RIGHT)[1], m.metro), (bytes([4, DOWN]), bytes([2, 0xFF]), ['start']))
+m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 100))
 check('kit lock (0.4): Up click with the metronome on still steps the tempo', (key(m, 1, UP, 5), rd(m.mu, B.TEMPO)), (bytes([1, 0xFF]), 101))
 t0 = tnow(m); keys(m, UP, DOWN); loop(m, 1); at(m, t0 + B.UDLONG); loop(m, 1); keys(m); loop(m, B.SBHOLD + 1)
 check('kit lock (0.4): Up+Down (0.18: held 1 s) still switches the boost, the lock stays', (sbon(m), lk(m)), (1, 1))
@@ -2494,7 +2485,7 @@ m.mu.mem_write(KIT + 0x7EC4, bytes([11])); m.mu.mem_write(KIT + 8, b'\2'); loop(
 check('0.6 events: the @LOCK start-up kit: kit 12, then locked', evs(m), [(1, 12), (2, 1)])
 # the S+ hotkey (Up+Down) and the grid hotkey (Left+Down) as event sources
 m = mxm(view=0); combo(m, UP, DOWN, hold=B.UDLONG); loop(m, 2)
-key(m, 0, LEFT, LEFT); key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5'); loop(m, 2)
+pair(m, LEFT, DOWN); loop(m, 2)
 check('0.6 events: S+ by Up+Down (0.18: held 1 s), the grid by Left+Down', evs(m), [(3, 1), (4, 1)])
 m.mu.mem_write(B.MXRR, struct.pack('<H', (rd(m.mu, B.MXRW) + 2) & 511)); m.mu.mem_write(B.LOCK, b'\3'); loop(m, 2)
 check('0.6 events: the reply ring nearly full: the event waits (not lost)', rd(m.mu, B.MXEVL + 4), 0)
@@ -3142,54 +3133,47 @@ check('0.9 the command bytes and event', (B.C_TLIST, B.C_TSTART, B.C_TSTOP, B.C_
 X10 = B.X10
 def xb(m, off, f='<B'): return rd(m.mu, X10 + off, f)
 RAWK = 0x10009E80                  # the raw key byte the stock scanner reads (through KEYPTR)
-KQ = []                            # the scanner's key changes (old KEYS, new), for kev's model of the stock events
 def keystub(uc):                   # 0x149A0, as far as it matters here: KEYS = the byte *KEYPTR points at
-    p = rd(uc, B.KEYPTR, '<I'); new = uc.mem_read(p, 1)[0]; old = rd(uc, B.KEYS, '<B')
-    if new != old: KQ.append((old, new))
-    uc.mem_write(B.KEYS, bytes([new]))
-def sx(m):
-    """SysEx on a test unit (as mxm), and the stock key scanner (stubbed) reading RAWK"""
-    stubs(m, (B.USBPARSE, B.DINPARSE, B.KITLINE, B.SENSDRAW, B.MSEND, B.GSAVE, B.KITSEL, 0x2918E, 0x2A198, 0x29428, 0x29488, B.KEYSCAN),
+    uc.mem_write(B.KEYS, bytes(uc.mem_read(rd(uc, B.KEYPTR, '<I'), 1)))
+def sx(m, real=False):
+    """SysEx on a test unit (as mxm), and the stock key scanner reading RAWK: stubbed, or the real one with its events"""
+    stubs(m, (B.USBPARSE, B.DINPARSE, B.KITLINE, B.SENSDRAW, B.MSEND, B.GSAVE, B.KITSEL, 0x2918E, 0x2A198, 0x29428, 0x29488) + (() if real else (B.KEYSCAN,)),
           {B.USBPARSE: usbparse_eat, B.DINPARSE: dinparse_eat, B.KEYSCAN: keystub})
     m.mu.mem_write(B.DINRING, struct.pack('<I', DINS)); m.mu.mem_write(DINS, bytes(0x20))
     m.mu.mem_write(DINS + 0x1C, struct.pack('<I', 0x10009D00))
     m.mu.mem_write(B.KEYPTR, struct.pack('<I', RAWK)); m.mu.mem_write(RAWK, b'\0')
+    if real: realkeys(m); m.mu.mem_map(0xE000E000, 0x1000); stubs(m, (B.QUEUE,))   # the interrupt controller, which opening Options writes
     loop(m, 1); m.flush_all(); del m.sent[:]
     m.usbw = 0
     return m
-def kpass(m): m.run(ENT['keyscan']); loop(m, 1); del KQ[:]
-def kev(m):
-    """0.10A: a key pass with a model of the stock's key events (0x14856 press, 0x14912 release): in one scan the
-    keys go in bit order (Up, Down, Right, Left); a press with no key held is type 0 and makes it HELD, a press
-    with one held is type 2; a release is a click (type 1) unless a second key came, and clears HELD. The events
-    are dispatched after the scan, with HELD as it is then (as the stock's main loop does), through evlog."""
-    del KQ[:]; m.run(ENT['keyscan']); evs = []
-    for old, new in KQ:
-        held = rd(m.mu, B.HELD, '<B')
-        for k in range(4):
-            if new >> k & 1 and not old >> k & 1:
-                if held == 5: held = k; evs.append((0, k)); m.combo = False
-                else: evs.append((2, k)); m.combo = True
-        for k in range(4):
-            if old >> k & 1 and not new >> k & 1:
-                if not getattr(m, 'combo', False): evs.append((1, k))
-                if k == held or not new: held = 5
-        if not new: m.combo = False
-        m.mu.mem_write(B.HELD, bytes([held]))
-        if getattr(m, 'kev4', False):   # 0.13: a two-key combination held 1.2 s (0x3C ticks of 20 ms) queues type 4 once
-            if not m.combo or bin(new).count('1') != 2: m.c4 = None
-            elif getattr(m, 'c4', None) is None: m.c4 = [tnow(m), [k for k in range(4) if new >> k & 1 and k != held][0], False]
-    c4 = getattr(m, 'c4', None)
-    if c4 and not c4[2] and tnow(m) - c4[0] >= 2 * 0x3C * 20:      # tnow counts 0.5 ms
-        evs.append((4, c4[1])); c4[2] = True
-    del KQ[:]
-    for typ, k in evs:
-        m.mu.mem_write(0x10009400, bytes([typ, k, 0, 0, 0, 0, 0, 0])); m.run(ENT['evlog'], regs={4: 0x10009400})
-        ev = m.mu.mem_read(0x10009400, 2)
-        if getattr(m, 'kev4', False) and ev[1] != 0xFF and ev[0] == 1 and m.mu.mem_read(B.PAGE, 1)[0] == 2:
-            m.run(rd(m.mu, 0x100029C4 + (0x30, 0x34, 0x20, 0x24)[ev[1]], '<I'))   # 0.13: the metronome page's handlers, as 0x14D40 calls them
+def kpass(m): m.run(ENT['keyscan']); loop(m, 1)
+# The stock's key scanner (0x14F1E) and dispatcher (0x14D40) for real, on the stock's initialised data. No model of their
+# events: one written here queued a long hold (type 4) for every pair of keys, and the stock does so for two pairs only
+def stockdata():                   # the initialised data as start-up unpacks it (0xA120: source, destination, length)
+    mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB); mu.mem_map(0, 0x40000); mu.mem_write(B.BASE, app); mu.mem_map(0x10000000, 0x10000)
+    for r_, v_ in zip(REGS, (0x36E04, 0x10000000, 0xEAC)): mu.reg_write(r_, v_)
+    mu.reg_write(UC_ARM_REG_SP, 0x1000FE00); mu.reg_write(UC_ARM_REG_LR, STOP | 1); mu.emu_start(0xA120 | 1, STOP)
+    return bytes(mu.mem_read(0x10000000, 0xEAC))
+SDATA = stockdata()
+SLOTS_ = {0x20: 'Right', 0x24: 'Left', 0x30: 'Up', 0x34: 'Down', 0x38: 'Up+Left', 0x3C: 'Down+Right', 0x40: 'cancel'}
+HST = 0x10009700                   # a stub per handler slot of the page table
+def realkeys(m, handlers=True):
+    """The scanner set up as the stock does, reading RAWK; the page's handlers recorded in m.acts"""
+    m.mu.mem_write(0x1000018C, SDATA[0x18C:0x19C]); m.mu.mem_write(0x100001A4, SDATA[0x1A4:0x1C8]); m.mu.mem_write(RAWK, b'\0')
+    m.run(0x146AA, regs={0: RAWK}); m.mu.mem_write(0x1000281C + 0x180, bytes(4)); m.acts = []
+    if handlers:
+        def h(uc, a, sz, _): m.acts.append(SLOTS_[(a - HST) // 4 + 0x20]); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        for off in SLOTS_:
+            m.mu.hook_add(UC_HOOK_CODE, h, begin=HST + 4 * (off - 0x20), end=HST + 4 * (off - 0x20))
+            m.mu.mem_write(B.PAGEST + off, struct.pack('<I', HST + 4 * (off - 0x20) | 1))
+    return m
+def scanpass(m, draw_=False):      # one pass of the main loop as far as keys go: the scanner (its 20 ms up), the dispatcher, vloop
+    m.mu.mem_write(0x1000019C, struct.pack('<I', 0x14)); m.run(0x14F1E); m.run(0x14D40)
+    if draw_: m.mu.mem_write(B.VS + 29, bytes([B.EVERY - 1]))   # the pass that checks the view
     loop(m, 1)
-def kevm(m): m.kev4 = True; kev(m)
+def kreal(m):                      # the same for the runner's clock: the scanner looks every 20 ms
+    t = tnow(m); m.mu.mem_write(0x1000019C, struct.pack('<I', rd(m.mu, 0x1000019C, '<I') + (t - getattr(m, 'kt', t)) // 2)); m.kt = t
+    m.run(0x14F1E); m.run(0x14D40); loop(m, 1)
 def kset(m, how, *ks):
     v = sum(1 << k for k in ks)
     if how == 'raw': m.mu.mem_write(RAWK, bytes([v]))
@@ -3378,16 +3362,17 @@ class Emu:
                 at(s.m, end); s.keys(s.m); s.pull(); return
             s.pull()
     def close(s): pass
-def scen(name=None, text=None, upto=None, every=40, lessons=None, starter=False, **emu):
+def scen(name=None, text=None, upto=None, every=40, lessons=None, starter=False, real=False, **emu):
     """A scenario from scenarios/ (its steps before the line `upto`) or a text, on a fresh emulated unit with two
     lessons on its card; lessons/ for play holds GOOD. starter: the card holds the starter lessons of lessons/, as
-    the unit's KITS/TRAIN does, and play reads them. -> (failures, the report lines, the screenshots folder)"""
+    the unit's KITS/TRAIN does, and play reads them. real: keys through the stock's scanner and dispatcher. -> (failures, the report lines, the screenshots folder)"""
     steps, restore = spadtest.parse(text if text is not None else open(os.path.join(spadtest.SCENARIOS, name + '.txt')).read())
     if upto:
         steps = steps[:[' '.join(w) for _, w in steps].index(upto)]
     if starter:
         lessons = {fn.split('.')[0]: open(os.path.join(LDIR, fn), 'rb').read() for fn in LFILES}
-    em = Emu(hm(sx(trm(lessons or {'B1': GOOD, 'B2': GOOD}))), every=every, **emu)
+    if real: emu['keys'] = kreal
+    em = Emu(hm(sx(trm(lessons or {'B1': GOOD, 'B2': GOOD}), real)), every=every, **emu)
     out, d = [], tempfile.mkdtemp()
     open(os.path.join(d, '01ROCK.TXT'), 'wb').write(GOOD)
     fails = spadtest.Runner(C.Unit(em), shots=os.path.join(d, 'shots'), lessons=LDIR if starter else d, out=out.append).run(steps, restore, name or 'text')
@@ -3413,18 +3398,19 @@ check('0.17 runner: notes: set notes 1/4, lesson 12 runs at 4 steps a bar over 2
       (fails, out[-1].split(',')[0], any('notes' in o and 'put back' in o for o in out)), (0, 'notes: PASS', True))
 fails, out, d = scen('free', starter=True, **J)
 check('0.10 runner: free: hits, a screenshot, then beat (synced to the run) for one bar of quarters', (fails, note(out, 12).split(',')[0]), (0, 'hits 4'))
-fails, out, d = scen('hotkeys', every=2, keys=kev)
-check('0.10A runner: hotkeys whole, the stock key events modelled (kev): Up+Down short steps the curve round (0.18), held S+ on and off, the mirror, the lock, and the play view by '
-      'left>down, each on and off again', (fails, out[-1]), (0, 'hotkeys: PASS, 36 steps passed, 0 failed'))
+M.realmp = True; fails, out, d = scen('hotkeys', every=2, real=True); M.realmp = False
+check('0.10A runner: hotkeys whole, on the stock key scanner: Up+Down short steps the curve round (0.18), held S+ on and off, the mirror, the lock; 1.0RC2: '
+      'the play view in each key order, training in and out with the view on, the metronome, its page and back home', (fails, out[-1] if not fails else [o for o in out if 'FAIL' in o]),
+      (0, 'hotkeys: PASS, %d steps passed, 0 failed' % len(spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'hotkeys.txt')).read())[0])))
 fails, out, d = scen('chick', **J)
 check('0.19 runner: chick whole: counted once as the chick, not on pad 8 or Ext 2, a screenshot', (fails, out[-1].split(',')[0], [f for f in os.listdir(d) if f.startswith('chick')]), (0, 'chick: PASS', ['chick.png']))
 fails, out, d = scen('ext1', **J)
 check('0.18 runner: ext1 whole: a head hit, a rim hit, a bar of rimshots, each counted, three screenshots', (fails, out[-1].split(',')[0], sorted(f for f in os.listdir(d) if f.startswith('ext1'))),
       (0, 'ext1: PASS', ['ext1-head.png', 'ext1-rim.png', 'ext1-rimshot.png']))
-fails, out, d = scen(text='set grid off\npress left+down\nexpect grid == on within 500\n', every=2, keys=kev)
-check('0.10A runner: Left + Down set in one scan reach the stock Down first: no play view (as on the unit)', fails, 1)
-fails, out, d = scen('training-menu', every=2, keys=kev)
-check('0.10A runner: training menu whole (kev): the list, Down / Up, the mode screen, GUIDED started, stopped', (fails, out[-1]),
+fails, out, d = scen(text='set grid off\npress left+down\nexpect grid == on within 500\n', every=2, real=True)
+check('1.0RC2 runner: Left + Down set in one scan switch the play view too (read from the raw keys; to 1.0RC the stock took Down first: no view)', fails, 0)
+fails, out, d = scen('training-menu', every=2, real=True)
+check('0.10A runner: training menu whole: the list, Down / Up, the mode screen, GUIDED started, stopped', (fails, out[-1]),
       (0, 'training-menu: PASS, 24 steps passed, 0 failed'))
 fails, out, d = scen('solo', **J)
 check('0.10A runner: solo: 468 hits in 34 s at 132 BPM sent on schedule, every one answered and counted, every used location hit, '
@@ -3850,9 +3836,9 @@ check('0.13 menu: entering the page again with the cursor on our item: back on S
 M.legacy = (1, 0, 1, 0)
 
 M.realmp = True; M.legacy = None
-fails, out, d = scen('metro-menu', every=2, keys=kevm)
+fails, out, d = scen('metro-menu', every=2, real=True)
 M.realmp = False; M.legacy = (1, 0, 1, 0)
-check('0.13 runner: metro-menu whole (the stock key events modelled): Up+Right held opens the menu, Down to each of our '
+check('0.13 runner: metro-menu whole, on the stock key scanner: Up+Right held opens the menu, Down to each of our '
       'items, Right / Left step them and the globals follow, clamped; all put back', (fails, out[-1]), (0, 'metro-menu: PASS, %d steps passed, 0 failed' % (len(spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'metro-menu.txt')).read())[0]))))
 # ---- 0.18: the velocity curve (0.14 to 0.17: full level, the third state of Up+Down) ---------------------------------
 def setcurve(m, n): m.mu.mem_write(B.TR + B.VC, bytes([n]))
@@ -4345,6 +4331,143 @@ m = kit19(TODAY | {7: 'SNR', 10: 'CRS', 2: 'HHC'}); m.mu.mem_write(B.VS + 8, byt
 check('0.19 chick: the tiles follow the roles: a hi-hat sample on pad 3 without HAT mode shows it, a snare on pad 8 and a crash on Ext 2 do not', (list(m.mu.mem_read(B.VS + 8, 8)), m.mu.mem_read(B.TR + B.EXTV + 1, 1)[0]), ([0, 0, 74, 0, 0, 0, 0, 0], 0))
 m = kit19(TODAY, HATS); m.mu.mem_write(B.VS + 8, bytes(8)); hathit(m, 7, 16, v=60, t=20000); chickless = VS(m, 15); m = kit19(TODAY, HATS); m.mu.mem_write(B.VS + 8, bytes(8)); hathit(m, 11, 16, v=60, t=20000)
 check('0.19 the foot splash (input 16 from the pedal\'s slot 11) shows on no pad, as before', list(m.mu.mem_read(B.VS + 8, 8)), [0] * 8)
+
+# ---- 1.0RC2: Left + Down and Up + Right, short and held -----------------------------------------------------------------
+# on the stock's own key scanner and dispatcher (realkeys)
+def stockev(a, b):                 # the events the stock queues for a then b held 1.6 s: [(type, key)]
+    m = realkeys(M()); q = 0x1000281C; out = []; n = 0
+    for k in range(100):
+        m.mu.mem_write(RAWK, bytes([0 if k > 85 else 0 if k < 2 else 1 << a if k < 5 else 1 << a | 1 << b]))
+        m.mu.mem_write(0x1000019C, struct.pack('<I', 0x14)); m.run(0x14F1E)
+        while n != rd(m.mu, q + 0x180): out.append(tuple(m.mu.mem_read(q + 12 * n, 2))); n = n + 1 & 31
+    return out
+check('1.0RC2 stock: a long hold (type 4) is queued for Up+Left and Down+Right only; Up+Right, Left+Down, Left+Right and '
+      'Up+Down give one type 2 and nothing more, held or let go',
+      {(a, b): stockev(a, b) for a in range(4) for b in range(4) if a != b},
+      {(a, b): [(4 if {a, b} in ({UP, LEFT}, {DOWN, RIGHT}) else 2, b)] for a in range(4) for b in range(4) if a != b})
+
+def gesture(first, second, hold, lag=60, rel='both', gap=60, view=1, metro=0, lock=0, prep=None, m=None, before=None):
+    """`first` down, `second` `lag` ms later (0: in one scan), both down for `hold` ms, then let go: rel 'both', 'first' or
+    'second' up first, the other `gap` ms later; 0.4 s more. A pass every 20 ms. -> m and what happened: [(ms since both
+    were down, what)], what: 'view' and its new state, 'mode' and the training mode, the metronome's calls, tempo steps,
+    the page's handlers, 'screen' when the picture changed"""
+    if m is None:
+        m = trm(metro=metro); m.mu.mem_write(B.VS + 4, bytes([view])); realkeys(m)
+        if lock: m.mu.mem_write(B.LOCK, bytes([3, 0]) + struct.pack('<H', B.LKMAGIC))
+        if prep: prep(m)
+        for _ in range(12): scanpass(m)
+        at(m, 20000 + 2000)
+    scanpass(m, True); t0 = tnow(m) + 40 + 2 * lag
+    up = {'both': (hold, hold), 'first': (hold, hold + gap), 'second': (hold + gap, hold)}[rel]   # when first, second are up
+    log_ = []; state = lambda: (VS(m, 4), trmode(m), len(m.metro), len(m.tempo), len(m.acts), fb(m))
+    was = state()
+    for ms in range(-lag - 20, max(up) + 400, 20):
+        ks = (-lag <= ms < up[0]) << first | (0 <= ms < up[1]) << second
+        m.mu.mem_write(RAWK, bytes([ks])); at(m, t0 + 2 * ms); scanpass(m, True)
+        now_ = state()
+        if now_[0] != was[0]: log_.append((ms, 'view', now_[0]))
+        if now_[1] != was[1]: log_.append((ms, 'mode', now_[1]))
+        log_ += [(ms, a) for a in m.metro[was[2]:] + m.tempo[was[3]:] + m.acts[was[4]:]]
+        if now_[5] != was[5] and view: log_.append((ms, 'screen'))
+        was = now_
+    return m, log_
+def what(ev): return [e for e in ev if e[1] != 'screen']
+def quiet(ev, until): return not [e for e in ev if e[0] < until]                # nothing at all seen before `until`
+ORDERS = [(0, 1, 60), (1, 0, 60), (0, 1, 0)]                                   # first then second, the other way, in one scan
+RELS = [('both', 0), ('first', 60), ('second', 60), ('first', 700), ('second', 700)]
+def every_way(pair, hold, want, **kw):
+    """The gesture in each key order and each way of letting go; -> the cases that did not give want(the ms both were up)"""
+    bad = []
+    for a, b, lag in ORDERS:
+        for rel, gap in RELS:
+            m, ev = gesture(pair[a], pair[b], hold, lag, rel, gap, **kw)
+            w = want(hold + gap)
+            if what(ev) != w or not quiet(ev, w[0][0] if w else 1 << 30): bad.append(((a, b, lag), rel, gap, ev[:6], w))
+    return bad[:3]
+for view in (1, 0):
+    for metro_ in (0, 1):
+        kw = dict(view=view, metro=metro_)
+        say = f'view {"on" if view else "off"}, metronome {"on" if metro_ else "off"}'
+        for hold in (200, 980):
+            check(f'1.0RC2 Left + Down {hold} ms ({say}), 3 key orders x 5 ways to let go: the play view switches once, when both are '
+                  'up; no training, kit change or tempo step', every_way((LEFT, DOWN), hold, lambda up: [(up, 'view', 1 - view)], **kw), [])
+            check(f'1.0RC2 Up + Right {hold} ms ({say}), the same ways: the metronome switches once, when both are up; no page, no tempo step',
+                  every_way((UP, RIGHT), hold, lambda up: [(up, 'stop' if metro_ else 'start')], **kw), [])
+        for hold in (1020, 3000):
+            check(f'1.0RC2 Left + Down held {hold} ms ({say}): training at 1 s, nothing seen before, the view never off',
+                  every_way((LEFT, DOWN), hold, lambda up: ([] if view else [(1000, 'view', 1)]) + [(1000, 'mode', 1)], **kw), [])
+            check(f'1.0RC2 Up + Right held {hold} ms ({say}): the metronome page at 1 s, nothing seen before, no switch or tempo step after',
+                  every_way((UP, RIGHT), hold, lambda up: [(1000, 'page')], **kw), [])
+for pair, short, held in (((LEFT, DOWN), (200, 'view', 0), (1000, 'mode', 1)), ((UP, RIGHT), (200, 'start'), (1000, 'page'))):
+    nm_ = 'Left + Down' if DOWN in pair else 'Up + Right'
+    check(f'1.0RC2 {nm_} with the kit lock on: short and held as without it, the lock left on',
+          [(what(ev), m.mu.mem_read(B.LOCK, 1)[0] & 1) for m, ev in (gesture(*pair, 200, lock=1), gesture(*pair, 1500, lock=1))], [([short], 1), ([held], 1)])
+def raw(m, steps, end):
+    """Raw key bits from each time on ({ms: bits}), a pass every 20 ms to `end` -> [(ms, what)] as gesture, without the screen"""
+    t0 = tnow(m) + 40; out = []; state = lambda: (VS(m, 4), trmode(m), len(m.metro), len(m.tempo), len(m.acts)); was = state()
+    for ms in range(0, end, 20):
+        if ms in steps: m.mu.mem_write(RAWK, bytes([steps[ms]]))
+        at(m, t0 + 2 * ms); scanpass(m, True); now_ = state()
+        out += [(ms, k, now_[i]) for i, k in ((0, 'view'), (1, 'mode')) if now_[i] != was[i]]
+        out += [(ms, a) for a in m.metro[was[2]:] + m.tempo[was[3]:] + m.acts[was[4]:]]
+        was = now_
+    return out
+def notempo(ev): return [e for e in ev if e[1] not in '+-']   # leaving training puts the tempo back through the stock's steps
+LD, UR = 1 << LEFT | 1 << DOWN, 1 << UP | 1 << RIGHT
+def rm(view=1, metro=0, passes=3):
+    m = trm(metro=metro); m.mu.mem_write(B.VS + 4, bytes([view])); realkeys(m)
+    for _ in range(passes): scanpass(m)
+    return m
+res = []
+for bits in (LD, UR):                                  # down since before the first pass after power-on
+    m = trm(); m.mu.mem_write(TR, bytes(4)); realkeys(m); m.mu.mem_write(RAWK, bytes([bits])); m.mu.mem_write(B.KEYS, bytes(1))
+    res.append((raw(m, {0: bits, 3000: 0}, 3400), raw(m, {100: bits, 300: 0}, 800)))
+check('1.0RC2 power-on: Left + Down or Up + Right held since then does nothing, held or let go; the next press works',
+      res, [([], [(300, 'view', 0)]), ([], [(300, 'start')])])
+m = rm(); a = raw(m, {100: LD, 600: 1 << LEFT, 620: LD, 1400: 0}, 1800); m = rm(); b = raw(m, {100: LD, 600: 1 << LEFT, 620: LD, 1800: 0}, 2200)
+m = rm(); c = raw(m, {100: UR, 600: 1 << UP, 620: UR, 1400: 0}, 1800); m = rm(); d_ = raw(m, {100: UR, 600: 1 << UP, 620: UR, 1800: 0}, 2200)
+check('1.0RC2 a key that lets go for one scan: still one press, its second starts again, one result', (a, b, c, d_),
+      ([(1400, 'view', 0)], [(1620, 'mode', 1)], [(1400, 'start')], [(1620, 'page')]))
+m = rm(); a = raw(m, {100: LD, 300: LD | 1 << UP, 500: LD, 2500: 0}, 2900); m = rm(); b = raw(m, {100: UR, 300: UR | 1 << LEFT, 500: UR, 2500: 0}, 2900)
+check('1.0RC2 a third key down in the press cancels it: no view switch, training, page or metronome, then or later', (a, b), ([], []))
+m = rm(); a = raw(m, {100: 1 << UP | 1 << DOWN | 1 << LEFT, 300: LD, 500: 0}, 900)
+check('1.0RC2 Left + Down left over from three keys is no press', a, [])
+m = rm(); a = notempo(raw(m, {100: LD, 200: 0, 300: LD, 400: 0, 500: UR, 600: 0, 700: LD, 1800: 0, 1900: LD, 3000: 0}, 3400))
+check('1.0RC2 presses 100 ms apart, each with its own result: view off, on, metronome, training in, out with the view on; the tempo as it was', (a, rd(m.mu, B.TEMPO)),
+      ([(200, 'view', 0), (400, 'view', 1), (600, 'start'), (1700, 'mode', 1), (2900, 'mode', 0)], 96))
+# other pages: as before, but on release
+def paged(page, **kw):
+    m = rm(**kw); m.mu.mem_write(B.PAGE, bytes([page])); return m
+m = paged(5); a = raw(m, {100: 1 << LEFT, 160: LD, 400: 0}, 800); m = paged(5); b = raw(m, {100: 1 << DOWN, 160: LD, 400: 0}, 800)
+check('1.0RC2 off home: Left then Down switches the view (on release), Down then Left does not, as before', (a, b), ([(400, 'view', 0)], []))
+m = paged(5); a = raw(m, {100: UR, 400: 0, 600: UR, 2600: 0}, 3000)
+m = paged(5); t0 = tnow(m); raw(m, {100: UR}, 200); m.mu.mem_write(B.PAGE, b'\0'); b = raw(m, {1500: 0}, 1900)
+m = rm(); raw(m, {100: UR}, 200); m.mu.mem_write(B.PAGE, b'\5'); c = raw(m, {1500: 0}, 1900)
+check('1.0RC2 off home: Up + Right does nothing, short or held; nor when the page changes during the press', (a, b, c), ([], [], []))
+# the training screens and a run
+def intrain(mode):
+    m = rm(); gesture(LEFT, DOWN, 1100, m=m); assert trmode(m) == 1
+    if mode == 4:
+        key(m, 1, RIGHT, 5); key(m, 1, UP, 5); key(m, 1, RIGHT, 5); assert trmode(m) == 4, trmode(m)
+    loop(m, 2); m.mu.mem_write(B.METRO, bytes([mode == 4])); m.metro.clear(); return m
+got = [notempo(raw(intrain(1), st, 2600)) for st in ({100: LD, 300: 0}, {100: UR, 300: 0}, {100: UR, 2100: 0}, {100: LD, 2100: 0})]
+check('1.0RC2 on a training screen: Left + Down short and Up + Right do nothing; Left + Down held leaves, the view on', got, [[], [], [], [(1100, 'mode', 0)]])
+got = [[e for e in raw(intrain(4), st, 2600) if e[1] in ('view', 'mode', 'page', 'start', 'stop', 'Left', 'Down')] for st in ({100: LD, 300: 0}, {100: UR, 300: 0}, {100: UR, 2100: 0}, {100: LD, 2100: 0})]
+check('1.0RC2 while a lesson runs, as before: Left + Down short nothing, Up + Right switches the metronome on release however long '
+      'it was held, no page; Left + Down held leaves', (got[:3], got[3][0]), ([[], [(300, 'stop')], [(2100, 'stop')]], (1100, 'mode', 0)))
+# a kit loading
+m = rm(); m.mu.mem_write(B.LDBUSY, b'\1'); a = raw(m, {100: UR, 2100: 0}, 2500)
+check('1.0RC2 Up + Right held while the stock loads (0x10002AA4): no page, and the metronome left alone on release', a, [])
+# the stock's page for real, and the way home by keys (Up + Left held, twice), the stock's handlers
+M.realmp = True
+m = rm(); M.realmp = False; m.realmp = True; m.mu.mem_map(0xE000E000, 0x1000); stubs(m, (B.QUEUE, B.SCRREQ))
+pages = []
+def page(m): return m.mu.mem_read(B.PAGE, 1)[0]
+raw(m, {100: UR, 1000: UR}, 1080); pages.append(page(m)); raw(m, {20: UR}, 60); pages.append(page(m)); raw(m, {500: 0}, 900); pages.append(page(m))
+for _ in range(2): raw(m, {100: 1 << UP | 1 << LEFT, 1700: 0}, 2000); pages.append(page(m))
+check('1.0RC2 the stock metronome page (2) at 1 s, still there after; Up + Left held opens Options (1), again home (0); no metronome switch, tempo step or kit change',
+      (pages, m.metro, m.tempo, VS(m, 4)), ([0, 2, 2, 1, 0], [], [], 1))
+draw(m); check('1.0RC2 ...and the play view is drawn again at home', (px(m, 0, 0), fb(m) != bytes(3600)), (1, True))
 
 
 def writepng(m, path):

@@ -40,13 +40,13 @@ MBEAT = SARR + 31         # the beat in the bar (0-based, taken mod the bar's be
 VS = 0x1000FE80           # play view state, 48 bytes
 VMAGIC = 0x34574956       # 'VIW4'
 V_ON = 4                  # 0 the view is off, 1 on, 2 waiting for the home screen's first draw (or 3 SECS steps) to come on
-V_LATCH = 5               # set by a toggle: key events are swallowed until every key is up
+V_LATCH = 5               # set as training comes and goes: key events are swallowed until every key is up
 V_LEAVE = 6               # the view was switched off: the screen to be cleared and the home screen asked for
 V_REDRAW = 7              # to be drawn whether or not the signature changed
 V_PADS = 8                # the pads' velocities as shown, fading (8 bytes)
 V_SIG = 16                # what vsig gave at the last draw (word)
 V_SECS, V_PASS, V_AGE = 28, 29, 30   # SECS at the last pass, passes up to EVERY, SECS steps since the state was fresh (to 255)
-V_UPRIGHT = 32            # a short Up+Right waits for the keys to be up
+                          # + 32 spare
 V_PEDAL = 33              # the pedal's reading for the bar
 V_FADED = 34              # TICK of the last fade step (halfword)
 V_KIT = 36                # the kit's number and card flag at the last pass (halfword)
@@ -126,8 +126,8 @@ TR = PM + PMSIZE          # TRSIZE bytes
 TRMAGIC = 0x394E5254      # 'TRN9'
 T_MODE, T_CUR, T_N, T_MCUR = 4, 5, 6, 7        # the screen (0 training off, 1 the list, 2 the mode screen with the demo playing, 3
                           # without, 4 a run on the play view, MSET the settings), the list's cursor, lessons, the mode screen's cursor
-T_ERR, T_HOLD, T_SMET, T_WAIT = 8, 9, 10, 11   # the last lesson error (E_...), Left + Down (bit 0 seen not both down, 1 a press
-                          # is on, 2 it has acted), the metronome's switch to put back, the kind of run (K_...)
+T_ERR, T_HOLD, T_SMET, T_WAIT = 8, 9, 10, 11   # the last lesson error (E_...), Left + Down (its flags,
+                          # keys.chord), the metronome's switch to put back, the kind of run (K_...)
 T_TPRESS, T_STEMPO, T_ELINE = 12, 16, 18       # when that press began, the tempo to put back, the error's line in the file
 T_CLK, T_BEAT, T_LASTP = 20, 24, 26            # the beat click last taken (or the demo's start), the beat of the run (s16, negative
                           # before the lesson), the step last played
@@ -166,14 +166,15 @@ S_NOTES, W_GRID = 1009, 1010   # the NOTES setting (lessondata.NOTEVALS), the le
 RIMV = 1011               # Ext 1B's (the rim's) velocity, for the dual-zone tile's lower bar, fading as V_TILES do
 UD_F, UD_T = 1012, 1014   # Up+Down: flags (bit 0 a press is on, bit 1 it was held UDLONG: S+ switched), now() & 0xFFFF when the
                           # press began (halfword)
-EXM, EXT = 1016, 1018     # the Ext 1 zones hit last (bit 0 the head, 1 the rim; both for a rimshot), now() & 0xFFFF of the last Ext 1
+EXM, UR_F, EXT = 1016, 1017, 1018   # the Ext 1 zones hit last (bit 0 the head, 1 the rim; both for a rimshot), now() & 0xFFFF of the last Ext 1
                           # hit (halfword)
-TRCLR11 = 1020
+UR_T = 1020               # Up + Right: its flags in UR_F (keys.chord, as T_HOLD), now() when the press began (word)
+TRCLR11 = 1024
 T_CELLS = 1024            # MAXR rows of MAXS cells, row = role
 MAXS, MAXR, MAXBARS = 128, 12, 4
 TRSIZE = T_CELLS + MAXR * MAXS
 assert T_LIST + 32 * MAXL == T_STRK and T_FV + 11 <= T_DR and TRCLR11 <= T_CELLS
-assert VC < S_NOTES < W_GRID < RIMV < UD_F < UD_T < EXM < EXT and EXT + 2 <= TRCLR11 and UD_T % 2 == EXT % 2 == 0
+assert VC < S_NOTES < W_GRID < RIMV < UD_F < UD_T < EXM < UR_F < EXT and EXT + 2 <= UR_T and UR_T + 4 <= TRCLR11 and UD_T % 2 == EXT % 2 == 0
 
 # ---- the test hooks -------------------------------------------------------------------------------------------------
 X10 = TR + TRSIZE         # X10SIZE bytes

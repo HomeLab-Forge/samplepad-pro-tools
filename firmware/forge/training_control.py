@@ -1,12 +1,12 @@
 """Training: entering, leaving, its keys, choosing a lesson and starting a run."""
 from .asm import mov32, udiv
-from .stock import KEYS, K_DOWN, K_LEFT, K_RIGHT, METRO, METROSTART, METROSTOP, TEMPO
+from .stock import HELD, K_DOWN, K_LEFT, K_RIGHT, LEFTDOWN, METRO, METROSTART, METROSTOP, PAGE, TEMPO
 from .state import (
     CHK, H_CLICK, S_CUR, S_NOACC, S_NOPULSE, S_NOTES, S_WIN, TR, TRCLR, TRCLR11, TRMAGIC, T_BAR, T_BEAT, T_BEATS,
     T_BM, T_BPMLO, T_CLK, T_CUR, T_DR, T_ELINE, T_ERR, T_FM, T_FVN, T_FVT, T_GRID, T_GUIDE, T_HOLD, T_HQ, T_HR,
     T_HW, T_LASTP, T_LES, T_MCUR, T_MODE, T_N, T_NAME, T_NBARS, T_NSTEPS, T_PASS, T_RE, T_SMET, T_SPB, T_STEMPO,
-    T_STRK, T_TOT, T_TPRESS, T_WAIT, T_WMASK, T_WPOS, VS2, V_LATCH, V_ON, V_REDRAW, W_GRID)
-from .tuning import LKLONG, WINS, W_GENTLE
+    T_STRK, T_TOT, T_WAIT, T_WMASK, T_WPOS, VS2, V_LATCH, V_ON, V_REDRAW, W_GRID)
+from .tuning import WINS, W_GENTLE
 from .layout import MNOTES
 from .lessondata import MDEMO, MHELP, MSET
 from .protocol import TAG_TRAIN
@@ -50,39 +50,37 @@ t9g_out:
     pop {{r1, r2, pc}}
 
 trpoll:
-    @ once a vloop pass. Left + Down physically down (KEYS bits 3 and 1), after they were seen not both down:
-    @ a press begins (now() in T_TPRESS); held LKLONG ticks, training starts or stops, once per press
+    @ once a vloop pass: Left + Down (chord). Held LKLONG, training starts or stops. Let go before that, the play view
+    @ switches, unless a training screen or a run is on (theirs to ignore). Off home the view switches only with Left down
+    @ first (flag bit 4: not so)
     push {{r4, lr}}
     bl trget
     mov r4, r0
-    ldrb r1, [r4, #{T_HOLD}]
-    {mov32('r2', KEYS)}
-    ldrb r2, [r2]
-    and r2, r2, #0x0A
-    cmp r2, #0x0A
-    beq t9p_both
-    movs r1, #1
-    strb r1, [r4, #{T_HOLD}]
+    adds r0, #{T_HOLD}
+    movs r1, #{LEFTDOWN}
+    bl chord
+    cmp r0, #2
+    beq t9p_held
+    bhi t9p_new
+    cbz r0, t9p_out
+    ldrb r0, [r4, #{T_MODE}]
+    cbnz r0, t9p_out
+    tst r1, #0x10
+    bne t9p_out
+    bl vtoggle
     b t9p_out
-t9p_both:
-    tst r1, #1
+t9p_new:
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cbz r0, t9p_out
+    {mov32('r0', HELD)}
+    ldrb r0, [r0]
+    cmp r0, #{K_LEFT}
     beq t9p_out
-    tst r1, #2
-    bne t9p_held
-    orr r1, r1, #2
+    movs r1, #0x13
     strb r1, [r4, #{T_HOLD}]
-    bl now
-    str r0, [r4, #{T_TPRESS}]
     b t9p_out
 t9p_held:
-    tst r1, #4
-    bne t9p_out
-    bl now
-    ldr r1, [r4, #{T_TPRESS}]
-    subs r0, r0, r1
-    movw r1, #{LKLONG}
-    cmp r0, r1
-    blo t9p_out
     ldrb r1, [r4, #{T_HOLD}]
     orr r1, r1, #4
     strb r1, [r4, #{T_HOLD}]

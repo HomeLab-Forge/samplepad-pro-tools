@@ -164,6 +164,7 @@ class Runner:
     def __init__(self, unit, shots='shots', lessons=LESSONS, out=print):
         self.u, self.tr, self.shots, self.lessons, self.out = unit, unit.tr, shots, lessons, out
         self.marks, self.saved = {}, None
+        self.keymark = 0             # the messages that had come when the last press or hold began
 
     # values
     def source(self, src):
@@ -185,6 +186,11 @@ class Runner:
                 v[n + '_hits'], v[n + '_vel_max'] = x['hits'], x['vel_max']
                 v[n + '_vel_avg'] = x['vel_sum'] // max(1, x['hits'])
             return v
+        if src == 'seen':
+            if not self.tr.timed:
+                raise Fail('seen needs the messages as they come: not with --via amidi')
+            got = [x[1] for x in map(C.parse, self.tr.inbox[self.keymark:]) if x and x[0] == 'e']
+            return {name: got.count(k) for k, name in C.EVENT.items()}
         if src == 'screen':
             fb = u.screen()
             return {'ink': sum(bin(b).count('1') for b in fb)}
@@ -194,7 +200,7 @@ class Runner:
             return {'': u.tempo()}
         if src == 'keys':
             return {'': u.keys()[0]}
-        raise Fail('unknown source %r (state, train, metrics, version, tempo, keys, screen, %s)' % (src, ', '.join(SWITCHES)))
+        raise Fail('unknown source %r (state, train, metrics, version, tempo, keys, seen, screen, %s)' % (src, ', '.join(SWITCHES)))
 
     def get(self, ref):
         marked = ref.startswith('@')
@@ -247,6 +253,7 @@ class Runner:
         seq = C.keyseq(keys)
         if not seq[0] or not 0 < ms < 16384:
             raise Fail('press KEYS [MS], keys not none, 1..16383 ms')
+        self.keymark = len(self.tr.inbox)
         if len(seq) > 1:
             self.u.press(seq, ms)           # left>down: Left, a scan later Down with it
         else:

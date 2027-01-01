@@ -1712,7 +1712,7 @@ grid redraws; with it off on the home page the stock redraws its own fields.
 | 4 | pan | L4..R4 as -4..4, sent + 64 | `0x1798E` / `0x179FA` |
 | 5 | reverb | 0..10 | `0x178BE` / `0x17926` |
 | 6 | note | 0..127 | `0x17726` / `0x1778A` |
-| 7 | mode | 0 POLY, 1 MONO, 2 LOOP, 3 STOP, 4 TMP, 5 CLK, 6 HAT | `0x17406` / `0x17512` |
+| 7 | mode | 0 MONO, 1 POLY, 2 LOOP, 3 STOP, 4 TMP, 5 CLK, 6 HAT | `0x17406` / `0x17512` |
 | 8 | mute group | 0..16 | `0x16D16` / `0x16F02` |
 | 9..12 | velocity A min, A max, B min, B max | 0..127, A min ≤ A max, B min ≤ B max | written to `*(kit + 4) + 0x26 + 4 x input`; card samples only |
 
@@ -3651,6 +3651,12 @@ So a host that switched the unit into this mode could not switch it back.
 The loop does call the key scanner through the patch's `keyscan`, so keys
 injected with a time still work there; that is a possible way out, not built
 yet.
+
+**Mode names in the host tool.** The unit's modes are 0 MONO, 1 POLY: the stock
+prints them so (strings at `0x332B4`), and 0.5 above has them right. `spadctl.py`
+had the two the wrong way round since 0.6, in `get pad` and in
+`set pad N mode poly`, which set MONO. Corrected; numbers were always passed
+through unchanged.
 
 ### Velocity
 

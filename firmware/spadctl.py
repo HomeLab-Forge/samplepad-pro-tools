@@ -49,7 +49,7 @@ TKINDS = ['guided', 'wait', 'grad', 'free']        # 0.9A: the kind of run (0.9:
 TERRORS = ['none', 'no lessons', 'read failed', 'syntax', 'unknown name', 'bad cell', 'bad value', 'rows differ',
            'too long', 'no rows']
 
-MODES = ['POLY', 'MONO', 'LOOP', 'STOP', 'TMP', 'CLK', 'HAT']
+MODES = ['MONO', 'POLY', 'LOOP', 'STOP', 'TMP', 'CLK', 'HAT']
 # pad fields: (name, firmware field, signed: sent + 64)
 PADF = [('tune', 1, True), ('sens', 2, False), ('level', 3, False), ('pan', 4, True), ('reverb', 5, False),
         ('note', 6, False), ('mode', 7, False), ('mgroup', 8, False), ('vel_a_min', 9, False),

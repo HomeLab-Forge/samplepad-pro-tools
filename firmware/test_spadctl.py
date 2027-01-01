@@ -260,6 +260,7 @@ r = T.Runner(C.Unit(tr), out=lambda *a: None)
 r.perform([(b, k / 8, 7, 96) for b in range(5) for k in range(8)], 2.0, 12.0, 2000 / 8, tempo=120)
 check('play timing (0.10A): a lasting jump in latency is taken up after 4 outliers (the median started afresh)',
       [round(e) for e in tr.err[16:40]] == [0] * 24, True)
+check('pad (1.0RC3): the mode names in the stock\'s order', [C.pad_value('mode', x) for x in ('mono', 'poly', 'hat')], [0, 1, 6])
 try:
     import forge_patch as B
     check('the globals and pad fields match the firmware tables', ([g[0] for g in C.GLOBALS], [(n, i + 1) for i, (n, *_) in enumerate(B.PADF + [(v,) for v in B.VELF])]),

@@ -156,10 +156,10 @@ for tag, num, card in (('first', 0, 1), ('last', 19, 1), ('builtin-last', 9, 0))
 # ---- hotkeys: driven through the patch's key hook, then drawn ----------------------------------------------
 # Left+Down: the grid on (from the stock home screen) and off again
 m = demo(); m.mu.mem_write(B.VS + 4, b'\0')
-T.key(m, 0, LEFT, LEFT); T.key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5')
+T.pair(m, LEFT, DOWN)                                         # the view switches once both keys are let go
 assert T.VS(m, 4) == 1                                        # the grid is on: the screens above
 T.loop(m, 1)                                                  # keys up: the gesture latch clears
-T.key(m, 0, LEFT, LEFT); T.key(m, 2, DOWN, LEFT); m.mu.mem_write(B.HELD, b'\5')
+T.pair(m, LEFT, DOWN)
 assert T.VS(m, 4) == 0 and T.VS(m, 6) == 1                    # off: cleared, the stock home screen asked for
 
 # Left / Right: the kit before and after (the stock switches the kit; the grid follows)
@@ -169,7 +169,7 @@ T.setkit(m, num=16, name=b'TR808'); m.mu.mem_write(KIT + 8, b'\3'); T.draw(m); p
 
 # Up+Right short: the metronome on (the stock start routine is called once both keys are up)
 m = demo(metro=0, bpm=120); T.draw(m); png(m, 'key-ur-before', KITBOX)
-T.key(m, 2, RIGHT, UP); m.mu.mem_write(B.HELD, b'\5'); T.loop(m, 1)
+T.pair(m, UP, RIGHT)
 assert m.metro == ['start'], m.metro
 m.mu.mem_write(B.METRO, b'\1'); T.draw(m); png(m, 'key-ur-after', KITBOX)   # what the engine's answer sets
 

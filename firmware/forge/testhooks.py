@@ -27,8 +27,10 @@ xz_out:
 keyscan:
     @ in place of the key scanner's call (0x14F2E; the main, USB storage and factory test loops). With keys injected the
     @ scanner reads the raw byte OR them: KEYPTR points at a copy for the call. A timed injection ends here, so it
-    @ ends in any loop. Nothing injected: the stock call alone
+    @ ends in any loop. Nothing injected: the stock call alone. A USB storage stay started by command ends here too (udleave)
     push {{r4, r5, r6, lr}}
+    bl udleave
+    cbnz r0, kj_out
     bl xget
     mov r4, r0
     ldrb r0, [r4, #{X_INJ}]
@@ -44,6 +46,7 @@ keyscan:
     strb r0, [r4, #{X_DLON}]
 kj_plain:
     bl #{KEYSCAN:#x}
+kj_out:
     pop {{r4, r5, r6, pc}}
 kj_inj:
     {mov32('r5', KEYPTR)}

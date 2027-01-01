@@ -24,7 +24,7 @@ C_HELLO, C_STATE, C_KITS = 0x01, 0x02, 0x03
 C_KIT, C_KITNAME, C_KITNEXT, C_KITPREV, C_LOCK = 0x10, 0x11, 0x12, 0x13, 0x14
 C_METRO, C_TEMPO, C_TSTEP, C_MPAGE, C_TRANSPORT = 0x20, 0x21, 0x22, 0x23, 0x24
 C_BOOST, C_GRID, C_MIRROR = 0x30, 0x31, 0x32
-C_GETPAD, C_SETPAD, C_GETGLOB, C_SETGLOB, C_SAVE = 0x40, 0x41, 0x42, 0x43, 0x44
+C_GETPAD, C_SETPAD, C_GETGLOB, C_SETGLOB, C_SAVE, C_DRIVE = 0x40, 0x41, 0x42, 0x43, 0x44, 0x45
 C_METRICS, C_MRESET, C_STREAM, C_EVENTS = 0x50, 0x51, 0x52, 0x53
 C_TLIST, C_TSTART, C_TSTOP, C_TSTATE = 0x60, 0x61, 0x62, 0x63
 C_KEYS, C_HIT, C_SCREEN = 0x70, 0x71, 0x72
@@ -34,7 +34,8 @@ HANDLERS = [
     (C_KITNEXT, 'x_kitstep'), (C_KITPREV, 'x_kitstep'), (C_LOCK, 'x_lock'), (C_METRO, 'x_metro'), (C_TEMPO, 'x_tempo'),
     (C_TSTEP, 'x_tstep'), (C_MPAGE, 'x_mpage'), (C_TRANSPORT, 'x_transport'), (C_BOOST, 'x_boost'), (C_GRID, 'x_grid'),
     (C_MIRROR, 'x_mirror'), (C_GETPAD, 'x_getpad'), (C_SETPAD, 'x_setpad'), (C_GETGLOB, 'x_getglob'),
-    (C_SETGLOB, 'x_setglob'), (C_SAVE, 'x_save'), (C_METRICS, 'x_metrics'), (C_MRESET, 'x_mreset'), (C_STREAM, 'x_stream'),
+    (C_SETGLOB, 'x_setglob'), (C_SAVE, 'x_save'), (C_DRIVE, 'x_drive'),
+    (C_METRICS, 'x_metrics'), (C_MRESET, 'x_mreset'), (C_STREAM, 'x_stream'),
     (C_EVENTS, 'x_events'), (C_TLIST, 'x_tlist'), (C_TSTART, 'x_tstart'), (C_TSTOP, 'x_tstop'), (C_TSTATE, 'x_tstate'),
     (C_KEYS, 'x_keys'), (C_HIT, 'x_hit'), (C_SCREEN, 'x_screen')]
 

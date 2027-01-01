@@ -30,6 +30,7 @@ Code, each module one or more fragments of Thumb-2 source, f-strings over the da
     training_screens    list, mode and settings screens
     lessons             the lesson folder and file parser
     usblog              the debug log over USB MIDI
+    usbdrive            USB storage mode started by command, and how it ends
     sysex_input, sysex_commands, sysex_controls, sysex_messages, sysex_events
                         receiving, the handlers, what they reach, replies, hit stream and events
     testhooks           injected keys, the screen dump

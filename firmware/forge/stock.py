@@ -10,6 +10,7 @@ CODE = 0x38F00            # zero padding in the app from here to 0x40000: the pa
 IRQOFF, IRQON = 0x2DE6A, 0x2DE54
 TIMER1 = 2                # the NVIC number of timer 1, whose interrupt runs the trigger scan and the hits
 IRQTICK = 0x100000D4      # timer ticks (0.5 ms) not yet taken by 0x15208
+FREETICK = 0x100000D8     # the same ticks counted up and never taken: timer 0 also counts in the USB storage loop, where now() stands
 TICK = 0x1000602C         # 0x15208: timer ticks, back to 0 past 2000 (one SECS step, about 1 s)
 SECS = 0x10006030         # counts up each time that counter wraps
 SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE. It only pushes when it has work
@@ -180,6 +181,17 @@ MIDIFN = 0x100002D0       # (*this)(status & 0xF0, voice, velocity): NOTEQ, set 
 NOTEQ = 0x1AF2C           # MIDI note handler 0x1C5E4 calls it for each input whose note matches: the 3 bytes into the sound engine's
                           # queue (0x1000020C)
 
+# ---- USB storage (Options, USB: the card as the computer's disk) ----------------------------------------------------
+MSIN = 0x1608E            # the page's entry and its loop (to 0x1619A): the kit becomes kit 1, MIDI and the sound engine's interrupts stop,
+                          # the USB device comes back as a disk; returns once USBDISK is 0
+MSOUT = 0x1603A           # its exit (the page's Up + Left): MIDI again, the card read afresh, home
+USBDISK = 0x1000010D      # 1 while the USB device is the disk
+USBPAGE = 7               # the page's number
+MSCSTAGE = 0x1000012C     # the bulk transport's stage, 0 waiting for a command
+MSCB = 0x10002260         # the command block wrapper last taken: + 15 the SCSI command, + 19 START STOP UNIT's flags
+CBW = 0x102EE             # takes it from the endpoint buffer; its one call, at CBWSITE, is in the USB interrupt
+CBWSITE = 0x104BA
+
 # ---- the sound engine -----------------------------------------------------------------------------------------------
 ENGSEND = 0x2918E         # (6, buf, len): F4, the bytes, F7 to the sound engine
 PANTAB = 0x3462B          # the engine's pan per kit pan -4..4: 00 10 20 30 40 50 60 70 7F
@@ -199,4 +211,4 @@ STOCK_CALLS = frozenset((
     READ, OPENKITS, INSERT, PKTICK, IRQOFF, IRQON, EPWRITE, VEL, PUSH, SCRREQ, SCRMGR, TEXT, TEMPOUP, TEMPODN, METROSTART,
     METROSTOP, METROPAGE, SENSDRAW, HOMELR, KITNEXT, KITPREV, KITSEL, KITLINE, KITREQ, LEDSCAN, USBLED, USBPARSE, DINPARSE,
     MSEND, SHUTSET, FSSET, GSAVE, ENGSEND, PLAY, LEDSET, KEYSCAN, MTINIT, MIDICH, QUEUE, MMSET, MMFULL0, MMCUR0, FONTSET,
-    CLRBANDS, *MMFIELDS))
+    CLRBANDS, MSIN, MSOUT, CBW, *MMFIELDS))

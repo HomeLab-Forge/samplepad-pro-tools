@@ -135,6 +135,7 @@ vl_nosb:
     bl trpoll
     bl urpoll
     bl trtick
+    bl udpoll
     @ once FADEQ timer ticks have gone by, the stored velocities (pads V_PADS, Ext, Kick, hat V_TILES)
     @ fall by one per VSTEP ticks (127 to 0 in FADE_MS; the ticks left over carry to the next step), and the hi-hat pedal
     @ is sampled. Both change the redraw signature, so fading and the pedal

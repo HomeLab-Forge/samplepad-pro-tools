@@ -1,6 +1,6 @@
 """Where the stock firmware is changed: each site, what must be there, and the routine of ours that takes its place."""
 from .stock import (
-    BASE, DINPARSE, DINSITE, HHCAL, INSERT, KEYNEXT, KEYSCAN, KEYSITE, KITNEXT, KITPREV, KITSEL, LEDSCAN, LEDSET, MCLICK,
+    BASE, CBW, CBWSITE, DINPARSE, DINSITE, HHCAL, INSERT, KEYNEXT, KEYSCAN, KEYSITE, KITNEXT, KITPREV, KITSEL, LEDSCAN, LEDSET, MCLICK,
     MIDICH, MMCUR0, MMCURS, MMENTRY, MMFULL0, MMFULLS, MOUTB, MOUTS, MTINIT, OPENKITS, PKTICK, PUSH, QUEUE, SCANLIT, SCRMGR,
     SENSTAB, SENSTEXT, SNDOFF, TEXT, USBLED, USBPARSE, USBSITE, VEL)
 from .asm import bl, bw, target, thumb
@@ -36,6 +36,7 @@ HOOKS = [  # site, the routine its bl calls (None: SCANNER_TEST is there), our e
     (USBSITE, USBPARSE, 'usbrx'),    # USB MIDI bytes to the SysEx command parser, then the stock parser
     (DINSITE, DINPARSE, 'dinrx'),    # 5-pin MIDI In: the stock parser, then the bytes it took to the SysEx parser
     (KEYSITE, KEYSCAN, 'keyscan'),   # the key scanner reads the raw key byte OR the injected keys
+    (CBWSITE, CBW, 'mscbw'),         # a mass storage command has come in (USB interrupt)
     (MMENTRY, QUEUE, 'mmenter'),     # the metronome page's entry, its draw request: our Up / Down first
     (MMFULLS, MMFULL0, 'mmfull'),    # the page's full draw: ours while the cursor is on our items
     (MMCURS, MMCUR0, 'mmcur'),       # the page's cursor redraw

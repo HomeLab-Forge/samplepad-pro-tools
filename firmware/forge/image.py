@@ -4,7 +4,7 @@ import sppack
 from . import (
     backlight, draw, hits, keys, kitlock, lessons, loading, mainloop, metronome, metronome_menu, panmirror, pedal,
     playview, sensitivity, startup, sysex_commands, sysex_controls, sysex_events, sysex_input, sysex_messages,
-    testhooks, titles, training_control, training_run, training_screens, usblog)
+    testhooks, titles, training_control, training_run, training_screens, usbdrive, usblog)
 from . import asm, hooks
 from .stock import BASE, CODE
 
@@ -16,7 +16,7 @@ OFFICIAL = {  # v1.1.00, alesis_samplepadpro_firmware1.1.00.zip
 # The code in address order. The order matters: a cbz reaches 126 bytes, an adr 1020 and an adr.w 4095, some routines run on into
 # the next one, and a routine that others reach with a narrow branch must stay near them. The build fails when one is out of reach
 FRAGMENTS = (
-    sysex_messages.MESSAGES, sysex_controls.CONTROLS, sysex_events.EVENTS, testhooks.TEST_HOOKS, sysex_input.INPUT,
+    sysex_messages.MESSAGES, sysex_controls.CONTROLS, sysex_events.EVENTS, testhooks.TEST_HOOKS, usbdrive.DRIVE, sysex_input.INPUT,
     sysex_commands.TABLES, sysex_commands.COMMANDS, training_control.CONTROL, training_run.RUN,
     training_screens.SCREENS, lessons.LESSONS, training_screens.WORDS, metronome_menu.MENU, startup.CARD_SCAN,
     usblog.USB_LOG, startup.ORDER_TXT, keys.KEY_EVENT, startup.START_KIT, sensitivity.SCAN_TABLE,

@@ -193,4 +193,10 @@ XSNAP = X10 + X10SIZE     # the copy of the framebuffer a screen dump sends from
 CHK = XSNAP + FB_SIZE     # the pedal chick on the hi-hat tiles, 8 bytes: +0 the value (halfword: the velocity, or the offset in ms),
                           # +2 now() & 0xFFFF, +4 its flags as H_FLAGS (1, or 13 / 15 with the metronome's grid), +5 the pads
                           # showing it (bit = pad; a hit on the pad clears its bit); cleared with a fresh training state
-assert XSNAP % 4 == CHK % 4 == 0 and CHK + 8 <= 0x20004000
+
+# ---- USB storage mode by command ------------------------------------------------------------------------------------
+UDV = CHK + 8             # UDVSIZE bytes, the clock FREETICK: +0 UDMAGIC, +4 0 off / 1 a token is out / 2 confirmed / 3 the disk is on,
+UDVSIZE = 28              # +5 why the last stay ended (usbdrive.udleave), +6 ejected, +8 the token, +10 the seconds asked for (halfwords),
+UDMAGIC = 0x31445355      # 'USD1'. +12 when the token went out or was confirmed, +16 the end, +20 the last read or write, +24 the eject
+UDV_M, UDV_WHY, UDV_EJ, UDV_TOK, UDV_SECS, UDV_T, UDV_END, UDV_IO, UDV_TEJ = 4, 5, 6, 8, 10, 12, 16, 20, 24
+assert XSNAP % 4 == CHK % 4 == 0 and UDV + UDVSIZE <= 0x20004000

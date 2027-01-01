@@ -25,6 +25,7 @@ import it for the same helpers. Sections by heading, and the modules they test:
     # ---- 1.0RC2    Left + Down, Up + Right, on the stock key scanner   forge/keys, training_control
                      a card kit with built-in sounds only                forge/roles, titles, loading
     # ---- 1.0RC3    the built-in sound over SysEx; backup, restore      forge/sysex_*, spadkit.py
+    # ---- 1.0RC4    USB storage mode by command, on the stock's loop    forge/usbdrive.py
 
 The version in a heading is the build the section was written for.
 """
@@ -48,6 +49,7 @@ def E(i): return D + 0x158 + 44 * i
 def rd(mu, a, f='<H'): return struct.unpack(f, mu.mem_read(a, struct.calcsize(f)))[0]
 
 class M:
+    count = 2_000_000       # instructions a run may take
     legacy = (1, 0, 1, 0)   # 0.11: the window, pulse, accent and drop-out a new unit starts with (None: a fresh state)
     def __init__(s, order=ORDER, read_rc=0, garbage=True, busy=0):
         mu = s.mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
@@ -169,7 +171,7 @@ class M:
             mu.reg_write(REGS[i], v)
         mu.reg_write(UC_ARM_REG_SP, sp)
         mu.reg_write(UC_ARM_REG_LR, lr)
-        mu.emu_start(fn | 1, STOP, count=2_000_000)
+        mu.emu_start(fn | 1, STOP, count=s.count)
         return [mu.reg_read(x) for x in REGS]
 
     def flush_all(s, n=20):
@@ -4672,6 +4674,111 @@ steps, restore = spadtest.parse(open(os.path.join(spadtest.SCENARIOS, 'sample.tx
 fails = spadtest.Runner(u, out=out_.append).run(steps, restore, 'sample')
 check('1.0RC3 runner: sample whole: pad 7 to sound 20 and back, two engine messages for it, the kit as it was', (fails, m.sounds, bytes(m.mu.mem_read(REC, 14 * 17)) == kb), (0, [engine(6, 20), engine(6, struct.unpack_from('<H', kb, 14 * 6)[0] + 1)], True))
 if fails: print('\n'.join(out_))
+
+# ---- 1.0RC4: USB storage mode started by command ------------------------------------------------------------------------
+# The stock's page entry, its loop, key scanner, dispatcher and exit run for real; what reaches the USB device, the card and
+# the sound engine is stubbed. 0x152F4 (the loop's clock step) is where the test moves the free-running clock and lets the
+# computer's command blocks come in, as the USB interrupt would
+USBHW = (0x15E1C, 0x2D32E, 0x153B4, 0x2158C, 0xDEF4, 0xF976, 0xF9F0, 0xEA18, 0x1E558, 0x15382, 0x15EFA, 0x1E66E)
+def fclk(m, t=None):
+    if t is not None: m.mu.mem_write(B.FREETICK, struct.pack('<I', t & 0xFFFFFFFF))
+    return rd(m.mu, B.FREETICK, '<I')
+def udm(view=1, t0=50000):
+    m = sx(lkm(view=view), real=True); m.mu.mem_write(B.PADP, struct.pack('<I', 0xA00D10D0)); m.mu.mem_write(B.CARDIN, b'\1')
+    m.mu.mem_write(B.LDBUSY, b'\0'); m.mu.mem_write(KIT + 8, b'\3')
+    stubs(m, USBHW + (B.CBW,), {B.CBW: lambda uc: uc.mem_write(B.MSCB, bytes(uc.mem_read(0x10002220, 31)))})
+    m.host, m.step, m.log, m.count = None, 20, [], 400_000_000
+    def clock(uc, a, sz, _):
+        t = fclk(m, fclk(m) + m.step); uc.mem_write(0x1000019C, struct.pack('<I', 0x14)); uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        cb = m.host and m.host((t - m.start & 0xFFFFFFFF) / 2000)
+        if cb:
+            uc.mem_write(0x10002220, b'USBC' + bytes(11) + bytes(cb).ljust(16, b'\0')); uc.reg_write(UC_ARM_REG_PC, ENT['mscbw'] | 1)
+    def seen(what): return lambda uc, a, sz, _: m.log.append((what, round((fclk(m) - m.start & 0xFFFFFFFF) / 2000, 1)))
+    m.mu.hook_add(UC_HOOK_CODE, clock, begin=0x152F4, end=0x152F4)
+    m.mu.hook_add(UC_HOOK_CODE, lambda uc, a, sz, _: (setattr(m, 'start', fclk(m)), m.log.append('in')), begin=B.MSIN, end=B.MSIN)
+    m.mu.hook_add(UC_HOOK_CODE, seen('out'), begin=B.MSOUT, end=B.MSOUT)
+    fclk(m, t0); return m
+def u14(v): return v >> 7 & 127, v & 127
+def drv(m, *d): return one(m, B.C_DRIVE, *d)
+def token(m, secs): d = drv(m, *u14(secs)); assert d[1] == OKS, d; return d[2:4]
+def go(m, secs=60, host=None, step=20):
+    """token, confirmation, the reply out, the whole stay -> (the log of ins and outs, why it ended, page, disk flag)"""
+    a = drv(m, *u14(secs), *token(m, secs)); assert a == (B.C_DRIVE, OKS, 0, 0, *u14(secs)), a
+    loop(m, 3); assert not m.log, m.log            # the reply gets its time first
+    m.host, m.step = host, step; fclk(m, fclk(m) + B.UDSTART); loop(m, 1)
+    return m.log, drv(m)[2], m.mu.mem_read(B.PAGE, 1)[0], m.mu.mem_read(B.USBDISK, 1)[0]
+WR, RD, EJ = bytes([0x2A]), bytes([0x28]), bytes([0x1B, 0, 0, 0, 2])
+def each(period, cb, until=1e9, then=lambda t: None):   # a command block every `period` s until `until`
+    n = [0]
+    def f(t):
+        if t < until and t >= n[0] * period: n[0] += 1; return cb
+        return then(t) if t >= until else None
+    return f
+def once(at_, cb):
+    d = []
+    def f(t):
+        if t >= at_ and not d: d.append(1); return cb
+    return f
+m = udm(); a = drv(m)
+check('1.0RC4 drive: the query before any stay: why 0', a, (B.C_DRIVE, OKS, 0))
+check('1.0RC4 drive: 29, 1801 seconds: range; one or three data bytes, five: length; nothing started',
+      ([drv(m, *u14(n))[1] for n in (0, 29, 1801, 16383)] + [drv(m, *d)[1] for d in ((1,), (0, 60, 1), (0, 60, 1, 1, 1))], m.log),
+      ([B.ST_RANGE] * 4 + [B.ST_LEN] * 3, []))
+def st(m, a_, v): m.mu.mem_write(a_, bytes([v]))
+got = []
+for a_, v, back in ((B.PAGE, 3, 0), (KIT + 8, 2, 3), (B.LDBUSY, 1, 0), (B.TR + B.T_MODE, 1, 0), (B.CARDIN, 0, 1)):
+    tk = token(m, 60); st(m, a_, v); got.append((drv(m, 0, 60)[1], drv(m, 0, 60, *tk)[1])); st(m, a_, back)
+check('1.0RC4 drive: off home, a kit loading (both flags), training on: busy; no card: not found; with a token too', got, [(B.ST_BUSY,) * 2] * 4 + [(B.ST_NOTFOUND,) * 2])
+m2 = udm(); din(m2, [0xF0, 0x7D, 0x43, B.C_DRIVE, 0, 60, 0xF7])
+w_ = rd(m2.mu, B.DINOW, '<I'); check('1.0RC4 drive: from the 5-pin In: not supported, no token', (bytes(m2.mu.mem_read(B.DINOUT + w_ - 7, 7))[-3:-1], rd(m2.mu, B.UDV + B.UDV_M, '<B')), (bytes([B.C_DRIVE, B.ST_UNSUP]), 0))
+def confirm(m, secs, tk, wait=0): fclk(m, fclk(m) + wait); return drv(m, *u14(secs), *tk)[1]
+t1 = token(m, 60); bad = (t1[0], t1[1] ^ 1)
+check('1.0RC4 drive: a wrong token, then the right one: both not found (used up); another number of seconds; 10 s late; none given out',
+      (confirm(m, 60, bad), confirm(m, 60, t1), confirm(m, 61, token(m, 60)), confirm(m, 60, token(m, 60), B.UDTOKEN), confirm(m, 60, (0, 0))), (B.ST_NOTFOUND,) * 5)
+fclk(m, fclk(m) + 7); t2 = token(m, 60); fclk(m, fclk(m) + 1); t3 = token(m, 60)
+check('1.0RC4 drive: tokens a tick apart differ, and only the last counts', (t2 != t3, confirm(m, 60, t2)), (True, B.ST_NOTFOUND))
+loop(m, 5); fclk(m, fclk(m) + B.UDSTART); loop(m, 5); check('1.0RC4 drive: none of that started it', m.log, [])
+# confirmed, and then
+m = udm(); drv(m, 0, 60, *token(m, 60)); fclk(m, fclk(m) + B.UDSTART); m.mu.mem_write(B.BUSY, b'\1'); loop(m, 3); a = list(m.log); fclk(m, fclk(m) + B.UDDROP); m.mu.mem_write(B.BUSY, b'\0'); loop(m, 3)
+check('1.0RC4 drive: a reply still going out holds the start; after 2 s it is given up', (a, m.log, drv(m)[2]), ([], [], 0))
+m = udm(); drv(m, 0, 60, *token(m, 60)); st(m, B.PAGE, 3); fclk(m, fclk(m) + B.UDSTART); loop(m, 1); st(m, B.PAGE, 0); loop(m, 3)
+check('1.0RC4 drive: a page opened before the start: given up', m.log, [])
+# the ways out
+m = udm(); got = go(m, 60, each(1, WR, 10, once(12, EJ)))
+check('1.0RC4 drive: the computer writes for 10 s, ejects at 12 s: out half a second later, why 1, home, no disk', got, (['in', ('out', 12.5)], 1, 0, 0))
+draw(m); check('1.0RC4 drive: ...and the play view is drawn in full', (px(m, 0, 0), VS(m, 4)), (1, 1))
+check('1.0RC4 drive: a second confirmation with the old token starts nothing', drv(m, 0, 60, *t3)[1], B.ST_NOTFOUND)
+m = udm(); got = go(m, 300, each(1, WR, 10), step=100)
+check('1.0RC4 drive: no read or write for 60 s: out at 9 + 60 s (the last at 9 s), why 2', (got[0][0], 69 <= got[0][1][1] <= 69.2, got[1:]), ('in', True, (2, 0, 0)))
+m = udm(); got = go(m, 300, each(1, bytes([0]), 1e9), step=100)
+check('1.0RC4 drive: TEST UNIT READY every second is no use of the disk: out after 60 s, why 2', (round(got[0][1][1]), got[1]), (60, 2))
+m = udm(); got = go(m, 30, each(1, WR, 40), step=100)
+check('1.0RC4 drive: 30 s asked, written until 39 s: out at 42 s, 3 s after the last, why 3', (round(got[0][1][1]), got[1:]), (42, (3, 0, 0)))
+m = udm(); got = go(m, 30, each(1, RD), step=100)
+check('1.0RC4 drive: read without end: out 60 s past the 30 asked, why 4', (round(got[0][1][1]), got[1:]), (90, (4, 0, 0)))
+def longwrite(t): st(m, B.MSCSTAGE, 1 if 5 <= t < 80 else 0); return None
+m = udm(); got = go(m, 30, longwrite, step=100)
+check('1.0RC4 drive: one command that takes from 5 to 80 s holds the idle and the timed end back: out 3 s after it, why 3', (round(got[0][1][1]), got[1]), (83, 3))
+def stuck(t): st(m, B.MSCSTAGE, 5); return None
+m = udm(); got = go(m, 30, stuck, step=100); st(m, B.MSCSTAGE, 0)
+check('1.0RC4 drive: a transfer the computer never finishes: out at 90 s, why 4', (round(got[0][1][1]), got[1]), (90, 4))
+m = udm(); got = go(m, 120, each(1, WR, 20, once(20, bytes([0x1B, 0, 0, 0, 1]))), step=100)
+check('1.0RC4 drive: START STOP UNIT with start is no eject', (round(got[0][1][1]), got[1]), (79, 2))
+seq = [(5, EJ), (5.2, WR)]
+m = udm(); got = go(m, 120, lambda t: seq.pop(0)[1] if seq and t >= seq[0][0] else None, step=100)
+check('1.0RC4 drive: a write after the eject takes it back', (round(got[0][1][1]), got[1]), (65, 2))
+m = udm(t0=0xFFFFFFFF - 30000); got = go(m, 30, each(1, WR, 40), step=100)
+check('1.0RC4 drive: the clock running over in the middle changes nothing', (round(got[0][1][1]), got[1]), (42, 3))
+def upleft(a_, b_):
+    def f(t): m.mu.mem_write(RAWK, bytes([(1 << UP | 1 << LEFT) if a_ <= t < b_ else 0])); return WR if int(t * 100) % 100 == 0 else None
+    return f
+m = udm(); got = go(m, 300, upleft(3, 6))
+check('1.0RC4 drive: the real Up + Left held: out as the stock does it, a second or so later, why 5', (got[0][0], 3.5 < got[0][1][1] < 5.5, got[1:]), ('in', True, (5, 0, 0)))
+# opened on the unit: as the stock has it
+m = udm(); m.host, m.step = lambda t: (upleft(200, 203)(t), once(1, EJ)(t) if t < 2 else None)[1], 100; m.run(B.MSIN)
+check('1.0RC4 drive: storage mode opened by the keys: no time, idle or eject ends it, only Up + Left (200 s later); the query still 0', (m.log[0], 200.5 < m.log[1][1] < 203, len(m.log), drv(m)[2]), ('in', True, 2, 0))
+m = udm(); m.mu.mem_write(B.UDV, bytes(range(200, 228))); loop(m, 2); a = drv(m)[2]; m.host, m.step = upleft(5, 8), 100; m.run(B.MSIN)
+check('1.0RC4 drive: garbage in its state at power-on: cleared, nothing starts or ends by itself', (a, len(m.log)), (0, 2))
 
 def render(path):
     d = os.path.dirname(path)

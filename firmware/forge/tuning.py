@@ -81,6 +81,15 @@ ACCENT = 40               # the bar's first beat this much louder (velocity, at 
 PULSE_T, PULSE1, PULSE0 = 160, 12, 4   # the beat pulse: ticks (80 ms) after a beat click, its level on beat 1 and on the others
 MGAP = 8000               # ticks between beat clicks after which the bar count starts again (the metronome was off)
 
+# ---- USB storage mode by command (ticks) ----------------------------------------------------------------------------
+UDMIN, UDMAX = 30, 1800   # the seconds a start may ask for
+UDTOKEN = 20000           # the token's life, 10 s
+UDSTART, UDDROP = 600, 4000   # from the confirmation to the start, so that the reply gets out; given up when it has not by then
+UDEJECT = 1000            # from the computer's eject to the end
+UDIDLE = 120000           # no read or write for 60 s ends it: longer than an idle computer keeps written data back (Linux 30 s + 5 s)
+UDQUIET = 6000            # the time is up: it ends once no read or write has come for 3 s
+UDHARD = 120000           # and 60 s after that whatever is going on
+
 # ---- training -------------------------------------------------------------------------------------------------------
 GUIDE_PCT = 20            # the guide glow, % of full
 GUIDE = (LBMAX * GUIDE_PCT + 50) // 100

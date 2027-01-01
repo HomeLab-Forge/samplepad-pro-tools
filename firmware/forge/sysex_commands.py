@@ -2,14 +2,15 @@
 from .asm import byte_list, mov32, table, udiv
 from .version import HELLO_NAME, VER
 from .stock import (
-    CARDIN, FB, GSAVE, INHAND, IRQOFF, IRQON, KITP, KIT_CARD, KIT_LOAD, LDBUSY, LDDONE, LDTOTAL, METROPAGE,
+    CARDIN, FB, FREETICK, GSAVE, INHAND, IRQOFF, IRQON, KITP, KIT_CARD, KIT_LOAD, LDBUSY, LDDONE, LDTOTAL, METROPAGE,
     METROSTART, METROSTOP, MPAGE, NIN, PADP, PAD_NOW, PAGE, PEDAL, PSTATE, SECS, SENSDRAW, SPLASH, TEMPO, TIMER1,
     TMAX, TMIN)
 from .state import (
     MX, MXMET, MXSRC, SBON, SK, S_WIN, T_BEATS, T_BM, T_BPMHI, T_BPMLO, T_CUR, T_DR, T_ELINE, T_ERR, T_FR, T_GRID,
     T_LASTP, T_LES, T_LIST, T_LOW, T_MODE, T_N, T_NAME, T_NBARS, T_NHIT, T_PASS, T_RE, T_RM, T_STRK, T_TOT, T_WAIT,
-    V_LEAVE, V_ON, V_REDRAW, XSNAP, X_DB, X_DL, X_DLON, X_DN, X_DSRC, X_EV, X_FRAME, X_INJ, X_OVR, X_SFR)
+    UDV_M, UDV_SECS, UDV_T, UDV_TOK, UDV_WHY, V_LEAVE, V_ON, V_REDRAW, XSNAP, X_DB, X_DL, X_DLON, X_DN, X_DSRC, X_EV, X_FRAME, X_INJ, X_OVR, X_SFR)
 from .lessondata import K_FREE
+from .tuning import UDMAX, UDMIN, UDTOKEN
 from .protocol import (
     C_KITNEXT, GLOBTAB_BIN, HANDLERS, NGLOB, NSAMPLE, PADTAB_BIN, PROTO, QUERY, SAMPLEF, ST_BAD, ST_BUSY, ST_LEN, ST_NOTFOUND, ST_OK,
     ST_RANGE, ST_UNKNOWN, ST_UNSUP, TAG_LOCK)
@@ -815,6 +816,80 @@ x_save:
     bl xidle
     bl #{GSAVE:#x}
     b x_one
+
+x_drive:
+    @ USB storage mode, from USB only. () -> why the last stay ended; (seconds u14) -> a token, used up by the next start and good
+    @ for UDTOKEN ticks; (seconds, token u14) -> started by udpoll once this reply is out (a token not ours: not found)
+    {mov32('r0', MXSRC)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne x_unsup
+    bl udget
+    mov r5, r0
+    cmp r7, #0
+    beq xu_why
+    cmp r7, #2
+    beq xu_len
+    cmp r7, #4
+    bne x_len
+xu_len:
+    ldrb r0, [r6, #1]
+    lsls r4, r4, #7
+    orrs r4, r0
+    sub.w r0, r4, #{UDMIN}
+    movw r1, #{UDMAX - UDMIN}
+    cmp r0, r1
+    bhi x_range
+    bl udready
+    cmp r0, #{ST_OK}
+    bne xk_nak
+    {mov32('r3', FREETICK)}
+    ldr r3, [r3]
+    cmp r7, #2
+    bne xu_go
+    movs r0, #1
+    strb r0, [r5, #{UDV_M}]
+    strh r4, [r5, #{UDV_SECS}]
+    str r3, [r5, #{UDV_T}]
+    movw r0, #40503
+    muls r0, r3
+    ubfx r7, r0, #2, #14
+    strh r7, [r5, #{UDV_TOK}]
+    b xu_rep
+xu_go:
+    @ a wrong or late confirmation uses the token up too
+    ldrb r1, [r5, #{UDV_M}]
+    movs r0, #0
+    strb r0, [r5, #{UDV_M}]
+    cmp r1, #1
+    bne x_nf
+    ldrh r0, [r5, #{UDV_SECS}]
+    cmp r0, r4
+    bne x_nf
+    ldrb r0, [r6, #2]
+    ldrb r1, [r6, #3]
+    orr r1, r1, r0, lsl #7
+    ldrh r0, [r5, #{UDV_TOK}]
+    cmp r0, r1
+    bne x_nf
+    ldr r0, [r5, #{UDV_T}]
+    subs r0, r3, r0
+    movw r1, #{UDTOKEN}
+    cmp r0, r1
+    bhs x_nf
+    str r3, [r5, #{UDV_T}]
+    movs r0, #2
+    strb r0, [r5, #{UDV_M}]
+    movs r7, #0
+xu_rep:
+    bl rackok
+    mov r0, r7
+    bl r14
+    mov r0, r4
+    b x_r14end
+xu_why:
+    ldrb r5, [r5, #{UDV_WHY}]
+    b x_ack1
 
 x_getglob:
     bl rackok

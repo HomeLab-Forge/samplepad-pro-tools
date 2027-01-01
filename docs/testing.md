@@ -19,8 +19,8 @@ Key names are `up`, `down`, `right` and `left`, joined by `+`, or the mask
 as a number (bit 0 Up, 1 Down, 2 Right, 3 Left). `>` presses in order:
 `left>down` is Left, then Down with Left still held. Keys injected
 together are set in one scan, and the stock takes them in its scan order
-(Down before Left), so a combination whose order matters, such as the play
-view's Left then Down, needs `>`. Hit locations take the
+(Down before Left). From 1.0RC2 the patch's own combinations work in any
+order; before it, the play view needed `left>down`. Hit locations take the
 names `spadctl.py` uses elsewhere (`pad7`, `kick`, `hh_closed`) and the
 lesson roles (`CR RD T1 T2 FT KK SN HH KP E1A E1B E2`; `HH` is the closed
 hi-hat).
@@ -55,7 +55,7 @@ every step passed and everything was put back. Screenshots go to
 | Scenario | Checks |
 |---|---|
 | `smoke` | reads only: version, state (waits up to 15 s for a kit load), training mode, keys, one screenshot |
-| `hotkeys` | Up + Down five times (0.18: the velocity curve round, Soft to Full and back to Linear), Up + Down held 1 s twice (S+ on, off), Left + Right short (mirror), held 1 s (lock), Left then Down (play view), each on and off; the curve put back |
+| `hotkeys` | Up + Down five times (0.18: the velocity curve round, Soft to Full and back to Linear), Up + Down held 1 s twice (S+ on, off), Left + Right short (mirror), held 1 s (lock), each on and off; 1.0RC2: Left + Down short in each key order (play view), held 1 s twice (training in and out, no play view event), Up + Right short (metronome on, off) and held 1 s (the metronome page, `state.page` 2), then home by Up + Left held twice; the curve put back |
 | `ext1` | 0.18: a head hit, a rim hit and a bar of rimshots on Ext 1, each counted in `metrics`, a screenshot after each; with a dual-zone pad on Ext 1 the screenshots show the H / R markers and the two bars |
 | `chick` | 0.19: a pedal chick: counted once in `metrics`, as the chick, not on pad 8 or Ext 2; the screenshot shows it on every hi-hat trigger's tile |
 | `training-menu` | Left + Down held opens the list, Down / Up move, Right opens the mode screen, GUIDED started by Right, Left + Down held stops it |
@@ -99,7 +99,8 @@ One step a line; `#` starts a comment.
 Sources: `state.FIELD` and `train.FIELD` (the fields `spadctl.py state` and
 `train state` print), `metrics.FIELD` (the summary, `hits`, `vel_max` and
 `vel_avg` in all, `LOCATION_hits`, `LOCATION_vel_max`, `LOCATION_vel_avg`),
-`screen.ink` (the dark pixels), `version.protocol`, `version.name`, `tempo`, `keys`, and
+`screen.ink` (the dark pixels), `seen.FIELD` (1.0RC2: the state events of a field, such as `grid`, since the
+last `press` or `hold` began; needs `events` on, not with `--via amidi`), `version.protocol`, `version.name`, `tempo`, `keys`, and
 the switches `metro lock boost grid mirror stream events` (1 on, 0 off).
 VALUE is a number, `on` or `off`, a word (`list`, `guided`), another field
 (`train.bpm_start + 5`), or a marked one (`@train.lesson - 1`). `in` takes a
@@ -166,7 +167,7 @@ the card are never changed by the runner, and no step saves anything.
 
 SysEx is read in the main loop, not while a stock menu (Options, Save) is
 open, so a stock menu stops the runner: the next step gets no reply, and so
-does the restore. No scenario here opens one (`metro-menu` opens the metronome page, a page of the main loop; that SysEx answers there is not yet checked on the unit); a new scenario that does must
+does the restore. `hotkeys` passes through Options on its way home from the metronome page; by the code both are pages of the main loop, but that SysEx answers there is not yet checked on the unit; a new scenario that does must
 close it with timed presses (a timed `70` press is released in the menu too).
 Hits sound on the unit as real ones do.
 
@@ -178,14 +179,12 @@ through a transport that feeds the USB ring and runs the main loop and the
 metronome's clicks as time passes, and checks that a failed step stops the
 run and everything is put back. The timed ones (`guided`, `graduation`,
 `free`, `solo`) get 4 ms of USB latency and +-3 ms of jitter on every
-message. `hotkeys`, `training-menu` and `metro-menu` run with a model of the stock's key
-events (the emulator does not run the stock scanner): in a scan the keys
-go in bit order, a press with no key held is type 0 and becomes the held
-key, a press with one held is type 2, a release is a click unless a second
-key came; the events are dispatched after the scan. For `metro-menu` it also
-queues type 4 for a combination held 1.2 s and calls the metronome page's own
-handlers for clicks. Left + Down injected
-together fails there as it does on the unit. `test_spadctl.py` checks the
+message. `hotkeys`, `training-menu` and `metro-menu` run with
+the stock's own key scanner and dispatcher, and the metronome and Options
+pages open through the stock's code. Up to 1.0RC a hand-written model of the
+key events stood in for them. It queued a long hold for every pair of keys,
+which the stock does for two pairs only, so the tests passed a hold that did
+nothing on the unit. `test_spadctl.py` checks the
 key names and ordered presses, the screen files and tearing, the hit reply
 check, the lesson and pattern parsers, that every scenario parses, `python3
 -I`, and the timing correction against a simulated clock with jitter,

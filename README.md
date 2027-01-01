@@ -40,7 +40,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The patch (1.0RC) adds a play view, an adjustable hi-hat pedal, a sensitivity
+The patch (1.0RC2) adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a velocity curve, a kit lock with a start-up kit, a left/right pan mirror, the metronome
 count of each hit, pad backlights that follow hits, a training mode with
 lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
@@ -158,9 +158,9 @@ does not flash the pad during a lesson.
 
 | Keys | Before | After |
 |---|---|---|
-| Left + Down: play view on/off | stock screen | ![](docs/img/tile-kit.png) |
+| Left + Down, let go within 1 s: play view on/off | stock screen | ![](docs/img/tile-kit.png) |
 | Left / Right: switch kit | ![](docs/img/key-lr-before.png) | ![](docs/img/key-lr-after.png) |
-| Up + Right: metronome on/off (hold: metronome page) | ![](docs/img/key-ur-before.png) | ![](docs/img/key-ur-after.png) |
+| Up + Right, let go within 1 s: metronome on/off (held 1 s: metronome page) | ![](docs/img/key-ur-before.png) | ![](docs/img/key-ur-after.png) |
 | Up / Down: tempo ±1 (hold: repeat) | ![](docs/img/key-up-before.png) | ![](docs/img/key-up-after.png) |
 | Up + Down (0.18): the next velocity curve, Linear → Soft → Very soft → Weak → Full → Linear; the sound and MIDI out follow it | ![](docs/img/key-ud-before.png) | ![](docs/img/key-ud-after.png) |
 | Up + Down held 1 s (0.18): S+, sensitivity +3, on / off | ![](docs/img/key-ud-before.png) | ![](docs/img/key-udhold-after.png) |
@@ -218,7 +218,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A, 0.10A (fixes from those runs), 0.10B (the same in less code) and 0.10C (the bar score shown steadily; docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. 1.0RC is 0.19A with its source split into modules: the same code but for the version. It has not run on the unit. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A, 0.10A (fixes from those runs), 0.10B (the same in less code) and 0.10C (the bar score shown steadily; docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. 0.19A ran on the unit, where Left + Down held switched the play view before training opened and Up + Right held did nothing. 1.0RC is the same firmware with its source split into modules; 1.0RC2 corrects both keys and has not run on the unit. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and

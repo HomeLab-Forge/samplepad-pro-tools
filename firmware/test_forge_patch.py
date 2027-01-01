@@ -895,7 +895,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18', 0x0530: '0.19', 0x0531: '0.19A', 0x0600: '1.0RC'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18', 0x0530: '0.19', 0x0531: '0.19A', 0x0600: '1.0RC', 0x0601: '1.0RC2'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -4388,20 +4388,20 @@ for view in (1, 0):
     for metro_ in (0, 1):
         kw = dict(view=view, metro=metro_)
         say = f'view {"on" if view else "off"}, metronome {"on" if metro_ else "off"}'
-        for hold in (200, 980):
-            check(f'1.0RC2 Left + Down {hold} ms ({say}), 3 key orders x 5 ways to let go: the play view switches once, when both are '
-                  'up; no training, kit change or tempo step', every_way((LEFT, DOWN), hold, lambda up: [(up, 'view', 1 - view)], **kw), [])
-            check(f'1.0RC2 Up + Right {hold} ms ({say}), the same ways: the metronome switches once, when both are up; no page, no tempo step',
-                  every_way((UP, RIGHT), hold, lambda up: [(up, 'stop' if metro_ else 'start')], **kw), [])
-        for hold in (1020, 3000):
-            check(f'1.0RC2 Left + Down held {hold} ms ({say}): training at 1 s, nothing seen before, the view never off',
-                  every_way((LEFT, DOWN), hold, lambda up: ([] if view else [(1000, 'view', 1)]) + [(1000, 'mode', 1)], **kw), [])
-            check(f'1.0RC2 Up + Right held {hold} ms ({say}): the metronome page at 1 s, nothing seen before, no switch or tempo step after',
-                  every_way((UP, RIGHT), hold, lambda up: [(1000, 'page')], **kw), [])
-for pair, short, held in (((LEFT, DOWN), (200, 'view', 0), (1000, 'mode', 1)), ((UP, RIGHT), (200, 'start'), (1000, 'page'))):
-    nm_ = 'Left + Down' if DOWN in pair else 'Up + Right'
+        for ms_ in (200, 980):
+            check(f'1.0RC2 Left + Down {ms_} ms ({say}), 3 key orders x 5 ways to let go: the play view switches once, when both are '
+                  'up; no training, kit change or tempo step', every_way((LEFT, DOWN), ms_, lambda up: [(up, 'view', 1 - view)], **kw), [])
+            check(f'1.0RC2 Up + Right {ms_} ms ({say}), the same ways: the metronome switches once, when both are up; no page, no tempo step',
+                  every_way((UP, RIGHT), ms_, lambda up: [(up, 'stop' if metro_ else 'start')], **kw), [])
+        for ms_ in (1020, 3000):
+            check(f'1.0RC2 Left + Down held {ms_} ms ({say}): training at 1 s, nothing seen before, the view never off',
+                  every_way((LEFT, DOWN), ms_, lambda up: ([] if view else [(1000, 'view', 1)]) + [(1000, 'mode', 1)], **kw), [])
+            check(f'1.0RC2 Up + Right held {ms_} ms ({say}): the metronome page at 1 s, nothing seen before, no switch or tempo step after',
+                  every_way((UP, RIGHT), ms_, lambda up: [(1000, 'page')], **kw), [])
+for two_, short, held in (((LEFT, DOWN), (200, 'view', 0), (1000, 'mode', 1)), ((UP, RIGHT), (200, 'start'), (1000, 'page'))):
+    nm_ = 'Left + Down' if DOWN in two_ else 'Up + Right'
     check(f'1.0RC2 {nm_} with the kit lock on: short and held as without it, the lock left on',
-          [(what(ev), m.mu.mem_read(B.LOCK, 1)[0] & 1) for m, ev in (gesture(*pair, 200, lock=1), gesture(*pair, 1500, lock=1))], [([short], 1), ([held], 1)])
+          [(what(ev), m.mu.mem_read(B.LOCK, 1)[0] & 1) for m, ev in (gesture(*two_, 200, lock=1), gesture(*two_, 1500, lock=1))], [([short], 1), ([held], 1)])
 def raw(m, steps, end):
     """Raw key bits from each time on ({ms: bits}), a pass every 20 ms to `end` -> [(ms, what)] as gesture, without the screen"""
     t0 = tnow(m) + 40; out = []; state = lambda: (VS(m, 4), trmode(m), len(m.metro), len(m.tempo), len(m.acts)); was = state()
@@ -4419,9 +4419,9 @@ def rm(view=1, metro=0, passes=3):
     for _ in range(passes): scanpass(m)
     return m
 res = []
-for bits in (LD, UR):                                  # down since before the first pass after power-on
-    m = trm(); m.mu.mem_write(TR, bytes(4)); realkeys(m); m.mu.mem_write(RAWK, bytes([bits])); m.mu.mem_write(B.KEYS, bytes(1))
-    res.append((raw(m, {0: bits, 3000: 0}, 3400), raw(m, {100: bits, 300: 0}, 800)))
+for ks_ in (LD, UR):                                  # down since before the first pass after power-on
+    m = trm(); m.mu.mem_write(TR, bytes(4)); realkeys(m); m.mu.mem_write(RAWK, bytes([ks_])); m.mu.mem_write(B.KEYS, bytes(1))
+    res.append((raw(m, {0: ks_, 3000: 0}, 3400), raw(m, {100: ks_, 300: 0}, 800)))
 check('1.0RC2 power-on: Left + Down or Up + Right held since then does nothing, held or let go; the next press works',
       res, [([], [(300, 'view', 0)]), ([], [(300, 'start')])])
 m = rm(); a = raw(m, {100: LD, 600: 1 << LEFT, 620: LD, 1400: 0}, 1800); m = rm(); b = raw(m, {100: LD, 600: 1 << LEFT, 620: LD, 1800: 0}, 2200)

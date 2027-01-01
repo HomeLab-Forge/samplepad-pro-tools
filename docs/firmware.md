@@ -1,11 +1,11 @@
-# Firmware notes and the patch (1.0RC)
+# Firmware notes and the patch (1.0RC2)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
 ARM app's own address space. Nothing here is official, and the patch is
 experimental.
 
-The sections from 0.2E to 1.0RC below say what each build added and why, in
+The sections from 0.2E to 1.0RC2 below say what each build added and why, in
 the order they were made. A later section can replace what an earlier one says.
 The source describes the present code.
 
@@ -263,7 +263,7 @@ takes one by one. Byte 0 is the type, byte 1 the key (0 Up, 1 Down, 2 Right,
 | 1 | a short press is released (click), or auto-repeat |
 | 2 | a second key goes down while the first is held |
 | 3 | a key has been held `0x3C` ticks |
-| 4 | a two-key combination has been held `0x3C` ticks |
+| 4 | Up + Left or Down + Right has been held `0x3C` ticks (1.2 s); no other pair (1.0RC2) |
 
 `0x100001A4` holds the key that went down first, 5 when none. After a
 two-key combination, `0x100001A5` makes the releases queue no click. The
@@ -706,7 +706,7 @@ off:
   (`0x2D656`) then sets `0x1000E378` and queues a screen update; the BPM
   line follows through the redraw signature. Log tag `U`: 1 start, 0 stop.
   Switching on release keeps a held combination from switching too.
-- Held (type 4): the stock metronome page, entered through its own entry
+- Held (type 4; it never came, see 1.0RC2): the stock metronome page, entered through its own entry
   `0x1678A` (what Options -> Metronome calls: `0x16C0C` registers it for
   the third Options item), with the grid cleared first and the pending
   switch dropped. Like the Options entry (`0x16CCE`) it is refused while
@@ -3467,6 +3467,75 @@ reply and in the log's `B` message, and two checksums. `test_same.py` against
 session, the 5-pin out queue and the reply ring; nothing else.
 
 Code: 23292 bytes to `0x3E9FC`, 5636 left below `0x40000`, as 0.19A.
+
+Not checked on the unit: everything above.
+
+### 1.0RC2
+
+VER `0x0601` (`V1.0RC2`). Two key combinations corrected after 0.19A was played
+on the unit.
+
+**Up + Right held did nothing but switch the metronome on release**, since
+0.3M. The patch waited for the stock's long-hold event (type 4). The stock
+never queues one for this pair. Its table of pairs with a hold (`0x100001B6`,
+a row per key, 5 for none, unpacked from the image at start-up) is
+
+| First key | Held with |
+|---|---|
+| Up | Left |
+| Down | Right |
+| Right | Down |
+| Left | Up |
+
+For those the scanner (`0x148BE`..`0x148DC`) starts its timer and queues type 4
+after `0x3C` scans. For any other pair it queues type 2 at the press
+(`0x148DE`), clears the key its timer runs on, and queues nothing more. The page, the held key
+and the loading byte were never asked. The emulator test passed because it
+queued the type 4 event itself.
+
+**Left + Down held switched the play view first.** The view switched on the
+press (type 2 with Left held), training a second later.
+
+Both combinations are now timed from the scanner's raw key bits (`KEYS`), as
+Up + Down and Left + Right are, by one routine (`chord`):
+
+- A press begins when exactly the two keys are down, in any order or in one
+  scan, after a pass with at most one key down. So a hold from power-on does nothing, nor what
+  is left of three keys.
+- Held `LKLONG` (1 s), it acts once: Left + Down enters or leaves training,
+  Up + Right opens the metronome page.
+- Let go before that, it acts when both keys are up: Left + Down switches the
+  play view, Up + Right the metronome.
+- A key that lets go and comes back keeps the press; its second starts again. A
+  third key cancels it.
+- From the press until both keys are up their events are swallowed (`chkey`),
+  and the tempo does not repeat on the key let go last (`tempo_rpt`).
+
+As before: after training the play view is on, whatever it was. On a training
+screen a short Left + Down and Up + Right do nothing. While a lesson runs
+Up + Right switches the metronome on release, however long it was held, and
+opens no page. Off home, Up + Right is the page's, and Left then Down still
+switches the view. New: Down then Left works as Left then Down on home.
+
+The page stays shut while the stock loads a kit, as Options does (`0x10002AA4`),
+and the metronome is then left alone on release. That byte is the kit loader's state (`0x18A0C`):
+1 for 2 s after a kit step, then 4, 5, 2 and 3 through the `.KIT` file and its
+samples. Every end of a load found in the code, the errors included, writes 0.
+
+State: Up + Right's flags at `TR + 1017` and its time at `TR + 1020`; `VS + 32`
+is free.
+
+Code: 23516 bytes to `0x3EADC`, 224 more than 1.0RC; 5412 left below `0x40000`.
+
+Tests: the stock's scanner and dispatcher run for real. Both pairs, three key
+orders, five ways of letting go, 200, 980, 1020 and 3000 ms, the view and the
+metronome on and off; the kit lock; a hold from power-on, a bounce, a third
+key, other pages, the training screens and a run, a kit loading; the metronome
+page opened by the stock's own code and left for home by Up + Left held twice.
+
+Against 1.0RC, the version apart: the same replies, events and hits, the same
+160 random play view states, training session and lesson list. In the
+peripheral SRAM only Up + Right's ready flag (`0x2000106D`) is new.
 
 Not checked on the unit: everything above.
 

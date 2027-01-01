@@ -2151,9 +2151,9 @@ check('backlight: LBOWN ticks without a main-loop pass -> the stock levels show 
 lbloop(m); isr(m)
 check('backlight: the main loop again -> ours again', bytes(m.mu.mem_read(B.LEDBUF, 8))[:4], bytes([0, 0, 8, 0]))
 m.usb = False; m.run(ENT['ledusb']); m.mu.mem_write(B.LEDBUF, LBSENT); isr(m)
-check('backlight: the USB storage loop -> the stock animation runs and owns the LEDs at once', (m.usb, rd(m.mu, B.LB + 4), bytes(m.mu.mem_read(B.LEDBUF, 8))), (True, 0, LBSENT))
+check('backlight: the factory test loop -> the stock animation runs and owns the LEDs at once', (m.usb, rd(m.mu, B.LB + 4), bytes(m.mu.mem_read(B.LEDBUF, 8))), (True, 0, LBSENT))
 at(m, T + 5000); ledset(m, 4)
-check('backlight: a hit in the USB storage loop is the stock\'s alone (nothing noted)', (bits(m, 7) & 16, rd(m.mu, B.LB + 32 + 8), list(m.mu.mem_read(B.LEDBUF, 8))), (0, 0, [1, 1, 1, 1, 8, 1, 1, 1]))
+check('backlight: a hit in the factory test loop is the stock\'s alone (nothing noted)', (bits(m, 7) & 16, rd(m.mu, B.LB + 32 + 8), list(m.mu.mem_read(B.LEDBUF, 8))), (0, 0, [1, 1, 1, 1, 8, 1, 1, 1]))
 check('backlight: the velocity bars fade over the same time (127 x 24 = 3048 ticks against 3000)', abs(127 * B.VSTEP - B.FADE_TICKS) <= 60, True)
 m = lbm(); lbloop(m); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); m.mu.mem_write(B.VS + 34, struct.pack('<H', T % 2001)); ledset(m, 0)
 vb, lb2 = [], []

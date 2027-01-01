@@ -72,7 +72,7 @@ ledhit:
     @ call for the pad that toggled last, under LDEB ticks after it, is the same hit. Any other pad: its hit time
     @ (+32) is now and its fade bit (+7) set; ledtick fades it from there. The bit bytes change with ldrexb /
     @ strexb: an interrupt in between clears the exclusive monitor and the change is made again. Only while the
-    @ main loop owns the LEDs: a hit in the USB storage loop is the stock's alone
+    @ main loop owns the LEDs: a hit in the factory test loop is the stock's alone
     push {{r4, r5, r6, r7, lr}}
     mov r5, r0
     {mov32('r4', LB)}
@@ -161,7 +161,7 @@ ledsoff:
     bx ip
 
 ledusb:
-    @ replaces bl USBLED in the USB storage loop, which never runs the main loop: the interrupt stops owning
+    @ replaces bl USBLED in the factory test loop, which never runs the main loop: the interrupt stops owning
     @ the LEDs at once, so the stock animation shows; the main loop takes them back when it runs again
     push {{r4, lr}}
     {mov32('r0', LB + 4)}

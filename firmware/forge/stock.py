@@ -32,7 +32,7 @@ MPAGE = 2                 # the metronome page's number (METROPAGE sets it; scre
 
 # ---- keys -----------------------------------------------------------------------------------------------------------
 KEYSCAN = 0x149A0         # the key scanner: reads the raw key byte through *KEYPTR (one byte, bit k = key k down) into KEYS
-KEYSITE = 0x14F2E         # its one call, in 0x14F1E (main loop 0xDDC2, menu loop 0x16186, USB storage 0x2F78C)
+KEYSITE = 0x14F2E         # its one call, in 0x14F1E (main loop 0xDDC2, USB storage 0x16186, factory test 0x2F78C)
 KEYPTR = 0x100027D0
 KEYS = 0x100027D4         # the scanner's raw state, bit k = key k down
 HELD = 0x100001A4         # key held first, NOKEY = none (key scanner 0x14856 / 0x14912)
@@ -158,7 +158,7 @@ LEDSCAN = 0x14FEA         # the LED and key scan, from the timer 0 interrupt (0x
 LEDSTEP = 0x100029A8      # its tick in the period, 0..7 on entry (0: a period starts)
 LEDSET = 0x150BC          # (LED, level, others): every LED to `others`, then that one to `level`; a hit calls (pad, 8, 1)
 LEDMAP = 0x363AE          # pad -> its LED, as 0x1C5DC lights the pad a MIDI note played
-USBLED = 0x2F06E          # the USB storage loop's LED animation step (called at 0x2F798 on every pass of 0x2F768)
+USBLED = 0x2F06E          # the factory test loop's LED animation step (called at 0x2F798 on every pass of 0x2F768)
 
 # ---- MIDI and USB ---------------------------------------------------------------------------------------------------
 PKTICK = 0x2DA96          # the main loop's USB step, before which the log is flushed

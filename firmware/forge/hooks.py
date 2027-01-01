@@ -32,7 +32,7 @@ HOOKS = [  # site, the routine its bl calls (None: SCANNER_TEST is there), our e
     (0x10F90, TEXT, 'lctext'),       # home kit line, card kit: 'C' -> 'LC' while locked
     (0x11006, TEXT, 'lbtext'),       # home kit line, built-in kit (the name): then an inverted 'L' at the right while locked
     (0xE592, LEDSCAN, 'ledisr'),     # timer 0 interrupt: our pad levels into LEDBUF, then the stock LED and key scan
-    (0x2F798, USBLED, 'ledusb'),     # USB storage loop: the LEDs go back to the stock (its animation) at once
+    (0x2F798, USBLED, 'ledusb'),     # factory test loop: the LEDs go back to the stock (its animation) at once
     (USBSITE, USBPARSE, 'usbrx'),    # USB MIDI bytes to the SysEx command parser, then the stock parser
     (DINSITE, DINPARSE, 'dinrx'),    # 5-pin MIDI In: the stock parser, then the bytes it took to the SysEx parser
     (KEYSITE, KEYSCAN, 'keyscan'),   # the key scanner reads the raw key byte OR the injected keys

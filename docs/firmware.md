@@ -99,8 +99,11 @@ entries are 44 bytes each from `+0x158` (`+0x0D` display name, `+0x28` prev,
 `+0x2A` next). Built-in kits are 1..10, card kits follow from 11.
 
 The normal main loop (`0xDDBA`..`0xDE12`) calls the card check (`0x26ED6`) on
-every pass. USB storage mode runs its own loop (`0x2F768`), so code called
-from the main loop never runs during a card transfer.
+every pass. USB storage mode runs its own loop (`0x16172`, in the page's entry
+`0x1608E`), so code called from the main loop never runs during a card
+transfer. (`0x2F768` is the loop of the factory test mode, which the unit
+enters when port 3 reads `0x06` in bits 16..23 at power-on, `0x2F712`. Until
+1.0RC2 these notes took it for the USB storage loop.)
 
 ## What 0.2E changes
 
@@ -1454,9 +1457,9 @@ for a HAT-mode pad, the per-layer play `0x2B518`, MIDI notes in `0x1C5E4` and
 `0x1CF30`) calls `0x150BC(pad, 8, 1)`: the pad hit last stays full, the others
 dim, until the next hit. A hit on a trigger input calls `0x15130(1)`. Hits are
 handled in the timer 1 interrupt (`0x287F2` calls the input handler, `0x2B9DA`
-on the home page); `0x150BC` can run up to three times for one hit. The USB
-storage loop (`0x2F768`) runs its own animation (`0x2F06E`, a chase, then all
-off). The menus have no backlight setting; the only other user is the factory
+on the home page); `0x150BC` can run up to three times for one hit. The
+factory test loop (`0x2F768`) runs its own animation (`0x2F06E`, a chase, then
+all off). The menus have no backlight setting; the only other user is the factory
 `LED TEST`. Nothing else shares those pins.
 
 **Pad modes** (kit settings `+ 0x12 + 14 x pad + 0x0A`, the strings `MONO`
@@ -1501,8 +1504,9 @@ engine cuts through a mute group.
   them. What the stock writes there in between (a hit's 8 and 1s, the start-up
   1s) never reaches the pins: no flicker during a load or a hit.
 - Ownership: the main loop gives the interrupt 1 s (`LBOWN` ticks) on each
-  pass. `ledusb`, in place of `bl 0x2F06E` in the USB storage loop, ends it at
-  once, so the stock animation shows; a hit there is the stock's alone. A main
+  pass. `ledusb`, in place of `bl 0x2F06E` in the factory test loop, ends it at
+  once, so the stock animation shows; a hit there is the stock's alone. USB
+  storage mode has no animation: it stalls the main loop. A main
   loop that stalls holds the levels still, past 1 s the stock's show.
 - `ledsoff`, at the first instruction of `0x29370`: clears the loop bits.
 - The velocity bars fade over the same length per pad (`padfade`: a step of
@@ -2233,7 +2237,8 @@ a timed press end. A real key never sends it.
 at `0x100027D0` (`ldr.w sb, [r0]`, then `ldrb r1, [sb], #1`, one byte) and
 keeps it in `KEYS` (`0x100027D4`) for the press, hold and release timing. Its
 one call, `bl 0x149A0` at `0x14F2E` in `0x14F1E`, runs from the main loop
-(`0xDDC2`), the menu loop (`0x16186`) and the USB storage loop (`0x2F78C`).
+(`0xDDC2`), the USB storage loop (`0x16186`) and the factory test loop
+(`0x2F78C`).
 0.10 replaces that call with `keyscan`. With keys injected it points
 `0x100027D0` at a copy of the raw byte OR'ed with them, calls the scanner and
 points it back. The real keys still work, and with nothing injected the stock
@@ -3567,6 +3572,85 @@ Against 1.0RC, the version apart: the same replies, events and hits, the same
 peripheral SRAM only Up + Right's ready flag (`0x2000106D`) is new.
 
 Not checked on the unit: everything above.
+
+### 1.0RC3
+
+VER `0x0602` (`V1.0RC3`). Towards full control over USB: what the unit offers
+on its own screens, what of it SysEx reaches, and what it should not.
+
+**What the unit offers.** "Yes" is available before 1.0RC3.
+
+| On the unit | SysEx | Stock routine |
+|---|---|---|
+| Kit select, next, previous | yes, `10`..`13` | `0x1A784` |
+| Input select, layer select | not needed: every command names its input | home cursor only |
+| Location CARD / INT | missing | to INT `0x18232` (stores the byte, tells the engine); to CARD `0x18190` (needs a card, loads through `0x2A0F6`, which is not traced) |
+| Sample, built-in | new, field 13 | `0x1541C` / `0x154FC` |
+| Sample, card | missing | the same handlers browse the card and load; not traced |
+| Tune, sensitivity, pan, reverb, level, note, mode, mute group | yes, fields 1..8 | the table at `0x19454` |
+| Velocity ranges | yes, fields 9..12 | `0x17263` / `0x17317`, `0x170B9` / `0x171B3` |
+| Save Kit, built-in | not offered, see below | `0x2B2C2` |
+| Save Kit, card | not offered, see below | `0x2B2C2`, `0x22650`, file request `0x24942` |
+| Copy Kit | not offered: its file writes (operations 9, 10) are not traced | `0x225C2` |
+| Save Global Settings | yes, `44 01` | `0x2F854` |
+| Options: Footswitch | yes, globals 6..8 | page 3, `0x16BD8` |
+| Options: Hi-hat Position | yes, globals 9, 10 | page 4, `0x168D6` |
+| Options: Metronome | yes, globals 1..5 and `20`..`23` | page 2, `0x1678A` |
+| Options: MIDI | yes, globals 11..15 | page 5, `0x163D6` |
+| Options: Other (pad curve, auto-shutdown) | yes, globals 16, 17 | page 6, `0x16004` |
+| Options: load samples and kits via USB (storage mode) | missing, see below | page 7, `0x1608E`, left by `0x1603A` |
+| Memory card: reread, kit order | happens on its own when a card goes in | `0x26ED6`, `0x1E66E` |
+| Trigger calibration | the unit has none; sensitivity, S+ and the pad curve are all there is | |
+| Restore To Default (Left + Right at power-on) | not advisable: erases every saved kit | `0xDB6E`, `0x28F74`, `0x2873C`, `0x2FA32` |
+| Software update (Up + Left at power-on) | not advisable: the bootloader's, by hand only | bootloader |
+| Factory test mode | not advisable: writes the SPI flash | `0x2F712` |
+
+**Why a built-in kit is not saved over SysEx.** `0x2B2C2` is the stock's Save
+Kit. For kit n from 1 to 10 it erases the 4 KB sector at `(n - 1) x 0x1000` of the SPI flash
+chip (`0xEC96`) and writes the kit there, `0xA74` bytes and a sum byte (`0xEFCC`, a
+byte at a time). Then it does the same to the sector at `0xA000`: the sensitivity table
+of all ten built-in kits, 170 bytes from `0x10002AF8` and a sum byte, with this
+kit's row taken from the trigger table. So a save touches more than its own
+kit. What follows from the code:
+
+- Nothing is read back. "has been saved" appears whether the chip took the data
+  or not.
+- Start-up checks both sums. A bad sum at `0xA000` gives all ten kits their
+  default sensitivities (`0x28640`, `0x2869E`), so a power cut between that erase and
+  the last byte costs the sensitivities of every built-in kit. A cut during
+  the first half spoils one kit.
+- A save is two sector erases; ten kits saved in a row erase `0xA000` ten
+  times and each kit's sector once. How many erases the chip stands is not in
+  the code, nor which chip it is. Ten are far below what SPI flash is normally
+  rated for; a command that could be called in a loop is another matter.
+- The main loop waits through both erases.
+
+`44 00` therefore still answers "not supported", and the kit is saved on the
+unit, with its own question on the screen:
+
+1. On the home screen or in the play view hold Down + Right for over 1 s: the
+   SAVE menu. It does not open while a kit loads.
+2. Up / Down to SAVE KIT, then Right. The cursor is where it was last time.
+3. "Would you like to save the current kit?": Up / Down to Yes, then Right
+   once. This cursor too keeps its place.
+4. "Kit ... has been saved". Hold Up + Left for over 1 s twice: Options, then home.
+
+A card kit goes through the same routine, which builds the `.KIT` file in
+memory (`0x2A544`) and hands it to the file system (`0x22650`, operation 10).
+What the file system writes to the card, and what a cut leaves, was not traced.
+
+**USB storage mode** (`0x1608E`). It stops the metronome and the sample
+streams, goes to built-in kit 1, masks interrupts 2 (the pad scan) and `0x16`,
+drops the USB connection (`0xDEF4`), sets `0x1000010D` and comes back as a
+drive (`0xF976`, `0xF9F0`). Then it stays in its own loop (`0x16172`): the USB
+work, its screen, the card, the key scanner and the auto-shutdown, until
+`0x1000010D` is 0. Meanwhile there is no USB MIDI, 5-pin MIDI In is not read, and no
+pad plays. Only Up + Left held leaves it (`0x1603A`: MIDI again, the card read
+again, home). No exit was found for a host that ejects the drive or goes away.
+So a host that switched the unit into this mode could not switch it back.
+The loop does call the key scanner through the patch's `keyscan`, so keys
+injected with a time still work there; that is a possible way out, not built
+yet.
 
 ### Velocity
 

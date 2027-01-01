@@ -25,7 +25,7 @@ xz_out:
     pop {{r1, r2, r3, pc}}
 
 keyscan:
-    @ in place of the key scanner's call (0x14F2E; the main, menu and USB storage loops). With keys injected the
+    @ in place of the key scanner's call (0x14F2E; the main, USB storage and factory test loops). With keys injected the
     @ scanner reads the raw byte OR them: KEYPTR points at a copy for the call. A timed injection ends here, so it
     @ ends in any loop. Nothing injected: the stock call alone
     push {{r4, r5, r6, lr}}

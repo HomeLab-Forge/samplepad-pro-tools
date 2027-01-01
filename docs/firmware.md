@@ -1,11 +1,11 @@
-# Firmware notes and the patch (1.0RC4)
+# Firmware notes and the patch (1.0RC5)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
 ARM app's own address space. Nothing here is official, and the patch is
 experimental.
 
-The sections from 0.2E to 1.0RC4 below say what each build added and why, in
+The sections from 0.2E to 1.0RC5 below say what each build added and why, in
 the order they were made. A later section can replace what an earlier one says.
 The source describes the present code.
 
@@ -3877,6 +3877,90 @@ during card writes; that a computer's eject reaches the unit (and which command
 it sends); the speed; and that the kit and card come back as after the keys.
 The first try: `drive on 60 --go` with nothing to copy, hands off. The unit has to be back
 60 s later.
+
+### 1.0RC5
+
+VER `0x0604` (`V1.0RC5`). Lesson scoring and graduation, for players starting
+out or with limited fine motor control. Nothing else changes.
+
+**Doubles to 120 ms.** `DBL_MS` was 60, and many bounces land later than that,
+so they were scored as more hits on the same note. The rule is as in 0.16: a
+hit within min(`DBL_MS`, a third of the step) of the last scored hit on its
+role is taken and not scored. The third is the limit for any step under 360 ms:
+
+| Step | 1.0RC4 | 1.0RC5 |
+|---|---|---|
+| 8ths at 40, 60, 80 BPM (750, 500, 375 ms) | 60 | 120 |
+| 16ths at 60 BPM (250 ms) | 60 | 83 |
+| 16ths at 120 BPM (125 ms) | 41 | 41 |
+| 16ths at 200 BPM (75 ms) | 25 | 25 |
+
+It holds in every kind of run, wait for me included, as before.
+
+**One scored hit a note.** Until now every hit near a note counted for it, and
+the bar's on-time count was only cut to the notes expected (`trbar`). So two
+hits on the 1 and none on the 4 read `4/4`. Now the first scored hit (on time,
+early or late) takes its role's step; a later one on the same role and step
+goes to `t9t_wrong`: counted wrong, `X` in free play, not in the drift. A hit
+early enough to be out of the window still takes the note, so the right
+stroke after it is the extra one. Wait for me does not use this.
+
+How: `T_TAKEN`, a byte a role, holds the step its last scored hit took (`0x80` |
+the step's low 7 bits, 0 for none). One step is enough, not a bit for each:
+a role's hits are read in time order, so the steps they are nearest to never
+go back. (A tempo set lower by hand in the middle of a beat can move a hit back
+a step until the next click; then a repeat may pass as on time.) Seven bits are
+enough because the marks last one bar, and a bar has at most 36 steps (9
+beats of 16ths, `NOTES`); a file's `GRID` stops at 32. The run itself can pass
+255 steps.
+
+- **The bar's click.** `trtick` calls `trbar` before it reads the hits, and
+  `trbar` clears the marks with the bar's counts. A lesson of one bar, or a
+  pattern that repeats, so takes its steps again. An early hit for the next 1
+  waits in the ring for that click (0.12A) and takes the new bar's step. For
+  the lesson's first bar no click clears: a 1 played early, in the count-in,
+  takes that bar's 1.
+- **Starting.** Every start goes through `trgo`, which clears them: another
+  lesson, the same one again, from the keys or SysEx.
+- **The memory.** No new RAM. `T_TAKEN` is `T_CNT` (`TR + 170`, 12 bytes), the
+  parser's count of cells per role. Only `trload` uses that, and it runs before
+  a run: from the lesson list, which a run has left, or from `train start`,
+  which starts over through `trgo`. `train list` reads the card only with
+  training off. The three word writes at an address not a multiple of 4 are
+  the ones `trload` has made there since 0.9.
+
+**Graduation in GENTLE: 8 bars.** A step there takes `GRAD_UP_G` = 8 passing bars
+in a row, as does `GOAL` at the goal. EASY, NORMAL and TIGHT keep 4. Still 2 BPM
+up, never down. The window is read at each bar's end: changed in the middle of a
+run, the count goes on, and 4 or more in a row step at the next passing bar in the
+new window. Nothing shows the count against a total: the screens show the
+last bar's score, `train state` and the web page's `bar` event give the plain
+count (`pass_streak`, now 0 to 7 in GENTLE).
+
+**Host.** `scenarios/graduation.txt` plays up to 12 bars (8 before), so that it
+also reaches a step in GENTLE.
+
+Code: 24460 bytes to `0x3EE8C`, 52 more than 1.0RC4; 4468 left below `0x40000`.
+
+Tests: doubles at 119, 120 and 121 ms on long steps, and at the third of a step
+and half a ms past it on short ones; a second hit on the same step later than
+that, after an on-time, an early and a late one; two hits on one note and one
+missed; kick and snare, the hi-hat's zones; the `X`; notes up to 190 ms early over
+the bar line, in lessons of 1 and 2 bars; a bar of 36 steps, a bar of 32 with all
+12 roles, a run of 372 steps; starting again; wait for me; 4 and 8 bars, a
+missed bar in between, `GOAL` and `PASS`, the window changed in a run. Older tests
+that changed with the rules: three of graduation in GENTLE (8 bars), three
+of the 0.16 doubles (a later hit on the same note is wrong, not late; 60 ms now
+83), and 16ths played against quarters (0.17: `1/4` with 3 early and 10 wrong,
+`4/4` before).
+
+`test_same.py` against 1.0RC4: `start.png` (the version), the version reply in the
+SysEx session and its copies in the 5-pin out queue and the reply buffers,
+and one byte of the training state: the parser's count of snare cells, which
+`trgo` now clears. A build of the same code numbered `0x0603` differs in that
+byte only. Two builds give the same bytes.
+
+Not checked on the unit: everything above.
 
 ### Velocity
 

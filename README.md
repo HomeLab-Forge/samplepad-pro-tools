@@ -40,7 +40,7 @@ pip install keystone-engine capstone
 python3 firmware/forge_patch.py alesis_samplepadpro_firmware1.1.00.zip out/
 ```
 
-The patch (1.0RC4) adds a play view, an adjustable hi-hat pedal, a sensitivity
+The patch (1.0RC5) adds a play view, an adjustable hi-hat pedal, a sensitivity
 boost, a velocity curve, a kit lock with a start-up kit, a left/right pan mirror, the metronome
 count of each hit, pad backlights that follow hits, a training mode with
 lessons from the card, metronome help (count-in, beat on the pads, drift, timing window), control over MIDI SysEx and a USB MIDI debug log.
@@ -105,7 +105,7 @@ A dual-zone pad on Ext 1 (0.18): the title stays the head's role, the zone hit l
 |---|---|
 | ![Training menu](docs/img/anim-train-menu.gif)<br>Left + Down held 1 s: lessons; Right: the modes, while the demo plays | ![Modes](docs/img/train-mode.png)<br>Up / Down: a mode; Right: start; Left: back. NOTES (0.17): Right plays the lesson as 1/4, 1/8 or 1/16 notes |
 | ![Guided](docs/img/anim-train-guided.gif)<br>Guided: the next pads glow dim, hits light full; hi-hat state and Kick flash | ![Wait for me](docs/img/anim-train-wait.gif)<br>Wait for me: each step waits for its pads |
-| ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +2 BPM after 4 good bars, never slower, `PASS` at the goal |
+| ![Free](docs/img/anim-train-free.gif)<br>Free: no guide; each hit marked G in time, E early, L late, X wrong | ![Graduation](docs/img/train-grad.png)<br>Graduation: +2 BPM after 8 good bars in the GENTLE window, 4 in the others, never slower, `PASS` at the goal |
 | ![Grid](docs/img/train-grid.png)<br>Training on: target icon solid, `COUNT 4` in the count-in | ![Pass](docs/img/tile-kit-pass.png)<br>Lesson passed at 90 BPM |
 
 Lessons are text files in `KITS/TRAIN/` ([format](docs/lessons.md)); 24 starter
@@ -222,7 +222,7 @@ Status: the build, the packaging and the emulator tests pass, and earlier
 test builds booted on a real unit. 0.2A's log, from a real unit, showed why
 earlier builds never sorted; 0.2E sorts card kits by ORDER.TXT on a
 real unit (confirmed 2026-12-20). The play view works on the unit since 0.3E;
-0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A, 0.10A (fixes from those runs), 0.10B (the same in less code) and 0.10C (the bar score shown steadily; docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. 0.19A ran on the unit, where Left + Down held switched the play view before training opened and Up + Right held did nothing. 1.0RC is the same firmware with its source split into modules; 1.0RC2 corrects both keys, 1.0RC3 adds the built-in sounds over SysEx, 1.0RC4 the SD card over USB and a pad's location; none of the three has run on the unit. Flash at your own risk.
+0.4A and 0.5 run on the unit; 0.9 ran on the unit (lessons and guided training worked, the demo was silent); 0.10 ran its test scenarios on the unit (docs/testing.md); 0.6, 0.8, 0.9A, 0.10A (fixes from those runs), 0.10B (the same in less code) and 0.10C (the bar score shown steadily; docs/firmware.md) are built and pass the emulator tests but have not run on the unit yet. 0.19A ran on the unit, where Left + Down held switched the play view before training opened and Up + Right held did nothing. 1.0RC is the same firmware with its source split into modules; 1.0RC2 corrects both keys, 1.0RC3 adds the built-in sounds over SysEx, 1.0RC4 the SD card over USB and a pad's location; none of the three has run on the unit. 1.0RC5, one scored hit a note in lessons, has not either. Flash at your own risk.
 
 Tests: `pip install unicorn`, then
 `python3 firmware/test_forge_patch.py out/LDSP_UPD.DAT` and

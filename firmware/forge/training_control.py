@@ -5,7 +5,7 @@ from .state import (
     CHK, H_CLICK, S_CUR, S_NOACC, S_NOPULSE, S_NOTES, S_WIN, TR, TRCLR, TRCLR11, TRMAGIC, T_BAR, T_BEAT, T_BEATS,
     T_BM, T_BPMLO, T_CLK, T_CUR, T_DR, T_ELINE, T_ERR, T_FM, T_FVN, T_FVT, T_GRID, T_GUIDE, T_HOLD, T_HQ, T_HR,
     T_HW, T_LASTP, T_LES, T_MCUR, T_MODE, T_N, T_NAME, T_NBARS, T_NSTEPS, T_PASS, T_RE, T_SMET, T_SPB, T_STEMPO,
-    T_STRK, T_TOT, T_WAIT, T_WMASK, T_WPOS, VS2, V_LATCH, V_ON, V_REDRAW, W_GRID)
+    T_STRK, T_TAKEN, T_TOT, T_WAIT, T_WMASK, T_WPOS, VS2, V_LATCH, V_ON, V_REDRAW, W_GRID)
 from .tuning import WINS, W_GENTLE
 from .layout import MNOTES
 from .lessondata import MDEMO, MHELP, MSET
@@ -416,6 +416,9 @@ trgo:
     strh r0, [r4, #{T_LASTP}]
     movs r0, #0
     str r0, [r4, #{T_BM}]
+    str.w r0, [r4, #{T_TAKEN}]
+    str.w r0, [r4, #{T_TAKEN + 4}]
+    str.w r0, [r4, #{T_TAKEN + 8}]
     str r0, [r4, #{T_TOT}]
     str r0, [r4, #{T_TOT + 4}]
     str r0, [r4, #{T_TOT + 8}]

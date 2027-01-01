@@ -5,9 +5,9 @@ from .state import (
     H_CLICK, MAXR, MAXS, MBEAT, S_CUR, S_NOTES, S_WIN, TR, TRMAGIC, T_BEA, T_BEAT, T_BEATS, T_BLA, T_BM, T_BPMHI,
     T_BWR, T_CELLS, T_CLK, T_CUR, T_DBLF, T_DOFF, T_DR, T_DSIG, T_ERR, T_FM, T_FT, T_FV, T_FVN, T_FVT, T_GRID,
     T_GUIDE, T_HITS, T_HQ, T_HR, T_HW, T_LASTP, T_LES, T_MCUR, T_MODE, T_N, T_NBARS, T_NHIT, T_NSTEPS, T_PASS, T_RE,
-    T_RM, T_RT, T_SPB, T_STRK, T_TOT, T_WAIT, T_WMASK, T_WPOS, VS2, V_REDRAW)
+    T_RM, T_RT, T_SPB, T_STRK, T_TAKEN, T_TOT, T_WAIT, T_WMASK, T_WPOS, VS2, V_REDRAW)
 from .tuning import (
-    DBL_MS, DEMO_BARS, GRAD_PASS, GRAD_PASS_G, GRAD_STEP, GRAD_UP, GRAD_WRONG_G, GUIDE, TRFLT, TRRES, TRVERD,
+    DBL_MS, DEMO_BARS, GRAD_PASS, GRAD_PASS_G, GRAD_STEP, GRAD_UP, GRAD_UP_G, GRAD_WRONG_G, GUIDE, TRFLT, TRRES, TRVERD,
     W_GENTLE)
 from .lessondata import K_FREE, K_GRAD, K_WAIT
 from .protocol import TAG_TRAIN
@@ -232,7 +232,8 @@ t9pl_n:
 
 trbar:
     @ (the bar just ended, 0-based) its result into T_RM / T_RE for the kit cell (on time, capped at the notes
-    @ expected), the totals, t(5, matched | expected << 8); the bar counters start again. Not in wait for me.
+    @ expected), the totals, t(5, matched | expected << 8); the bar counters start again, and no step is taken
+    @ (T_TAKEN). Not in wait for me.
     @ graduation's tempo steps (trgrad)
     push {{r4, r5, r6, lr}}
     mov r5, r0
@@ -285,14 +286,17 @@ t9b_t:
 t9b_clr:
     movs r0, #0
     str r0, [r4, #{T_BM}]
+    str.w r0, [r4, #{T_TAKEN}]
+    str.w r0, [r4, #{T_TAKEN + 4}]
+    str.w r0, [r4, #{T_TAKEN + 8}]
     pop {{r4, r5, r6, pc}}
 
 trgrad:
     @ graduation (kind 2), at a bar's end (its result in T_RM / T_RE, its wrong hits in T_BWR): the bar passes
     @ with at least GRAD_PASS % of its notes on time and wrong hits at most GRAD_WRONG % of them (GENTLE
-    @ GRAD_PASS_G %, GRAD_WRONG_G %). GRAD_UP passing bars in a row: the tempo GRAD_STEP up, to the goal; there, the
-    @ lesson passed (T_PASS, t(7, lesson)). A tempo step logs t(8, tempo). A bar that fails only starts the
-    @ count again: the tempo never goes down, T_LOW stays 0
+    @ GRAD_PASS_G %, GRAD_WRONG_G %). GRAD_UP passing bars in a row (GENTLE GRAD_UP_G): the tempo GRAD_STEP up, to
+    @ the goal; there, the lesson passed (T_PASS, t(7, lesson)). A tempo step logs t(8, tempo). A bar that fails
+    @ only starts the count again: the tempo never goes down, T_LOW stays 0
     push {{r4, r5, r6, lr}}
     bl trget
     mov r4, r0
@@ -319,7 +323,11 @@ trgrad:
     ldrb.w r0, [r4, #{T_STRK}]
     adds r0, #1
     strb.w r0, [r4, #{T_STRK}]
-    cmp r0, #{GRAD_UP}
+    cmp r2, #{W_GENTLE}
+    ite eq
+    moveq r1, #{GRAD_UP_G}
+    movne r1, #{GRAD_UP}
+    cmp r0, r1
     blo t9r_out
     movs r0, #0
     strb.w r0, [r4, #{T_STRK}]
@@ -566,11 +574,21 @@ t9t_nd:
     mla r0, r6, r9, r1
     cmp r0, #0
     blt t9t_hits
+    orr r3, r0, #0x80
     bl tridx
     add.w r0, r0, r8, lsl #7
     add r0, r4
     ldrb.w r0, [r0, #{T_CELLS}]
     cbz r0, t9t_wrong
+    @ one scored hit a note: the step its role's last one took (T_TAKEN) again is an extra stroke, wrong. A role's hits
+    @ come in time order, so their steps never go back and the last one is enough; the clicks' trbar clears it before
+    @ the next bar's hits are read, so a lesson of one bar takes its steps again
+    uxtb r3, r3
+    add.w r0, r4, r8
+    ldrb.w r1, [r0, #{T_TAKEN}]
+    cmp r1, r3
+    beq t9t_wrong
+    strb.w r3, [r0, #{T_TAKEN}]
     @ in time within the window (tolms); else early or late. And into the drift
     {mov32('r0', TEMPO)}
     ldrh r0, [r0]

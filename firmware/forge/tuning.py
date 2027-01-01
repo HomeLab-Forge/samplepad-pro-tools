@@ -96,11 +96,11 @@ GUIDE = (LBMAX * GUIDE_PCT + 50) // 100
 TRFLT = 240               # ticks a Kick / Ext tile stays inverted when its hit is due (120 ms)
 TRRES = 4000              # ticks the kit cell shows a bar's result (2 s)
 TRVERD = 4000             # ticks free play's verdict marks stay after the last hit (2 s)
-DBL_MS = 60               # a second hit on a pad within min(DBL_MS, a third of the lesson's step) of a scored one is a double (a
-                          # bounce or a shake of the hand), not scored
+DBL_MS = 120              # a second hit on a pad within min(DBL_MS, a third of the lesson's step) of a scored one is a double (a
+                          # bounce or a shake of the hand), not scored (1.0RC5; 60 before, too short for many bounces)
 DEMO_BARS = 4             # the demo: at least this many bars and twice through the lesson
 VEL9 = [0, 40, 96, 127]   # the demo's velocity for no note, ghost, normal, accent
 GRAD_PASS, GRAD_WRONG = 90, 10       # graduation, % of the bar's notes: on time to pass, wrong at most
 GRAD_PASS_G, GRAD_WRONG_G = 70, 20   # the same in the window GENTLE
-GRAD_UP, GRAD_STEP = 4, 2            # passing bars in a row: tempo up, BPM (never down)
+GRAD_UP, GRAD_UP_G, GRAD_STEP = 4, 8, 2   # passing bars in a row (GENTLE: the second): tempo up, BPM (never down)
 assert GRAD_PASS % 10 == 0 and GRAD_PASS_G % 10 == 0 and GRAD_WRONG == 10 and GRAD_WRONG_G == 20   # trgrad's arithmetic

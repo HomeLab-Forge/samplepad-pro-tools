@@ -144,6 +144,8 @@ T_DBLF = 6                #   its byte set when the scorer took the hit as a dou
 T_NAME, T_BPMLO, T_BPMHI = 140, 156, 158       # the loaded lesson: its name (15 + NUL), start tempo, goal tempo (0: none),
 T_BEATS, T_GRID, T_SPB, T_NBARS = 160, 161, 162, 163   # beats a bar, steps a bar and a beat, bars,
 T_NSTEPS, T_CNT = 164, 170                     # steps, and while it is parsed the cells each role has (MAXR bytes)
+T_TAKEN = T_CNT           # once it runs (MAXR bytes): the step each role's last scored hit of this bar took, 0x80 | its low 7
+                          # bits (a bar has at most 36 steps), 0 none. trgo clears it, and trbar at each bar's end
 T_PASS = 182              # graduation passed (events read it)
 TRCLR = 184               # bytes a fresh state clears from the start; then T_DR .. TRCLR11
 T_TCM, T_TCL = 184, 188   # TCMAGIC and the KITS/TRAIN folder's first cluster. Not cleared with the state: the card scan sets them
@@ -173,6 +175,7 @@ TRCLR11 = 1024
 T_CELLS = 1024            # MAXR rows of MAXS cells, row = role
 MAXS, MAXR, MAXBARS = 128, 12, 4
 TRSIZE = T_CELLS + MAXR * MAXS
+assert T_TAKEN + MAXR <= T_PASS and MAXR == 12   # three words: trgo, trbar
 assert T_LIST + 32 * MAXL == T_STRK and T_FV + 11 <= T_DR and TRCLR11 <= T_CELLS
 assert VC < S_NOTES < W_GRID < RIMV < UD_F < UD_T < EXM < UR_F < EXT and EXT + 2 <= UR_T and UR_T + 4 <= TRCLR11 and UD_T % 2 == EXT % 2 == 0
 

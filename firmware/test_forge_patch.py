@@ -26,6 +26,7 @@ import it for the same helpers. Sections by heading, and the modules they test:
                      a card kit with built-in sounds only                forge/roles, titles, loading
     # ---- 1.0RC3    the built-in sound over SysEx; backup, restore      forge/sysex_*, spadkit.py
     # ---- 1.0RC4    USB storage mode by command, on the stock's loop    forge/usbdrive.py
+    # ---- 1.0RC5    one scored hit a note, doubles to 120 ms, 8 bars    forge/training_run
 
 The version in a heading is the build the section was written for.
 """
@@ -906,7 +907,7 @@ check('start-up: route in the 5x7 font from x 42 to x 238 at most, rows 0x5C..0x
 check('start-up: route lowercase drawn (the "s" of samplepad is not a capital S)', any(px(m, x, 0x5C) for x in range(42 + 14 * 6, 42 + 14 * 6 + 5)), False)
 check('start-up: "Firmware" still centred above', rowink(m, 0x12) != [] and abs((min(rowink(m, 0x12)) + max(rowink(m, 0x12))) / 2 - 120) < 6, True)
 check('start-up: alignment back to centre afterwards', m.mu.mem_read(B.FONTST + 5, 1)[0], 1)
-check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18', 0x0530: '0.19', 0x0531: '0.19A', 0x0600: '1.0RC', 0x0601: '1.0RC2', 0x0602: '1.0RC3', 0x0603: '1.0RC4'}[B.VER])
+check('version string from VER', B.VERSION, {0x0350: '0.3I', 0x0360: '0.3J', 0x0370: '0.3K', 0x0380: '0.3L', 0x0390: '0.3M', 0x03A0: '0.3N', 0x03B0: '0.3O', 0x03C0: '0.3P', 0x03D0: '0.3Q', 0x03E0: '0.3R', 0x03F0: '0.3S', 0x03F8: '0.3T', 0x03FC: '0.3U', 0x03FE: '0.3V', 0x03FF: '0.3W', 0x0400: '0.3X', 0x0401: '0.3Y', 0x0402: '0.3Z', 0x0403: '0.4', 0x0404: '0.4A', 0x0405: '0.5', 0x0406: '0.6', 0x0408: '0.8', 0x0409: '0.8A', 0x0490: '0.9', 0x0491: '0.9A', 0x04A0: '0.10', 0x04A1: '0.10A', 0x04A2: '0.10B', 0x04A3: '0.10C', 0x04B0: '0.11', 0x04C0: '0.12', 0x04C1: '0.12A', 0x04D0: '0.13', 0x04E0: '0.14', 0x04F0: '0.15', 0x04F1: '0.15A', 0x0500: '0.16', 0x0510: '0.17', 0x0520: '0.18', 0x0530: '0.19', 0x0531: '0.19A', 0x0600: '1.0RC', 0x0601: '1.0RC2', 0x0602: '1.0RC3', 0x0603: '1.0RC4', 0x0604: '1.0RC5'}[B.VER])
 
 # kit switch: velocities back to 0
 m = grid(); loop(m, 1)
@@ -3990,10 +3991,10 @@ def gstart(win, lesson=GRADL60, beats=4):
     for k in range(beats - 1): click(m, t); t += bt
     return m, t
 m, t = gstart(3)
-tp, t = gbars(m, t, 8, 4, lambda b, k: [] if k == 0 else [(6, 2)])          # 3 of 4 on time: 75 %
+tp, t = gbars(m, t, 16, 4, lambda b, k: [] if k == 0 else [(6, 2)])         # 3 of 4 on time: 75 %
 click(m, t)
-check('0.16 graduation in GENTLE: 3 of 4 on time (75 %, at least GRAD_PASS_G 70 %) passes: 4 bars, 2 BPM up (NORMAL: no step)',
-      (tp, rd(m.mu, B.TEMPO), B.GRAD_PASS_G), ([60] * 4 + [62] * 4, 64, 70))   # a bar's step comes at the next bar's first click
+check('0.16 graduation in GENTLE: 3 of 4 on time (75 %, at least GRAD_PASS_G 70 %) passes: 8 bars (1.0RC5; 4 before), 2 BPM up (NORMAL: no step)',
+      (tp, rd(m.mu, B.TEMPO), B.GRAD_PASS_G), ([60] * 8 + [62] * 8, 64, 70))   # a bar's step comes at the next bar's first click
 tp, t = gbars(m, t, 4, 4, lambda b, k: [])
 check('0.16 graduation: 4 bars missed: the tempo stays at 64, not down to the start; the low count stays 0', (tp, trb(m, B.T_LOW)), ([64] * 4, 0))
 m, t = gstart(3)
@@ -4001,38 +4002,39 @@ tp, t = gbars(m, t, 4, 4, lambda b, k: [] if k else [(6, 2), (0, 3)]); click(m, 
 check('0.16 graduation in GENTLE: 1 on time of 4 (25 %) fails, the tempo stays', (tp, trb(m, B.T_STRK)), ([60] * 4, 0))
 G5 = b'NAME=G5\nBPM=60-70\nSIG=5/4 GRID=5\nSN: xxxxx\n'
 m, t = gstart(3, G5, 5); m.mu.mem_write(B.MSTATE + 6, b'\5')
-tp, t = gbars(m, t, 4, 5, lambda b, k: [(6, 2)] + ([(0, 3)] if k == 1 else [])); click(m, t)
+tp, t = gbars(m, t, 8, 5, lambda b, k: [(6, 2)] + ([(0, 3)] if k == 1 else [])); click(m, t)      # 1.0RC5: 8 bars in GENTLE
 m2, t2 = gstart(3, G5, 5); m2.mu.mem_write(B.MSTATE + 6, b'\5')
-tp2, t2 = gbars(m2, t2, 4, 5, lambda b, k: [(6, 2)] + ([(0, 3)] if k in (1, 3) else [])); click(m2, t2)
+tp2, t2 = gbars(m2, t2, 8, 5, lambda b, k: [(6, 2)] + ([(0, 3)] if k in (1, 3) else [])); click(m2, t2)
 m3, t3 = gstart(1, G5, 5); m3.mu.mem_write(B.MSTATE + 6, b'\5')
 tp3, t3 = gbars(m3, t3, 4, 5, lambda b, k: [(6, 2)] + ([(0, 3)] if k == 1 else [])); click(m3, t3)
 check('0.16 graduation, 5 notes a bar, all on time: GENTLE with 1 wrong (20 %) passes (62), 2 wrong (40 %) fail; NORMAL with 1 wrong fails',
       (rd(m.mu, B.TEMPO), rd(m2.mu, B.TEMPO), rd(m3.mu, B.TEMPO)), (62, 60, 60))
 m, t = gstart(3)
 tp = []
-for _ in range(6): x, t = gbars(m, t, 4, 4, lambda b, k: [(6, 2)]); tp += x; m.flush_all()
+for _ in range(12): x, t = gbars(m, t, 4, 4, lambda b, k: [(6, 2)]); tp += x; m.flush_all()
 click(m, t); at(m, tnow(m) + B.TRRES); loop(m, B.EVERY); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
-check('0.16 graduation in GENTLE to the goal: 60 62 64 66 68 70, then "GOAL 70" (T_PASS 2, as EASY), not PASS',
-      (tp[::4], trb(m, B.T_PASS), kline_is(m, 'GOAL', 70)), ([60, 62, 64, 66, 68, 70], 2, True))
+check('0.16 graduation in GENTLE to the goal: 60 62 64 66 68 70 (1.0RC5: 8 bars each), then "GOAL 70" (T_PASS 2, as EASY), not PASS',
+      (tp[::8], trb(m, B.T_PASS), kline_is(m, 'GOAL', 70)), ([60, 62, 64, 66, 68, 70], 2, True))
 
-# double hits: a second hit on the same pad within min(60 ms, a third of the step) of a scored one is not scored
+# double hits: a second hit on the same pad within min(DBL_MS, a third of the step) of a scored one is not scored (1.0RC5:
+# 120 ms, 60 before; a second hit later than that on the same step is wrong, late before)
 def dbl(lesson, bpm, hits, win=1, wait=0):
     m = grun16(lesson, bpm, win, hits, wait=wait, bars=0)
     return bm(m) + [trb(m, B.T_NHIT, '<H')]
 K60 = b'NAME=K\nBPM=60\nSIG=4/4 GRID=16\nKK: x---x---x---x---\nSN: ----x-------x---\n'
-check('0.16 doubles: 60 BPM, 16ths (a step 250 ms: the limit 60 ms): a kick 2 ms late, again 59 ms later: one on time, the second '
-      'taken (T_NHIT 2) and not scored; 61 ms later: scored (late)',
-      [dbl(K60, 60, [(5, 0, 4), (5, 0, 4 + 118)]), dbl(K60, 60, [(5, 0, 4), (5, 0, 4 + 122)])], [[1, 0, 0, 0, 2], [1, 0, 1, 0, 2]])
-check('0.16 doubles: a triple (0, 40, 80 ms): the second not scored, the third (80 ms after the scored one) scored',
-      dbl(K60, 60, [(5, 0, 4), (5, 0, 84), (5, 0, 164)]), [1, 0, 1, 0, 3])
+check('0.16 doubles: 60 BPM, 16ths (a step 250 ms: the limit a third, 83 ms; 1.0RC4: 60): a kick 2 ms late, again 83 ms later: one on '
+      'time, the second taken (T_NHIT 2) and not scored; 83.5 ms later: scored (1.0RC5: wrong, its note is taken; late before)',
+      [dbl(K60, 60, [(5, 0, 4), (5, 0, 4 + 166)]), dbl(K60, 60, [(5, 0, 4), (5, 0, 4 + 167)])], [[1, 0, 0, 0, 2], [1, 0, 0, 1, 2]])
+check('0.16 doubles: a triple (0, 50, 100 ms; 1.0RC4: 0, 40, 80): the second not scored, the third (100 ms after the scored one) scored, wrong',
+      dbl(K60, 60, [(5, 0, 4), (5, 0, 104), (5, 0, 204)]), [1, 0, 0, 1, 3])
 check('0.16 doubles: a double on a pad with no note there is not wrong either; the first hit is (one wrong)',
       dbl(K60, 60, [(0, 0, 4), (0, 0, 60)]), [0, 0, 0, 1, 2])
 check('0.16 doubles: another pad at the same time is scored (kick + snare on beat 2)', dbl(K60, 60, [(5, 1, 4), (6, 1, 6)]), [2, 0, 0, 0, 2])
 check('0.16 doubles: the hi-hat\'s zones are one pad (closed, then open 20 ms later: not scored)',
       dbl(b'NAME=H\nBPM=60\nSIG=4/4 GRID=4\nHH: xxxx\n', 60, [(14, 0, 4), (12, 0, 44)]), [1, 0, 0, 0, 2])
 K200 = b'NAME=F\nBPM=200\nSIG=4/4 GRID=16\nKK: xxxxxxxxxxxxxxxx\n'
-check('0.16 doubles: 200 BPM 16ths (a step 75 ms: the limit a third, 25 ms): 20 ms after: not scored; 30 ms after: scored (late, NORMAL 26 ms)',
-      [dbl(K200, 200, [(5, 0, 4), (5, 0, 44)]), dbl(K200, 200, [(5, 0, 4), (5, 0, 64)])], [[1, 0, 0, 0, 2], [1, 0, 1, 0, 2]])
+check('0.16 doubles: 200 BPM 16ths (a step 75 ms: the limit a third, 25 ms): 20 ms after: not scored; 30 ms after: scored (1.0RC5: wrong; late before)',
+      [dbl(K200, 200, [(5, 0, 4), (5, 0, 44)]), dbl(K200, 200, [(5, 0, 4), (5, 0, 64)])], [[1, 0, 0, 0, 2], [1, 0, 0, 1, 2]])
 m = grun16(K60, 60, 1, [(5, 0, 4), (5, 0, 40)], wait=1, bars=0)
 check('0.16 doubles: wait for me: the kick in (on to step 4), its double 18 ms later is not wrong', (bm(m), trb(m, B.T_WPOS)), ([1, 0, 0, 0], 4))
 m = gm(lesson=K60); sets(m, win=1, pulse=0); click(m, T0, beat=0)
@@ -4103,9 +4105,10 @@ m16b = nrun(SNL, 3, [(6, k * bt // 4 + 4) for k in range(0, 16, 2)])
 m4 = nrun(SNL, 1, [(6, k * bt + 4) for k in range(4)])
 m4b = nrun(SNL, 1, [(6, k * bt // 4 + 4) for k in range(16)])
 check('0.17 notes: SN xxxx at 1/16 is 16 snare notes a bar: all 16 played 16/16; every other one 8/16 (none wrong); at 1/4 four a bar: '
-      '4/4; 16ths at 1/4: off the beats early or late (10 in the bar; the last two are nearer the next bar\'s 1)',
-      [(trb(x, B.T_RM), trb(x, B.T_RE), trb(x, B.T_TOT + 4, '<H') + trb(x, B.T_TOT + 6, '<H')) for x in (m16, m16b, m4, m4b)],
-      [(16, 16, 0), (8, 16, 0), (4, 4, 0), (4, 4, 10)])
+      '4/4; 16ths at 1/4: the first hit nearest each beat takes it (1.0RC5), the 1 on time and the other three half a beat early, the 10 '
+      'after them are wrong (4/4 and 10 early or late before; the last two are nearer the next bar\'s 1)',
+      [(trb(x, B.T_RM), trb(x, B.T_RE), trb(x, B.T_TOT + 4, '<H') + trb(x, B.T_TOT + 6, '<H'), trb(x, B.T_TOT + 8, '<H')) for x in (m16, m16b, m4, m4b)],
+      [(16, 16, 0, 0), (8, 16, 0, 0), (4, 4, 0, 0), (1, 4, 3, 10)])
 mg = nrun(GOOD, 1, [], bars=4)
 want = []
 for b in range(4):
@@ -4808,6 +4811,123 @@ m = udm(); m.host, m.step = lambda t: (upleft(200, 203)(t), once(1, EJ)(t) if t 
 check('1.0RC4 drive: storage mode opened by the keys: no time, idle or eject ends it, only Up + Left (200 s later); the query still 0', (m.log[0], 200.5 < m.log[1][1] < 203, len(m.log), drv(m)[2]), ('in', True, 2, 0))
 m = udm(); m.mu.mem_write(B.UDV, bytes(range(200, 228))); loop(m, 2); a = drv(m)[2]; m.host, m.step = upleft(5, 8), 100; m.run(B.MSIN)
 check('1.0RC4 drive: garbage in its state at power-on: cleared, nothing starts or ends by itself', (a, len(m.log)), (0, 2))
+
+# ---- 1.0RC5: one scored hit a note, doubles to 120 ms, graduation in GENTLE after 8 bars ------------------------------
+M.legacy = (1, 0, 1, 0)
+def run5(lesson, hits, bpm=60, win=1, bars=1, beats=4, wait=0, notes=0, m=None):
+    """a run of `lesson` (at bpm) with a bar of count-in, then `bars` bars of clicks and the click after them; hits (input, ms from
+    the lesson's first click). bars 0: that first click alone"""
+    if m is None: m = gmn(lesson, notes, wait=wait)
+    sets(m, win=win, pulse=0); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, bytes([beats]))
+    b_ = 120000 // bpm; t0_ = tnow(m) + 20000; t1 = t0_ + beats * b_
+    ev = sorted([(t0_ + k * b_, 0, k % beats) for k in range(beats * (bars + 1) + 1)] + [(t1 + round(2 * ms), 1, i) for i, ms in hits])
+    for t, h, x in ev:
+        if h: hitt(m, x, t)
+        else: click(m, t, x)
+    return m
+def tot5(m): return [trb(m, B.T_TOT + 2 * k, '<H') for k in range(6)]     # bars, on time, early, late, wrong, expected
+def sn(grid, row, bpm=60, sig=4): return b'NAME=S\nBPM=%d\nSIG=%d/4 GRID=%d\nSN: %s\n' % (bpm, sig, grid, row)
+Q60 = sn(4, b'xxxx')
+check('1.0RC5 doubles: a long step (quarters at 60 BPM; 8ths at 40 and 80): 119 and 120 ms after the scored hit not scored, 121 ms wrong',
+      [[bm(run5(L, [(6, 2), (6, 2 + d)], bpm=b, win=w, bars=0)) for d in (119, 120, 121)]
+       for L, b, w in ((Q60, 60, 1), (Q60, 60, 3), (sn(8, b'x' * 8, 40), 40, 3), (sn(8, b'x' * 8, 80), 80, 3))],
+      [[[1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 1]]] * 4)
+check('1.0RC5 doubles: a short step: a third of it: 16ths at 120 BPM 41.5 ms, 8th triplets at 120 55.5, 16ths at 200 25: not scored, half a ms more: wrong',
+      [[bm(run5(sn(g, b'x' * g, b), [(6, 1), (6, 1 + d)], bpm=b, bars=0)) for d in (lim, lim + 0.5)] for g, b, lim in ((16, 120, 41.5), (12, 120, 55.5), (16, 200, 25))],
+      [[[1, 0, 0, 0], [1, 0, 0, 1]]] * 3)
+m = run5(Q60, [(6, 2), (6, 152), (6, 302), (6, 402)], win=3, bars=0)
+check('1.0RC5 one hit a note: three more in reach of the 1 (150, 300, 400 ms after; GENTLE): one on time; two wrong, the last a double of '
+      'the wrong one before it; the drift holds the first alone', (bm(m), trb(m, B.T_NHIT, '<H'), trb(m, B.T_DR + 4)), ([1, 0, 0, 2], 4, 1))
+check('1.0RC5 one hit a note: a note taken early or late stays taken: 150 ms early then on time: early 1, wrong 1; 150 ms late, again 300 ms late: late 1, wrong 1',
+      [tot5(run5(Q60, [(6, 850), (6, 1000)]))[1:5], tot5(run5(Q60, [(6, 1150), (6, 1300)]))[1:5]],
+      [[0, 1, 0, 1], [0, 0, 1, 1]])
+m = run5(Q60, [(6, 2), (6, 152), (6, 1002), (6, 2002)], win=3)
+check('1.0RC5 one hit a note: two hits on the 1 and the 4 missed: 3 of 4 and one wrong (1.0RC4: 4 of 4)',
+      (trb(m, B.T_RM), trb(m, B.T_RE), tot5(m)), (3, 4, [1, 3, 0, 0, 1, 4]))
+m = run5(K60, [(5, 1002), (6, 1004), (5, 1102), (6, 1104)], bars=1)
+check('1.0RC5 one hit a note: by role: kick and snare on 2 both on time, a second of each 100 ms later both wrong', tot5(m), [1, 2, 0, 0, 2, 6])
+m = run5(b'NAME=H\nBPM=60\nSIG=4/4 GRID=4\nHH: xxxx\n', [(14, 2), (12, 152), (7, 1002), (13, 1152)], bars=1)
+check('1.0RC5 one hit a note: the hi-hat\'s zones and pad 8 are one role: 2 on time, 2 wrong', tot5(m), [1, 2, 0, 0, 2, 4])
+m = run5(Q60, [(6, 2), (0, 300), (0, 450), (6, 1002)])
+check('1.0RC5 one hit a note: a pad with no note there is wrong each time, as before, and takes nothing', tot5(m), [1, 2, 0, 0, 2, 4])
+# free play: the extra stroke's X
+m = run5(Q60, [(6, 2)], wait=B.K_FREE, bars=0); a = trb(m, B.T_FV + 6), trb(m, B.T_FVN)
+hitt(m, 6, tnow(m) + 300); b = trb(m, B.T_FV + 6), trb(m, B.T_FVN)
+m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
+check('1.0RC5 free: a second hit on the 1, 150 ms after the first: the pad\'s G becomes X, counted wrong; a double (60 ms) leaves the G',
+      (a, b, bm(m), vlab(m, CELL[6][0] + 5, CELL[6][1] + L2, 'X'), trb(run5(Q60, [(6, 2), (6, 62)], wait=B.K_FREE, bars=0), B.T_FV + 6)),
+      ((1, 1), (4, 2), [1, 0, 0, 1], True, 1))
+# the bar line: each bar takes its steps again; an early hit for the next 1 waits for its click and takes that bar's 1
+m = run5(sn(4, b'x---'), [(6, 4000 * b_ + 2) for b_ in range(4)], bars=4)
+check('1.0RC5 bar line: a lesson of one bar with one note: on time in every bar, never taken from the bar before', tot5(m), [4, 4, 0, 0, 0, 4])
+got = {(e, w, L): tot5(run5(L, [(6, 1000 * k - e) for k in range(12)], win=w, bars=3)) for e, w in ((1, 1), (40, 1), (190, 3)) for L in (Q60, sn(4, b'x' * 8))}
+check('1.0RC5 bar line: every note 1, 40 (NORMAL) or 190 ms (GENTLE) early over 3 bars, a lesson of 1 or 2 bars: the 1s count in their own bar: 4/4 each',
+      [k for k, v in got.items() if v != [3, 12, 0, 0, 0, 12]], [])
+m = run5(Q60, [(6, 2), (6, 1002), (6, 2002), (6, 3002), (6, 3900), (6, 4050)], win=3, bars=2)
+check('1.0RC5 bar line: the second bar\'s 1 played 100 ms early and again 50 ms after the click: the first bar 4/4 with none wrong, the '
+      'second 1 on time, 1 wrong', (tot5(m), trb(m, B.T_RM)), ([2, 5, 0, 0, 1, 8], 1))
+m = run5(Q60, [(6, 3602), (6, 3752), (6, 4002)], win=3, bars=2)
+check('1.0RC5 bar line: two hits early for the next 1 (400 and 250 ms; the second waits behind the first): the first takes it early, then both others '
+      'are wrong, all in the second bar', (tot5(m), trb(m, B.T_RM)), ([2, 0, 1, 0, 2, 8], 0))
+m = run5(Q60, [(6, -100), (6, 50), (6, 1002)], win=3, bars=1)
+check('1.0RC5 bar line: the lesson\'s first 1 played early, in the count-in, and again after the click: on time once, one wrong, in bar 1', tot5(m), [1, 2, 0, 0, 1, 4])
+# the longest bars and lessons, and every role at once
+NINE = sn(9, b'xxxxxxxxx', sig=9)
+m = run5(NINE, [(6, 250 * k + 2) for k in range(36)], beats=9, notes=3); m2 = run5(NINE, [(6, 250 * k + d) for k in range(36) for d in (2, 102)], beats=9, notes=3)
+check('1.0RC5 steps: the longest bar, 9 beats of 16ths (36 steps): each played 36/36; each played twice (100 ms apart) 36/36 and 36 wrong',
+      (trb(m, B.T_GRID), tot5(m), tot5(m2)), (36, [1, 36, 0, 0, 0, 36], [1, 36, 0, 0, 36, 36]))
+ALL = b'NAME=ALL\nBPM=30\nSIG=4/4 GRID=32\n' + b''.join(r_.encode() + b': ' + b'x' * 32 + b'\n' for r_ in B.ROLES9)
+got = []
+for rs_ in (range(6), range(6, 12)):       # in halves: a bar's counts are bytes
+    m = run5(ALL, [(i, 250 * k + d) for k in range(32) for d in (2, 102) for i in rs_], bpm=30); got.append((tot5(m), trb(m, B.T_PASS)))
+check('1.0RC5 steps: a bar of 32 steps with all 12 roles on each, 6 roles played, each note twice, then the other 6: 192 on time, 192 wrong '
+      '(the marks end before T_PASS)', got, [([1, 192, 0, 0, 192, 384], 0)] * 2)
+ODD = sn(31, b'x' * 93, sig=1)
+m = run5(ODD, [(6, 250 * k + 2) for k in range(4 * 95)], beats=1, bars=95, notes=3)
+check('1.0RC5 steps: the run with the most steps (93 written, at 1/16 in 1/4: 93 bars, 372 steps, past 255) and on over its start: every hit on time, none wrong',
+      (trb(m, B.T_NBARS), trb(m, B.T_NSTEPS), tot5(m)), (93, 93, [95, 380, 0, 0, 0, 380]))
+# starting: the marks share the parser's counts of cells (128 cells would read as the 1 taken)
+def marks(m): return bytes(m.mu.mem_read(TR + B.T_TAKEN, B.MAXR))
+L128 = sn(32, b'x' * 128, 30)
+m = run5(L128, [(6, 2)], bpm=30, bars=0)
+check('1.0RC5 start: a lesson of 128 steps: its 1 on time', (bm(m), marks(m)), ([1, 0, 0, 0], bytes([0] * 6 + [0x80] + [0] * 5)))
+m, st = parse(Q60); a = marks(m); m.mu.mem_write(B.METRO, b'\1'); run5(None, [(6, 2)], m=m, bars=0); b = bm(m), marks(m)[6]
+one(m, B.C_TSTART, 1); c = bm(m), marks(m); m.mu.mem_write(B.METRO, b'\1'); run5(None, [(6, 2)], m=m, bars=0); d = bm(m)
+check('1.0RC5 start: the lesson started again in the middle of a bar (SysEx): nothing taken, its 1 on time again',
+      (a, b, c, d), (bytes(12), ([1, 0, 0, 0], 0x80), ([0] * 4, bytes(12)), [1, 0, 0, 0]))
+m = gm(wait=1, lesson=Q60); loop(m, 2); got = []
+for k in range(6): hitt(m, 6, T0 + 300 * k); got.append((bm(m), trb(m, B.T_WPOS)))
+check('1.0RC5 wait for me: unchanged: each hit 150 ms after the last is in and moves a step on, over the lesson\'s end; nothing marked',
+      (got, marks(m)), ([([k + 1, 0, 0, 0], (k + 1) % 4) for k in range(6)], bytes(12)))
+# graduation: the bars in a row by window
+def steps5(win, bars, play=lambda b, k: [(6, 2)], lesson=GRADL60):
+    """-> (the tempo, the bars in a row) after each bar's end, the machine, the next beat's time"""
+    m, t = gstart(win, lesson); out = []
+    for b in range(bars):
+        for k in range(4):
+            click(m, t)
+            if k == 0 and b: out.append((rd(m.mu, B.TEMPO), trb(m, B.T_STRK)))
+            for i, dt in play(b, k): hitt(m, i, t + dt)
+            t += 120000 // rd(m.mu, B.TEMPO)
+        if b % 4 == 3: m.flush_all()
+    click(m, t); out.append((rd(m.mu, B.TEMPO), trb(m, B.T_STRK)))
+    return out, m, t
+check('1.0RC5 graduation: EASY, NORMAL, TIGHT: 4 passing bars, 2 BPM up; the count 1 2 3 0', [steps5(w, 9)[0] for w in (0, 1, 2)],
+      [[(60, 1), (60, 2), (60, 3), (62, 0), (62, 1), (62, 2), (62, 3), (64, 0), (64, 1)]] * 3)
+check('1.0RC5 graduation: GENTLE: 8 passing bars, 2 BPM up; the count 1 .. 7 0', steps5(3, 17)[0],
+      [(60, k) for k in range(1, 8)] + [(62, k) for k in range(8)] + [(64, 0), (64, 1)])
+check('1.0RC5 graduation: GENTLE: 7 passing bars, one missed, 8 more: the count from the start, one step', steps5(3, 16, lambda b, k: [] if b == 7 else [(6, 2)])[0],
+      [(60, k) for k in range(1, 8)] + [(60, k) for k in range(8)] + [(62, 0)])
+G62 = GRADL60.replace(b'60-70', b'60-60')
+check('1.0RC5 graduation: at the goal: GENTLE GOAL (2) after 8 bars, EASY GOAL after 4, NORMAL PASS (1) after 4, none a bar earlier',
+      [trb(steps5(w, n, lesson=G62)[1], B.T_PASS) for w, n in ((3, 7), (3, 8), (0, 3), (0, 4), (1, 3), (1, 4))], [0, 2, 0, 2, 0, 1])
+o, m, t = steps5(3, 5); m.mu.mem_write(TR + B.S_WIN, b'\1')
+for k in range(4): click(m, t + k * bt) if k else None; hitt(m, 6, t + k * bt + 2)
+click(m, t + 4 * bt)
+check('1.0RC5 graduation: 5 bars in a row in GENTLE, then NORMAL: the next passing bar steps the tempo and the count is 0', (o[-1], rd(m.mu, B.TEMPO), trb(m, B.T_STRK)), ((60, 5), 62, 0))
+# two hits on every note: the extra strokes fail the bars
+check('1.0RC5 graduation: GENTLE, each note hit twice (150 ms apart), 8 bars: 4 of 4 on time, 4 wrong: no bar passes (1.0RC4: each did)',
+      steps5(3, 8, lambda b, k: [(6, 2), (6, 302)])[0], [(60, 0)] * 8)
 
 def render(path):
     d = os.path.dirname(path)

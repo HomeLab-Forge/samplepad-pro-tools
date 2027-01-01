@@ -217,7 +217,7 @@ def decode_train(d):
     t['name'] = name(d[35:51])
     if len(d) > 55:                       # 0.9A: graduation passed, bars in a row, the hits the scorer took
         t['passed'], t['pass_streak'], t['low_streak'], t['hits_scored'] = int(d[51] == 1), d[52], d[53], get14(d, 54)
-        t['goal'] = int(d[51] in (1, 2))   # 0.11: the goal tempo reached with 4 passing bars; passed only with NORMAL or TIGHT (0.16: GENTLE as EASY)
+        t['goal'] = int(d[51] in (1, 2))   # 0.11: the goal tempo reached with 4 passing bars (1.0RC5: 8 in GENTLE); passed only with NORMAL or TIGHT (0.16: GENTLE as EASY)
     return t
 
 

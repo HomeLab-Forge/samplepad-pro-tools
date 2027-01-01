@@ -143,6 +143,14 @@ when it is within the timing window of that step (the metronome menu's
 on a pad with no note at its step is wrong. The window is never wider than half
 a step, because a hit further off is nearer the next step.
 
+Each note takes one hit (1.0RC5). The first hit nearest a note takes it,
+whether on time, early or late. Another hit on that pad nearest the same note
+is an extra stroke and counts as wrong (free play marks it `X`), unless it is a
+double hit as below. So two hits on one note never make up for a missed one:
+4 notes with the first hit twice and the last left out score `3/4`, with one
+wrong. The next bar starts afresh, and a note played early, before its bar's
+first click, counts in its own bar.
+
 | Window | At 60 BPM | At 120 BPM | Notes |
 |---|---|---|---|
 | `GENTLE` (0.16, the power-on default) | ±200 ms | ±120 ms | twice EASY, at least ±80 ms |
@@ -153,18 +161,20 @@ a step, because a hit further off is nearer the next step.
 The defaults suit players starting out or with limited fine motor control
 (0.16):
 
-- **Double hits.** A second hit on the same pad within 60 ms of a hit that was
-  scored, or within a third of the lesson's step when that is shorter (25 ms
-  for 16ths at 200 BPM), is not scored: not wrong, not an extra note. It still
-  sounds. The hi-hat's open, half-open and closed zones count as one pad. The
-  third of a step keeps fast repeated notes on one pad (16ths, rolls) scored:
-  two real notes are a whole step apart. A flam played on one pad counts once.
-- **Graduation** goes up 2 BPM after 4 passing bars in a row, up to the goal,
-  and never down: a bar that does not pass starts the count of 4 again at the
+- **Double hits.** A second hit on the same pad within 120 ms of a hit that was
+  scored (1.0RC5; 60 ms before), or within a third of the lesson's step when
+  that is shorter (83 ms for 16ths at 60 BPM, 25 ms at 200), is not scored: not
+  wrong, not an extra note. It still sounds. The hi-hat's open, half-open and
+  closed zones count as one pad. The third of a step keeps fast repeated notes
+  on one pad (16ths, rolls) scored: two real notes are a whole step apart. A
+  flam played on one pad counts once.
+- **Graduation** goes up 2 BPM after 8 passing bars in a row in `GENTLE`
+  (1.0RC5; 4 before) and after 4 in `EASY`, `NORMAL` and `TIGHT`, up to the
+  goal, and never down: a bar that does not pass starts the count again at the
   same tempo. A bar passes with 90 % of its notes on time and at most 10 %
   wrong hits, or in `GENTLE` 70 % on time and at most 20 % wrong. At the goal,
-  4 passing bars show `PASS` in `NORMAL` or `TIGHT` and `GOAL` in `GENTLE` or
-  `EASY`.
+  as many passing bars show `PASS` in `NORMAL` or `TIGHT` and `GOAL` in
+  `GENTLE` or `EASY`.
 - **No flashing.** During a lesson a hit off the beat does not invert its pad
   or tile (outside training it still does, 0.3P); the bar's score `on time /
   notes` stays steady until the next bar's.
@@ -206,7 +216,8 @@ first with a rest after every stroke or pair, then without. Lessons 10 to 14
 build the basic rock beat one limb at a time, 15 to 21 add one part of the kit
 or one idea each, all in 8ths. Lesson 22 is the first to switch note values
 (8ths to a 16th fill), 23 the first with two levels (ghost notes and accents),
-and 24 is the exam. Graduation (+2 BPM after 4 good bars) takes a lesson from
+and 24 is the exam. Graduation (+2 BPM after 8 good bars in `GENTLE`, 4 in
+the other windows) takes a lesson from
 its start to its goal.
 
 | File | Name | Lesson | BPM | Grid | Bars at 1/4, 1/8, 1/16 |
@@ -256,7 +267,7 @@ For players starting out or with limited fine motor control:
    at 40; the strokes come closer together.
 3. **Then graduation.** When a rudiment is easy in `GUIDED`, run it in
    `GRADUATION`. With the window at `GENTLE` (the power-on default) a bar
-   passes with 70 % on time, and the tempo goes up 2 BPM after 4 passing bars,
+   passes with 70 % on time, and the tempo goes up 2 BPM after 8 passing bars,
    never down.
 4. **Short sessions.** 10 to 15 minutes, then a break. Stop before the hands
    get tired; a rudiment that went well yesterday may need `1/4` again today,

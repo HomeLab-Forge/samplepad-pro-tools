@@ -121,7 +121,7 @@ every step passed and everything was put back. Screenshots go to
 | `training-menu` | Left + Down held opens the list, Down / Up move, Right opens the mode screen, GUIDED started by Right, Left + Down held stops it |
 | `guided` | `train start 12 guided`, 2 bars of lesson 12 (basic rock) played on time: hits scored, at least 20 on time, none wrong |
 | `chords` | `train start 12 guided`, 2 bars of lesson 12 with each step's notes sent back to back (kick + hi-hat, snare + hi-hat): at least 24 hits scored and on time, none wrong, early or late |
-| `graduation` | `train start 12 grad`, up to 8 bars of lesson 12 on time: the tempo 2 BPM up (0.16; 5 before), at least 4 bars done |
+| `graduation` | `train start 12 grad`, up to 12 bars of lesson 12 on time: the tempo 2 BPM up (0.16; 5 before), at least 4 bars done (1.0RC5: 8 in GENTLE) |
 | `free` | `train start 1 free` (lesson 1, snare on 1 and 3), three hits and a screenshot of the verdicts, then a bar of snare quarters |
 | `metronome` | 0.11: the window EASY, `train start 12 guided`: a hit in the count-in taken but not scored; 2 bars played 80 ms late all on time in EASY with the run's drift 60 ms or more late; NORMAL: the same 2 bars late; then free play with the metronome on: a bar of snare quarters gives a drift in `state` |
 | `metro-menu` | 0.13: Up + Right held opens the metronome menu; Down past TIME-SIG to DROPOUT, PULSE, ACCENT, WINDOW; Right / Left step each and `state` follows, clamped at the ends (0.16: WINDOW Left past EASY to GENTLE); Down after WINDOW back to SWITCH. Ends on the metronome page |

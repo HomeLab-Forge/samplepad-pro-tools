@@ -457,8 +457,10 @@ x_mpage:
     b x_one
 
 x_tstart:
-    @ (lesson 1.., [the kind: 0 guided, 1 wait for me, 2 graduation, 3 free]) training on (if off), the
-    @ lesson read and its run started. Off home or while a kit loads: busy
+    @ (lesson 1.., [the kind: 0 guided, 1 wait for me, 2 graduation, 3 free]) the lesson read, training on (if off) and
+    @ its run started. Off home or while a kit loads: busy. A start that fails leaves training off when it was off (r7, the
+    @ mode before). With a mode screen or a run on, a lesson the list has marked bad is refused before it is read, and what
+    @ is on goes on; one that fails as it is read has taken the old one's place in memory, so training ends
     subs r0, r7, #1
     cmp r0, #1
     bhi x_len
@@ -478,21 +480,37 @@ xts_1:
     bne x_busy
     bl trget
     mov r6, r0
-    ldrb r0, [r6, #{T_MODE}]
-    cbnz r0, xts_2
-    bl trenter
+    ldrb r7, [r6, #{T_MODE}]
+    cbnz r7, xts_2
+    bl trscan
 xts_2:
     ldrb r1, [r6, #{T_N}]
     subs r0, r4, #1
     cmp r0, r1
     bhs x_nf
+    cmp r7, #2
+    blo xts_ld
+    add.w r1, r6, r0, lsl #5
+    ldrb.w r1, [r1, #{T_LIST + 31}]
+    cbnz r1, xts_bad
+xts_ld:
     strb r0, [r6, #{T_CUR}]
     bl trload
-    cbnz r0, xts_bad
+    cbnz r0, xts_fail
+    cbnz r7, xts_go
+    bl tron
+xts_go:
     mov r0, r5
     bl trstart
     mov r5, r4
     b x_ack1
+xts_fail:
+    cmp r7, #2
+    blo xts_bad
+    bl trexit
+xts_bad:
+    movs r1, #{ST_BAD}
+    b x_nak
     @ the exits, in the middle of the handlers so that their branches reach
 x_nf:
     movs r1, #{ST_NOTFOUND}
@@ -508,9 +526,6 @@ x_unsup:
     b x_nak
 x_busy:
     movs r1, #{ST_BUSY}
-    b x_nak
-xts_bad:
-    movs r1, #{ST_BAD}
 x_nak:
     mov r0, r8
     bl nakmsg

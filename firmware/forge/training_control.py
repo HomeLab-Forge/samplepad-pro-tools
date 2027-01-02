@@ -137,7 +137,21 @@ t9m_out:
     pop {{r4, pc}}
 
 trenter:
-    @ training starts: the metronome and tempo kept to put back, the lesson list read, the list screen
+    @ training starts from the keys: the lesson list read, its cursor kept inside it, then tron
+    push {{r4, lr}}
+    bl trscan
+    bl trget
+    ldrb r1, [r0, #{T_CUR}]
+    ldrb r2, [r0, #{T_N}]
+    cmp r1, r2
+    itt hs
+    movhs r1, #0
+    strbhs r1, [r0, #{T_CUR}]
+    pop.w {{r4, lr}}
+    @ and on into tron
+
+tron:
+    @ training on, the lessons read: the metronome and tempo kept to put back, the list screen
     push {{r4, lr}}
     bl trget
     mov r4, r0
@@ -161,13 +175,6 @@ t9e_z:
     str r0, [r1], #4
     subs r2, #1
     bne t9e_z
-    bl trscan
-    ldrb r0, [r4, #{T_CUR}]
-    ldrb r1, [r4, #{T_N}]
-    cmp r0, r1
-    itt hs
-    movhs r0, #0
-    strbhs r0, [r4, #{T_CUR}]
     bl trview
     ldrb r2, [r4, #{T_N}]
     movs r1, #1

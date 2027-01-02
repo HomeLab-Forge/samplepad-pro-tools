@@ -2831,8 +2831,8 @@ BAD = [(b'NAME=x\nSN x---\n', B.E_SYNTAX, 2), (b'FOO=1\n', B.E_NAME, 1), (b'\n\n
 got = []
 for txt, e, ln in BAD:
     m, st = parse(txt); s9 = tstate(m); got.append((st[1], s9['err'], s9['line'], s9['mode']))
-check('0.9 parse: each kind of bad file: NAK 7, the error and its line (0: found in the checks), still on the list',
-      got, [(B.ST_BAD, e, ln, 1) for _, e, ln in BAD])
+check('0.9 parse: each kind of bad file: NAK 7, the error and its line (0: found in the checks), training off again (1.0RC8)',
+      got, [(B.ST_BAD, e, ln, 0) for _, e, ln in BAD])
 m, st = parse(GOOD); m.files[0x100] = GOOD; m.read_rc = 2
 check('0.9 parse: a read that fails: E2', (one(m, B.C_TSTART, 1)[1], tstate(m)['err']), (B.ST_BAD, B.E_READ))
 # the starter lessons in lessons/: each one read by the firmware's own parser, accepted, its name and size as written
@@ -5067,6 +5067,34 @@ check('1.0RC8 kit loading: train start: busy, training stays off; then it starts
 check('1.0RC8 kit loading: train start with a run on: busy, the run as it was', res['start on'], [(B.ST_BUSY, True, True)] * 3)
 check('1.0RC8 kit loading: Left + Down held 1.6 s and let go: nothing, the view stays; still held when the kit is in: training starts then', res['keys'], [(([], True), ([], True, [(0, 'mode', 1)]))] * 3)
 check('1.0RC8 kit loading: Right on a lesson: nothing read, KIT LOADING on the list; again when the kit is in: the lesson', res['pick'], [((1, B.E_KIT, True, True), 2, 0)] * 3)
+
+# ---- 1.0RC8: a train start that fails
+def tr8(m): return trmode(m), VS(m, 4), rd(m.mu, B.TEMPO), m.mu.mem_read(B.METRO, 1)[0]
+BADL = {'L': GOOD, 'M': Q60, 'Z': b'SN: x-'}
+got = []
+for view in (0, 1):                               # training off before
+    for k, why in ((9, 0), (3, B.E_ROWS), (2, B.E_READ)):
+        m = mxt(BADL, view=view); loop(m, 1); a = tr8(m); m.flush_all(); decode(m.sent); del m.sent[:]; m.metro.clear(); m.scrreq.clear()
+        if k == 2: m.files[0x101] = Q60; m.read_rc = [0] * 7 + [1] * 9     # the folder and three files read, then the card fails
+        x = one(m, B.C_TSTART, k)[1]; loop(m, 9); got.append((x, tr8(m) == a, m.metro, m.scrreq, tstate(m)['err'], tstate(m)['mode']))
+check('1.0RC8 train start fails (no such lesson, a broken one, a read error), training off before, the view off or on: 5, 7, 7, and nothing was '
+      'turned on: mode, view, tempo, metronome as they were; train state has the error', got, [(x, True, [], [], e, 0) for x, e in ((B.ST_NOTFOUND, 0), (B.ST_BAD, B.E_ROWS), (B.ST_BAD, B.E_READ))] * 2)
+def run8(mode=4):
+    m = mxt(BADL); m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); one(m, B.C_TSTART, 1); m.mu.mem_write(B.METRO, b'\1'); loop(m, 1)
+    for k in range(6): click(m, T0 + k * bt, k % 4)
+    hitt(m, 5, T0 + 5 * bt + 10); return m
+def st8(m): return bytes(m.mu.mem_read(TR, B.TRSIZE))
+got = []
+for k in (9, 3):
+    m = run8(); a = st8(m); x = one(m, B.C_TSTART, k)[1]; b = st8(m) == a; click(m, T0 + 6 * bt); got.append((x, b, trmode(m), trb(m, B.T_BEAT, '<h')))
+check('1.0RC8 train start fails with a run on: no such lesson or one marked bad in the list: refused, the run untouched and going on', got, [(B.ST_NOTFOUND, True, 4, 2), (B.ST_BAD, True, 4, 2)])
+m = run8(); m.metro.clear(); m.tempo.clear(); m.read_rc = 1; x = one(m, B.C_TSTART, 2)[1]; m.mu.mem_write(B.METRO, b'\0'); loop(m, 3)
+check('1.0RC8 train start fails with a run on, the lesson not readable: the run ends as Left + Down ends it: off, the tempo and metronome back, no guide light, the error kept',
+      (x, trmode(m), rd(m.mu, B.TEMPO), m.metro, list(m.mu.mem_read(TR + B.T_GUIDE, 8)), tstate(m)['err'], VS(m, 4)), (B.ST_BAD, 0, 96, ['stop'], [0] * 8, B.E_READ, 1))
+m = mxt(BADL); thold(m); x = one(m, B.C_TSTART, 3)[1]; a = trmode(m), trb(m, B.T_ERR), trb(m, B.T_CUR)
+check('1.0RC8 train start fails on the lesson list the keys opened: the list stays, on that lesson with its error, as Right shows it', (x, a), (B.ST_BAD, (1, B.E_ROWS, 2)))
+m = mxt(BADL); m.flush_all(); LOGEV.clear(); one(m, B.C_TSTART, 2, 2); replies(m)
+check('1.0RC8 train start that works: the log as before: training in, then the run', [e[1:] for e in LOGEV if e[1] == 't'], [('t', 1, 3), ('t', 4, 2 | 2 << 8)])
 
 # ---- 1.0RC8: the sensitivity byte of a .KIT file, against the stock's own SENS field
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'kits'))

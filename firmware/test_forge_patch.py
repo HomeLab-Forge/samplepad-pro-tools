@@ -5041,6 +5041,33 @@ for on8 in (0, 1):                                # training off; a run on
 check('1.0RC8 train start off home: busy, nothing read or changed, training off or a run on; train stop works there; back home it starts',
       got, [(B.ST_BUSY, True, 0, OKS, 0, OKS, 4)] * 2)
 
+# ---- 1.0RC8: no lesson is read while a kit loads: the loader has the buffer
+def ptext_at(m, t, y=110):
+    c, t = cols(m, 0, y, 240), render(t); return any(c[k:k + len(t)] == t for k in range(240 - len(t)))
+KITBUF = b'KITH' + bytes(range(252)) + b'\x55' * (0x2280 - 256)
+def kitload(m, how):
+    """a kit load on: the loader's state (1 before the file, 4 in it) or the kit's flag, and its file half in the buffer"""
+    m.mu.mem_write(B.BUF, KITBUF); m.mu.mem_write(*((B.LDBUSY, bytes([how])) if how else (KIT + 8, b'\2'))); m.calls.clear()
+def loaded8(m): m.mu.mem_write(B.LDBUSY, b'\0'); m.mu.mem_write(KIT + 8, b'\3')
+def intact(m): return bytes(m.mu.mem_read(B.BUF, 0x2280)) == KITBUF and reads8(m) == 0
+res = {k: [] for k in ('list', 'list on', 'start', 'start on', 'keys', 'pick')}
+for how in (1, 4, 0):
+    m = mxt({'L': GOOD}); kitload(m, how); x = r(m, B.C_TLIST); ok_ = intact(m); loaded8(m); res['list'].append((x, ok_, r(m, B.C_TLIST)[0][:3]))
+    m = mxt({'L': GOOD}); m.run(ENT['vloop']); thold(m); kitload(m, how); x = r(m, B.C_TLIST); res['list on'].append((trmode(m), x[0][:3], intact(m)))
+    m = mxt({'L': GOOD}); kitload(m, how); x = one(m, B.C_TSTART, 1)[1], intact(m), trmode(m); loaded8(m); res['start'].append((x, one(m, B.C_TSTART, 1)[1], trmode(m)))
+    m = mxt({'L': GOOD, 'M': Q60}); one(m, B.C_TSTART, 1); a = bytes(m.mu.mem_read(TR, B.TRSIZE)); kitload(m, how); res['start on'].append((one(m, B.C_TSTART, 2)[1], intact(m), bytes(m.mu.mem_read(TR, B.TRSIZE)) == a))
+    m = rm(); kitload(m, how); x = [e for e in raw(m, {100: LD, 1700: 0}, 2100) if e[1] in ('view', 'mode')], intact(m)     # let go with the kit still loading
+    m = rm(); kitload(m, how); y = raw(m, {100: LD}, 1700), intact(m); loaded8(m); y += (raw(m, {500: 0}, 900),); res['keys'].append((x, y))
+    m = trm({'L': GOOD}); thold(m); kitload(m, how); key(m, 1, RIGHT, 5); m.mu.mem_write(B.VS + 7, b'\1'); draw(m); x = trmode(m), trb(m, B.T_ERR), intact(m), ptext_at(m, 'KIT LOADING')
+    loaded8(m); key(m, 1, RIGHT, 5); res['pick'].append((x, trmode(m), trb(m, B.T_ERR)))
+check('1.0RC8 kit loading (the loader\'s state 1 or 4, or the kit\'s flag): train list: busy, nothing read, the loader\'s buffer as it was; read once the kit is in',
+      res['list'], [([(B.C_TLIST, B.ST_BUSY)], True, (B.C_TLIST, OKS, 1))] * 3)
+check('1.0RC8 kit loading: train list with training on answers from memory', res['list on'], [(1, (B.C_TLIST, OKS, 1), True)] * 3)
+check('1.0RC8 kit loading: train start: busy, training stays off; then it starts', res['start'], [((B.ST_BUSY, True, 0), OKS, 4)] * 3)
+check('1.0RC8 kit loading: train start with a run on: busy, the run as it was', res['start on'], [(B.ST_BUSY, True, True)] * 3)
+check('1.0RC8 kit loading: Left + Down held 1.6 s and let go: nothing, the view stays; still held when the kit is in: training starts then', res['keys'], [(([], True), ([], True, [(0, 'mode', 1)]))] * 3)
+check('1.0RC8 kit loading: Right on a lesson: nothing read, KIT LOADING on the list; again when the kit is in: the lesson', res['pick'], [((1, B.E_KIT, True, True), 2, 0)] * 3)
+
 # ---- 1.0RC8: the sensitivity byte of a .KIT file, against the stock's own SENS field
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'kits'))
 import kitfile as KF

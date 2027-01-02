@@ -53,7 +53,7 @@ EVENT = {1: 'kit', 2: 'lock', 3: 'boost', 4: 'grid', 5: 'metro', 6: 'tempo', 7: 
 TMODES = ['off', 'list', 'demo', 'mode', 'run', 'settings']   # 0.9A: 2 the mode screen with the demo playing, 3 without; 0.11: 5
 TKINDS = ['guided', 'wait', 'grad', 'free']        # 0.9A: the kind of run (0.9: guided, wait for me)
 TERRORS = ['none', 'no lessons', 'read failed', 'syntax', 'unknown name', 'bad cell', 'bad value', 'rows differ',
-           'too long', 'no rows']
+           'too long', 'no rows', 'kit loading']
 
 MODES = ['MONO', 'POLY', 'LOOP', 'STOP', 'TMP', 'CLK', 'HAT']
 # pad fields: (name, firmware field, signed: sent + 64)

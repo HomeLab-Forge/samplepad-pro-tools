@@ -1,6 +1,6 @@
 """Training: what a run does as time passes: the clock, scoring, graduation, the demo, the guide lights."""
 from .asm import mov32, udiv
-from .stock import IRQOFF, IRQON, LDBUSY, LDSTATE, LEDMAP, LEDSET, MIDIFN, NIN, TEMPO, TIMER1, VOICETAB
+from .stock import IRQOFF, IRQON, LDSTATE, LEDMAP, LEDSET, MIDIFN, NIN, TEMPO, TIMER1, VOICETAB
 from .state import (
     H_CLICK, MAXR, MAXS, MBEAT, S_CUR, S_NOTES, S_WIN, TR, TRMAGIC, T_BEA, T_BEAT, T_BEATS, T_BLA, T_BM, T_BPMHI,
     T_BWR, T_CELLS, T_CLK, T_CUR, T_DBLF, T_DOFF, T_DR, T_DSIG, T_ERR, T_FM, T_FT, T_FV, T_FVN, T_FVT, T_GRID,
@@ -171,10 +171,7 @@ trnote:
     {mov32('r0', LDSTATE)}
     ldrb r0, [r0]
     cbnz r0, t9n_out
-    bl kloading
-    cbnz r0, t9n_out
-    {mov32('r0', LDBUSY)}
-    ldrb r0, [r0]
+    bl kbusy
     cbnz r0, t9n_out
     bl trget
     ldr.w r1, [r0, #{T_DOFF}]

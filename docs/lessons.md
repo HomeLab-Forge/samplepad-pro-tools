@@ -196,6 +196,7 @@ marks it `BAD` and `spadctl.py train state` gives the error and line.
 | 7 | `ROWS DIFFER` | rows of different lengths, or not a whole number of bars |
 | 8 | `TOO LONG` | a row over 128 steps, or more than 4 bars |
 | 9 | `NO ROWS` | no notes at all |
+| 10 | `KIT LOADING` | a kit is still loading, so the file was not read (1.0RC8): pick the lesson again when it is in |
 
 Line 0 means the error was found in the checks after reading the whole file
 (the ranges, the lengths). Only the first 4095 bytes of a file are read; the

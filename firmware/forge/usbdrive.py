@@ -6,7 +6,7 @@ storage runs in the USB interrupt, so leaving from the main loop never cuts a se
 told is done. What it can cut is the computer's own unwritten cache, so the computer ejects the disk first.
 """
 from .asm import mov32
-from .stock import BUSY, CARDIN, CBW, FREETICK, LDBUSY, MSCB, MSOUT, MSCSTAGE, MSIN, PAGE, USBDISK, USBPAGE
+from .stock import BUSY, CARDIN, CBW, FREETICK, MSCB, MSOUT, MSCSTAGE, MSIN, PAGE, USBDISK, USBPAGE
 from .state import (
     MX, T_MODE, UDMAGIC, UDV, UDV_EJ, UDV_END, UDV_IO, UDV_M, UDV_T, UDV_TEJ, UDV_WHY, UDV_SECS, UDVSIZE, V_PAGE)
 from .protocol import ST_BUSY, ST_NOTFOUND, ST_OK
@@ -37,10 +37,7 @@ udready:
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
     cbnz r0, uy_busy
-    bl kloading
-    cbnz r0, uy_busy
-    {mov32('r0', LDBUSY)}
-    ldrb r0, [r0]
+    bl kbusy
     cbnz r0, uy_busy
     bl trget
     ldrb r0, [r0, #{T_MODE}]

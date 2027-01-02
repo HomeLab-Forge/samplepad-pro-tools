@@ -10,8 +10,8 @@ CELLCODE = [0, 0, 13, 14, 15, 30, 31, 22, 23, 26, 27]
 
 TRMAXF = 4096             # bytes of a lesson read (into BUF)
 TRDIRB = 2048             # bytes of the folder read: 64 entries
-E_NOLES, E_READ, E_SYNTAX, E_NAME, E_CELL, E_VALUE, E_ROWS, E_LONG, E_EMPTY = range(1, 10)
-ERRNAMES = ['NO LESSONS', 'READ FAILED', 'SYNTAX', 'UNKNOWN NAME', 'BAD CELL', 'BAD VALUE', 'ROWS DIFFER', 'TOO LONG', 'NO ROWS']
+E_NOLES, E_READ, E_SYNTAX, E_NAME, E_CELL, E_VALUE, E_ROWS, E_LONG, E_EMPTY, E_KIT = range(1, 11)
+ERRNAMES = ['NO LESSONS', 'READ FAILED', 'SYNTAX', 'UNKNOWN NAME', 'BAD CELL', 'BAD VALUE', 'ROWS DIFFER', 'TOO LONG', 'NO ROWS', 'KIT LOADING']
 
 NOTEVALS = ['AS WRITTEN', '1/4', '1/8', '1/16']      # S_NOTES 0..3; 1..3 are 1 << (n - 1) steps a beat
 K_GUIDED, K_WAIT, K_GRAD, K_FREE, MDEMO = range(5)   # T_WAIT is the kind of run; the mode screen's first entries, DEMO after them

@@ -1,6 +1,6 @@
 """The kit lock, and the short Left+Right press beside it."""
 from .asm import mov32
-from .stock import FONTST, KEYS, KITNEXT, KITP, KITPREV, KITSEL, KIT_LOAD, KIT_NUM, TEXT
+from .stock import FONTST, KEYS, KITNEXT, KITP, KITPREV, KITSEL, KIT_LOAD, KIT_NUM, LDBUSY, TEXT
 from .state import LKMAGIC, LOCK
 from .tuning import LKHOLD, LKLONG
 from .protocol import TAG_LOCK
@@ -40,6 +40,17 @@ kloading:
     movne r0, #0
 kl_out:
     bx lr
+
+kbusy:
+    @ r0 = non-zero while a kit loads, by that flag or by the loader's own state (LDBUSY: from the kit step on): BUF is the
+    @ loader's then, so no lesson is read. Only r0 changes
+    push {{lr}}
+    bl kloading
+    cbnz r0, kb_out
+    {mov32('r0', LDBUSY)}
+    ldrb r0, [r0]
+kb_out:
+    pop {{pc}}
 """
 
 LOCK_KEYS = f"""

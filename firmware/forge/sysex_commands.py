@@ -458,7 +458,7 @@ x_mpage:
 
 x_tstart:
     @ (lesson 1.., [the kind: 0 guided, 1 wait for me, 2 graduation, 3 free]) training on (if off), the
-    @ lesson read and its run started. Off home: busy
+    @ lesson read and its run started. Off home or while a kit loads: busy
     subs r0, r7, #1
     cmp r0, #1
     bhi x_len
@@ -471,6 +471,9 @@ x_tstart:
 xts_1:
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
+    cmp r0, #0
+    bne x_busy
+    bl kbusy
     cmp r0, #0
     bne x_busy
     bl trget
@@ -565,11 +568,15 @@ xt_rep:
     b x_r14end
 
 x_tlist:
-    @ the lessons (read from the card when training is off): count, error; per lesson (7F) number, bad, name
+    @ the lessons (read from the card when training is off, busy then while a kit loads): count, error; per lesson (7F)
+    @ number, bad, name
     bl trget
     mov r6, r0
     ldrb r0, [r6, #{T_MODE}]
     cbnz r0, xtl_go
+    bl kbusy
+    cmp r0, #0
+    bne x_busy
     bl trscan
 xtl_go:
     bl rackok

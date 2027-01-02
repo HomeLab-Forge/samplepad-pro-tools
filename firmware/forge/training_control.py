@@ -8,7 +8,7 @@ from .state import (
     T_STRK, T_TAKEN, T_TOT, T_WAIT, T_WMASK, T_WPOS, VS2, V_LATCH, V_ON, V_REDRAW, W_GRID)
 from .tuning import WINS, W_GENTLE
 from .layout import MNOTES
-from .lessondata import MDEMO, MHELP, MSET
+from .lessondata import E_KIT, MDEMO, MHELP, MSET
 from .protocol import TAG_TRAIN
 
 CONTROL = f"""
@@ -51,7 +51,8 @@ t9g_out:
 
 trpoll:
     @ once a vloop pass: Left + Down (chord). Held LKLONG, training starts, on the home page or play view only, or stops,
-    @ whatever page is shown. Let go before that, the play view
+    @ whatever page is shown; while a kit loads the start waits (flag bit 5) for the load to end with the keys still down.
+    @ Let go before that, the play view
     @ switches, unless a training screen or a run is on (theirs to ignore). Off home the view switches only with Left down
     @ first (flag bit 4: not so)
     push {{r4, lr}}
@@ -66,7 +67,7 @@ trpoll:
     cbz r0, t9p_out
     ldrb r0, [r4, #{T_MODE}]
     cbnz r0, t9p_out
-    tst r1, #0x10
+    tst r1, #0x30
     bne t9p_out
     bl vtoggle
     b t9p_out
@@ -93,7 +94,15 @@ t9p_in:
     {mov32('r0', PAGE)}
     ldrb r0, [r0]
     cbnz r0, t9p_out
+    bl kbusy
+    cbnz r0, t9p_wait
     bl trenter
+    b t9p_out
+t9p_wait:
+    @ not done yet (bit 2 off again), so chord says held on the next pass too
+    subs r1, #4
+    orr r1, r1, #0x20
+    strb r1, [r4, #{T_HOLD}]
 t9p_out:
     pop {{r4, pc}}
 
@@ -341,7 +350,8 @@ t9k_sbk:
     b t9k_sw
 
 trpick:
-    @ Right on the list: the lesson is read; good, the mode screen and its demo, else its error shows
+    @ Right on the list: the lesson is read; good, the mode screen and its demo, else its error shows. While a kit loads
+    @ nothing is read and that is the error
     push {{r4, lr}}
     bl trget
     mov r4, r0
@@ -349,6 +359,9 @@ trpick:
     ldrb r1, [r4, #{T_N}]
     cmp r0, r1
     bhs t9pk_out
+    bl kbusy
+    cbnz r0, t9pk_kit
+    ldrb r0, [r4, #{T_CUR}]
     bl trload
     cbnz r0, t9pk_err
     bl trdemo
@@ -356,6 +369,11 @@ trpick:
     adds r2, #1
     movs r1, #3
     b t9pk_log
+t9pk_kit:
+    movs r0, #0
+    strh r0, [r4, #{T_ELINE}]
+    movs r0, #{E_KIT}
+    strb r0, [r4, #{T_ERR}]
 t9pk_err:
     ldrh r2, [r4, #{T_ELINE}]
     orr r2, r0, r2, lsl #8

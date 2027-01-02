@@ -42,7 +42,7 @@ VMAGIC = 0x34574956       # 'VIW4'
 V_ON = 4                  # 0 the view is off, 1 on, 2 waiting for the home screen's first draw (or 3 SECS steps) to come on
 V_LATCH = 5               # set as training comes and goes: key events are swallowed until every key is up
 V_LEAVE = 6               # the view was switched off: the screen to be cleared and the home screen asked for
-V_REDRAW = 7              # to be drawn whether or not the signature changed
+V_REDRAW = 7              # to be drawn whether or not the signature changed; 2: and every strip sent (another page was shown)
 V_PADS = 8                # the pads' velocities as shown, fading (8 bytes)
 V_SIG = 16                # what vsig gave at the last draw (word)
 V_SECS, V_PASS, V_AGE = 28, 29, 30   # SECS at the last pass, passes up to EVERY, SECS steps since the state was fresh (to 255)
@@ -202,4 +202,9 @@ UDV = CHK + 8             # UDVSIZE bytes, the clock FREETICK: +0 UDMAGIC, +4 0 
 UDVSIZE = 28              # +5 why the last stay ended (usbdrive.udleave), +6 ejected, +8 the token, +10 the seconds asked for (halfwords),
 UDMAGIC = 0x31445355      # 'USD1'. +12 when the token went out or was confirmed, +16 the end, +20 the last read or write, +24 the eject
 UDV_M, UDV_WHY, UDV_EJ, UDV_TOK, UDV_SECS, UDV_T, UDV_END, UDV_IO, UDV_TEJ = 4, 5, 6, 8, 10, 12, 16, 20, 24
-assert XSNAP % 4 == CHK % 4 == 0 and UDV + UDVSIZE <= 0x20004000
+assert XSNAP % 4 == CHK % 4 == 0
+
+# ---- the picture --------------------------------------------------------------------------------------------------------
+DB = 0x20002800           # the view and the training screens are drawn here, FB_SIZE bytes laid out as the framebuffer, then what
+                          # differs is copied there (draw.dbshow). Between two redraws it holds the picture last shown
+assert UDV + UDVSIZE <= DB and DB % 4 == 0 and DB + FB_SIZE <= 0x20004000

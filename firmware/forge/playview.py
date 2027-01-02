@@ -1,6 +1,6 @@
 """The play view: when it must be drawn again, and its tiles."""
 from .asm import mov32, table, text32, udiv
-from .stock import FB, HHTHR, KITP, KIT_CARD, KIT_NUM, METRO, NIN, SENS, TEMPO
+from .stock import HHTHR, KITP, KIT_CARD, KIT_NUM, METRO, NIN, SENS, TEMPO
 from .state import (
     EXM, EXTV, HHMODE, H_REST, MBEAT, RIMV, SBON, S_NOTES, TR, T_MODE, VC, VS, VS2, V_PADS, V_PEDAL, V_TILES)
 from .layout import (
@@ -124,7 +124,8 @@ pb_num:
 
 CHANGES = f"""
 vsig:
-    @ -> r0 a signature of all the play view shows: vdraw draws again when it changes. The bytes and halfwords that
+    @ -> r0 a signature of all the play view shows: vdraw draws again when it changes, and when the framebuffer is not the
+    @ picture last shown (dbsame). The bytes and halfwords that
     @ have only an address each come from a table (VSIGTAB)
     push {{r4, r5, lr}}
     bl trget
@@ -168,12 +169,11 @@ vs_td:
     ldr r0, [r0]
     eors r4, r0
     cbz r0, vs_fb
-    movw r3, #{KIT_NUM}
-    ldrb r1, [r0, r3]
-    add.w r4, r1, r4, ror #27
-    subs r3, #1
-    ldrb r1, [r0, r3]
-    add.w r4, r1, r4, ror #27
+    @ a card kit or not, the number, the card kit's name
+    movw r3, #{KIT_CARD}
+    add r0, r3
+    movs r3, #{KIT_NUM + 2 + 8 - KIT_CARD}
+    bl vs_h
 vs_fb:
     movs r5, #0
 vs_name:
@@ -210,13 +210,6 @@ vs_bpm:
     adds r5, #1
     cmp r5, #11
     blo vs_bpm
-    {mov32('r2', FB)}
-    movw r3, #900
-vs_loop:
-    ldr r1, [r2], #4
-    eor.w r4, r1, r4, ror #29
-    subs r3, #1
-    bne vs_loop
     mov r0, r4
     pop {{r4, r5, pc}}
 vs_h1:
@@ -443,7 +436,7 @@ pw_out:
 
 GRID = f"""
 vgrid:
-    @ the whole play view into a cleared framebuffer: the fixed lines, Ext 1 and Ext 2, the kick, the hi-hat pedal, the pads, the
+    @ the whole play view into the cleared picture buffer: the fixed lines, Ext 1 and Ext 2, the kick, the hi-hat pedal, the pads, the
     @ kit
     push {{r4, r5, r6, r7, lr}}
     sub sp, #20

@@ -73,6 +73,7 @@ way restores the stock firmware.
 | `0x20000C74`..`0x20001674` | Peripheral SRAM: 0.9's training state (mode, lesson clock, counters, guide levels, hit ring, the lesson list and the parsed lesson) |
 | `0x20001674`..`0x200017D4` | Peripheral SRAM: 0.10's test hook state (injected keys, the hit event, the screen dump and its band message) |
 | `0x200017D4`..`0x200025E4` | Peripheral SRAM: 0.10A's copy of the framebuffer a screen dump sends from |
+| `0x20002800`..`0x20003610` | Peripheral SRAM: the picture buffer (1.0RC8): the view and the training screens are drawn here, and what differs is copied to the framebuffer |
 | `0xA0000000`..`0xA0000E10` | SDRAM: the 240x120 framebuffer, 15 bands of 240 bytes, one byte = 8 vertical pixels (bit 0 = top) |
 | `0xA00D1300`..`0xA00D3580` | SDRAM: the buffer every 8832-byte kit file is read into |
 

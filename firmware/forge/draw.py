@@ -1,6 +1,8 @@
-"""Drawing into the framebuffer: fills, outlines, bitmaps, text in the 5x7 font. No routine here knows what it draws."""
+"""Drawing into the picture buffer (DB): fills, outlines, bitmaps, text in the 5x7 font; and the picture from there to the
+framebuffer, which the stock's PUSH sends to the LCD. No routine here knows what it draws."""
 from .asm import mov32
-from .stock import DIRTY, FB
+from .stock import DIRTY, FB, FB_SIZE
+from .state import DB
 from .layout import CW, KX
 
 OUTLINES = f"""
@@ -39,11 +41,17 @@ tbar:
 """
 
 SCREEN = f"""
+dbclear:
+    @ the picture buffer white. r0..r2 change
+    {mov32('r0', DB)}
+    b fc_go
 fbclear:
-    @ the whole framebuffer white. r0..r2 change
+    @ the whole framebuffer white, nothing marked to be sent: a page about to be opened clears it again and sends it all.
+    @ r0..r2 change
     {mov32('r0', FB)}
+fc_go:
     movs r1, #0
-    movw r2, #900
+    movw r2, #{FB_SIZE // 4}
 fc_loop:
     str r1, [r0], #4
     subs r2, #1
@@ -51,13 +59,77 @@ fc_loop:
     bx lr
 
 dirtyall:
-    @ every band is to be sent to the LCD. r0..r2 change
+    @ every strip (band of 8 rows) is to be sent to the LCD. r0..r2 change
+    movw r2, #0x7fff
+dirtyor:
+    @ the strips of r2 (bit n: band n) as well. r0, r1 change
     {mov32('r0', DIRTY)}
     ldrh r1, [r0]
-    movw r2, #0x7fff
     orrs r1, r2
     strh r1, [r0]
     bx lr
+
+dbload:
+    @ the framebuffer into the picture buffer, to draw on top of what the stock drew. r0..r3 change
+    {mov32('r0', FB)}
+    {mov32('r1', DB)}
+    movw r2, #{FB_SIZE}
+dl_l:
+    subs r2, #4
+    ldr r3, [r0, r2]
+    str r3, [r1, r2]
+    bne dl_l
+    bx lr
+
+dbsame:
+    @ -> r0 0 when the framebuffer still holds the picture last shown, else all strips (0x7FFF): something else drew there.
+    @ r1..r3, ip change
+    push {{r4, r5, lr}}
+    {mov32('r0', FB)}
+    {mov32('r1', DB)}
+    movw ip, #{FB_SIZE // 8}
+dq_l:
+    ldm r0!, {{r2, r3}}
+    ldm r1!, {{r4, r5}}
+    cmp r2, r4
+    it eq
+    cmpeq r3, r5
+    bne dq_no
+    subs.w ip, ip, #1
+    bne dq_l
+    movs r0, #0
+    pop {{r4, r5, pc}}
+dq_no:
+    movw r0, #0x7fff
+    pop {{r4, r5, pc}}
+
+dbshow:
+    @ (r2 = strips to send in any case) the picture drawn goes into the framebuffer, two words at a time and only where it
+    @ differs; the strips that changed are to be sent too. The LCD then shows the picture after the next PUSH, given that it showed
+    @ the framebuffer before or that r2 has every strip (vdraw sees to that). r0..r3, ip change
+    push {{r4, r5, r6, r7, lr}}
+    {mov32('r0', FB)}
+    {mov32('r1', DB)}
+    movs r3, #1
+dw_b:
+    movs r7, #30
+dw_l:
+    ldm r1!, {{r4, r5}}
+    ldm.w r0!, {{r6, ip}}
+    cmp r4, r6
+    it eq
+    cmpeq r5, ip
+    beq dw_s
+    strd r4, r5, [r0, #-8]
+    orrs r2, r3
+dw_s:
+    subs r7, #1
+    bne dw_l
+    lsls r3, r3, #1
+    lsrs r4, r3, #15
+    beq dw_b
+    bl dirtyor
+    pop {{r4, r5, r6, r7, pc}}
 """
 
 TEXT_5X7 = f"""
@@ -136,7 +208,7 @@ f_go:
     cmp r3, #120
     it hi
     movhi r3, #120
-    {mov32('r4', FB)}
+    {mov32('r4', DB)}
     add r0, r4
     lsrs r4, r1, #3
     movs r5, #240
@@ -179,7 +251,7 @@ col:
     lsrs r3, r1, #3
     movs r5, #240
     muls r5, r3
-    {mov32('r4', FB)}
+    {mov32('r4', DB)}
     add r4, r5
     add r4, r0
 c_loop:

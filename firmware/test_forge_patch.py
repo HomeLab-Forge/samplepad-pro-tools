@@ -75,6 +75,8 @@ class M:
         s.writes_outside = []
         s.vel_ret = 0
         s.pushes, s.scrreq = [], []
+        s.lcd = bytearray(b'\x5A' * 3600)
+        mu.mem_write(0x20002800, bytes(random.Random(9).getrandbits(8) for _ in range(3600)))   # 1.0RC8: the picture buffer, as at power-on
         s.mgr = []                 # screen manager calls; s.mgr_draw = (offset, byte) to scribble on the framebuffer
         s.mgr_draw = None
         s.tempo = []               # stock tempo +1 / -1 handler calls
@@ -110,7 +112,9 @@ class M:
             elif addr == B.VEL:
                 s.calls.append(('vel', r[0], r[1])); uc.reg_write(UC_ARM_REG_R0, s.vel_ret); ret(uc)
             elif addr == B.PUSH:
-                s.pushes.append(rd(uc, B.DIRTY)); uc.mem_write(B.DIRTY, b'\0\0'); ret(uc)
+                d = rd(uc, B.DIRTY); s.pushes.append(d); uc.mem_write(B.DIRTY, b'\0\0'); ret(uc)
+                for b in range(15):    # 1.0RC8: what the LCD shows: the strips sent, as the framebuffer had them at that push
+                    if d >> b & 1: s.lcd[240 * b:240 * b + 240] = uc.mem_read(B.FB + 240 * b, 240)
             elif addr == B.SCRMGR:
                 s.mgr.append(1)
                 if s.mgr_draw:
@@ -458,7 +462,12 @@ def draw(m, entry='vdraw'):
     n = len(m.pushes)
     m.run(ENT[entry])
     assert len(m.pushes) == n + 1
+    if VS(m, 4) == 1 and m.mu.mem_read(B.PAGE, 1) == b'\0':    # the view or a training screen: the LCD shows the framebuffer, whatever was sent
+        assert bytes(m.lcd) == fb(m), 'strips not sent: ' + str([b for b in range(15) if m.lcd[240 * b:240 * b + 240] != fb(m)[240 * b:240 * b + 240]])
     return m.pushes[-1]
+def redraws(m):
+    """one draw: was the picture drawn again? 1.0RC8: no strip is sent when it came out the same, so the signature tells"""
+    s = VS(m, B.V_SIG, '<I'); return bool(draw(m)) or VS(m, B.V_SIG, '<I') != s
 def fb(m): return bytes(m.mu.mem_read(B.FB, 3600))
 def px(m, x, y): return (m.mu.mem_read(B.FB + (y >> 3) * 240 + x, 1)[0] >> (y & 7)) & 1
 KIT = 0xA0100000
@@ -619,11 +628,11 @@ m.mu.mem_write(B.FB + 1000, b'\x00')
 mask = draw(m)
 check('draw: stock drew over the grid -> redrawn and pushed', (mask, fb(m) == before), (0x7FFF, True))
 m.mu.mem_write(B.VS + 8, bytes([1]))
-check('draw: new velocity -> redraw', draw(m), 0x7FFF)
+check('draw: new velocity -> redraw', redraws(m), True)
 m.mu.mem_write(B.SENS + 3, bytes([0x16]))
-check('draw: new sensitivity -> redraw', draw(m), 0x7FFF)
+check('draw: new sensitivity -> redraw', redraws(m), True)
 m.mu.mem_write(KIT + 0x7EC4, bytes([3]))
-check('draw: new kit -> redraw', draw(m), 0x7FFF)
+check('draw: new kit -> redraw', redraws(m), True)
 m = grid(); setkit(m, card=0)
 draw(m)
 check('draw: internal kit name drawn through the kit header', any(fb(m)[240 * 3 + 80:240 * 3 + 160]), True)
@@ -674,9 +683,9 @@ check('role: codes from the table, unknown and long codes as they are',
       [drawn(t) for t in ['Crash', 'Fl Tom', 'XYZW', 'EXT1', 'HHCHK', 'Ride', 'P7', 'Tom 3']])
 check('role: every role with a prefix fits TITLEW and leaves 4 px before a 3-digit tempo', [pw('P2 ' + r) <= B.TITLEW <= 77 - pw('300') - 4 - 3 + 1 for _, r in B.ROLES], [True] * len(B.ROLES))
 m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3, struct.pack('<H', 300)); m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * 3 + 0xd, b'\0')
-check('role: built-in number past the table -> P4', (draw(m), shows(m, 3, 'P4')), (0x7FFF, drawn('P4')))
+check('role: built-in number past the table -> P4', (redraws(m), shows(m, 3, 'P4')), (True, drawn('P4')))
 m.mu.mem_write(KIT + 0x1000 + 0x70, b'CRASH2')
-check('name: a changed card name redraws', draw(m), 0x7FFF)
+check('name: a changed card name redraws', redraws(m), True)
 m = grid()                                    # 0.10B: every code of the table, and every built-in sample's role
 for c, r in B.ROLES:
     named(m, 0, b'SM_' + c.encode() + b'_A'); m.mu.mem_write(KIT + 0x100 + 0x12 + 0xd, b'\1'); draw(m)
@@ -763,7 +772,7 @@ check('fade: all bars at 0 after 39 steps (3120 ticks: 127 x 24 = 3048 to dark)'
 m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1\0\0\1'); setsecs(m, 0); tick(m, 0); cycle(m)
 m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); cycle(m)
 p0 = len(m.pushes); settick(m, 80); cycle(m)
-check('fade: a fade step redraws the grid in full', (len(m.pushes) - p0, m.pushes[-1]), (1, 0x7FFF))
+check('fade: a fade step sends the strips that changed, not all (1.0RC8)', (len(m.pushes) - p0, 0 < m.pushes[-1] < 0x7FFF, bytes(m.lcd) == fb(m)), (1, True, True))
 p0 = len(m.pushes); cycle(m)
 check('fade: no step since -> no redraw', (len(m.pushes) - p0, m.pushes[-1]), (1, 0))
 # 0.3Q the pedal: the raw reading into VS + 33 every FADEQ ticks, the largest seen into VS2 + 62; a change of the
@@ -795,7 +804,7 @@ check('kit cell: nothing outside it inverted', (px(m, KX - 1, KY + 13), px(m, KX
 # a kit switch redraws the number and name
 before = fb(m)
 m.mu.mem_write(KIT + 0x7EC4, bytes([4])); m.mu.mem_write(KIT + 0x7EC6, b'TR808\0')
-check('kit switch: redrawn', (draw(m), fb(m) != before), (0x7FFF, True))
+check('kit switch: redrawn', (redraws(m), fb(m) != before), (True, True))
 
 # the latch (training coming or going sets it, trview): the main loop clears it once no key is held, also with the view
 # off, when the draw hook does not run (0.3H); then keys work as ever
@@ -864,14 +873,14 @@ m2 = grid(); loading(m2, 3, 1, 5, 10); draw(m2)
 check('load: layer B -> B.., bar past half (A done)', (lf(m2, *CELL[3], 'B..'), barw(m2, *CELL[3])), (True, 15 * PB // 20))
 settick(m2, (struct.unpack('<I', m2.mu.mem_read(B.TICK, 4))[0] + B.WSTEP) % 2000)
 if struct.unpack('<I', m2.mu.mem_read(B.TICK, 4))[0] < B.WSTEP: setsecs(m2, struct.unpack('<I', m2.mu.mem_read(B.SECS, 4))[0] + 1)
-check('load: a WSTEP later the waiting dots move and the grid redraws', (draw(m2), [wdot(m2, *CELL[i], i) for i in range(4, 8)]), (0x7FFF, [True] * 4))
+check('load: a WSTEP later the waiting dots move and the grid redraws', (redraws(m2), [wdot(m2, *CELL[i], i) for i in range(4, 8)]), (True, [True] * 4))
 m2.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
-check('load: a new progress dot redraws (B... at 60 %), the letter in place', (draw(m2), lf(m2, *CELL[3], 'B...')), (0x7FFF, True))
+check('load: a new progress dot redraws (B... at 60 %), the letter in place', (redraws(m2), lf(m2, *CELL[3], 'B...')), (True, True))
 m2.mu.mem_write(KIT + 8, b'\3'); draw(m2); setsecs(m2, struct.unpack('<I', m2.mu.mem_read(B.SECS, 4))[0] + 1)
 check('load: once loaded, time alone does not redraw', draw(m2), 0)
 check('load: the bar is a solid fill from the left', bar(m, *CELL[3]), [1] * (5 * PB // 20) + [0] * (PB - 5 * PB // 20))
 m.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
-check('load: progress past a 4-pixel step redraws', draw(m), 0x7FFF)
+check('load: progress past a 4-pixel step redraws', redraws(m), True)
 check('load: 30% now', barw(m, *CELL[3]), 6 * PB // 20)
 m.mu.mem_write(B.LDTOTAL, struct.pack('<I', 1000)); m.mu.mem_write(B.LDDONE, struct.pack('<I', 600)); draw(m)
 m.mu.mem_write(B.LDDONE, struct.pack('<I', 601))
@@ -888,9 +897,9 @@ m = grid(); loading(m, 0x11, 0, 0, 10); draw(m)
 check('load: cursor past the pads: full cells', (barw(m, *CELL[5]), top(m, *CELL[5])), (120 * PB // 127, True))
 m = grid(); loading(m, 3, 0, 5, 10); draw(m)
 m.mu.mem_write(PADS + 0x20C, bytes([4, 0]))
-check('load: pad 4 done -> its full cell drawn', (draw(m), top(m, *CELL[3]), barw(m, *CELL[3])), (0x7FFF, True, 72 * PB // 127))
+check('load: pad 4 done -> its full cell drawn', (redraws(m), top(m, *CELL[3]), barw(m, *CELL[3])), (True, True, 72 * PB // 127))
 m.mu.mem_write(KIT + 8, b'\3')
-check('load: kit done -> all cells', (draw(m), [top(m, *c) for c in CELL]), (0x7FFF, [True] * 7 + [True]))
+check('load: kit done -> all cells', (redraws(m), [top(m, *c) for c in CELL]), (True, [True] * 7 + [True]))
 m = grid(); loading(m, 3, 0, 5, 10)
 m.vel_ret = 99; regs = m.run(ENT['vel'])
 check('load: a velocity while the kit loads is returned but not stored', (regs[0], VS(m, 8 + 3)), (99, 72))
@@ -941,9 +950,9 @@ check('tempo: 280 still fits the cell (ink within x 81..159)', (min(tink(m)) >= 
 check('tempo (0.15): at 280 and 30 centred too, no arrows', ((min(tink(m)), max(tink(m))), (min(tink(metro(30))), max(tink(metro(30))))), (tline(280), tline(30)))
 check('tempo: metronome off -> no line', tink(metro(120, 0)), [])
 m = metro(120); m.mu.mem_write(B.TEMPO, struct.pack('<H', 121))
-check('tempo: a tempo change redraws', draw(m), 0x7FFF)
+check('tempo: a tempo change redraws', redraws(m), True)
 m.mu.mem_write(B.METRO, b'\0')
-check('tempo: switching the metronome off redraws without the line', (draw(m), tink(m)), (0x7FFF, []))
+check('tempo: switching the metronome off redraws without the line', (redraws(m), tink(m)), (True, []))
 # Up/Down with the view on: presses swallowed, clicks and repeats call the stock tempo handlers while the
 # metronome is on (swallowed), swallowed and nothing else while it is off
 m = grid(); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120))
@@ -992,7 +1001,7 @@ pair(m, UP, RIGHT)
 check('up+right: no tempo step around the combo (Up press, then Right)', (m.tempo, rd(m.mu, B.TEMPO), m.metro), ([], 120, ['stop']))
 m = grid(); m.mu.mem_write(B.METRO, b'\0'); draw(m)
 m.mu.mem_write(B.METRO, b'\1')
-check('up+right: the engine setting 0x1000E378 redraws with the BPM line', (draw(m), len(tink(m)) > 0), (0x7FFF, True))
+check('up+right: the engine setting 0x1000E378 redraws with the BPM line', (redraws(m), len(tink(m)) > 0), (True, True))
 
 # another page (0x100029C5 != 0, e.g. the metronome menu): no drawing, every key passes; home again -> full redraw
 m = grid(); setsecs(m, 0); cycle(m)
@@ -1046,7 +1055,7 @@ m = grid(); loading(m, 17, 0, 0, 10); m.mu.mem_write(B.METRO, b'\1'); draw(m)
 check('kit bar: past the last input: full while the flag says loading, in place of BPM', (kitbar(m), px(m, KX + 4, KY + 15)), (KB, 0))
 m = grid(); loading(m, 1, 0, 0, 10); draw(m); before = fb(m)
 m.mu.mem_write(PADS + 0x20C, bytes([5, 0]))
-check('kit bar: progress redraws', (draw(m), kitbar(m)), (0x7FFF, 10 * KB // 16))
+check('kit bar: progress redraws', (redraws(m), kitbar(m)), (True, 10 * KB // 16))
 m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.CARDIN, b'\1'); m.mu.mem_write(B.METRO, b'\1'); draw(m)
 check('kit bar: loaded -> arrows, name and tempo back', (int(not px(m, B.KAL, B.KAY)), len(tink(m)) > 0, [x for x in ink(m, KY + 10, KY + 11) if B.KAL + 3 < x < B.KAR - 3] == [], ink(m, KY + 11, KY + 18) != []), (1, True, True, True))
 
@@ -1141,7 +1150,7 @@ check('0.19 pedal tile: a mark on the full bar: 2 px wide, rows from 2 above to 
       [[px(m, x + k, PY0 + L2 + r) for r in range(-2, 9)] for k in (-1, 0, 1, 2)], [[0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0], [1] * 10 + [0], [1] * 10 + [0], [0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0]])
 check('0.19 pedal tile: the title clears the widest word and the load field', 3 + pw('Hi-Hat Pedal') + 4 <= B.PDR + 1 - max(max(pw(w) for w in B.HWORDS), LFW), True)
 m = var(grid()); m.mu.mem_write(B.PSTATE, b'\0'); m.mu.mem_write(B.HHTHR, bytes([255, 255])); draw(m)
-check('pedal tile: a change of the raw reading or the stock state redraws (the thresholds too, 0.3R)', (draw(m), draw(m), (m.mu.mem_write(B.VS + 33, bytes([5])), draw(m))[1], (m.mu.mem_write(B.PSTATE, b'\1'), draw(m))[1]), (0, 0, 0x7FFF, 0x7FFF))
+check('pedal tile: a change of the raw reading or the stock state redraws (the thresholds too, 0.3R)', (redraws(m), redraws(m), (m.mu.mem_write(B.VS + 33, bytes([5])), redraws(m))[1], (m.mu.mem_write(B.PSTATE, b'\1'), redraws(m))[1]), (False, False, True, True))
 m = grid(); loading(m, 9, 0, 5, 10)
 for i in range(8, 17): m.mu.mem_write(KIT + 0x1000 + 0x88 * i + 0x6C + 0x1D, b'\1')
 m.mu.mem_write(B.VS + 40, bytes([127] * 4)); draw(m)
@@ -1202,7 +1211,7 @@ m = grid(); hitat(m, 1, 10000)
 check('tempo: a first hit shows 0', (tempo(m, 1), rd(m.mu, B.VS2 + 44 + 1, '<B'), rd(m.mu, B.VS2 + 2, '<H')), (0, 8, 10000))
 hitat(m, 1, 11000)
 check('tempo: 1000 ticks later -> 120 BPM', tempo(m, 1), 120)
-check('tempo: drawn right-aligned to x + 77, the role left', (draw(m), right(m, 1, '120'), shows(m, 1, 'RIDEBELL', right=77 - pw('120') - 4)), (0x7FFF, True, drawn(cut('P2 RIDEBELL', B.TITLEW)[3:])))
+check('tempo: drawn right-aligned to x + 77, the role left', (redraws(m), right(m, 1, '120'), shows(m, 1, 'RIDEBELL', right=77 - pw('120') - 4)), (True, True, drawn(cut('P2 RIDEBELL', B.TITLEW)[3:])))
 hitat(m, 1, 11100)
 check('tempo: 100 ticks (a flam, 1200 BPM) restarts the mean and reads 0', tempo(m, 1), 0)
 hitat(m, 1, 11100 + 4000)
@@ -1218,7 +1227,7 @@ check('tempo: the fade step forgets a hit HITWIN old, so the next hit is a first
 m = grid(); at(m, 0); loop(m, 1); hitat(m, 3, 1000); hitat(m, 3, 1600); draw(m)
 check('tempo: 200 BPM shown', right(m, 3, '200'), True)
 at(m, 1600 + B.HITWIN); loop(m, 1)
-check('tempo: HITWIN after the hit it reads 0 and the grid redraws', (tempo(m, 3), draw(m), right(m, 3, '0')), (0, 0x7FFF, True))
+check('tempo: HITWIN after the hit it reads 0 and the grid redraws', (tempo(m, 3), redraws(m), right(m, 3, '0')), (0, True, True))
 m = grid(); named(m, 8, b'SM_CR2_A'); named(m, 9, b'SM_CHN_A')
 for i in (8, 9): m.mu.mem_write(KIT + 0x100 + 0x12 + 14 * i + 0xd, b'\1')
 m.mu.mem_write(KIT + 8, b'\3'); hitat(m, 9, 5000); hitat(m, 8, 6000); draw(m)
@@ -1372,7 +1381,7 @@ m = grid(); metro_hit(m, 7, 20000, 0, metro=0)
 check('count: metronome off -> the hit tempo as before', (metro_hit(m, 7, 20000, 1000, metro=0), tempo(m, 7)), ((1000, 9), 120))
 m = grid(); m.mu.mem_write(B.VS + 8, bytes([127] * 8)); metro_hit(m, 3, 30000, 1110); metro_hit(m, 2, 30000, 960); metro_hit(m, 1, 30000, 1512); metro_hit(m, 0, 30000, 2000)
 def rinv(m, i, t): cx, cy = CELL[i]; w = pw(t); return cols(m, cx + 77 - w + 1, cy + L1, w) == [~c & 0xFF for c in render(t)]
-check('count: drawn right-aligned: +55 (in the inverted cell), -20, +6, +0 (0.19: a pad\'s without the count)', (draw(m), rinv(m, 3, '+55'), right(m, 2, '-20'), right(m, 1, '+6'), right(m, 0, '+0')), (0x7FFF, True, True, True, True))
+check('count: drawn right-aligned: +55 (in the inverted cell), -20, +6, +0 (0.19: a pad\'s without the count)', (redraws(m), rinv(m, 3, '+55'), right(m, 2, '-20'), right(m, 1, '+6'), right(m, 0, '+0')), (True, True, True, True, True))
 m2 = grid(); metro_hit(m2, 5, 30000, 750 + 250 * 4 * 2 - 88, beat=1); metro_hit(m2, 0, 30000, 4 * 250 + 250 + 80); draw(m2)
 check('count: -44 and +40, the title whole', (right(m2, 5, '-44'), right(m2, 0, '+40'), shows(m2, 0, 'CRASH1', right=77 - pw('+40') - 4)), (True, True, drawn('CRASH1')))
 def cellink(m, i): cx, cy = CELL[i]; return px(m, cx + 40, cy + 12)
@@ -1382,7 +1391,7 @@ check('border: kit cell over the flashed P4 -> their line white; P3 | P4 stays b
 metro_hit(m, 4, 30000, 1110); draw(m)
 check('border: P4 | P5 both flashed -> the line between them white, P5 | P2 above black', (px(m, 160, GY + CH + 10), px(m, 200, GY + CH)), (0, 1))
 at(m, 30000 + 1110 + B.FLASH); loop(m, 1)
-check('flash: FLASH ticks later the fade step ends it, the cell and the lines redraw plain, the offset stays', (rd(m.mu, B.VS2 + 47, '<B'), draw(m), cellink(m, 3), px(m, 120, GY + CH), right(m, 3, '+55')), (13, 0x7FFF, 0, 1, True))
+check('flash: FLASH ticks later the fade step ends it, the cell and the lines redraw plain, the offset stays', (rd(m.mu, B.VS2 + 47, '<B'), redraws(m), cellink(m, 3), px(m, 120, GY + CH), right(m, 3, '+55')), (13, True, 0, 1, True))
 m = grid(); m.mu.mem_write(KIT + 8, b'\3'); metro_hit(m, 11, 30000, 1110); draw(m)
 check('flash: an out-of-time kick inverts its block (P8 above it not flashed: line black)', (px(m, 120 + 60, GY + 3 * CH + 9), px(m, 200, GY + 3 * CH)), (1, 1))
 check('offset: metronome on with no recent hit -> 0', right(m, 0, '0'), True)
@@ -1603,25 +1612,25 @@ check('icons (0.18): the five curve bitmaps all differ, each wider at the bottom
 m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.METRO, b'\1'); m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); draw(m); off = kitcell(m)
 check('icons (0.18): mirror, S+, lock and target off: each dotted; the curve slot Linear', [icon_is(m, i, False) for i in range(5)], [True] * 5)
 m.mu.mem_write(B.SBON, b'\1')
-check('S+: the boost redraws', draw(m), 0x7FFF)
+check('S+: the boost redraws', redraws(m), True)
 onc = kitcell(m)
 diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(off, onc)) if a != b}
 check('S+ (0.18): only its slot changes, solid, the others as they were',
       (diff <= iconbox(1), len(diff) > 0, icon_is(m, 1, True), [icon_is(m, i, False) for i in (0, 2, 3, 4)]), (True, True, True, [True] * 4))
 m.mu.mem_write(B.SBON, b'\0'); draw(m)
 for n in range(1, 5):
-    m.mu.mem_write(B.TR + B.VC, bytes([n])); rd_ = draw(m)
+    m.mu.mem_write(B.TR + B.VC, bytes([n])); rd_ = redraws(m)
     check(f'curve (0.18): {B.VCURVES[n][0]} redraws, only its slot changes, its bitmap shown',
-          (rd_, {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(off, kitcell(m))) if a != b} <= iconbox(4), icon_is(m, 4, True, n)), (0x7FFF, True, True))
+          (rd_, {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumerate(zip(off, kitcell(m))) if a != b} <= iconbox(4), icon_is(m, 4, True, n)), (True, True, True))
 m.mu.mem_write(B.TR + B.VC, b'\0'); draw(m)
 m2 = grid(); loading(m2, 3, 0, 5, 10); m2.mu.mem_write(B.SBON, b'\1'); draw(m2)
 check('S+ (0.12): drawn while the kit loads too, the kit bar on the BPM line (0.15) untouched', (icon_is(m2, 1, True), px(m2, KX + 4, KY + 15)), (True, 0))
 
 m = grid(); layered(m, 0)
 hit(m, 0, 100)
-check('layer: a hit above the split plays B alone -> bit set; 0.19: the title stays layer A\'s role', (VS(m, 45) & 1, draw(m), shows(m, 0, 'Crash')), (1, 0x7FFF, drawn('Crash')))
+check('layer: a hit above the split plays B alone -> bit set; 0.19: the title stays layer A\'s role', (VS(m, 45) & 1, redraws(m), shows(m, 0, 'Crash')), (1, True, drawn('Crash')))
 hit(m, 0, 30)
-check('layer: a hit below the split plays A -> bit clear, layer A\'s role', (VS(m, 45) & 1, draw(m), shows(m, 0, 'Crash')), (0, 0x7FFF, drawn('Crash')))
+check('layer: a hit below the split plays A -> bit clear, layer A\'s role', (VS(m, 45) & 1, redraws(m), shows(m, 0, 'Crash')), (0, True, drawn('Crash')))
 m = grid(); layered(m, 0, a=(0, 127), b=(64, 127)); hit(m, 0, 100)
 check('layer: both layers play -> A', VS(m, 45) & 1, 0)
 m = grid(); layered(m, 0); m.mu.mem_write(KIT + 0x1000 + 0x6C + 0x44 + 0x1D, b'\0'); hit(m, 0, 100)
@@ -1751,7 +1760,7 @@ def kitlr(field=6, view=1, flag=3, typ=1, k=RIGHT):
 m, ev, f, h, rq = kitlr()
 check('kit L/R (0.3Z): view on, cursor on field 6: Right passes, the cursor to the kit field, the kit handlers in, a redraw asked',
       (ev, f, h, rq, m.mu.mem_read(B.FIELD + 1, 1)[0]), (bytes([1, RIGHT]), 0, (0x1580F, 0x15673), 1, 6))
-check('kit L/R (0.3Z): the grid redraws', draw(m), 0x7FFF)
+check('kit L/R (0.3Z): the grid redraws', (draw(m), VS(m, 7)), (0, 0))   # 1.0RC8: drawn again, the same picture: nothing to send
 check('kit L/R (0.3Z): Left the same', kitlr(field=4, k=LEFT)[1:4], (bytes([1, LEFT]), 0, (0x1580F, 0x15673)))
 check('kit L/R (0.3Z): already on the kit field: left alone', kitlr(field=0)[2:4], (0, (0x153E3, 0x153E3)))
 check('kit L/R (0.3Z): while a kit loads (flag 2) the stock no-ops stay', kitlr(flag=2)[1:4], (bytes([1, RIGHT]), 6, (0x153E3, 0x153E3)))
@@ -1829,7 +1838,7 @@ check('kit lock (0.8): Right with Left held for 1 s: swallowed, locked once the 
       lrc(m, LEFT, RIGHT), (bytes([2, 0xFF]), 0, (1, 0), bytes([1, 0xFF]), 0))
 check('kit lock (0.8): one tick short of 1 s: nothing switched yet', m.before, (0, 0))
 m2 = lkm(); draw(m2); m2.mu.mem_write(B.LOCK, b'\3'); draw(m2); m2.mu.mem_write(B.LOCK, b'\3'); n2 = draw(m2); m2.mu.mem_write(B.LOCK, b'\2')
-check('kit lock (0.4): the redraw signature follows the lock (the grid redraws on a switch, not otherwise)', (n2, draw(m2)), (0, 0x7FFF))
+check('kit lock (0.4): the redraw signature follows the lock (the grid redraws on a switch, not otherwise)', (n2, redraws(m2)), (0, True))
 lflush(m)
 check('kit lock (0.8): Left with Right held (the other order) for 1 s unlocks, the mirror untouched', lrc(m, RIGHT, LEFT), (bytes([2, 0xFF]), 1, (0, 0), bytes([1, 0xFF]), 0))
 lflush(m)
@@ -2675,7 +2684,7 @@ diff = {(i % (CW - 1) + KX + 1, i // (CW - 1) + KY + 1) for i, (a, b) in enumera
 check('mirror icon: only its pixels differ, and the rest of the grid is the same',
       (diff <= iconbox(0), [px(u, x, y) == px(o, x, y) for x in range(240) for y in range(120) if not (KX < x < KX + CW and KY < y < KY + KTH)].count(False)), (True, 0))
 m = kc(); draw(m); setmr(m, 1)
-check('mirror icon: the redraw signature follows the mirror', (draw(m), draw(m)), (0x7FFF, 0))
+check('mirror icon: the redraw signature follows the mirror', (redraws(m), redraws(m)), (True, False))
 for nm, kw in (('first kit', dict(num0=0)), ('last kit', dict(num0=19)), ('locked', dict(lock=1)), ('metronome on 280', dict(metro=1, bpm=B.TMAX)), ('locked, metronome on 96', dict(lock=1, metro=1, bpm=96))):
     a, b = kcm(0, **kw), kcm(1, **kw)
     d = {(x, y) for x in range(KX + 1, KX + CW) for y in range(KY + 1, KY + KTH) if px(a, x, y) != px(b, x, y)}
@@ -3683,7 +3692,7 @@ check('0.12 beat circles: 1..9 beats (the stock time signature, MSTATE + 6), the
       '0.15: 6 px circles 8 px apart whatever the count (9: 69 px), centred, rows y + 24..29', [g_[2] for g_ in got], [True] * len(got))
 m = metro(120); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\4'); m.mu.mem_write(B.MBEAT, b'\0'); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 m.mu.mem_write(B.MBEAT, b'\1')
-check('0.12 beat circles: the next beat click redraws (MBEAT in the redraw signature)', (draw(m), beats_ok(m, 4, 1)), (0x7FFF, True))
+check('0.12 beat circles: the next beat click redraws (MBEAT in the redraw signature)', (redraws(m), beats_ok(m, 4, 1)), (True, True))
 m = metro(120, 0); m.mu.mem_write(B.MSTATE + 6, b'\4'); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
 check('0.12 beat circles and stat line: none with the metronome off', [x for x in range(KX + 1, KX + CW) if any(not px(m, x, y) for y in range(KY + 12, KY + 33))], [])
 m = lesson(120, beat=-3); m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\4'); m.mu.mem_write(B.MBEAT, b'\1'); m.mu.mem_write(B.VS + 7, b'\1'); draw(m)
@@ -5110,6 +5119,92 @@ got = [kitsens(KF.build('T', {'pad_01': {'sens': n}})) for n in range(1, 9)]
 check('1.0RC8 kit file: levels 1..8 are written as 14, 16 .. 28, read back as they are, and the unit shows them', (got, [shown8(b) for b, _ in got]), ([(12 + 2 * n, n) for n in range(1, 9)], list(range(1, 9))))
 K8 = KF.build('T', {})
 check('1.0RC8 kit file: every byte from 12 to 31, the old table\'s 15..22 among them, reads back as the unit shows it', [kitsens(K8, b)[1] for b in range(12, 32)], [shown8(b) for b in range(12, 32)])
+
+# ---- 1.0RC8: the screen: the picture is drawn in internal memory, and the strips that changed are sent
+check('1.0RC8 screen: the picture buffer lies past our own state, inside the 16 KB', (B.DB >= B.UDV + B.UDVSIZE, B.DB + B.FB_SIZE <= 0x20004000), (True, True))
+RAMS = ((0x10000000, 0x10000), (0x20000000, 0x4000), (B.FB, B.FB_SIZE))
+def fullredraw(m):
+    """the picture a unit in this state draws from nothing: every byte of both buffers changed, all strips asked for; m is left as it was"""
+    keep = [(a, bytes(m.mu.mem_read(a, n))) for a, n in RAMS]; lcd, n = bytes(m.lcd), len(m.pushes)
+    for a in (B.FB, 0x20002800): m.mu.mem_write(a, bytes(b ^ 0xFF for b in m.mu.mem_read(a, B.FB_SIZE)))
+    m.mu.mem_write(B.VS + 7, b'\2'); m.run(ENT['vdraw']); pic = fb(m), bytes(m.lcd)
+    for a, d in keep: m.mu.mem_write(a, d)
+    m.lcd[:] = lcd; del m.pushes[n:]
+    return pic
+def stockpic(m, rnd, mark=0x7FFF, clear=True, n=40):
+    """the stock draws: a cleared screen (or what is there) with something on it, the strips of mark marked"""
+    p8 = bytearray(B.FB_SIZE) if clear else bytearray(fb(m))
+    for _ in range(n): p8[rnd.randrange(B.FB_SIZE)] ^= rnd.randrange(1, 256)
+    m.mu.mem_write(B.FB, bytes(p8)); m.mu.mem_write(B.DIRTY, struct.pack('<H', rd(m.mu, B.DIRTY) | mark))
+def session(seed, steps, mut=None):
+    """a long random session -> (redraws checked, strips sent per redraw, what went wrong)"""
+    rnd = random.Random(seed); m = mxt({'L': GOOD, 'M': Q60, 'X': b'SN: x---\n'}, view=1); m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); t = [20100]; bad, sent, hist, modes = [], [], [], set()
+    m.mu.mem_write(B.FB, bytes(B.FB_SIZE))
+    def go(d): t[0] += d; at(m, t[0])
+    def verify(what):
+        n = len(m.pushes); loop(m, 2 * B.EVERY); hist.append(what)
+        if mut: mut(m)
+        if VS(m, 4) != 1 or m.mu.mem_read(B.PAGE, 1) != b'\0': return
+        modes.add(trmode(m)); sent.append(sum(bin(x).count('1') for x in m.pushes[n:]))
+        want = fullredraw(m)
+        if not fb(m) == bytes(m.lcd) == want[0] == want[1]: bad.append((len(hist), what, fb(m) == want[0], bytes(m.lcd) == want[0]))
+    def w(a, *b): m.mu.mem_write(a, bytes(b))
+    def hit8(): hitat(m, rnd.randrange(10), t[0], rnd.randrange(1, 128))
+    def page():                                    # a stock page opens (its first draw clears and sends all), is worked on, and is left
+        if rnd.random() < .5: key(m, 2, LEFT, UP); key(m, 4, LEFT, UP); w(B.HELD, 5)      # by the keys: our picture is cleared first, nothing sent
+        seen = bytes(m.lcd); w(B.PAGE, rnd.choice((2, 5, 7))); loop(m, B.EVERY)
+        if bytes(m.lcd) != seen: bad.append((len(hist), 'a flash before the page draws'))
+        for k in range(rnd.randrange(4)):
+            stockpic(m, rnd, 0xFFFF if k == 0 else 0x7FFF, k == 0); pic = fb(m); m.run(B.PUSH); go(rnd.randrange(900)); loop(m, B.EVERY)
+            if rnd.random() < .5: hit8()
+            if not pic == fb(m) == bytes(m.lcd): bad.append((len(hist), 'the page drawn over'))
+        if rnd.random() < .3: stockpic(m, rnd, 0)                                       # what it drew last was never sent
+        if rnd.random() < .2: m.mu.mem_write(B.FB, bytes(m.mu.mem_read(0x20002800, B.FB_SIZE)))   # and the framebuffer happens to hold our picture, unsent
+        w(B.PAGE, 0)
+    def viewkeys():
+        pair(m, LEFT, DOWN); loop(m, B.EVERY)
+        if VS(m, 4) == 0 and not fb(m) == bytes(m.lcd) == bytes(B.FB_SIZE): bad.append((len(hist), 'the view left, not cleared'))
+        if VS(m, 4) == 0: stockpic(m, rnd); m.run(B.PUSH); go(700); loop(m, B.EVERY); pair(m, LEFT, DOWN)
+    def train(): one(m, B.C_TSTART, rnd.choice((1, 1, 2, 3)))
+    def bykeys():
+        thold(m)
+        for _ in range(rnd.randrange(4)): click1(rnd.choice((RIGHT, RIGHT, UP, DOWN)))
+    def click1(k8): key(m, 0, k8, k8); key(m, 1, k8, 5); loop(m, 1)
+    def kit():
+        f = rnd.choice((b'\2', b'\3')); w(KIT + 8, *f); w(PADS + 0x20C, rnd.randrange(8), rnd.randrange(2)); m.mu.mem_write(B.LDDONE, struct.pack('<I', rnd.randrange(20))); m.mu.mem_write(B.LDTOTAL, struct.pack('<I', 20))
+    acts = [(12, 'hit', hit8), (10, 'fade', lambda: go(rnd.choice((80, 160, 400)))), (3, 'time', lambda: go(rnd.randrange(3000))),
+            (2, 'metronome', lambda: w(B.METRO, rnd.randrange(2))), (2, 'tempo', lambda: m.mu.mem_write(B.TEMPO, struct.pack('<H', rnd.randrange(30, 281)))),
+            (2, 'kit', lambda: (w(KIT + 0x7EC4, rnd.randrange(1, 30)), m.mu.mem_write(KIT + 0x7EC6, rnd.choice((b'TR808\0', b'SMDRUMS\0', b'JAZZ\0'))))), (2, 'loading', kit),
+            (2, 'icons', lambda: w(rnd.choice((B.SBON, B.TR + B.VC)), rnd.randrange(2))), (1, 'pedal', lambda: w(B.VS + 33, rnd.randrange(128))), (3, 'stock page', page), (1, 'view off and on', viewkeys),
+            (2, 'the stock draws on home', lambda: stockpic(m, rnd, rnd.randrange(0x8000), False, 3)), (1, 'the stock clears, no strip marked', lambda: stockpic(m, rnd, 0)),
+            (1, 'staged home screen', lambda: (stockpic(m, rnd, 0xFFFF), m.run(ENT['vstage']))),
+            (3, 'a click', lambda: (go(rnd.randrange(300, 2100)), click(m, t[0], rnd.randrange(4)))),
+            (2, 'another training screen', lambda: w(TR + B.T_MODE, rnd.randrange(2, 6)) if trmode(m) > 1 else None), (3, 'train start', train), (1, 'train stop', lambda: one(m, B.C_TSTOP)), (2, 'training by keys', bykeys),
+            (2, 'a key', lambda: click1(rnd.choice((LEFT, RIGHT, UP, DOWN))))]
+    verify('start')
+    for _ in range(steps):
+        _, name, f = rnd.choices(acts, [a[0] for a in acts])[0]; f(); t[0] = max(t[0], tnow(m)); verify(name)
+    return m, sent, bad, hist, modes
+seen8 = set()
+for seed in (1, 2, 3):
+    m, sent, bad, hist, modes = session(seed, 400)
+    check(f'1.0RC8 screen: a random session ({seed}), {len(sent)} looks at the view and training, {hist.count("stock page")} stock pages in between: the framebuffer and what was sent are the full redraw, no page flashes or is drawn over',
+          bad[:5], [])
+    seen8 |= modes; print('   training screens seen', sorted(modes), 'strips per look', round(sum(sent) / len(sent), 2), 'looks with nothing sent', sent.count(0), 'with all', sum(x >= 15 for x in sent))
+check('1.0RC8 screen: the sessions went through the play view and every training screen', seen8, {0, 1, 2, 3, 4, 5})
+def dropped(m):                                    # the checks above see a strip that was not sent
+    if len(m.pushes) % 7 == 0: m.lcd[240 * 9 + 5] ^= 1
+check('1.0RC8 screen: the same check finds a strip that did not reach the LCD', len(session(1, 60, dropped)[2]) > 0, True)
+def strips(m): return [b for b in range(15) if draw8[0] >> b & 1]
+m = metro(96); draw(m); hitat(m, 2, tnow(m) + 10, 100); draw8 = [draw(m)]; row8 = CELL[2][1]
+check('1.0RC8 screen: a hit on pad 3 sends its row\'s strips at most', (0 < len(strips(m)), set(strips(m)) <= set(range(row8 // 8, (row8 + CH) // 8 + 1))), (True, True))
+m = grid(); draw(m); m.mu.mem_write(B.VS + 7, b'\1'); a = draw(m); m.mu.mem_write(B.VS + 7, b'\2')
+check('1.0RC8 screen: a redraw with nothing new sends nothing; back from another page every strip is sent, whatever the framebuffer holds', (a, draw(m), draw(m)), (0, 0x7FFF, 0))
+m = grid(); draw(m); m.mu.mem_write(B.PAGE, b'\5'); cycle(m); m.mu.mem_write(B.PAGE, b'\0'); cycle(m)
+check('1.0RC8 screen: and so in the main loop, with a page that left the framebuffer as it was', (m.pushes[-1], bytes(m.lcd) == fb(m)), (0x7FFF, True))
+m = M(); g8 = bytes(m.mu.mem_read(0x20002800, 3600)); m.run(0x14206)
+check('1.0RC8 screen: the start-up screen: its last line is on the framebuffer and sent, nothing of the picture buffer\'s power-on content',
+      (bytes(m.lcd) == fb(m), rowink(m, 0x5C, 7) != [], rowink(m, 0x6C, 12), fb(m) == (m2 := M(), m2.mu.mem_write(0x20002800, bytes(3600)), m2.run(0x14206), fb(m2))[3]), (True, True, [], True))
 
 def render(path):
     d = os.path.dirname(path)

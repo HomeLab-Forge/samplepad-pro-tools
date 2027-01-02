@@ -252,7 +252,7 @@ vl_noload:
     bne vl_chkexit
     cbnz r1, vl_out
     cbz r2, vl_go
-    movs r0, #1
+    movs r0, #2
     strb r0, [r4, #{V_REDRAW}]
     b vl_go
 vl_chkexit:
@@ -279,8 +279,11 @@ vst_go:
 
 vdraw:
     @ in place of the screen manager's bl PUSH at the end of its tick, and from vloop: with the view on and home shown, the grid
-    @ or a training screen drawn when what it shows has changed; then the push
-    push {{r4, lr}}
+    @ or a training screen drawn when what it shows has changed or the framebuffer is not as it was left; then the push. Only
+    @ the strips that differ are sent, but all of them when something else drew in between: what the LCD shows is then not
+    @ known (a clear of the stock's or ours marks no strip). The signature kept is the one from before the drawing, so that a
+    @ hit during it is drawn at the next check
+    push {{r4, r5, r6, lr}}
     bl vsget
     mov r4, r0
     ldrb r1, [r4, #{V_LATCH}]
@@ -311,23 +314,29 @@ vd_noexit:
     ldrb r1, [r1]
     cbnz r1, vd_push
     bl vsig
-    ldrb r1, [r4, #{V_REDRAW}]
-    cbnz r1, vd_draw
+    mov r5, r0
+    bl dbsame
+    ldrb r6, [r4, #{V_REDRAW}]
+    cmp r6, #2
+    it hs
+    movwhs r0, #0x7fff
     ldr r1, [r4, #{V_SIG}]
-    cmp r0, r1
+    eors r1, r5
+    orrs r1, r0
+    orrs r1, r6
     beq vd_push
-vd_draw:
+    mov r6, r0
     movs r1, #0
     strb r1, [r4, #{V_REDRAW}]
-    bl fbclear
+    str r5, [r4, #{V_SIG}]
+    bl dbclear
     bl trscr
     cbnz r0, vd_tr
     bl vgrid
     bl vborders
 vd_tr:
-    bl dirtyall
-    bl vsig
-    str r0, [r4, #{V_SIG}]
+    mov r2, r6
+    bl dbshow
 vd_push:
     @ count the pushes (the screen dump's frame counter)
     {mov32('r1', X10 + X_FRAME)}
@@ -335,5 +344,5 @@ vd_push:
     adds r0, #1
     strh r0, [r1]
     bl #{PUSH:#x}
-    pop {{r4, pc}}
+    pop {{r4, r5, r6, pc}}
 """

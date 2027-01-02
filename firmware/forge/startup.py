@@ -496,6 +496,8 @@ banner:
     movs r1, #1
     strb r1, [r5, #5]
     @ the route is 33 characters: in the 5x7 font (6 px a character) from x 42 to 238, centred on the 16 px line
+    @ The 5x7 font draws in the picture buffer: the screen so far into it, and back
+    bl dbload
     movs r0, #{SRCX}
     movs r1, #0x58 + 4
     adr r4, bn_route
@@ -511,6 +513,8 @@ bn_r:
     adds r0, #1
     subs r5, #1
     bne bn_r
+    movs r2, #0
+    bl dbshow
     pop {{r4, r5, pc}}
 bn_v:
     @ (y in r2, string in r3) a value at x 54; bn_l: a label at x 2

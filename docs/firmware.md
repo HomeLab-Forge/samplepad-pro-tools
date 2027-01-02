@@ -1,11 +1,11 @@
-# Firmware notes and the patch (1.0RC5)
+# Firmware notes and the patch (1.0RC6)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
 ARM app's own address space. Nothing here is official, and the patch is
 experimental.
 
-The sections from 0.2E to 1.0RC5 below say what each build added and why, in
+The sections from 0.2E to 1.0RC6 below say what each build added and why, in
 the order they were made. A later section can replace what an earlier one says.
 The source describes the present code.
 
@@ -3961,6 +3961,30 @@ and one byte of the training state: the parser's count of snare cells, which
 byte only. Two builds give the same bytes.
 
 Not checked on the unit: everything above.
+
+### 1.0RC6
+
+VER `0x0605` (`V1.0RC6`). A quick press of the hi-hat pedal plays the chick and
+nothing after it.
+
+The stock counts the calls since the chick (`+0xC` of the pedal's state). When
+the pedal comes back up (raw above `0xAA`) before a limit, its routine reports a
+second hit with `0x1000045B` set, and the input handler plays input 16, the
+splash. That sound is an open hi-hat in the stock kits, so a short tap sounded
+open. It went out over MIDI too, with the splash's note.
+
+Both routines that do this, `0x2724C` (VARIABLE) and `0x27894` (SWITCH), skip it with
+a `bhs` once the limit has passed (`0x277F8`, `0x2792C`). `NOSPLASH` in
+`forge/hooks.py` makes each a `b`. The press itself, the pedal's position and the
+sound of the hi-hat pads are as before. The splash input keeps its settings in
+the kits, and SysEx `hit` still plays it.
+
+Code: none added.
+
+Tests: both routines run for real: a tap, two taps and a held press, and the tap
+again with the stock's bytes, which gives the splash.
+
+Not checked on the unit.
 
 ### Velocity
 

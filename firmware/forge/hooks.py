@@ -50,6 +50,9 @@ JUMPS = [  # site, original bytes, our entry: the routine's first instructions b
     (LEDSET, bytes.fromhex('70b50b46'), 'ledtap'),   # push {r4-r6, lr}; mov r3, r1
     (SNDOFF, bytes.fromhex('10b57b4c'), 'ledsoff'),  # push {r4, lr}; ldr r4, [pc, #0x1ec]
 ]
+# 1.0RC6, no foot splash: the two pedal routines (VARIABLE 0x2724C, one of the SWITCH ones 0x27894) report a second hit,
+# the splash, when the pedal comes up within a time limit after the chick. Their branch past it (bhs) is now always taken.
+NOSPLASH = [(0x277F8, 0x2780E), (0x2792C, 0x2793A)]
 CLICK_SEND = bytes.fromhex('1b689847')       # ldr r3, [r3]; blx r3: at each of MOUTB and MOUTS
 CLICKS = [(site, 'moutb') for site in MOUTB] + [(site, 'mouts') for site in MOUTS]
 PANSITES = [(0x2922C, 'pan0'), (0x28A8E, 'pan6'), (0x2A346, 'pan5')]   # the stock's pan loads: ldrsb.w r0, [r0 / r6 / r5, #3]
@@ -73,6 +76,12 @@ def apply(app, entry):
         _put(app, site, SCANNER_TEST if orig is None else bl(site, orig), bl(site, entry[ent]), 'bl', entry[ent])
     for site, orig, ent in JUMPS:
         _put(app, site, orig, bw(site, entry[ent]), 'b.w', entry[ent])
+    for site, to in NOSPLASH:
+        i, s = _decode(app, site), site - BASE
+        assert i.mnemonic == 'bhs' and target(i) == to and i.size == 2, hex(site)
+        app[s + 1] = 0xE0                    # bhs (0xD2xx) to b (0xE0xx): the same forward offset
+        i = _decode(app, site)
+        assert i.mnemonic == 'b' and target(i) == to
     for site, ent in CLICKS:
         _put(app, site, CLICK_SEND, bl(site, entry[ent]), 'bl', entry[ent])
     for site, ent in PANSITES:

@@ -1,11 +1,11 @@
-# Firmware notes and the patch (1.0RC6)
+# Firmware notes and the patch (1.0RC8)
 
 These notes cover the official v1.1.00 update
 (`alesis_samplepadpro_firmware1.1.00.zip` from Alesis). Addresses are in the
 ARM app's own address space. Nothing here is official, and the patch is
 experimental.
 
-The sections from 0.2E to 1.0RC6 below say what each build added and why, in
+The sections from 0.2E to 1.0RC8 below say what each build added and why, in
 the order they were made. A later section can replace what an earlier one says.
 The source describes the present code.
 
@@ -301,7 +301,9 @@ signature of the velocities, sensitivities, kit and the whole framebuffer,
 and only when it differs from the last drawn one clears the framebuffer,
 draws the grid, marks all 15 bands dirty and lets the push send them. A stock
 drawing step therefore never reaches the LCD on its own, and an idle screen
-costs one 3600-byte checksum per pass, no LCD traffic.
+costs one 3600-byte checksum per pass, no LCD traffic. Since 1.0RC8 the picture
+is drawn in internal memory, the framebuffer is compared with it instead of
+being summed, and only the strips that changed are sent.
 
 Pushes elsewhere (`0x10B6A`, `0x1413A`..`0x142BE`, `0x2E27E`..`0x2EA84`,
 pop-ups and messages) are not hooked: their text shows until the next pass
@@ -1995,8 +1997,8 @@ cells (one row per role).
 
 | Cmd | Data | Reply |
 |---|---|---|
-| `60` | | the lessons (read from the card when training is off): count, error; then per lesson (`7F` items) number, bad, name (16) |
-| `61` | lesson 1.., [wait 0/1] | training on, the lesson read and started guided; `5` no such lesson, `7` rejected (`train state` has why) |
+| `60` | | the lessons (read from the card when training is off; busy while a kit loads then, 1.0RC8): count, error; then per lesson (`7F` items) number, bad, name (16) |
+| `61` | lesson 1.., [wait 0/1] | training on, the lesson read and started guided; `5` no such lesson, `7` rejected (`train state` has why); busy off the home page or while a kit loads (1.0RC8) |
 | `62` | | training off -> 0 |
 | `63` | | mode (0 off, 1 list, 2 demo, 3 mode screen, 4 guided), lesson, lessons, wait, error, its line u14, tempo u14, start u14, goal u14, beats, steps a bar, bars, step (127 none), last bar on time, expected, totals 6 x u14, this bar's counters 4, name (16) |
 
@@ -3989,6 +3991,119 @@ Tests: both routines run for real: a tap, two taps and a held press, and the tap
 again with the stock's bytes, which gives the splash.
 
 Not checked on the unit.
+
+### 1.0RC8
+
+VER `0x0607` (`V1.0RC8`). Five fixes, and a screen that sends only what changed.
+No build was called 1.0RC7.
+
+**The clock.** `now` was put together from the stock's seconds (`0x10006030`) and
+ticks (`0x1000602C`). `0x15208` sets the ticks to 0 once they pass 2000 and drops
+what was over, so the time lost some ms about once a second, and a hit or a
+click just before and after it was timed wrong. `now` returns `0x100000D8` now, a
+count of the same timer interrupt that nothing sets back after start-up. Every
+user of it works with differences or phases, so its wrap, after 24.8 days, is
+harmless.
+
+This count also goes on during a stay in USB storage mode, where the old one
+stood still. So after a stay a key injected over SysEx is let go in time, and the
+metronome's grid and the times a result is shown see the time that has gone
+by. The 16-bit times (the pads' fade, a hit's age, the tempo keys' repeat) can
+still be off once after a stay of a multiple of 32.8 s, as after any pause
+that long; the worst is a fade or a number that stays a moment.
+
+**Training starts on the home page or the play view only.** Left + Down held on
+a stock page (Options, the metronome, a pad's settings) started training unseen
+behind that page, which then lost its keys. It does nothing there now, and
+`train start` gives busy. Training can be left from any page, by the keys or
+`train stop`, and a stock page opened in training gets its keys.
+
+**No lesson is read while a kit loads.** Lessons and kit files are read into the
+same buffer, so reading one spoiled the other. While a kit loads, `train start`,
+and `train list` with training off, give busy; Left + Down opens the list once
+the kit is in, if still held; Right on the list shows `KIT LOADING`.
+
+**A `train start` that fails** does not leave training on. The lesson is read
+first, and training goes on only when it is good. With a run on:
+
+- no such lesson, or one the list already marks as bad: refused, and the run goes on;
+- a lesson that turns out bad or cannot be read: the run ends, as Left + Down
+  ends it. The new lesson is read over the old one, and there is no room to keep both.
+
+On the lesson list opened by the keys the list stays, with the error. `train
+state` has the reason in each case.
+
+**Kit files.** `kits/kitfile.py` writes sensitivity 1..8 as the bytes 14..28 the unit
+uses, and reads any byte as the unit shows it ([kit-format.md](kit-format.md)).
+This is in the host's tool, not in the firmware.
+
+**The screen.** The view and the training screens were drawn into the framebuffer
+in external memory, and each redraw sent all 15 strips. They are drawn
+at `0x20002800` (`DB`) now, in internal memory. `dbshow` compares that with the
+framebuffer, copies the words that differ and marks their strips, and the
+stock's push sends those.
+
+That is right only while the LCD shows what the framebuffer holds, so all strips
+are sent when that is not known:
+
+- Between two redraws `DB` holds the picture last shown. `vdraw` compares the
+  framebuffer with it at each look (`dbsame`, in place of the sum over the
+  framebuffer that was part of the signature). Any difference means that something
+  else drew there, a pop-up, a stage of the home screen, a clear: the picture is
+  drawn again and all of it sent.
+- Back from a stock page all of it is sent, whatever the framebuffer holds
+  (`V_REDRAW` 2).
+
+`fbclear`, before a stock page opens, still marks no strip: the page's first draw
+clears and sends the whole screen itself, and marking them would show a white
+screen for a moment. The start-up screen's last line uses the same font routines,
+so the screen so far is copied to `DB` first (`dbload`) and back after. A screen
+dump reads the framebuffer, as before. The kit's name is part of the signature
+now; before, a new name under the same number was not drawn until something
+else changed.
+
+Nothing in the stock image, its start-up code or its tables reaches
+`0x20002800`..`0x20003610`.
+
+In the emulator, per redraw (not times on the unit):
+
+| | 1.0RC6 | 1.0RC8 |
+|---|---|---|
+| Play view, hits and fades: strips sent | 15 | 1.5 |
+| instructions | 114924 | 112883 |
+| framebuffer accesses | 13033 | 1805 |
+| Training run, a redraw a beat: strips sent | 15 | 0.5 |
+| instructions | 113721 | 111566 |
+| framebuffer accesses | 12762 | 1803 |
+
+A look that finds nothing new: 5781 instructions (5729 before) and 900 framebuffer
+accesses, as before.
+
+Code: 24668 bytes to `0x3EF5C`, 208 more than 1.0RC6; 4260 left below `0x40000`.
+
+Tests: hits just before and after a rollover through the real `0x15208`, a long
+run's intervals, the 32-bit wrap, a stay in storage mode; Left + Down held on
+stock pages, `train start` there, leaving from there; lessons asked for in each
+phase of a kit load; each way a `train start` fails; the kit file levels against
+the stock's own SENS field. For the screen the emulator now keeps what the LCD
+shows, the strips sent and nothing else: three random sessions of 400 steps (hits,
+fades, kits, loading, every training screen, stock pages, pop-ups, the view off
+and on) compare framebuffer and LCD with a full redraw after each step. They
+fail when the full send after a page or after foreign drawing is taken out. 1203
+pictures of such sessions are the same as 1.0RC6 draws from the same state. Older checks
+that expected 15 strips now ask that the picture was drawn again and that the
+LCD shows the framebuffer.
+
+`test_same.py` against 1.0RC6: `start.png` (the version), and in the SysEx session
+the version reply, with its copies in the 5-pin out queue and the reply buffers,
+and what follows its `train start` without a card: `train state` and `state` say
+training is off (1.0RC6: on), and the training state has no saved metronome and
+tempo, since training was never entered. The other 99 pictures and animations, 160
+random play views, the training session and its 31 screens are the same.
+
+Not checked on the unit: everything above. Still open from before: the hit stream
+has shown layer A for every hit, which a pad with two card layers, hit hard
+above its split with `stream on`, would confirm or refute.
 
 ### Velocity
 

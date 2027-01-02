@@ -3702,8 +3702,8 @@ stores the value under the input the load takes.
 (`0x2B1A4`, `0x2AC20`) and shows (raw - 12) / 2, 14 to 28 for 1 to 8 (`0x11590`,
 steps of 2 in `0x17A64` / `0x17D92`). `kits/kitfile.py` and
 [kit-format.md](kit-format.md) say `0x0E` + level. By the code a kit built with
-level 8 shows 5, and 4 and 5 both show 3. This is not settled on the unit: look at SENS
-of a card kit's kick. Nothing was changed there.
+level 8 shows 5, and 4 and 5 both show 3. Nothing was changed there in this
+build. Settled since: see 1.0RC4 below.
 
 **A whole kit as a file.** `spadctl.py backup FILE` and `restore FILE`
 (`firmware/spadkit.py`) read and write the 17 locations with every field: see
@@ -3844,9 +3844,12 @@ peak x raw / 16, at most 255, into the velocity table (`0x28092`, `0x2837A`,
 The measurement against this is the history's row of Dec 19, "Set one kit's
 sensitivities on the unit, saved it, and compared the file with ours": 1 to 8
 saved as `0x0F` to `0x16`. [kit-format.md](kit-format.md) has a third reading, `0x0E` shown as
-1, which fits the code. They cannot all be right. `kitfile.py` is unchanged
-until the unit's screen has been read: a card kit's kick, level 8 in our file,
-shows 5 if the code is read right and 8 if the measurement is.
+1, which fits the code. They cannot all be right.
+
+**Settled on the unit on 2027-01-02:** a card kit's kick with the byte 22 reads
+SENS 5. The code was read right and the measurement of Dec 19 was not. Since
+1.0RC8 `kitfile.py` writes 12 + 2 x level, 14 to 28; the left half of the table
+is what it wrote before.
 
 **A question about the layer mark.** `lyset` (`hits.py`) sets the mark "layer B
 played alone" and skips a layer whose byte `+0x1E` is not 0, taking it for
@@ -4019,7 +4022,7 @@ loading after its number changed is redrawn.
 Kit: `*(0x100001E0)`; `+0x7EC4` is the kit number minus 1 (a byte), `+0x7EC3`
 is set for a card kit, whose name is at `+0x7EC6`; a built-in kit's name is
 at `*(*kit + 4)`. That is how the home screen gets them (`0x10EF8`..`0x11006`).
-Sensitivity: bytes `0x10002BA2 + pad`, `0x0F`..`0x16` for 1..8.
+Sensitivity: bytes `0x10002BA2 + pad`, 12 + 2 x level, so 14..28 for 1..8.
 
 ### Power-on
 

@@ -5041,6 +5041,21 @@ for on8 in (0, 1):                                # training off; a run on
 check('1.0RC8 train start off home: busy, nothing read or changed, training off or a run on; train stop works there; back home it starts',
       got, [(B.ST_BUSY, True, 0, OKS, 0, OKS, 4)] * 2)
 
+# ---- 1.0RC8: the sensitivity byte of a .KIT file, against the stock's own SENS field
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'kits'))
+import kitfile as KF
+def kitsens(data, raw=None):
+    """-> (the byte a kit file has for pad 1, the level parse gives for it); raw: with that byte instead"""
+    d8 = bytearray(data); o = 128 + KF.B1['sens']
+    if raw is not None: d8[o] = raw; d8[8] = sum(d8[9:]) % 256
+    return d8[o], KF.parse(bytes(d8))['pad_01']['sens']
+m = on(M()); sample(m)
+def shown8(raw): return int(sensdraw(m, raw, 0)[0][-1][2].split()[1])
+got = [kitsens(KF.build('T', {'pad_01': {'sens': n}})) for n in range(1, 9)]
+check('1.0RC8 kit file: levels 1..8 are written as 14, 16 .. 28, read back as they are, and the unit shows them', (got, [shown8(b) for b, _ in got]), ([(12 + 2 * n, n) for n in range(1, 9)], list(range(1, 9))))
+K8 = KF.build('T', {})
+check('1.0RC8 kit file: every byte from 12 to 31, the old table\'s 15..22 among them, reads back as the unit shows it', [kitsens(K8, b)[1] for b in range(12, 32)], [shown8(b) for b in range(12, 32)])
+
 def render(path):
     d = os.path.dirname(path)
     writepng(startup(), os.path.join(d, 'start.png'))

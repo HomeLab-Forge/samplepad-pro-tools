@@ -6,7 +6,7 @@ byte 8, then 17 trigger locations x a 256-byte block 1, then the same 17 x a
 Bateman's samplepad-editor (https://github.com/LesserChance/samplepad-editor,
 src/util/kitFile.js), licensed CC BY 4.0. The format version and the
 sensitivity encoding below were read off kits a SamplePad Pro on firmware
-1.1.00 saved itself, and differ from the editor's.
+1.1.00 saved itself and off the firmware, and differ from the editor's.
 """
 
 ORDER = ["pad_01", "pad_02", "pad_03", "pad_04", "pad_05", "pad_06", "pad_07",
@@ -28,7 +28,7 @@ B2 = dict(has_a=0x80, vmin_a=0x82, vmax_a=0x83, len_a=0x87, disp_a=0x88, name_a=
           has_b=0xa0, vmin_b=0xa2, vmax_b=0xa3, len_b=0xa7, disp_b=0xa8, name_b=0xb0)
 
 VERSION = 0x11                                  # what firmware 1.1.00 writes
-SENS = {n: 0x0e + n for n in range(1, 9)}       # sensitivity 1..8 -> 0x0f..0x16
+SENS = {n: 12 + 2 * n for n in range(1, 9)}     # sensitivity 1..8 -> 14..28, as the unit's own screen sets them
 MODES = {"mono": 0, "poly": 1}
 
 HEADER = bytes([0x4b, 0x49, 0x54, 0x48, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11]) + bytes(116)
@@ -119,12 +119,12 @@ def build(title, pads, fallback=None):
 
 
 def parse(data):
-    """{location: settings} from kit bytes; checks the header and checksum."""
+    """{location: settings} from kit bytes; checks the header and checksum. sens is the level the unit shows for the byte, so a
+    kit written with the old table here (1..8 as 15..22) reads back lower than it was asked for."""
     if len(data) != 128 + 256 * 34 or data[:4] != b"KITH":
         raise ValueError("not a SamplePad Pro kit file")
     if data[8] != sum(data[9:]) % 256:
         raise ValueError("kit checksum mismatch")
-    rev = {v: k for k, v in SENS.items()}
     out = {"_title": data[TITLE_OFF:TITLE_OFF + data[TITLE_LEN]].decode("ascii", "replace")}
     for i, loc in enumerate(ORDER):
         b1 = data[128 + 256 * i:128 + 256 * (i + 1)]
@@ -138,7 +138,7 @@ def parse(data):
             pan=b1[B1["pan"]] - 256 if b1[B1["pan"]] >= 0x80 else b1[B1["pan"]],
             reverb=b1[B1["reverb"]], note=b1[B1["note"]],
             mode={v: k for k, v in MODES.items()}.get(b1[B1["mode"]], b1[B1["mode"]]),
-            sens=rev.get(b1[B1["sens"]], f"raw {b1[B1['sens']]:#x}"),
+            sens=(b1[B1["sens"]] - 12) // 2,
             mute_group=b1[B1["mute_group"]],
             fallback=bytes(b1[B1["fallback"]:B1["fallback_end"]]).split(b"\0")[0].decode("ascii", "replace"))
     return out

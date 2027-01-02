@@ -53,6 +53,7 @@ class FakeUnit:
         self.real, self._t = real, 1000.0
         self.inbox, self.times, self.cmds, self.raw, self.sent = [], [], [], [], []
         self.gone = False
+        self.booted = time.monotonic() - 10                # uptime counts from here
         self.t = Reader(self)
         self.lessons = lessons
         self.sw = {'stream': 0, 'events': 1, 'metro': 0, 'boost': 0, 'lock': 0, 'grid': 1, 'mirror': 0, 'transport': 0}
@@ -88,6 +89,16 @@ class FakeUnit:
         if self.gone:
             raise OSError(19, 'No such device')
         self.sent.append((self.now(), bytes(msg)))
+
+    def uptime(self):
+        n = max(0, int(time.monotonic() - self.booted))
+        return [n >> 14 & 0x7F, n >> 7 & 0x7F, n & 0x7F]
+
+    def power_on(self):
+        """Switched on again just now: the training settings are the firmware's own (0.17)."""
+        self.booted = time.monotonic()
+        self.g[17], self.g[18], self.g[19], self.g[20], self.g[21] = 3, 1, 1, 0, 0
+        return self
 
     def event(self, field, value): self.put(frm('e', field, *u14(value)))
 
@@ -185,7 +196,7 @@ class FakeUnit:
         if name == 'state':
             flags = self.sw['stream'] | self.sw['events'] << 1 | self.sw['transport'] << 2
             return [0, self.kit, int(self.kit > 10), self.sw['lock'], self.sw['boost'], self.sw['grid'], self.sw['metro']] + \
-                u14(self.tempo) + [self.beats, 0, 2, 2] + u14(0) + [0, 0, 0, 1, 1, 0, 4, 0] + [0, 0, 10] + [flags] + \
+                u14(self.tempo) + [self.beats, 0, 2, 2] + u14(0) + [0, 0, 0, 1, 1, 0, 4, 0] + self.uptime() + [flags] + \
                 nm(self.kits[self.kit - 1], 12) + nm('', 12) + [self.sw['mirror'], self.g[17], self.g[18], self.g[19],
                                                                self.g[20], 0, 0, 0] + u14(8192) + [0] + u14(8192)
         if name == 'getglob':
@@ -420,7 +431,7 @@ def test_lessons():
           [(round(W.window_ms(w, 60)), round(W.window_ms(w, 120))) for w in ('GENTLE', 'EASY', 'NORMAL', 'TIGHT')],
           [(200, 120), (100, 60), (50, 44), (25, 22)])
     check('a window is never over half a step', W.window_ms('GENTLE', 60, 250), 125)
-    check('verdicts: on, near, loose (no fail)', [W.verdict(x, 50) for x in (0, -50, 80, -101, 300)],
+    check('verdicts: on the click, near (it counts), loose (no fail)', [W.verdict(x, 100, 50) for x in (0, -50, 80, -101, 300)],
           ['on', 'on', 'near', 'loose', 'loose'])
 
 
@@ -515,7 +526,7 @@ def test_server():
     for e in hs[:7]:
         first.setdefault(e['step'], (round(e['offset_ms']), e['verdict']))
     check('bar 1: +30 and -150 ms on time (window 227 ms at 40 BPM), 300 ms late on step 3 near',
-          (first.get(1), first.get(2), first.get(3)), ((30, 'on'), (-150, 'on'), (300, 'near')))
+          (first.get(1), first.get(2), first.get(3)), ((30, 'on'), (-150, 'near'), (300, 'loose')))
     later = [(e['step'], round(e['offset_ms']), e['verdict']) for e in hs if abs(e['offset_ms'] - 10) < 1][:3]
     check('later bars: each hit on its step, 10 ms late, on time', [x[1:] for x in later], [(10, 'on')] * 3)
     bars = ev.of('bar')
@@ -565,7 +576,7 @@ def test_log_and_files():
     link.t_train = 0
     link.step()
     post(port, '/api/train/stop')
-    recs = [json.loads(l) for l in open(log)]
+    recs = [r for r in map(json.loads, open(log)) if not r.get('type')]
     check('--log: a JSON line a run (lesson, notes, seconds)', [(r['lesson'], r['name'], r['notes'], r['seconds'] >= 0) for r in recs],
           [(1, 'SINGLES L . R .', 'AS WRITTEN', True)])
     code, ctype, body = get(port, '/api/progress')
@@ -1187,6 +1198,263 @@ def test_run_take_window_gap():
         srv.shutdown()
 
 
+# --- the memory of each lesson ------------------------------------------------------------------------------------------------
+
+def run(n, segs, day='2026-12-20', notes='1/8', kind='guided', start=None, played_s=None, **kw):
+    """A run as the log has it now: segs [(bpm, bars played, good bars, best streak)] in the order played."""
+    played = sum(s[1] for s in segs)
+    return dict({'id': '%s-%d' % (day, n), 'day': day, 'file': n, 'lesson': n, 'name': LESSONS[n - 1]['name'], 'kind': kind,
+                 'notes': notes, 'window': 'GENTLE', 'bpm_start': start or segs[0][0], 'bpm_top': max(s[0] for s in segs),
+                 'bars': played, 'good_bars': sum(s[2] for s in segs), 'best_streak': max(s[3] for s in segs),
+                 'on_time': 0, 'expected': 0, 'seconds': 300, 'played_bars': played,
+                 'played_s': 300 if played_s is None else played_s, 'tempos': [list(s) for s in segs]}, **kw)
+
+
+def old_run(n, bars, good, streak, on_time, expected, lo=40, hi=40, **kw):
+    """A run as older logs have it: totals only, and maybe a take."""
+    return dict({'id': 'old-%d' % n, 'day': '2026-12-20', 'file': n, 'lesson': n, 'name': LESSONS[n - 1]['name'],
+                 'kind': 'guided', 'notes': '1/8', 'window': 'GENTLE', 'bpm_start': lo, 'bpm_top': hi, 'bars': bars,
+                 'good_bars': good, 'best_streak': streak, 'on_time': on_time, 'expected': expected, 'seconds': 300}, **kw)
+
+
+def mem(recs, n=2, today='2026-12-21'):
+    return W.lesson_memory(recs, LESSONS, today)['lessons'][n - 1]
+
+
+def test_memory():
+    climb = [(b, 4, 4, 4) for b in range(40, 62, 2)] + [(62, 5, 1, 1)]
+    m = mem([])
+    check('memory: a lesson never played is new, and starts at its start', (m['status'], m['bpm'], m['last_bpm'], m['runs']),
+          ('new', 40, None, 0))
+    m = mem([run(2, climb, kind='grad', notes='1/8')])
+    check('memory: worked up to 60, 62 not yet: go on from 56; mode, notes, window, day kept',
+          (m['bpm'], m['best_bpm'], m['last_bpm'], m['kind'], m['notes'], m['window'], m['day'], m['runs'], m['minutes']),
+          (56, 60, 62, 'grad', '1/8', 'gentle', '2026-12-20', 1, 5))
+    check('memory: never below the start', mem([run(2, [(42, 9, 9, 9)], start=40)])['bpm'], 40)
+    check('memory: never above the goal', mem([run(2, [(120, 9, 9, 9)])])['bpm'], 80)
+    a = run(2, [(68, 20, 18, 12)])
+    check('memory: a tempo that went well from the start is kept: it does not creep down run after run',
+          (mem([a])['bpm'], mem([a, a, a])['bpm']), (68, 68))
+    check('memory: slowed down by hand and then it went well: from there',
+          mem([run(2, [(70, 9, 0, 0), (60, 9, 9, 9)])])['bpm'], 56)
+    hard = run(2, [(68, 12, 2, 1)], day='2026-12-21')
+    check('memory: a run that did not settle asks for a little less next time; a short one changes nothing',
+          (mem([a, hard])['bpm'], mem([a, run(2, [(68, 5, 0, 0)])])['bpm']), (64, 68))
+    check('memory: nothing ever settled: the start', mem([hard])['bpm'], 40)
+    m = mem([a, run(2, [(44, 9, 9, 9)], day='2026-12-21', notes='1/16')])
+    check('memory: each NOTES value has its own tempo; the last one played is the lesson\'s',
+          (m['notes'], m['bpm'], m['by_notes']), ('1/16', 44, {'1/8': 68, '1/16': 44}))
+
+    idle = run(2, [(150, 0, 0, 0)], day='2026-12-21', played_s=0, kind='free', notes='1/4', seconds=900)
+    check('memory: a run nobody played in changes nothing', mem([a, idle]), mem([a]))
+    long = run(2, [(68, 20, 18, 12)], bars=300, seconds=1500)
+    check('memory: the lesson ran on with no one playing: still going well, only played time counts',
+          (mem([long])['status'], mem([long])['minutes'], mem([long])['bpm']), ('going well', 5, 68))
+
+    check('status: learning until a run goes well', mem([run(2, [(40, 20, 9, 3)])])['status'], 'learning')
+    check('status: one harder day does not take "going well" away', mem([a, hard])['status'], 'going well')
+    check('status: done at the goal, and it stays done', [mem([run(2, [(80, 9, 9, 9)]), x])['status'] for x in (a, hard)],
+          ['done', 'done'])
+    check('status: the goal in longer notes than written is not done yet',
+          [mem([run(12, [(90, 9, 9, 9)], notes=v)], 12)['status'] for v in ('1/4', '1/8', 'AS WRITTEN')],
+          ['going well', 'done', 'done'])
+    w = run(2, [(40, 0, 0, 0)], kind='wait', played_s=90)
+    check('memory: Wait for me has no bars to judge: played, learning, from the start',
+          (mem([w])['status'], mem([w])['kind'], mem([w])['bpm'], mem([w])['minutes']), ('learning', 'wait', 40, 2))
+
+    r = W.lesson_memory([run(1, [(50, 9, 9, 9)]), a, idle], LESSONS, '2026-12-21')
+    check('last: the lesson last really played', (r['last']['lesson'], r['last']['bpm'], r['last']['kind']), (2, 68, 'guided'))
+    check('last: none on a fresh log', W.lesson_memory([], LESSONS, '2026-12-21')['last'], None)
+    junk = [None, 7, [], {}, {'file': 'x'}, {'file': 99, 'bars': 4}, dict(a, bars='many', tempos='?'), dict(a, tempos=[[1]]), dict(a, day=None),
+            dict(a, seconds=None, played_s=None)]
+    check('memory: lines that make no sense are skipped', mem(junk + [a]), mem([a]))
+
+    def moved(recs, today='2026-12-21'):
+        return [(m['lesson'], m['text']) for m in W.lesson_memory(recs, LESSONS, today)['moved']]
+    b4 = '2026-12-10'
+    check('moved: a higher tempo, in plain words', moved([run(2, [(60, 9, 9, 9)], day=b4), a]), [(2, 'from 60 to 68 BPM at 1/8 notes')])
+    check('moved: a lower tempo is never said, only the time played', moved([run(2, [(70, 9, 9, 9)], day=b4), a]), [(2, '5 more minutes')])
+    check('moved: shorter notes', moved([run(2, [(60, 9, 9, 9)], day=b4, notes='1/4'), a]), [(2, 'now in 1/8 notes')])
+    check('moved: a new lesson, the goal reached', moved([run(1, [(80, 9, 9, 9)]), a]),
+          [(1, 'goal tempo reached: 80 BPM'), (2, 'new this week, already at 68 BPM')])
+    check('moved: a quiet week says nothing', moved([a], '2027-02-01'), [])
+
+
+def test_memory_old_logs():
+    def take(bars, notes='1/8', window='GENTLE'):
+        """bars: [(bpm, notes hit of 8)]"""
+        out = []
+        for bpm, n in bars:
+            ms = 240000.0 / bpm
+            out.append({'ms': round(ms, 1), 'lb': 0, 'w': 150.0, 'hits': [[j * ms / 8, 'SN', 80] for j in range(n)]})
+        return {'bars': out, 'beats': 4, 'bpm': bars[0][0], 'steps_per_bar': 8, 'window': window, 'rows': {'SN': 'xxxx'},
+                'notes': notes, 'kind': 'run'}
+    g = old_run(2, 200, 90, 8, 800, 1600, 40, 60, kind='grad')
+    m = mem([g])
+    check('old log, Graduation 40 to 60: 58 was played well (the unit only steps up after 4 good bars), so 54',
+          (m['bpm'], m['best_bpm'], m['last_bpm'], m['status']), (54, 58, 60, 'going well'))
+    t = take([(56, 8)] * 5 + [(58, 8)] * 2 + [(60, 3)])
+    check('old log: the recording of its last bars does not undercut the unit\'s own step up', mem([dict(g, take=t)])['bpm'], 54)
+    t = take([(60, 3)] + [(50, 8)] * 6)
+    check('old log: slowed down by hand after the climb: from there', mem([dict(g, take=t)])['bpm'], 46)
+    check('old log: minutes only for the share that was played', m['minutes'], round(300 * 100 / 200 / 60))
+    check('old log: a top tempo the good bars cannot explain was set by hand: not taken', mem([dict(g, good_bars=20)])['bpm'], 40)
+    t = take([(60, 8)] * 2 + [(66, 8)] * 6 + [(70, 1)])
+    m = mem([old_run(2, 48, 40, 20, 330, 384, 40, 70, take=t)])
+    check('old log: the tempo moved by hand: the recording says where it went well', (m['best_bpm'], m['bpm'], m['last_bpm']), (66, 62, 70))
+    check('old log: moved by hand and no recording: only the start is sure', mem([old_run(2, 48, 40, 20, 330, 384, 50, 70)])['bpm'], 50)
+    check('old log: a run with no hits heard is not a run', [mem([old_run(2, 20, 0, 0, 0, 80)])[k] for k in ('status', 'runs')], ['new', 0])
+    d = tempfile.mkdtemp(prefix='spadweb-test-')
+    log = os.path.join(d, 'log.jsonl')
+    with open(log, 'w') as f:
+        f.write(json.dumps(g) + '\n{"file": 2, "bars": \n\n[1,2]\n' + json.dumps({'type': 'feed', 'id': 'x', 'ts': 1, 'kind': 'tip', 'text': 'hi'}) + '\n')
+    hub, op, link, srv, port = setup([FakeUnit()], log=log)
+    code, ctype, body = get(port, '/api/memory')
+    j = json.loads(body)
+    check('GET /api/memory: from the log alone, broken lines skipped', (code, j['last']['lesson'], j['last']['bpm'], len(j['lessons'])),
+          (200, 2, 54, 24))
+    p = json.loads(get(port, '/api/progress')[2])['records']
+    check('GET /api/progress: what was played of each run', [(r['played_bars'], r['played_s']) for r in p], [(100, 150)])
+    check('GET /api/plan still answers', get(port, '/api/plan')[0], 200)
+    stop_all(srv, link, hub)
+
+
+def test_memory_live():
+    """What a run leaves in the log: the tempos it was played at, the bars and time with hits."""
+    log = os.path.join(tempfile.mkdtemp(prefix='spadweb-test-'), 'log.jsonl')
+    u = FakeUnit()
+    hub, op, link, srv, port = setup([u], log=log)
+    link.connect()
+    post(port, '/api/train/start', {'lesson': 2, 'notes': '1/4', 'bpm': 60})
+    advance(link, u, u.run['t0'] + 5 * u.bar_s + 0.3 - u.now(), hits=lesson_hits(u, 5))
+    advance(link, u, 20 * u.bar_s)                         # nobody plays for 20 bars
+    post(port, '/api/train/start', {'lesson': 1, 'notes': '1/8'})   # another lesson, with no stop between
+    advance(link, u, 1)
+    post(port, '/api/train/stop')
+    recs = [r for r in map(json.loads, open(log)) if not r.get('type')]
+    r = recs[0]
+    check('a run\'s line: 5 bars played of 25 at 60, in one tempo, from the tempo it was started at',
+          (len(recs), r['lesson'], r['bpm_start'], r['bars'] >= 24, r['played_bars'], r['tempos'], 15 <= r['played_s'] <= 35),
+          (1, 2, 60, True, 5, [[60, 5, 5, 5]], True))
+    check('its memory: 60 went well from the start; the silence after it takes nothing away',
+          [W.lesson_memory(recs, LESSONS, r['day'])['lessons'][1][k] for k in ('bpm', 'best_bpm', 'runs')], [60, 60, 1])
+    stop_all(srv, link, hub)
+
+
+def test_resume_on_unit():
+    def start(kind, log_recs, notes=2, settle=None, hand=None, resume=True, late=0.0):
+        log = os.path.join(tempfile.mkdtemp(prefix='spadweb-test-'), 'log.jsonl')
+        with open(log, 'w') as f:
+            f.writelines(json.dumps(r) + '\n' for r in log_recs)
+        u = FakeUnit()
+        hub, op, link, srv, port = setup([u], log=log)
+        q = hub.subscribe()
+        link.connect()
+        if not resume:
+            post(port, '/api/coach', {'resume': False})
+        u.g[21] = notes                                    # set with the unit's own keys
+        advance(link, u, 0.3)
+        u.raw.clear()
+        u.train_start(2, kind)
+        if hand:
+            u.retempo(hand)
+        u.sleep(late)
+        advance(link, u, 1)
+        return hub, link, srv, port, u, q
+    def tempos(u): return [C.get14(m, 4) for m in u.raw if m[3] == C.CMD['tempo'] and len(m) > 5]
+    def done(x): stop_all(x[2], x[1], x[0])
+    past = [run(2, [(66, 4, 4, 4), (68, 4, 4, 4), (70, 4, 4, 4), (72, 4, 4, 4)], kind='grad', start=40)]
+    for name, k in (('guided', 0), ('wait', 1), ('graduation', 2), ('free', 3)):
+        x = start(k, past)
+        check('started on the unit, %s: 68 sent once, in the count-in' % name, (tempos(x[4]), x[4].tempo, x[4].step()), ([68], 68, 127))
+        if k == 2:
+            evs = [e for e in iter(lambda: x[5].get() if not x[5].empty() else None, None) if e['type'] == 'news']
+            check('a short note, with the way back to the start; not a "tempo up"', [(e['key'], e['bpm'], e['start']) for e in evs], [('resume', 68, 40)])
+            u, link = x[4], x[1]
+            u.retempo(52)
+            advance(link, u, u.run['t0'] + 5 * u.bar_s + 0.3 - u.now(), hits=lesson_hits(u, 5))
+            check('a tempo then changed by hand stays for the rest of the run', (tempos(u), u.tempo), ([68], 52))
+            check('scoring: every bar after the count-in counted in full', (u.run['tot'][0], u.run['tot'][1] == u.run['tot'][5]), (5, True))
+            post(x[3], '/api/train/stop')
+            r = [r for r in map(json.loads, open(link.log)) if not r.get('type')][-1]
+            check('the run is logged from the tempo it really began at', (r['bpm_start'], r['tempos'][0][0]), (52, 52))
+        done(x)
+    for name, kw in (('the tempo already changed by hand', dict(hand=50)), ('the setting off', dict(resume=False)),
+                     ('another NOTES value, never played', dict(notes=3)), ('seen only after the count-in', dict(late=14.0))):
+        x = start(2, past, **kw)
+        check('started on the unit: nothing sent: ' + name, tempos(x[4]), [])
+        done(x)
+    x = start(2, [])
+    check('started on the unit: nothing sent: nothing remembered', tempos(x[4]), [])
+    done(x)
+    x = start(2, past)
+    post(x[3], '/api/train/stop')
+    x[4].raw.clear()
+    post(x[3], '/api/train/start', {'lesson': 2, 'kind': 'grad'})
+    advance(x[1], x[4], 1)
+    check('started from the page without a tempo: the lesson\'s start, as asked', (tempos(x[4]), x[4].tempo), ([], 40))
+    done(x)
+
+
+def test_settings_kept():
+    log = os.path.join(tempfile.mkdtemp(prefix='spadweb-test-'), 'log.jsonl')
+    SETTINGS = {C.CMD['setglob']}
+    def sets(u): return [(m[4], m[6]) for m in u.raw if m[3] in SETTINGS]
+    def last(): return [r for r in map(json.loads, open(log)) if r.get('type') == 'settings'][-1]
+    def session(u, *then):
+        n = len(sets(u))
+        hub, op, link, srv, port = setup([u], log=log)
+        link.connect()
+        before = sets(u)[n:]
+        for f in then:
+            f(link, u, port)
+        link.alive = False
+        stop_all(srv, link, hub)
+        return before
+    beats = lambda link, u, port: advance(link, u, 2.5)
+    u = FakeUnit().power_on()
+    check('settings: a unit as it powers on: nothing to put back', session(u, beats), [])
+    check('settings: nothing chosen, nothing written', [l for l in open(log)] if os.path.exists(log) else [], [])
+    def choose(link, u, port):
+        post(port, '/api/window', {'value': 'easy'})
+        post(port, '/api/help', {'name': 'pulse', 'on': True})
+        u.g[21] = 2                                        # NOTES 1/8, with the unit's own keys
+        advance(link, u, 2.5)
+    session(u, choose)
+    v = last()['values']
+    check('settings: what was chosen is kept, from the page and from the unit\'s keys', (v['window'], v['pulse'], v['accent'], v['dropout'], v['notes']),
+          ('EASY', 1, 0, 0, '1/8'))
+    check('settings: the box restarted, the unit was on all along: nothing sent', session(u), [])
+    def age():                                             # as if chosen yesterday
+        lines = [json.loads(l) for l in open(log)]
+        for r in lines:
+            if r.get('type') == 'settings': r['at'] -= 86400
+        with open(log, 'w') as f: f.writelines(json.dumps(r) + '\n' for r in lines)
+    age()
+    u2 = FakeUnit().power_on()
+    def by_hand(link, u, port):
+        u.raw.clear()
+        u.g[17] = 3                                        # back to GENTLE on the unit's menu
+        advance(link, u, 5)
+    check('settings: switched off and on: EASY, pulse and 1/8 put back, nothing else', sorted(session(u2, by_hand)), [(18, 0), (19, 0), (22, 2)])
+    check('settings: a change by hand afterwards stays, even to the power-on value', (sets(u2), last()['values']['window'], u2.g[17]), ([], 'GENTLE', 3))
+    age()
+    u3 = FakeUnit().power_on()
+    u3.g[21] = 3                                           # chosen on the unit before USB was plugged in
+    check('settings: one already changed on the unit since it was switched on is left alone', (session(u3), u3.g[21], last()['values']['notes']),
+          ([(19, 0)], 3, '1/16'))
+    u3.g[18], u3.g[20] = 1, 1                              # changed while the box was away, the unit still on
+    check('settings: changed while the box was away: the unit is right', (session(u3), last()['values']['pulse'], last()['values']['dropout']), ([], 0, 1))
+    allowed = {C.CMD[c] for c in ('hello', 'state', 'getglob', 'kits', 'getpad', 'tlist', 'tstate', 'stream', 'events', 'setglob')}
+    check('settings: only reads, the stream switches and globals 18 to 22 are ever sent: no save, no kit, no pad',
+          ({m[3] for x in (u2, u3) for m in x.raw} - allowed, {g for x in (u2, u3) for g, _ in sets(x)} <= {18, 19, 20, 21, 22}), (set(), True))
+    def off(link, u, port): post(port, '/api/coach', {'resume': False})
+    session(u3, off)
+    hub, op, link, srv, port = setup([FakeUnit()], log=log)
+    check('settings: "go on where you stopped" off is kept over a restart', link.resume_on, False)
+    stop_all(srv, link, hub)
+
+
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--demo-feed']:
         demo_feed(sys.argv[2])
@@ -1194,7 +1462,8 @@ if __name__ == '__main__':
     if sys.argv[1:2] == ['--serve']:
         serve(int(sys.argv[2]), sys.argv[4] if sys.argv[3:4] == ['--log'] else None)
         sys.exit(0)
-    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay, test_voice, test_run_take_window_gap):
+    for t in (test_lessons, test_server, test_log_and_files, test_plan, test_reconnect, test_coach, test_jam, test_replay, test_voice, test_run_take_window_gap,
+              test_memory, test_memory_old_logs, test_memory_live, test_resume_on_unit, test_settings_kept):
         t()
     print('ALL PASS' if not fails else '%d FAILED' % fails)
     sys.exit(1 if fails else 0)

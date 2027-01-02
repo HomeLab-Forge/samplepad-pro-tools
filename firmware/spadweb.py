@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spadctl as C
 import spadjam as J
+import spadinsight as I
 import spadtake as T
 import spaddemo as D
 import spadseq as Q
@@ -166,10 +167,11 @@ def window_ms(window, bpm, step_ms=None):
     return min(ms, step_ms / 2.0) if step_ms else ms
 
 
-def verdict(off_ms, w):
-    """A calm word for how far a hit was off: 'on' (inside the window), 'near' (inside twice it) or 'loose'."""
+def verdict(off_ms, w, close=None):
+    """A calm word for how far a hit was off: 'on' the click (within close), 'near' (inside the trainer's window, so it
+    counts) or 'loose'."""
     a = abs(off_ms)
-    return 'on' if a <= w else 'near' if a <= 2 * w else 'loose'
+    return 'on' if a <= (w if close is None else close) else 'near' if a <= w else 'loose'
 
 
 def good_bar(d, window):
@@ -299,6 +301,13 @@ def port_opener(port=None, source='auto', match='SamplePad', scan_seq=None, on_b
     return Q.make_opener(source, match, raw_port=port, scan_raw=scan_port, scan_seq=scan_seq, on_bytes=on_bytes)
 
 
+# The unit's training settings that it forgets when it is switched off, as it has them at power-on (0.17). All are
+# globals in its RAM (set global 18..22): putting them back writes nothing to the card or the flash.
+POWER_ON = {'window': 'GENTLE', 'notes': 'AS WRITTEN', 'pulse': 0, 'accent': 0, 'dropout': 0}
+SETTING_VALUES = {'window': tuple(w.upper() for w in WINDOW_VALUES), 'notes': tuple(NOTES_VALUES.values()),
+                  'pulse': (0, 1), 'accent': (0, 1), 'dropout': (0, 1)}
+
+
 class Link:
     """Holds the unit: opens it, switches the hit stream and events on, reads what comes, polls the trainer, runs
     the coach if there is one, and tells the hub. step() is one pass (the tests call it); run() loops in a thread."""
@@ -320,8 +329,12 @@ class Link:
         self.run_rec = None
         self.good_total = 0
         self.feed = T.Feed(log, hub.publish, out)       # the jam feed, kept in --log
+        self.run_bars, self.struck = {}, {}
         self.take_bars, self.run_geom = {}, None        # the bars of the run being played, for its replay
         self.last_phrase, self.last_idea, self.jam_bars = None, None, 0
+        self.resume_on, self.from_page = True, False    # go on at the remembered tempo; the run was started by the page
+        self.chosen, self.chosen_at, self.put_back_tries = dict(POWER_ON), 0.0, 0
+        self.load_settings()
 
     # --- time: the transport's clock, published as wall-clock ms
     def now(self): return self.tr.now() if self.tr else time.monotonic()
@@ -368,6 +381,8 @@ class Link:
                 self.lbar = None
                 self.last_step = None
                 self.read_train()
+                self.put_back_tries = 0
+                self.sync_settings()
                 self.read_kits()
                 self.read_pad_notes()
                 if self.train and self.train['mode'] == 'off':
@@ -431,13 +446,55 @@ class Link:
                       'loading': st['loading'], 'lock': st['lock'], 'pulse': st.get('pulse', 0),
                       'accent': st.get('accent', 0), 'dropout': st.get('dropout', 0),
                       'rx_channel': g.get('rx_channel', 16)}
+        self.booted = time.time() - st['uptime_s']
         if not isinstance(self.state['window'], str):
             self.state['window'] = 'GENTLE'
         self.jam.set_metro(self.state['metro'], self.state['tempo'], self.state['beats'])
         self.publish_state()
         if getattr(self, 'roles_kit', None) is not None and st['kit'] != self.roles_kit:
             self.read_pad_notes()                          # a new kit: its layout may differ
+        if getattr(self, 'train', None):
+            self.sync_settings()
         return st
+
+    # --- the settings the unit forgets when it is switched off, kept as {"type": "settings"} lines in --log
+    def load_settings(self):
+        for rec in T.read_log(self.log):
+            v = rec.get('values')
+            if rec.get('type') != 'settings' or not isinstance(v, dict):
+                continue
+            self.chosen.update({k: v[k] for k in POWER_ON if v.get(k) in SETTING_VALUES[k]})
+            self.chosen_at = rec['at'] if isinstance(rec.get('at'), (int, float)) else 0.0
+            self.resume_on = v.get('resume') is not False
+
+    def save_settings(self):
+        self.feed.write({'type': 'settings', 'ts': int(time.time() * 1000), 'at': round(self.chosen_at, 1),
+                         'values': dict(self.chosen, resume=self.resume_on)})
+
+    def sync_settings(self):
+        """The training settings as the unit has them, against the ones last chosen. Switched on since they were chosen:
+        each that is at its power-on value is put back (not during a run); one the player has changed since is theirs.
+        Otherwise whatever the unit has is what the player chose, on the page or with the unit's own keys."""
+        now = {k: self.state[k] for k in POWER_ON if self.state.get(k) in SETTING_VALUES[k]}
+        fresh = self.booted > self.chosen_at + 2             # the unit counts whole seconds
+        back = {k: self.chosen[k] for k, v in now.items() if fresh and v == POWER_ON[k] and self.chosen[k] != v}
+        if back:
+            if self.train and self.train['mode'] == 'run' or self.put_back_tries >= 3:
+                return
+            self.put_back_tries += 1
+            for k, v in back.items():
+                try:
+                    self.u.setting(k, v if isinstance(v, str) else ('on' if v else 'off'))
+                except C.SpadError as e:
+                    self.out('spadweb: could not put %s back (%s)' % (k, e))
+                    return                                   # tried again at the next read
+                self.state[k] = now[k] = v
+            self.out('spadweb: settings put back: %s' % ', '.join('%s %s' % x for x in back.items()))
+            self.publish_state()
+        if back or any(self.chosen[k] != v for k, v in now.items()):
+            self.chosen.update(now)
+            self.chosen_at = time.time()
+            self.save_settings()
 
     def read_pad_notes(self):
         """The MIDI note of every location in the kit (the home screen's NOTE field). Each location's role follows
@@ -460,7 +517,7 @@ class Link:
         c = self.coach
         self.hub.publish('settings', {'voice': self.voice, 'often': self.often, 'speech': bool(self.speak),
                                       'coach': bool(c), 'ai': bool(self.jam.ai and self.jam.ai_on),
-                                      'ai_available': bool(self.jam.ai)})
+                                      'ai_available': bool(self.jam.ai), 'resume': self.resume_on})
 
     def say(self, text, by='jam'):
         """A tip for the page and, with a speaker and the voice on, for the headphones."""
@@ -507,20 +564,31 @@ class Link:
         t['file'] = self.lesson_file(t)
         prev, self.train = self.train, t
         run = t['mode'] == 'run'
+        page, self.from_page = self.from_page, False
+        if run and prev and prev['mode'] == 'run' and (t['lesson'] != prev['lesson'] or t['total_bars_done'] < prev['total_bars_done']):
+            prev = self.prev_train = None                     # another run began between two reads
         if run and (not prev or prev['mode'] != 'run'):
+            self.prev_train = None
+            if not page:
+                self.read_state()                             # NOTES may have been set on the unit just before
+                self.resume(t)
             self.start_run(t)
         elif not run and prev and prev['mode'] == 'run':
             self.end_run()
         if run:
             if t['tempo'] and t['tempo'] != self.clock.tempo:    # a run starts at its lesson's tempo
+                self.bar_retimed(now, t)
                 self.clock.retime(now, tempo=t['tempo'])
                 self.clock_last = None
             self.track_step(t, now)
             if self.prev_train and self.prev_train['mode'] == 'run':
                 self.bar_done(self.prev_train, t)
             self.prev_train = t
-            if self.run_rec:
-                self.run_rec['bpm_top'] = max(self.run_rec['bpm_top'], t['tempo'])
+            r = self.run_rec
+            if r and t['kind'] != 'wait' and not t['total_bars_done'] and t['step'] is None:
+                r['bpm_start'] = r['bpm_top'] = self.run_geom['bpm'] = t['tempo']   # the count-in: not begun yet
+            if r:
+                r['bpm_top'] = max(r['bpm_top'], t['tempo'])
         else:
             self.prev_train = None
             self.lbar = None
@@ -531,6 +599,24 @@ class Link:
             self.train_sent = pub
             self.hub.publish('train', pub)
         return t
+
+    def resume(self, t):
+        """A run started with the unit's own keys goes on at the remembered tempo: sent once, while the count-in lasts
+        and the tempo is still the lesson's start (so a tempo the player set is left alone). In the count-in no bar is
+        scored, in any kind of run, and Graduation steps from whatever the tempo is (docs/firmware.md, 0.9A, 0.11)."""
+        L = next((x for x in self.lessons if x['number'] == t.get('file')), None)
+        if not self.resume_on or not L or t['step'] is not None or t['total_bars_done'] or t['tempo'] != t['bpm_start']:
+            return
+        m = lesson_memory(T.read_log(self.log), [L], time.strftime('%Y-%m-%d'))['lessons']
+        bpm = m[0]['by_notes'].get(notes_key(self.state['notes'])) if m else None
+        if not bpm or not t['bpm_start'] < bpm <= max(t['bpm_start'], t['bpm_goal']):
+            return
+        try:
+            t['tempo'] = self.state['tempo'] = self.u.tempo(bpm)
+        except C.SpadError as e:
+            self.out('spadweb: the tempo was not taken (%s)' % e)
+            return
+        self.hub.publish('news', {'key': 'resume', 'text': 'Going on at %d BPM' % bpm, 'bpm': bpm, 'start': t['bpm_start']})
 
     def step_s(self, t=None):
         t = t or self.train
@@ -594,6 +680,15 @@ class Link:
             r['best_streak'] = max(r['best_streak'], r['streak'])
             for k in ('on_time', 'expected'):
                 r[k] += d[k]
+            played = n if d['on_time'] + d['early'] + d['late'] + d['wrong'] else 0
+            r['played_bars'] += played
+            segs, bpm = r['tempos'], before['tempo']          # the bar's own tempo: Graduation steps at its end
+            if not segs or segs[-1][0] != bpm:
+                segs.append([bpm, 0, 0, 0])
+                self.seg_streak = 0
+            self.seg_streak = self.seg_streak + 1 if good else 0
+            s = segs[-1]
+            segs[-1] = [bpm, s[1] + played, s[2] + good, max(s[3], self.seg_streak)]
         self.good_total += good
         self.hub.publish('bar', dict(d, good=good, bars=after['total_bars_done'], tempo=after['tempo'],
                                      good_bars=r['good_bars'] if r else int(good), streak=r['streak'] if r else 0,
@@ -611,8 +706,9 @@ class Link:
                         'file': t.get('file'), 'name': t['name'], 'kind': t['kind'], 'notes': self.state['notes'],
                         'window': self.state['window'], 'bpm_start': t['tempo'], 'bpm_top': t['tempo'],
                         'bars': 0, 'good_bars': 0, 'streak': 0, 'best_streak': 0, 'on_time': 0, 'expected': 0,
-                        'seconds': 0}
-        self.take_bars = {}
+                        'seconds': 0, 'played_bars': 0, 'played_s': 0.0, 'tempos': []}
+        self.heard_t = self.now()
+        self.take_bars, self.run_bars, self.struck = {}, {}, {}
         self.run_geom = {'spb': t['steps_per_bar'], 'bars': max(1, t['bars'] or 1), 'beats': t['beats'] or 4,
                          'file': t.get('file'), 'kind': t['kind'], 'window': self.state['window'], 'bpm': t['tempo']}
         self.publish_run()
@@ -628,7 +724,9 @@ class Link:
         if not r:
             return
         r['seconds'] = round(time.time() - r['start'])
+        r['played_s'] = math.ceil(r['played_s'])
         r.pop('streak', None)
+        r['stats'] = self.run_stats()
         take = self.run_take(r)
         if take:
             r['take'] = take
@@ -639,10 +737,33 @@ class Link:
                         f.write(json.dumps(r, sort_keys=True) + '\n')
                 except OSError as e:
                     self.out('spadweb: cannot write %s: %s' % (self.log, e.strerror))
-            rec = {k: v for k, v in r.items() if k != 'take'}
+            rec = {k: v for k, v in r.items() if k not in ('take', 'stats')}
             rec['replay'] = bool(take)
             self.hub.publish('run_end', {'record': rec, 'take': T.with_marks({'take': take})['take'] if take else None})
         self.publish_run()
+
+    def bar_retimed(self, now, t):
+        """Graduation steps the tempo on a bar's first click, and the next read sees it a moment later: the hits kept
+        since then were laid out at the old tempo. Lay them out at the new one."""
+        k, b = self.clock.index(now), None
+        if k is not None and t['kind'] == 'grad' and self.run_geom:
+            b = self.take_bars.get(k)
+        if not b:
+            return
+        ms, spb = self.clock.beats * 60000.0 / t['tempo'], self.run_geom['spb']
+        for x in b['hits']:
+            x[0] = round(x[0] + round(x[0] * spb / b['ms']) * (ms - b['ms']) / spb, 1)
+        b.update(ms=round(ms, 1), w=round(window_ms(self.state['window'], t['tempo'], ms / spb), 1))
+
+    def run_stats(self):
+        """All the run's played bars measured (spadinsight.measure), not only the ones its recording keeps."""
+        bars, self.run_bars = self.run_bars, {}
+        g = self.run_geom
+        L = self.lessons[g['file'] - 1] if g and g['file'] and 0 < g['file'] <= len(self.lessons) else None
+        if not bars or g['kind'] == 'wait' or not g['spb'] or not L or not L.get('rows'):
+            return []
+        return I.measure({'title': L['name'], 'beats': g['beats'], 'steps_per_bar': g['spb'], 'window': g['window'],
+                          'rows': L['rows'], 'bars': [bars[k] for k in sorted(bars)]})
 
     def run_take(self, r):
         """The run's last bars as played, against its lesson (a take, see spadtake.py), or None."""
@@ -747,6 +868,9 @@ class Link:
               'role': role, 'vel': h['vel'], 'layer': h['layer'], 'counted': h['counted'],
               'out_of_time': h['out_of_time'], 'count': h['count'], 'count_name': C.count_name(h['count']),
               'surplus_ms': h['surplus_ms'], 't': self.ms(t)}
+        if self.run_rec is not None and role and not h.get('demo'):
+            self.run_rec['played_s'] += min(10.0, max(0.1, t - self.heard_t))   # a pause over 10 s is not playing
+            self.heard_t = t
         tr = self.train
         if not (tr and tr['mode'] == 'run') and self.now() >= self.hear_until:
             self.jam.hit(t, h['loc'], h['vel'], h['counted'], h['count'], h['surplus_ms'], role=role and role[:2])
@@ -762,13 +886,27 @@ class Link:
                     self.lbar = (k, ((tr['step'] or 0) // spb) % bars)
                 lb = self.lesson_bar(k)
                 w = window_ms(self.state['window'], self.clock.tempo, step_s * 1000)
+                v = verdict(off, w, T.click_ms(w, self.clock.tempo, step_s * 1000))
+                again = self.again(role, t, k * spb + j, step_s * 1000)
                 ev.update({'step': ((lb * spb + j) % (spb * bars)), 'offset_ms': round(off, 1),
-                           'window_ms': round(w), 'verdict': verdict(off, w)})
+                           'window_ms': round(w), 'verdict': again or v})
                 if self.run_rec is not None and role:
                     self.record(k, x, j, spb, w, role, h['vel'])
             if not getattr(self, 'clock_sent_exact', False) or self.clock_moved(k):
                 self.publish_clock()
         self.hub.publish('hit', ev)
+
+    def again(self, role, t, note, step_ms):
+        """A stroke that follows another on the same pad: 'double' (a bounce of the stick), 'extra' (a second one on a
+        note already played) or None. Neither takes the note's place, and the first one stays what it was."""
+        last = self.struck.get(T.lane(role)) if role else None
+        if last and 0 <= (t - last[0]) * 1000 <= T.double_ms(step_ms):
+            return 'double'
+        if last and last[1] == note:
+            return 'extra'
+        if role:
+            self.struck[T.lane(role)] = (t, note)
+        return None
 
     def record(self, k, x, j, spb, w, role, vel):
         """A hit of the run, kept by bar for the replay: ms from its bar's start (a hit on a bar's last half step
@@ -778,7 +916,7 @@ class Link:
         b = self.take_bars.get(k)
         if b is None:
             lb = self.lesson_bar(k)
-            b = self.take_bars[k] = {'ms': round(self.clock.bar_s * 1000, 1), 'lb': lb or 0, 'w': round(w, 1), 'hits': []}
+            b = self.take_bars[k] = self.run_bars[k] = {'ms': round(self.clock.bar_s * 1000, 1), 'lb': lb or 0, 'w': round(w, 1), 'hits': []}
             if len(self.take_bars) > T.MAX_RUN_BARS + 8:
                 del self.take_bars[min(self.take_bars)]
         b['hits'].append([round(x * 1000, 1), role, vel])
@@ -804,7 +942,8 @@ class Link:
             self.clock_last = None
             self.publish_clock()
             tr = self.train
-            if tr and tr['mode'] == 'run' and tr['kind'] == 'grad' and value > (old or 0):
+            if tr and tr['mode'] == 'run' and tr['kind'] == 'grad' and value > (old or 0) \
+                    and self.run_rec and self.run_rec['bars']:        # not the tempo a run is started at
                 self.hub.publish('news', {'key': 'tempo_up', 'text': 'Tempo up to %d. Nice work.' % value, 'bpm': value})
         elif name == 'metro':
             self.state['metro'] = value
@@ -927,6 +1066,9 @@ class Link:
                 if notes is not None:
                     u.setting('notes', notes)
                 u.ask('tstart', lesson, *([KINDS[kind]] if kind != 'guided' else []))
+                self.from_page = True
+                self.end_run()                                # one still going is its own record
+                self.train = self.prev_train = None
                 if bpm is not None:
                     u.tempo(int(bpm))
                 return {'lesson': lesson, 'kind': kind}
@@ -967,8 +1109,11 @@ class Link:
                     self.coach.coach.every = 8 if self.often == 'calm' else 4
             if 'ai' in body:
                 self.jam.ai_on = bool(body['ai']) and self.jam.ai is not None
+            if 'resume' in body:
+                self.resume_on = bool(body['resume'])
+                self.save_settings()
             self.publish_settings()
-            return {'voice': self.voice, 'often': self.often, 'ai': self.jam.ai_on}
+            return {'voice': self.voice, 'often': self.often, 'ai': self.jam.ai_on, 'resume': self.resume_on}
         if name == 'voice':
             if not isinstance(body.get('box'), bool):
                 raise ValueError('box: true or false')
@@ -1147,15 +1292,176 @@ NOTES_ORDER = ['1/4', '1/8', '1/16']
 
 
 def went_well(r):
-    """A run that went well: 8 bars or more, at least 70 % of them good."""
-    return r.get('bars', 0) >= 8 and r.get('good_bars', 0) >= 0.7 * r['bars']
+    """A run that went well: 8 bars or more played, at least 70 % of them good. Bars nobody played in do not count."""
+    played = r.get('played_bars', r.get('bars', 0))
+    return played >= 8 and r.get('good_bars', 0) >= 0.7 * played
+
+
+# --- the memory of each lesson, read from the practice log ----------------------------------------------------------------
+
+SETTLED = 4              # good bars in a row that show a tempo is played well: what Graduation asks before it steps up
+GRAD_STEP = 2            # BPM a step in Graduation (0.16)
+BELOW = 4                # go on this far under a tempo worked up to: two Graduation steps, one press of Slower
+
+
+def notes_key(notes): return notes if notes in NOTES_STEPS else 'as_written'
+def played_seconds(r): return r.get('played_s', r.get('seconds', 0))
+
+
+def take_tempos(take):
+    """A recording's bars by tempo, as a run's 'tempos': [[bpm, bars with hits, good bars, best streak], ...]."""
+    out, streak = [], 0
+    for b, bar in enumerate(take['bars']):
+        bpm = round((take.get('beats') or 4) * 60000.0 / bar['ms'])
+        if not out or out[-1][0] != bpm:
+            out.append([bpm, 0, 0, 0])
+            streak = 0
+        notes, extras = T.match_bar(take, b)
+        good = good_bar({'expected': len(notes), 'on_time': sum(n['st'] == 'on' for n in notes), 'wrong': len(extras)},
+                        take.get('window'))
+        streak = streak + 1 if good else 0
+        s = out[-1]
+        out[-1] = [bpm, s[1] + bool(bar['hits']), s[2] + good, max(s[3], streak)]
+    return out
+
+
+def run_facts(r):
+    """What one run shows: {'played': bars with hits, 'played_s', 'well': the tempo it last settled at (SETTLED good
+    bars in a row) or None, 'best': the highest such tempo, 'last': the tempo it ended at, 'start'}. A run logged by
+    this version has 'tempos' and 'played_s'. An older one has totals only, so its played bars are worked out
+    from the notes on time, and its tempos from the recording of its last bars, else from Graduation's own rule.
+    Raises on a record that makes no sense."""
+    bars, good, start, top = int(r['bars']), int(r['good_bars']), int(r['bpm_start']), int(r['bpm_top'])
+    if 'tempos' in r:
+        segs = [(int(t), int(p), int(g), int(k)) for t, p, g, k in r['tempos']]
+        well = [t for t, _, _, k in segs if k >= SETTLED]
+        return {'played': int(r['played_bars']), 'played_s': float(r['played_s']), 'start': start,
+                'well': well[-1] if well else None, 'best': max(well, default=None), 'last': segs[-1][0] if segs else start}
+    take, expected, on, secs = r.get('take'), r.get('expected') or 0, r.get('on_time') or 0, r.get('seconds') or 0
+    streak = r.get('best_streak') or 0
+    if expected and bars:
+        played = min(bars, max(good, math.ceil(on * bars / expected)))    # at least this many: a missed note hides some
+        played_s = secs * played / bars if on or take else 0
+    else:
+        played, played_s = bars, secs
+    last, well = (top if r.get('kind') == 'grad' else start), []
+    if take:
+        segs = take_tempos(take)
+        last = segs[-1][0]
+        well = [t for t, _, _, k in segs if k >= SETTLED]
+    climbed = r.get('kind') == 'grad' and good >= SETTLED * (top - start) / GRAD_STEP
+    best = list(well)
+    if streak >= SETTLED:
+        sure = max(start, top - GRAD_STEP) if climbed and top > start else start
+        best.append(sure)
+        if not well or climbed and last == top:              # the unit's own count, over the recording's estimate
+            well = [sure]
+    return {'played': played, 'played_s': played_s, 'start': start, 'well': well[-1] if well else None,
+            'best': max(best, default=None), 'last': last}
+
+
+def measured(r):
+    """A run's record with 'played_bars' and 'played_s' worked out if an older log left them out."""
+    try:
+        f = run_facts(r)
+        return dict(r, played_bars=f['played'], played_s=round(f['played_s']))
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError, ZeroDivisionError):
+        return dict(r)
+
+
+def go_on_from(runs, start, goal):
+    """The tempo to go on from, from runs (facts) at one NOTES value, oldest first: BELOW under the tempo last played
+    well, but not under the tempo that run began at if it went well there too. A later run of 8 bars or more that never
+    settled asks for BELOW less than it was played at. Never under the lesson's start nor over its goal."""
+    bpm = None
+    for f in runs:
+        if f['well']:
+            bpm = f['well'] - BELOW
+            if bpm < f['start'] <= f['well']:
+                bpm = f['start']
+        elif bpm is not None and f['played'] >= 8:
+            bpm = min(bpm, f['last'] - BELOW)
+    return start if bpm is None else max(start, min(goal, bpm))
+
+
+def lesson_memory(records, lessons, today):
+    """What the practice log says about each lesson -> {'lessons': [...], 'last': the one last played or None, 'moved':
+    what moved this week}. A lesson: 'status' (new, learning, going well, done), 'day', 'kind', 'notes' and 'window' as
+    last played, 'bpm' to go on from (and 'by_notes', one for each NOTES value played), 'last_bpm', 'best_bpm' (the
+    highest played well), 'minutes', 'runs'. Pure: the same log always gives the same memory. A run nobody played in is
+    left out, and so is a record that makes no sense."""
+    import datetime
+    good = {L['number']: L for L in lessons if L.get('rows')}
+    runs = []
+    for r in records:
+        try:
+            if r.get('type') or r.get('file') not in good:
+                continue
+            f = run_facts(r)
+            datetime.date.fromisoformat(r['day'])
+            if f['played_s'] <= 0:
+                continue
+            well = f['played'] >= 8 and int(r['good_bars']) >= 0.7 * f['played']
+            runs.append(dict(f, file=r['file'], day=r['day'], kind=r['kind'] if r['kind'] in KINDS else 'guided',
+                             notes=notes_key(r.get('notes')), window=str(r.get('window') or 'GENTLE').lower(), went_well=well))
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError, ZeroDivisionError):
+            continue
+
+    def recall(L, rs):
+        start, goal = L['bpm_start'], L['bpm_goal']
+        m = {'lesson': L['number'], 'name': L['name'], 'status': 'new', 'bpm': start, 'start': start, 'goal': goal,
+             'last_bpm': None, 'best_bpm': None, 'minutes': 0, 'runs': 0, 'by_notes': {}, 'best_by_notes': {},
+             'day': None, 'kind': None, 'notes': None, 'window': None}
+        if not rs:
+            return m
+        for v in sorted({r['notes'] for r in rs}):
+            same = [r for r in rs if r['notes'] == v]
+            m['by_notes'][v] = go_on_from(same, start, goal)
+            m['best_by_notes'][v] = max((r['best'] for r in same if r['best']), default=None)
+        last = rs[-1]
+        written = L['grid'] / L['beats']
+        full = [b for v, b in m['best_by_notes'].items() if b and NOTES_STEPS.get(v, written) >= written]
+        m.update({k: last[k] for k in ('day', 'kind', 'notes', 'window')}, bpm=m['by_notes'][last['notes']],
+                 last_bpm=last['last'], best_bpm=max(filter(None, m['best_by_notes'].values()), default=None),
+                 minutes=max(1, round(sum(r['played_s'] for r in rs) / 60)), runs=len(rs))
+        judged = [r for r in rs if r['played'] >= 8][-3:]
+        m['status'] = ('done' if full and max(full) >= goal else
+                       'going well' if any(r['went_well'] for r in judged) else 'learning')
+        return m
+
+    week = (datetime.date.fromisoformat(today) - datetime.timedelta(days=6)).isoformat()
+    out, moved = [], []
+    for n, L in sorted(good.items()):
+        rs = [r for r in runs if r['file'] == n]
+        m = recall(L, rs)
+        out.append(m)
+        now = [r for r in rs if r['day'] >= week]
+        if not now:
+            continue
+        was = recall(L, [r for r in rs if r['day'] < week])
+        v = m['notes']
+        best, before = m['best_by_notes'][v], was['best_by_notes'].get(v)
+        if m['status'] == 'done' and was['status'] != 'done':
+            rank, text = 0, 'goal tempo reached: %d BPM' % L['bpm_goal']
+        elif best and before and best > before:
+            rank, text = 1, 'from %d to %d BPM' % (before, best) + (' at %s notes' % v if v in NOTES_STEPS else '')
+        elif was['runs'] and v in NOTES_STEPS and was['notes'] in NOTES_STEPS and NOTES_STEPS[v] > NOTES_STEPS[was['notes']]:
+            rank, text = 2, 'now in %s notes' % v
+        elif not was['runs']:
+            rank, text = 3, 'new this week' + (', already at %d BPM' % best if best and best > L['bpm_start'] else '')
+        else:
+            mins = max(1, round(sum(r['played_s'] for r in now) / 60))
+            rank, text = 4, '%d more minute%s' % (mins, '' if mins == 1 else 's')
+        moved.append((rank, n, {'lesson': n, 'name': L['name'], 'text': text}))
+    last = next((m for m in out if runs and m['lesson'] == runs[-1]['file']), None)
+    return {'day': today, 'lessons': out, 'last': last, 'moved': [x[2] for x in sorted(moved, key=lambda x: x[:2])]}
 
 
 def make_plan(records, lessons, today):
     """The plan of the day from the practice log: a warm-up, the rudiment being learned, the groove being learned and
     a jam. It only suggests moving on ("1/4 went well twice. Try 1/8?"): each step keeps what was played last
     until the player picks the suggestion."""
-    recs = [r for r in records if isinstance(r, dict) and r.get('file')]
+    recs = [r for r in records if isinstance(r, dict) and r.get('file') and r.get('played_s') != 0]   # 0: nobody played
     def runs(n, notes=None, kind=None):
         return [r for r in recs if r['file'] == n and (notes is None or r.get('notes') == notes)
                 and (kind is None or r.get('kind') == kind)]
@@ -1164,7 +1470,7 @@ def make_plan(records, lessons, today):
     def step(n, kind, notes, minutes, hint=None, what=None):
         key = notes if notes in NOTES_ORDER else 'as_written'
         shown = notes if notes in NOTES_ORDER else 'AS WRITTEN'
-        done = any(r.get('day') == today and r['file'] == n and r.get('notes') == shown and r.get('seconds', 0) >= 60
+        done = any(r.get('day') == today and r['file'] == n and r.get('notes') == shown and played_seconds(r) >= 60
                    for r in recs)
         return {'type': 'lesson', 'lesson': n, 'name': names.get(n, 'Lesson %d' % n), 'kind': kind, 'notes': key,
                 'minutes': minutes, 'done': done, 'hint': hint, 'what': what}
@@ -1201,7 +1507,7 @@ def make_plan(records, lessons, today):
     days = {}
     for r in recs:
         d = days.setdefault(r.get('day'), {'seconds': 0, 'good_bars': 0, 'bpm': 0})
-        d['seconds'] += r.get('seconds', 0)
+        d['seconds'] += played_seconds(r)
         d['good_bars'] += r.get('good_bars', 0)
         d['bpm'] = max(d['bpm'], r.get('bpm_top', 0))
     import datetime
@@ -1269,10 +1575,21 @@ class App:
         for rec in T.read_log(self.log):
             if rec.get('type'):
                 continue
+            rec = measured(rec)                                # needs the take of an older run
             tk = rec.pop('take', None)
+            rec.pop('stats', None)
             rec['replay'] = bool(tk)
             out.append(rec)
         return out[-limit:]
+
+    def memory(self):
+        """Each lesson as the log remembers it (lesson_memory)."""
+        return lesson_memory(T.read_log(self.log), self.lessons, time.strftime('%Y-%m-%d'))
+
+
+    def insights(self):
+        """The last session measured, what keeps coming back in it and one suggestion (spadinsight.py)."""
+        return {'insights': I.insights(T.read_log(self.log), self.lessons, self.memory())}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1310,6 +1627,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {'records': self.app.progress()})
         if path == '/api/plan':
             return self.send(200, make_plan(self.app.progress(), self.app.lessons, time.strftime('%Y-%m-%d')))
+        if path == '/api/insights':
+            return self.send(200, self.app.insights())
+        if path == '/api/memory':
+            return self.send(200, self.app.memory())
         if path == '/api/feed':
             return self.send(200, {'items': self.app.link.feed.recent(T.Feed.LIMIT)})
         if path == '/api/take':

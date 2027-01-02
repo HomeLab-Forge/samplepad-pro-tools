@@ -23,13 +23,21 @@
     [1, 12, 'AS WRITTEN', 14, 36, 40, 52]].forEach(([k, n, notes, min, good, lo, hi], i) => records.push({
     id: 'demo-' + i, day: day(k), start: Date.now() / 1000 - k * 86400, file: n, lesson: n, name: NAMES[n - 1], kind: 'guided',
     notes, seconds: min * 60, bars: Math.round(good / 0.8), good_bars: good, bpm_start: lo, bpm_top: hi, replay: k <= 3 }));
+  const INSIGHTS = { day: day(1), strokes: 320, part: false,
+    now: { on: 78, bias: -22, spread: 48, bounces: 9 }, usual: { on: 71, spread: 55 },
+    course: [[46, 70], [46, 78], [48, 80], [48, 86], [50, 82], [50, 79], [52, 76], [54, 52]].map(([bpm, on]) => ({ bpm, on })),
+    patterns: [{ good: true, text: '78 of 100 strokes right on the click. Lovely.' },
+      { good: false, text: '52 BPM was steady. 54 was a bit quick for now.' },
+      { good: false, text: 'The stick often touches twice: 9 times in 100 strokes. Try a looser grip and a lower, slower stroke.' }],
+    next: { lesson: 12, kind: 'guided', notes: 'as_written', bpm: 50, title: 'Back to where it was steady',
+      why: '50 BPM went well. Let it settle there before going up.' } };
   const FEED = window.DemoFeed || { items: [], run: null };
   const feedItems = () => FEED.items.map((it) => Object.assign({}, it, { ts: Date.now() - it.ago * 1000 }));
 
   const st = { type: 'state', kit: 2, kit_name: 'DRSKIT', metro: 1, tempo: 46, beats: 4, boost: 2, window: 'GENTLE',
     notes: 'AS WRITTEN', card: 1, loading: 0, lock: 0, pulse: 1, accent: 1, dropout: 0, rx_channel: 16 };
   let train = null, run = null, src = null, clockStart = 0, settings = { type: 'settings', voice: true, often: 'calm',
-    speech: true, coach: true, ai: true, ai_available: true };
+    speech: true, coach: true, ai: true, ai_available: true, resume: true };
   const rnd = (() => { let s = 7; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; })();
   const emit = (ev) => { ev.ts = Date.now(); if (src && src.onmessage) src.onmessage({ data: JSON.stringify(ev) }); };
   const barMs = () => 4 * 60000 / st.tempo;
@@ -111,9 +119,23 @@
         { type: 'jam', name: 'Jam: play anything you like', minutes: 3, done: false, what: 'The coach listens and suggests', hint: null }] };
   }
 
+  function memory() {
+    const M = (n, status, kind, notes, bpm, last, best, minutes, runs) => ({ lesson: n, name: NAMES[n - 1], status, kind, notes, bpm,
+      start: 40, goal: lessons[n - 1].bpm_goal, last_bpm: last, best_bpm: best, minutes, runs, by_notes: { [notes]: bpm },
+      window: 'gentle', day: day(1) });
+    const list = [M(1, 'done', 'guided', '1/8', 80, 80, 80, 32, 3), M(2, 'going well', 'guided', '1/4', 46, 50, 50, 27, 2),
+      M(5, 'learning', 'guided', '1/4', 40, 44, 44, 19, 2), M(12, 'going well', 'grad', 'as_written', 48, 54, 52, 28, 2)];
+    return { lessons: list, last: list[3], moved: [
+      { lesson: 1, name: NAMES[0], text: 'goal tempo reached: 80 BPM' },
+      { lesson: 12, name: NAMES[11], text: 'new this week, already at 52 BPM' },
+      { lesson: 5, name: NAMES[4], text: '19 more minutes' }] };
+  }
+
   async function get(path) {
+    if (path === 'api/memory') return memory();
     if (path === 'api/lessons') return { lessons };
     if (path === 'api/plan') return plan();
+    if (path === 'api/insights') return { insights: INSIGHTS };
     if (path === 'api/progress') return { records };
     if (path.startsWith('api/take')) return { ok: true, take: FEED.run };
     return {};

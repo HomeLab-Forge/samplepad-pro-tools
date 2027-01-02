@@ -32,7 +32,9 @@ function seedLog(file) {
   fs.writeFileSync(file, rows.map(([k, n, notes, min, good, top], i) => JSON.stringify({ id: 'seed-' + i, day: day(k),
     start: Date.now() / 1000 - k * 86400, file: n, lesson: n, name: names[n], kind: 'guided', notes, window: 'GENTLE',
     seconds: min * 60, bars: Math.round(good / 0.8), good_bars: good, best_streak: 6, on_time: good * 7, expected: good * 8,
-    bpm_start: 40, bpm_top: top })).join('\n') + '\n');
+    bpm_start: 40, bpm_top: top, ...(i === 9 ? { take: { bars: Array.from({ length: 10 }, (_, b) => ({ ms: 6000, lb: 0, w: 226.7,
+      hits: [0, 1, 2, 3].map((s) => [s * 1500 - 50 + (b > 7 ? 150 : s * 5), 'SN', 60]) })), beats: 4, steps_per_bar: 4, bpm: 40,
+      kind: 'run', lesson: 2, notes: '1/4', rows: { SN: 'xxxx' }, title: names[2], window: 'GENTLE' } } : {}) })).join('\n') + '\n');
 }
 
 (async () => {
@@ -54,7 +56,7 @@ function seedLog(file) {
   const page = await ctx.newPage();
   const shot = SHOTS && await (await browser.newContext({ viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2 })).newPage();
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('pageerror', (e) => errors.push(e.stack.slice(0, 300)));
   const posts = [];
   page.on('request', (r) => { if (r.method() === 'POST') posts.push([r.url().replace(URL, ''), r.postData()]); });
   const lastPost = (p) => { const x = posts.filter((q) => q[0] === p).pop(); return x && JSON.parse(x[1]); };
@@ -80,6 +82,18 @@ function seedLog(file) {
   const hint = await page.$$eval('.hint', (e) => e.map((x) => x.textContent));
   check('Today: a suggestion to move on, not a move', hint.some((x) => /went well twice/.test(x)), hint);
   check('Today: yesterday from the log', /minutes/.test(await page.textContent('#yday')), await page.textContent('#yday'));
+  // the seeded runs of lesson 12 had their tempo moved by hand and have no recording: only the start, 40, is sure
+  check('Today: Continue names the last lesson, its mode, notes and tempo',
+    (await page.textContent('#contwhat')) === 'Basic rock · Guided · As written · 40 BPM', await page.textContent('#contwhat'));
+  check('Today: nothing runs off the side', await S(() => { const v = document.querySelector('#v-today'), r = v.getBoundingClientRect().right + 1;
+    return v.scrollWidth <= v.clientWidth + 1 && [...v.querySelectorAll('button, .card, .hint')].every((e) => !e.offsetParent || e.getBoundingClientRect().right <= r); }), null);
+  // the last session, measured: the seeded log has one recording, 10 bars of lesson 2, a little early, loose at the end
+  await page.waitForFunction(() => !document.querySelector('#insight').hidden, null, { timeout: 5000 }).catch(() => {});
+  const nums = await page.$$eval('#insnums .num', (e) => e.map((x) => x.textContent));
+  check('Today: four numbers from the last session', nums.length === 4 && /on the click/.test(nums[0]) && /early/.test(nums[1]), nums);
+  check('Today: what keeps coming back, something good first', (await page.$$eval('#insfound div', (e) => e.map((x) => x.className)))[0] === 'good',
+    await page.$$eval('#insfound div', (e) => e.map((x) => x.textContent)));
+  check('Today: one suggestion, at a fixed tempo', /^▶ Singles L R L R · 1\/4 · \d+$/.test(await page.textContent('#nextgo')), await page.textContent('#nextgo'));
   await snap('today', 'today');
 
   // Lessons: 24, pick lesson 12, start it
@@ -227,7 +241,8 @@ function seedLog(file) {
   await view('progress');
   const rows = await page.$$eval('#pgtable tr', (e) => e.length);
   check('Progress: a row a lesson played', rows >= 3, rows);
-  check('Progress: the run played today listed with Replay', (await page.$$('#pgruns .runitem')).length === 1, (await page.$$('#pgruns .runitem')).length);
+  check('Progress: what moved since last week', (await page.$$('#pgmoved .moved')).length >= 1, await page.textContent('#pgmoved'));
+  check('Progress: the recorded runs listed with Replay', (await page.$$('#pgruns .runitem')).length === 2, (await page.$$('#pgruns .runitem')).length);
   await page.click('#pgruns .runitem .btn');
   await page.waitForTimeout(400);
   check('Progress: Replay opens the run from the box', await S(() => window.spadweb.view === 'replay' && window.spadweb.replay.take.kind === 'run'), null);

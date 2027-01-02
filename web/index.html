@@ -39,19 +39,27 @@
 
 <!-- TODAY -->
 <section class="view" id="v-today">
-  <div class="row" style="align-items:stretch;gap:20px;height:100%">
+  <div class="row" style="align-items:flex-start;gap:20px">
     <div class="grow plan">
-      <div class="label" id="plantitle">Today's plan</div>
+      <div class="row" id="controw" style="align-items:stretch" hidden>
+        <button class="btn go grow" id="continue" style="min-height:110px;font-size:34px;flex-direction:column;gap:4px">▶ Continue
+          <span style="font-size:20px;font-weight:600" id="contwhat"></span></button>
+        <button class="btn small" id="contfresh" style="width:180px;flex:none">Start from the beginning</button>
+      </div>
+      <div class="row"><div class="label grow" id="plantitle">Today's plan</div>
+        <button class="btn small" id="planstart"><span>▶ Start <span id="planstartwhat"></span></span></button></div>
       <div id="plansteps" class="plan"></div>
     </div>
-    <div style="width:330px;flex:none;display:flex;flex-direction:column;gap:16px">
-      <button class="btn go" id="planstart" style="min-height:150px;font-size:34px;flex-direction:column">▶ Start<br>
-        <span style="font-size:20px;font-weight:600" id="planstartwhat"></span></button>
-      <div class="card"><div class="label">Yesterday</div><div class="big" style="margin-top:6px" id="yday">–</div>
+    <div id="todayside">
+      <div class="card" id="nextcard" hidden><div class="label">Good to play next</div><b id="nexttitle"></b>
+        <div class="muted" id="nextwhy"></div><button class="btn small go" id="nextgo"></button></div>
+      <div class="card" id="insight" hidden><div class="label" id="insday"></div>
+        <div id="insnums"></div><div id="inscourse"></div><div class="cap" id="inscap"></div><div id="insfound"></div></div>
+      <div class="row" id="daycards"><div class="card grow"><div class="label">Yesterday</div><b id="yday">–</b>
         <div class="muted" id="ydaymore"></div></div>
-      <div class="card"><div class="label">This week</div><div class="big" style="margin-top:6px" id="wdays">–</div>
-        <div class="muted" id="wmore"></div></div>
-      <div class="card muted" style="font-size:19px" id="breaknote">A break is suggested every 12 minutes. Stop whenever your hands feel tired.</div>
+      <div class="card grow"><div class="label">This week</div><b id="wdays">–</b>
+        <div class="muted" id="wmore"></div></div></div>
+      <div class="muted" style="font-size:17px" id="breaknote">A break is suggested every 12 minutes. Stop whenever your hands feel tired.</div>
     </div>
   </div>
 </section>
@@ -65,14 +73,16 @@
         <div class="muted" style="font-size:19px" id="pkmore"></div></div>
       <canvas class="grid" id="preview" style="height:64px;flex:none"></canvas>
       <div class="label">Mode</div>
-      <div class="seg" data-pick="kind"><button class="btn" data-val="guided">Guided</button><button class="btn" data-val="wait">Wait</button></div>
-      <div class="seg" data-pick="kind"><button class="btn" data-val="grad">Graduation</button><button class="btn" data-val="free">Free</button></div>
+      <div class="seg" data-pick="kind"><button class="btn" data-val="guided"><span>Guided<small>one tempo</small></span></button><button class="btn" data-val="wait"><span>Wait<small>no hurry</small></span></button></div>
+      <div class="seg" data-pick="kind"><button class="btn" data-val="grad"><span>Graduation<small>tempo climbs</small></span></button><button class="btn" data-val="free"><span>Free<small>no guide</small></span></button></div>
       <div class="label">Notes</div>
       <div class="seg" data-pick="notes"><button class="btn" data-val="as_written">Written</button><button class="btn" data-val="1/4">1/4</button><button class="btn" data-val="1/8">1/8</button><button class="btn" data-val="1/16">1/16</button></div>
       <div class="row"><div class="label grow">Tempo</div>
         <div class="step"><button class="btn" id="pkminus">−</button><span class="val" id="pkbpm">40</span><button class="btn" id="pkplus">+</button></div></div>
       <button class="btn" id="pkdemo" style="min-height:64px;font-size:24px;flex:none">⏸ Demo is on</button>
-      <button class="btn go" id="pkstart" style="min-height:80px;font-size:30px;flex:none">▶ Start</button>
+      <div class="row" style="align-items:stretch;gap:10px;flex:none">
+        <button class="btn go grow" id="pkstart" style="min-height:66px;font-size:30px;padding:0 10px">▶ Start</button>
+        <button class="btn small" id="pkfresh" style="width:140px;flex:none;font-size:18px;padding:0 8px" hidden>Start from the beginning</button></div>
     </div>
   </div>
 </section>
@@ -86,8 +96,8 @@
   </div>
   <canvas class="grid" id="pgrid" style="height:276px;width:100%"></canvas>
   <div class="row" style="margin-top:12px">
-    <div class="legend grow"><span style="--c:var(--on)">on time</span><span style="--c:var(--near)">a touch early or late</span>
-      <span style="--c:var(--loose)">further off</span><span class="muted">dots left of a note: early · right: late</span></div>
+    <div class="legend grow"><span style="--c:var(--on)">on the click</span><span style="--c:var(--near)">close, it counts</span>
+      <span style="--c:var(--loose)">further off</span><span class="small" style="--c:#8090a8">double touch</span><span class="muted">dots left of a note: early · right: late</span></div>
   </div>
   <div class="row" style="margin-top:14px;align-items:stretch;gap:16px">
     <div class="card" style="width:250px;flex:none"><div class="label">Good bars</div><div class="huge" style="color:var(--on)" id="prgood">0</div>
@@ -152,8 +162,8 @@
   </div>
   <canvas class="grid" id="rpgrid" style="height:270px;width:100%"></canvas>
   <div class="row" style="margin-top:10px">
-    <div class="legend grow"><span style="--c:var(--on)">on time</span><span style="--c:var(--near)">early</span>
-      <span style="--c:var(--loose)">late</span><span class="ring">missed</span><span class="small" style="--c:#8090a8">extra</span>
+    <div class="legend grow"><span style="--c:var(--on)">on the click</span><span style="--c:var(--near)">close, it counts</span>
+      <span style="--c:var(--loose)">early or late</span><span class="ring">missed</span><span class="small" style="--c:#8090a8">extra</span>
       <span class="muted">bigger dot: a harder hit</span></div>
   </div>
   <div class="card" style="margin-top:12px"><div class="label">How it went</div><div class="tip" id="rpsummary">–</div></div>
@@ -234,10 +244,16 @@
     <tbody id="pgtable"></tbody></table>
     <div class="muted" id="pgempty" style="padding:14px 10px" hidden>Nothing yet. Every lesson you play shows up here.</div>
   </div>
-  <div class="card" style="width:300px;flex:none;height:466px;overflow:auto">
-    <div class="label" style="margin-bottom:6px">Replays</div>
-    <div id="pgruns"></div>
-    <div class="muted" id="pgnoruns" style="font-size:18px">Lessons you play from now on can be replayed here.</div>
+  <div style="width:330px;flex:none;height:466px;display:flex;flex-direction:column;gap:16px">
+    <div class="card" style="flex:none;max-height:290px;overflow:auto">
+      <div class="label" style="margin-bottom:6px">Since last week</div>
+      <div id="pgmoved"></div>
+    </div>
+    <div class="card grow" style="min-height:0;overflow:auto">
+      <div class="label" style="margin-bottom:6px">Replays</div>
+      <div id="pgruns"></div>
+      <div class="muted" id="pgnoruns" style="font-size:18px">Lessons you play from now on can be replayed here.</div>
+    </div>
   </div>
   </div>
 </section>
@@ -260,7 +276,9 @@
       <div class="label" style="margin-bottom:10px">The box</div>
       <div class="big" style="font-size:26px" id="boxstate">–</div>
       <div class="muted" style="margin-top:6px" id="boxmore"></div>
-      <div class="label" style="margin:22px 0 10px">Good to know</div>
+      <div class="label" style="margin:18px 0 0">Started on the unit</div>
+      <div class="toggle" data-set="resume"><div>Go on where I stopped<div class="muted" style="font-size:16px">near the tempo that went well</div></div><span class="sw"></span></div>
+      <div class="label" style="margin:14px 0 10px">Good to know</div>
       <div class="muted" style="font-size:18px;line-height:1.4">There is no login: anyone on your home network can open this page and start a lesson.</div>
       <div class="muted" style="font-size:18px;line-height:1.4;margin-top:12px" id="homehow" hidden>On the iPad: Share, then Add to Home Screen. It then opens full screen, like an app.</div>
       <button class="btn" style="margin-top:22px;width:100%" id="homebtn">Add to Home Screen: how</button>

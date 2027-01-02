@@ -28,7 +28,7 @@ import it for the same helpers. Sections by heading, and the modules they test:
     # ---- 1.0RC4    USB storage mode by command, on the stock's loop    forge/usbdrive.py
     # ---- 1.0RC5    one scored hit a note, doubles to 120 ms, 8 bars    forge/training_run
     # ---- 1.0RC6    no foot splash                                      forge/hooks (NOSPLASH)
-    # ---- 1.0RC8    the clock                                           forge/hits (now)
+    # ---- 1.0RC8    the clock; where and when training starts           forge/hits (now), training_control, sysex_commands
 
 The version in a heading is the build the section was written for.
 """
@@ -5005,11 +5005,41 @@ check('1.0RC8 clock running over in a lesson\'s bar: 4 of 4', (tnow(m) < 1 << 16
 m = udm(); m.mu.mem_write(B.METRO, b'\0'); hit(m, 1, 80); loop(m, 1); inj = []
 def watch8(t): inj.append((t, m.mu.mem_read(B.X10 + B.X_INJ, 1)[0])); return once8(t)
 once8 = once(8, EJ); a = drv(m, 0, 60, *token(m, 60)); m.host = watch8; fclk(m, fclk(m) + B.UDSTART)
-one(m, B.C_KEYS, 1 << RIGHT, 15, 80); loop(m, 1)      # a key for 2000 ms, the stay starting in the same pass
+one(m, B.C_KEYS, 1 << RIGHT, 15, 80); loop(m, 1); m.flush_all(); loop(m, 1)   # a key for 2000 ms, its event out, the stay
 check('1.0RC8 clock in storage mode: a key injected for 2 s is let go after 2 s, not held to the end of the stay',
       (m.log[0], m.log[-1][0], {v for t, v in inj if t < 1.9}, {v for t, v in inj if t > 2.1}), ('in', 'out', {1 << RIGHT}, {0}))
 f0 = rd(m.mu, B.VS2 + 44 + 1, '<B'); at(m, fclk(m)); loop(m, 1)
 check('1.0RC8 clock in storage mode: a hit from before an 8 s stay is forgotten at the first pass after it', (f0 & 8, rd(m.mu, B.VS2 + 44 + 1, '<B')), (8, 0))
+
+# ---- 1.0RC8: training starts on the home page only, and a stock page keeps its keys
+got = []
+for page in (2, 5, 7):
+    for first in (LEFT, DOWN):
+        m = paged(page); ev8 = raw(m, {100: 1 << first, 160: LD, 1700: 0}, 2100)
+        got.append((ev8, trmode(m), VS(m, 4), [key(m, t, k, h) for t, k, h in ((1, RIGHT, 5), (1, LEFT, 5), (1, UP, 5), (1, DOWN, 5), (4, LEFT, UP))]))
+check('1.0RC8 training: Left + Down held 1.5 s on a stock page, either key first: nothing starts, the view stays as it is, and every key after it reaches the page',
+      got, [([], 0, 1, [bytes(x) for x in ((1, RIGHT), (1, LEFT), (1, UP), (1, DOWN), (4, LEFT))])] * 6)
+got = []
+for view in (0, 1):
+    m = rm(view=view); got.append([e for e in raw(m, {100: LD, 1700: 0}, 2100) if e[1] == 'mode'])
+check('1.0RC8 training: on the home page with the view off or on it starts as before', got, [[(1100, 'mode', 1)]] * 2)
+got = []
+for mode, page in ((1, 2), (4, 2), (4, 5)):       # in training, a stock page opened (the metronome page over SysEx, Options by the keys)
+    m = intrain(mode); m.mu.mem_write(B.PAGE, bytes([page])); loop(m, 9)
+    ks8 = [key(m, 1, k, 5) for k in (RIGHT, LEFT, UP, DOWN)]; ev8 = [e for e in raw(m, {100: LD, 1700: 0}, 2100) if e[1] == 'mode']
+    got.append((ks8 == [bytes([1, k]) for k in (RIGHT, LEFT, UP, DOWN)], ev8, VS(m, 4), key(m, 1, RIGHT, 5)))
+check('1.0RC8 training on, a stock page shown: the page gets its keys, and Left + Down held still leaves training', got, [(True, [(1100, 'mode', 0)], 1, bytes([1, RIGHT]))] * 3)
+def mxt(lessons, **kw):
+    m = mxm(**kw); m.mu.mem_write(B.PADP, struct.pack('<I', PADS)); m.mu.mem_write(B.LDBUSY, b'\0'); m.mu.mem_write(KIT + 8, b'\3'); trcard(m, lessons); m.calls.clear(); return m
+def reads8(m): return len([c for c in m.calls if c[0] == 'read'])
+got = []
+for on8 in (0, 1):                                # training off; a run on
+    m = mxt({'L': GOOD, 'M': Q60})
+    if on8: one(m, B.C_TSTART, 1)
+    a = trb(m, B.T_BPMLO, '<H'), trmode(m); m.calls.clear(); m.mu.mem_write(B.PAGE, b'\5'); x = one(m, B.C_TSTART, 2)[1]
+    got.append((x, (trb(m, B.T_BPMLO, '<H'), trmode(m)) == a, reads8(m), one(m, B.C_TSTOP)[1], trmode(m))); m.mu.mem_write(B.PAGE, b'\0'); got[-1] += (one(m, B.C_TSTART, 2)[1], trmode(m))
+check('1.0RC8 train start off home: busy, nothing read or changed, training off or a run on; train stop works there; back home it starts',
+      got, [(B.ST_BUSY, True, 0, OKS, 0, OKS, 4)] * 2)
 
 def render(path):
     d = os.path.dirname(path)

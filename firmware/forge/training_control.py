@@ -50,7 +50,8 @@ t9g_out:
     pop {{r1, r2, pc}}
 
 trpoll:
-    @ once a vloop pass: Left + Down (chord). Held LKLONG, training starts or stops. Let go before that, the play view
+    @ once a vloop pass: Left + Down (chord). Held LKLONG, training starts, on the home page or play view only, or stops,
+    @ whatever page is shown. Let go before that, the play view
     @ switches, unless a training screen or a run is on (theirs to ignore). Off home the view switches only with Left down
     @ first (flag bit 4: not so)
     push {{r4, lr}}
@@ -89,6 +90,9 @@ t9p_held:
     bl trexit
     b t9p_out
 t9p_in:
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cbnz r0, t9p_out
     bl trenter
 t9p_out:
     pop {{r4, pc}}
@@ -189,11 +193,16 @@ trexit:
 trkey:
     @ from vkey (r1 type, r2 key, r3 key held; r1..r3 kept) -> r0 1: the event is ours, swallow it. On the list,
     @ demo and mode screens every event is ours and a click (or repeat) acts; while a lesson runs only Left + Down
-    @ (no grid toggle during training)
+    @ (no grid toggle during training). Off home the keys are the page's
     push {{r1, r2, r3, r4, r5, lr}}
     bl trget
     mov r4, r0
     ldrb r5, [r4, #{T_MODE}]
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    it ne
+    movne r5, #0
     movs r0, #0
     cmp r5, #0
     beq t9k_out

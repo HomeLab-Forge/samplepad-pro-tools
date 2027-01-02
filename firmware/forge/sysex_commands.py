@@ -458,7 +458,7 @@ x_mpage:
 
 x_tstart:
     @ (lesson 1.., [the kind: 0 guided, 1 wait for me, 2 graduation, 3 free]) training on (if off), the
-    @ lesson read and its run started
+    @ lesson read and its run started. Off home: busy
     subs r0, r7, #1
     cmp r0, #1
     bhi x_len
@@ -469,6 +469,10 @@ x_tstart:
     cmp r5, #{K_FREE}
     bhi x_range
 xts_1:
+    {mov32('r0', PAGE)}
+    ldrb r0, [r0]
+    cmp r0, #0
+    bne x_busy
     bl trget
     mov r6, r0
     ldrb r0, [r6, #{T_MODE}]

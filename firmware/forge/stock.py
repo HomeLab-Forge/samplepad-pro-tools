@@ -10,8 +10,9 @@ CODE = 0x38F00            # zero padding in the app from here to 0x40000: the pa
 IRQOFF, IRQON = 0x2DE6A, 0x2DE54
 TIMER1 = 2                # the NVIC number of timer 1, whose interrupt runs the trigger scan and the hits
 IRQTICK = 0x100000D4      # timer ticks (0.5 ms) not yet taken by 0x15208
-FREETICK = 0x100000D8     # the same ticks counted up and never taken: timer 0 also counts in the USB storage loop, where now() stands
-TICK = 0x1000602C         # 0x15208: timer ticks, back to 0 past 2000 (one SECS step, about 1 s)
+FREETICK = 0x100000D8     # the same ticks counted up and never taken, in the USB storage loop too: our clock, now(). Only the start-up
+                          # code sets it to 0, before the main loop
+TICK = 0x1000602C         # 0x15208: timer ticks, set to 0 past 2000 (one SECS step, about 1 s), so the ticks past it are lost
 SECS = 0x10006030         # counts up each time that counter wraps
 SCRMGR = 0x1435A          # screen manager, called once per main-loop pass at 0xDDDE. It only pushes when it has work
 SCRREQ = 0x14576          # screen command (0, 0, 0): staged full redraw of the home screen

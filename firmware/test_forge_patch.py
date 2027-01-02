@@ -28,6 +28,7 @@ import it for the same helpers. Sections by heading, and the modules they test:
     # ---- 1.0RC4    USB storage mode by command, on the stock's loop    forge/usbdrive.py
     # ---- 1.0RC5    one scored hit a note, doubles to 120 ms, 8 bars    forge/training_run
     # ---- 1.0RC6    no foot splash                                      forge/hooks (NOSPLASH)
+    # ---- 1.0RC8    the clock                                           forge/hits (now)
 
 The version in a heading is the build the section was written for.
 """
@@ -427,6 +428,13 @@ check('corrupt state: no writes outside', m.writes_outside, [])
 #     pressed while one is held, 3 long hold, 4 combo long hold), byte 1 = key
 #     (0 Up, 1 Down, 2 Right, 3 Left); HELD = key held first, 5 = none.
 UP, DOWN, RIGHT, LEFT = 0, 1, 2, 3
+# The clock: the stock's seconds and ticks, the ticks its interrupt counted that 0x15208 has not taken yet, and FREETICK, which
+# now() reads. The setters keep the four as an unbroken run from power-on leaves them
+def ticks(m): return (rd(m.mu, B.SECS, '<I') * 2000 + rd(m.mu, B.TICK, '<I') + rd(m.mu, B.IRQTICK, '<I')) & 0xFFFFFFFF
+def _clock(m, a, v): m.mu.mem_write(a, struct.pack('<I', v)); m.mu.mem_write(B.FREETICK, struct.pack('<I', ticks(m)))
+def setsecs(m, v): _clock(m, B.SECS, v)
+def settick(m, v): _clock(m, B.TICK, v)
+def setirq(m, v): _clock(m, B.IRQTICK, v)
 def VS(m, off, f='<B'): return rd(m.mu, B.VS + off, f)
 def key(m, typ, k, held):
     m.mu.mem_write(B.HELD, bytes([held]))
@@ -702,7 +710,7 @@ def cycle(m, k=1):                 # k full check periods, the view check on the
     m.mu.mem_write(B.VS + 29, b'\0')
     loop(m, k * B.EVERY)
 m = on(M()); sample(m)
-m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+setsecs(m, 0); loop(m, 1)
 pair(m, LEFT, DOWN)
 p0, n0 = len(m.pushes), len(m.mgr)
 cycle(m)
@@ -723,18 +731,18 @@ p0 = len(m.pushes); m.mu.mem_write(B.FB, b'\x77' * 3600); cycle(m, 3)
 check('loop: view off -> no pushes, framebuffer untouched', (len(m.pushes) - p0, fb(m) == b'\x77' * 3600), (0, True))
 # power-on default: pending until the 2000-tick counter has moved three times, then on and drawn
 m = M(); sample(m)
-m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+setsecs(m, 0); loop(m, 1)
 check('boot: pending at first', VS(m, 4), 2)
 for sec in (1, 2):
-    m.mu.mem_write(B.SECS, struct.pack('<I', sec)); loop(m, 1)
+    setsecs(m, sec); loop(m, 1)
 check('boot: still pending after two ticks', VS(m, 4), 2)
-m.mu.mem_write(B.SECS, struct.pack('<I', 3)); cycle(m)
+setsecs(m, 3); cycle(m)
 check('boot: on and drawn after the third', (VS(m, 4), px(m, 0, 0), m.pushes[-1]), (1, 1, 0x7FFF))
 
 # 0.3N fade: once FADEQ timer ticks (0x1000602C, back to 0 past 2000) have gone by, every stored velocity falls
 # by one per VSTEP ticks (0.5: 24, so 127 to 0 in FADE_MS; 0.3N: 16), the ticks left over carried to the next step;
 # the pedal is sampled at the same moments
-def tick(m, t): m.mu.mem_write(B.TICK, struct.pack('<I', t)); loop(m, 1)
+def tick(m, t): settick(m, t); loop(m, 1)
 m = on(M()); sample(m); tick(m, 0)          # the first pass sees a new kit and zeroes the pads
 m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); m.mu.mem_write(B.VS + 40, bytes([100, 50, 127, 10])); tick(m, B.FADEQ - 1)
 check('fade: nothing before FADEQ ticks', (list(m.mu.mem_read(B.VS + 8, 8)), list(m.mu.mem_read(B.VS + 40, 4))), (SAMPLE_VEL, [100, 50, 127, 10]))
@@ -752,15 +760,15 @@ for k in range(38): t = (t + 80) % 2001; tick(m, t)
 check('fade: 127 still shows after 38 steps of 80 ticks (3040 ticks, about 1.5 s)', VS(m, 8), 1)
 t = (t + 80) % 2001; tick(m, t)
 check('fade: all bars at 0 after 39 steps (3120 ticks: 127 x 24 = 3048 to dark)', (list(m.mu.mem_read(B.VS + 8, 8)), list(m.mu.mem_read(B.VS + 40, 3))), ([0] * 8, [0] * 3))
-m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1\0\0\1'); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); tick(m, 0); cycle(m)
+m = on(M()); sample(m); m.mu.mem_write(B.VS + 4, b'\1\0\0\1'); setsecs(m, 0); tick(m, 0); cycle(m)
 m.mu.mem_write(B.VS + 8, bytes(SAMPLE_VEL)); cycle(m)
-p0 = len(m.pushes); m.mu.mem_write(B.TICK, struct.pack('<I', 80)); cycle(m)
+p0 = len(m.pushes); settick(m, 80); cycle(m)
 check('fade: a fade step redraws the grid in full', (len(m.pushes) - p0, m.pushes[-1]), (1, 0x7FFF))
 p0 = len(m.pushes); cycle(m)
 check('fade: no step since -> no redraw', (len(m.pushes) - p0, m.pushes[-1]), (1, 0))
 # 0.3Q the pedal: the raw reading into VS + 33 every FADEQ ticks, the largest seen into VS2 + 62; a change of the
 # the pedal sampled once a fade step (0.3Q to 0.9 also logged the stock state's changes, H)
-m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); tick(m, 0)
+m = on(M()); sample(m); setsecs(m, 0); tick(m, 0)
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 def pedal(m, raw, t, st=None):
     m.mu.mem_write(B.PEDAL, bytes([raw]))
@@ -802,8 +810,8 @@ check('latch: ...and the next Up click steps the tempo', (key(m, 1, UP, 5), m.te
 # no auto-return (0.3G): the view the user chose stays, on or off
 def tick(m, n=1):
     for _ in range(n):
-        m.mu.mem_write(B.SECS, struct.pack('<I', VS(m, 28) + 1)); loop(m, 1)
-m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); loop(m, 1)
+        setsecs(m, VS(m, 28) + 1); loop(m, 1)
+m = on(M()); sample(m); setsecs(m, 0); loop(m, 1)
 tick(m, 30)
 check('no auto-return: off stays off', VS(m, 4), 0)
 m.mu.mem_write(B.VS + 4, b'\1'); tick(m, 30)
@@ -829,7 +837,7 @@ def loading(m, cur, layer, done, total, b_present=True, state=4):
 def barw(m, cx, cy): return sum(bar(m, cx, cy))
 def txt(m, cx, cy): return min([x for x in range(2, 79) for y in range(7) if px(m, cx + x, cy + L1 + y)], default=None)
 def top(m, cx, cy): return any(px(m, cx + x, cy + 15 + y) for x in range(3, 10) for y in range(7))   # 'V:'
-def tnow(m): r = lambda a: struct.unpack('<I', m.mu.mem_read(a, 4))[0]; return r(B.SECS) * 2000 + r(B.TICK) + r(B.IRQTICK)
+def tnow(m): return rd(m.mu, B.FREETICK, '<I')
 LFW = B.LFW
 def lf(m, cx, cy, t, right=77, y=L1):   # 0.3T: the loading field, LFW wide ending at the right x, the text from its left edge
     return cols(m, cx + right - LFW + 1, cy + y, LFW) == render(t) + [0] * (LFW - pw(t))
@@ -854,12 +862,12 @@ mm = grid(); loading(mm, 3, 0, 5, 10, state=2); draw(mm)
 check('load: file not streaming yet -> the letter alone', lf(mm, *CELL[3], 'A'), True)
 m2 = grid(); loading(m2, 3, 1, 5, 10); draw(m2)
 check('load: layer B -> B.., bar past half (A done)', (lf(m2, *CELL[3], 'B..'), barw(m2, *CELL[3])), (True, 15 * PB // 20))
-m2.mu.mem_write(B.TICK, struct.pack('<I', (struct.unpack('<I', m2.mu.mem_read(B.TICK, 4))[0] + B.WSTEP) % 2000))
-if struct.unpack('<I', m2.mu.mem_read(B.TICK, 4))[0] < B.WSTEP: m2.mu.mem_write(B.SECS, struct.pack('<I', struct.unpack('<I', m2.mu.mem_read(B.SECS, 4))[0] + 1))
+settick(m2, (struct.unpack('<I', m2.mu.mem_read(B.TICK, 4))[0] + B.WSTEP) % 2000)
+if struct.unpack('<I', m2.mu.mem_read(B.TICK, 4))[0] < B.WSTEP: setsecs(m2, struct.unpack('<I', m2.mu.mem_read(B.SECS, 4))[0] + 1)
 check('load: a WSTEP later the waiting dots move and the grid redraws', (draw(m2), [wdot(m2, *CELL[i], i) for i in range(4, 8)]), (0x7FFF, [True] * 4))
 m2.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
 check('load: a new progress dot redraws (B... at 60 %), the letter in place', (draw(m2), lf(m2, *CELL[3], 'B...')), (0x7FFF, True))
-m2.mu.mem_write(KIT + 8, b'\3'); draw(m2); m2.mu.mem_write(B.SECS, struct.pack('<I', struct.unpack('<I', m2.mu.mem_read(B.SECS, 4))[0] + 1))
+m2.mu.mem_write(KIT + 8, b'\3'); draw(m2); setsecs(m2, struct.unpack('<I', m2.mu.mem_read(B.SECS, 4))[0] + 1)
 check('load: once loaded, time alone does not redraw', draw(m2), 0)
 check('load: the bar is a solid fill from the left', bar(m, *CELL[3]), [1] * (5 * PB // 20) + [0] * (PB - 5 * PB // 20))
 m.mu.mem_write(B.LDDONE, struct.pack('<I', 6))
@@ -970,7 +978,7 @@ for view in (1, 0):
     m.mu.mem_write(B.METRO, b'\1')
     check(f'up+right (view {view}): Up with Right held, metronome on -> stop', (pair(m, RIGHT, UP)[1], m.metro), (bytes([2, 0xFF]), ['start', 'stop']))
 m = grid(); m.mu.mem_write(B.METRO, b'\0'); draw(m)
-pair(m, UP, RIGHT, up=False); m.mu.mem_write(B.SECS, struct.pack('<I', rd(m.mu, B.SECS, '<I') + B.LKLONG // 2000)); loop(m, 1)
+pair(m, UP, RIGHT, up=False); setsecs(m, rd(m.mu, B.SECS, '<I') + B.LKLONG // 2000); loop(m, 1)
 got = list(m.metro), fb(m) == bytes(3600), VS(m, 7); letgo(m)
 check('up+right held 1 s: opens the stock metronome page, grid cleared, no switch after', (got, m.metro), ((['page'], True, 1), ['page']))
 m = grid(); m.mu.mem_write(B.PAGE, b'\5')
@@ -987,7 +995,7 @@ m.mu.mem_write(B.METRO, b'\1')
 check('up+right: the engine setting 0x1000E378 redraws with the BPM line', (draw(m), len(tink(m)) > 0), (0x7FFF, True))
 
 # another page (0x100029C5 != 0, e.g. the metronome menu): no drawing, every key passes; home again -> full redraw
-m = grid(); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); cycle(m)
+m = grid(); setsecs(m, 0); cycle(m)
 m.mu.mem_write(B.PAGE, b'\5'); m.mu.mem_write(B.FB, b'\x33' * 3600)
 p0 = len(m.pushes); cycle(m, 3)
 check('page: off home -> no grid drawn, framebuffer left to the stock page', (fb(m) == b'\x33' * 3600, len(m.pushes) - p0), (True, 0))
@@ -1179,7 +1187,7 @@ def hit(m, i, v):
     m.vel_ret = v; m.run(ENT['vel'])
 # 0.3O hit tempo: per group (pads, Ext1 for inputs 8 and 9, Ext2, Kick) the time of the last hit; a second hit
 # within HITWIN shows 120000 / ticks right-aligned on line 1 when 30..300; the fade step forgets hits HITWIN old
-def at(m, t): m.mu.mem_write(B.SECS, struct.pack('<I', t // 2000)); m.mu.mem_write(B.TICK, struct.pack('<I', t % 2000))
+def at(m, t): setsecs(m, t // 2000); settick(m, t % 2000)   # any ticks still pending (IRQTICK) come on top
 def hitat(m, i, t, v=80): at(m, t); hit(m, i, v)
 def tempo(m, g):                     # what bpmof shows: a count and surplus as stored, a mean interval as 120000 / mean when 30..300
     f = rd(m.mu, B.VS2 + 44 + g, '<B'); v = rd(m.mu, B.VS2 + 22 + 2 * g, '<H')
@@ -1293,7 +1301,7 @@ mcall(m, pos=(2, 40, 17), tpc=24, t=6100)
 check('click: position 97 -> none', clicks(m), (6000, 2))
 mcall(m, pos=(0, 0, 0), tpc=0, t=6200)
 check('click: ticks per click 0 -> none (no division by 0)', clicks(m), (6000, 2))
-m.mu.mem_write(B.IRQTICK, struct.pack('<I', 7)); mcall(m, flag13=1, t=7000); m.mu.mem_write(B.IRQTICK, struct.pack('<I', 0))
+setirq(m, 7); mcall(m, flag13=1, t=7000); setirq(m, 0)
 check('click: the time counts timer ticks 0x15208 has not taken yet', clicks(m)[0], 7007)
 # 0.4A: only a beat click sets the grid, with its beat in the bar (MBEAT)
 def beat(m): return rd(m.mu, B.MBEAT, '<B')
@@ -1409,8 +1417,8 @@ check('hh auto: callee-saved registers come back', r[4:12], [0x44, 0x55, 0x66, 0
 def fstep(m, n=1):
     for _ in range(n):
         t = (rd(m.mu, B.TICK) + B.FADEQ) % 2000
-        if t < B.FADEQ: m.mu.mem_write(B.SECS, struct.pack('<I', rd(m.mu, B.SECS) + 1))
-        m.mu.mem_write(B.TICK, struct.pack('<I', t)); loop(m, 1)
+        if t < B.FADEQ: setsecs(m, rd(m.mu, B.SECS) + 1)
+        settick(m, t); loop(m, 1)
 def hnorm(st, f, mk): return min(k for k in range(HW + 1) if pmodel(st, k, mk) == pmodel(st, f, mk))   # the fill's end under a mark or its gap reads as before it
 def hbar(m):                                  # the fill's width, from the tile as a whole (None: not the model's tile)
     hv = m.mu.mem_read(B.HHMODE, 1)[0] & 0x1F; st = m.mu.mem_read(0x10000600 + rd(m.mu, B.HHOFF) if hv else B.PSTATE, 1)[0]
@@ -1470,7 +1478,7 @@ check('rest (0.3Y): settled 10 below for 30 s without a top-3 % reading: not low
 feed(m2, [210] * (25 * 4))
 check('rest (0.3Y): then down 1 per second (4 s -> 216)', VS(m2, 0x30 + 62), 216)
 # mode: VARIABLE while 0x2724C keeps running, SWITCH HHLIVE fade steps after it stopped (0.3W to 0.9 logged F)
-m = on(M()); sample(m); m.mu.mem_write(B.SECS, struct.pack('<I', 0)); m.mu.mem_write(B.TICK, struct.pack('<I', 0)); loop(m, 1)
+m = on(M()); sample(m); setsecs(m, 0); settick(m, 0); loop(m, 1)
 m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 1, 0))
 for i in range(60):
     m.run(0x2724C, regs={0: 200, 1: 16}); fstep(m)
@@ -1753,7 +1761,7 @@ check('kit L/R (0.3Z): a press (type 0) moves nothing', kitlr(typ=0)[2:4], (6, (
 # tempo: a lone Up or Down held with the metronome on steps it: after 400 ms, every 90 ms, every 40 ms after 18
 def rptm(metro=1, t0=10000):
     m = grid(); m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.METRO, bytes([metro])); m.mu.mem_write(B.TEMPO, struct.pack('<H', 100))
-    m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.IRQTICK, bytes(4)); at(m, t0); loop(m, 1); return m
+    m.mu.mem_write(B.PAGE, b'\0'); setirq(m, 0); at(m, t0); loop(m, 1); return m
 def hold(m, ks, ticks, t0=10000, step=20):
     keys(m, *ks)
     for t in range(0, ticks + 1, step): at(m, t0 + t); loop(m, 1)
@@ -2011,7 +2019,7 @@ m = M(); m.mu.mem_write(B.LS, struct.pack('<IHHBBBB', B.LMAGIC, 0, 0, 0, 0, 0, 0
 check('start-up kit (0.4): cleared on the first main-loop pass (before any read)', m.mu.mem_read(B.SK, 4), bytes(4))
 # the request: the stock 0x1A784 runs for real (it refuses unless home, no load, no request pending)
 def skm(target=11, t0=100):
-    m = lkm(); m.mu.mem_write(B.SECS, struct.pack('<I', t0)); m.mu.mem_write(B.SK, bytes([1, target, t0 & 0xFF, 0]))
+    m = lkm(); setsecs(m, t0); m.mu.mem_write(B.SK, bytes([1, target, t0 & 0xFF, 0]))
     m.mu.mem_write(B.KREQ, bytes(3)); del m.sent[:]; return m
 def sk(m): return tuple(m.mu.mem_read(B.SK, 2))
 m = skm(); loop(m, 1)
@@ -2032,15 +2040,15 @@ m.mu.mem_write(B.KREQ, bytes([0, 0, 0])); m.mu.mem_write(B.PAGE, b'\3'); loop(m,
 check('start-up kit (0.4): refused (not on home): still pending', (sk(m)[0], m.mu.mem_read(B.KREQ, 1)[0]), (1, 0))
 m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 2)
 check('start-up kit (0.4): refused while a kit loads (the start-up load is not fought)', (sk(m)[0], m.mu.mem_read(B.KREQ, 1)[0]), (1, 0))
-m.mu.mem_write(B.SECS, struct.pack('<I', 250 + B.SKWAIT - 1)); loop(m, 1)
+setsecs(m, 250 + B.SKWAIT - 1); loop(m, 1)
 check('start-up kit (0.4): 9 s on: still pending', sk(m)[0], 1)
-m.mu.mem_write(B.SECS, struct.pack('<I', 250 + B.SKWAIT)); loop(m, 1); m.flush_all()
+setsecs(m, 250 + B.SKWAIT); loop(m, 1); m.flush_all()
 check('start-up kit (0.4): 10 s (the counter wrapped past 255): given up, # (0, 12), unlocked, no request',
       (sk(m)[0], [e[1:] for e in decode(m.sent) if e[1] == '#'], lk(m), m.mu.mem_read(B.KREQ, 1)[0]), (5, [('#', 0, 12)], 0, 0))
 m.mu.mem_write(KIT + 8, b'\3'); loop(m, 5)
 check('start-up kit (0.4): given up: nothing asked again', m.mu.mem_read(B.KREQ, 1)[0], 0)
 # taken but the kit never changes (the stock gave up): given up after the wait too
-m = skm(); loop(m, 1); m.mu.mem_write(B.KREQ, bytes(3)); m.mu.mem_write(B.SECS, struct.pack('<I', 100 + B.SKWAIT)); loop(m, 1)
+m = skm(); loop(m, 1); m.mu.mem_write(B.KREQ, bytes(3)); setsecs(m, 100 + B.SKWAIT); loop(m, 1)
 check('start-up kit (0.4): taken, but the kit never changes: given up after the wait', (sk(m)[0], lk(m)), (5, 0))
 # the kit changes to another during its load (the load cancelled and a kit picked): no lock
 m = skm(); loop(m, 1); m.mu.mem_write(KIT + 0x7EC4, bytes([11])); m.mu.mem_write(KIT + 8, b'\2'); loop(m, 1)
@@ -2306,7 +2314,7 @@ m = mxm()
 m.mu.mem_write(B.TEMPO, struct.pack('<H', 96)); m.mu.mem_write(B.METRO, b'\1')
 m.mu.mem_write(B.MSTATE + 3, b'\0'); m.mu.mem_write(B.MSTATE + 6, b'\3')
 m.mu.mem_write(KIT + 0x7ED9, b'\2'); m.mu.mem_write(B.HHPMODE, b'\2'); m.mu.mem_write(B.PSTATE, b'\1\x8c')
-m.mu.mem_write(B.SECS, struct.pack('<I', 4321)); m.mu.mem_write(B.SBON, b'\1')
+setsecs(m, 4321); m.mu.mem_write(B.SBON, b'\1')
 m.mu.mem_write(B.SK, bytes([4, 15, 0, 0])); m.mu.mem_write(B.LOCK, b'\3')
 st = one(m, B.C_STATE)
 check('0.6 state: kit 16 card, locked, S+, view off, metronome on 96, 3 beats, Ext. Clock receive, VARIABLE, MID raw 140',
@@ -2508,7 +2516,7 @@ check('0.6 events: ...room again: sent', evs(m), [(2, 1)])
 # metrics and the hit stream, from velhook (the timer 1 interrupt) as for the 0.3 velocity tests
 def mxhitv(m, inp, vel, t=None):
     if t is not None:
-        m.mu.mem_write(B.SECS, struct.pack('<I', t // 2000)); m.mu.mem_write(B.TICK, struct.pack('<I', t % 2000))
+        setsecs(m, t // 2000); settick(m, t % 2000)
     m.mu.mem_write(0xA00D10D0 + 0x20C, bytes([inp])); m.vel_ret = vel
     m.run(ENT['vel'], regs={0: B.EVSLOT + 32 * min(inp, 7), 1: 50})
 m = mxm(); m.mu.mem_write(B.METRO, b'\0')
@@ -2528,8 +2536,8 @@ s = mt[0][2:]
 check('0.6 metrics summary: commands counted, no drops', (s[6] << 14 | s[7] << 7 | s[8] > 0, s[12:18]), (True, (0, 0, 0, 0, 0, 0)))
 check('0.6 metrics reset: all zero, timer 1 held off for it', (one(m, B.C_MRESET), item(r(m, B.C_METRICS)[1])[1:], [x for x in m.irq if len(x) == 2 and x[1] == 2][-2:]), ((B.C_MRESET, OKS, 1), (0, 0, 0, 0, 0, 0), [(False, 2), (True, 2)]))
 # kit load time: the load flag 2 -> 3 over 3000 ticks is 1500 ms
-m.mu.mem_write(KIT + 8, b'\2'); m.mu.mem_write(B.SECS, struct.pack('<I', 50)); m.mu.mem_write(B.TICK, struct.pack('<I', 0)); loop(m, 1)
-m.mu.mem_write(KIT + 8, b'\3'); m.mu.mem_write(B.SECS, struct.pack('<I', 51)); m.mu.mem_write(B.TICK, struct.pack('<I', 1000)); loop(m, 1)
+m.mu.mem_write(KIT + 8, b'\2'); setsecs(m, 50); settick(m, 0); loop(m, 1)
+m.mu.mem_write(KIT + 8, b'\3'); setsecs(m, 51); settick(m, 1000); loop(m, 1)
 s = r(m, B.C_METRICS)[0][2:]
 check('0.6 metrics: one kit load of 1500 ms', (s[0] << 14 | s[1] << 7 | s[2], s[3] << 14 | s[4] << 7 | s[5]), (1, 1500))
 # the hit stream
@@ -2847,7 +2855,7 @@ check('0.9 lessons/: every starter lesson starts at 40..60 BPM', [g[4] for g in 
 
 # the clicks drive the runs' clock (0.4A); 0.9A: the demo keeps its own
 def click(m, t, beat=None):
-    at(m, t); m.mu.mem_write(B.VS2 + 56, struct.pack('<I', t))
+    at(m, t); m.mu.mem_write(B.VS2 + 56, struct.pack('<I', t & 0xFFFFFFFF))
     if beat is not None: m.mu.mem_write(B.MBEAT, bytes([beat]))
     loop(m, 1)
 bt = 120000 // 60
@@ -4949,6 +4957,59 @@ for fn, name in ((0x2724C, 'VARIABLE'), (0x27894, 'SWITCH')):
     check(f'1.0RC6 {name} pedal: pressed and let up quickly: the chick only (the stock: the chick, then the splash)', (pedal6(fn, TAP), pedal6(fn, TAP, True)), ([1], [1, 2]))
     check(f'1.0RC6 {name} pedal: two quick presses, far enough apart: two chicks', pedal6(fn, TAP + [255] * 400 + TAP), [1, 1])
     check(f'1.0RC6 {name} pedal: pressed and held: the chick, as the stock', (pedal6(fn, TAP[:8] + [5] * 2000), pedal6(fn, TAP[:8] + [5] * 2000, True)), ([1], [1]))
+
+# ---- 1.0RC8: the clock -------------------------------------------------------------------------------------------------
+# The stock's own clock step (0x15208) runs for real, late by up to `late` ticks as a slow main-loop pass makes it. Timer 0
+# counts both counters; only FREETICK is never taken back
+def elapse(m, n, late=20):
+    """n timer ticks go by, the stock taking them every `late`"""
+    while n > 0:
+        d = min(late, n); n -= d
+        for a in (B.IRQTICK, B.FREETICK): m.mu.mem_write(a, struct.pack('<I', rd(m.mu, a, '<I') + d & 0xFFFFFFFF))
+        m.run(0x15208)
+def hit_at(m, g): return rd(m.mu, B.VS2 + 2 * g, '<H')
+def clk8(t=11900, metro_=0):
+    m = grid(); stubs(m, (0x2C2D4, 0x15178)); at(m, t); m.mu.mem_write(B.METRO, bytes([metro_])); return m
+got = {}
+for late in (2, 20, 60, 200):
+    m = clk8(); a = []
+    for k in range(4): hit(m, 1, 80); a.append(tempo(m, 1)); elapse(m, 1000, late)
+    got[late] = a, rd(m.mu, B.VS2 + 24, '<H')
+check('1.0RC8 clock: hits 1000 ticks apart over the stock\'s seconds, its step 2, 20, 60, 200 ticks late: 120 BPM each, mean 1000', got, {k: ([0, 120, 120, 120], 1000) for k in (2, 20, 60, 200)})
+got = []
+for pend in (2, 20, 60, 100):           # a hit just before the step that starts a new second, one in the middle of it, one just after
+    m = clk8(12000 - 3); s0 = rd(m.mu, B.SECS, '<I')
+    for a in (B.IRQTICK, B.FREETICK): m.mu.mem_write(a, struct.pack('<I', rd(m.mu, a, '<I') + 2 + pend))
+    hit(m, 0, 80)
+    m.mu.reg_write(UC_ARM_REG_SP, 0x1000F800); m.mu.reg_write(UC_ARM_REG_LR, STOP | 1); m.mu.emu_start(0x15208 | 1, 0x15218)
+    regs8 = [m.mu.reg_read(x) for x in REGS]; hit(m, 1, 80)
+    for x, v in zip(REGS, regs8): m.mu.reg_write(x, v)
+    m.mu.reg_write(UC_ARM_REG_SP, 0x1000F800 - 8); m.mu.emu_start(0x15218 | 1, STOP)
+    hit(m, 2, 80); got.append((rd(m.mu, B.SECS, '<I') - s0, hit_at(m, 1) - hit_at(m, 0), hit_at(m, 2) - hit_at(m, 0)))
+check('1.0RC8 clock: three hits at the same tick, before, inside and after the stock step that starts a new second: the same time each', got, [(1, 0, 0)] * 4)
+got = []
+for late in (20, 60):
+    m = clk8(metro_=1); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.MSTATE + 3, b'\0'); mcall(m, flag13=1)
+    elapse(m, 1512, late); hit(m, 3, 80); v = rd(m.mu, B.VS2 + 22 + 6, '<H'); got.append((v >> 10, v & 1023))
+check('1.0RC8 clock: a hit 1512 ticks after the beat click, over a new second: count 6 (the 2&), +6 ms', got, [(6, 6)] * 2)
+# the count running over (after 24.8 days)
+WRAP = 1 << 32
+m = clk8(WRAP - 500); hit(m, 1, 80); elapse(m, 1000); hit(m, 1, 80); a = tempo(m, 1)
+m = clk8(WRAP - 500, 1); m.mu.mem_write(B.TEMPO, struct.pack('<H', 120)); m.mu.mem_write(B.MSTATE + 3, b'\0'); mcall(m, flag13=1); elapse(m, 1512); hit(m, 3, 80); v = rd(m.mu, B.VS2 + 28, '<H')
+check('1.0RC8 clock running over: the hit tempo and the place on the grid as ever', (a, v >> 10, v & 1023), (120, 6, 6))
+m = rm(); at(m, WRAP - 1040); a = raw(m, {100: LD, 1500: 0}, 1900); m = rm(); at(m, WRAP - 1040); b = raw(m, {100: LD, 600: 0}, 1000)
+check('1.0RC8 clock running over: Left + Down held: training after 1 s; short: the view', (a, b), ([(1100, 'mode', 1)], [(600, 'view', 0)]))
+m = gmn(Q60, 0); at(m, WRAP - 20000 - 4 * 2000 - 3000); m = run5(None, [(6, 1000 * k + 2) for k in range(4)], m=m)
+check('1.0RC8 clock running over in a lesson\'s bar: 4 of 4', (tnow(m) < 1 << 16, tot5(m)), (True, [1, 4, 0, 0, 0, 4]))
+# a stay in USB storage mode, where the stock's count stands still
+m = udm(); m.mu.mem_write(B.METRO, b'\0'); hit(m, 1, 80); loop(m, 1); inj = []
+def watch8(t): inj.append((t, m.mu.mem_read(B.X10 + B.X_INJ, 1)[0])); return once8(t)
+once8 = once(8, EJ); a = drv(m, 0, 60, *token(m, 60)); m.host = watch8; fclk(m, fclk(m) + B.UDSTART)
+one(m, B.C_KEYS, 1 << RIGHT, 15, 80); loop(m, 1)      # a key for 2000 ms, the stay starting in the same pass
+check('1.0RC8 clock in storage mode: a key injected for 2 s is let go after 2 s, not held to the end of the stay',
+      (m.log[0], m.log[-1][0], {v for t, v in inj if t < 1.9}, {v for t, v in inj if t > 2.1}), ('in', 'out', {1 << RIGHT}, {0}))
+f0 = rd(m.mu, B.VS2 + 44 + 1, '<B'); at(m, fclk(m)); loop(m, 1)
+check('1.0RC8 clock in storage mode: a hit from before an 8 s stay is forgotten at the first pass after it', (f0 & 8, rd(m.mu, B.VS2 + 44 + 1, '<B')), (8, 0))
 
 def render(path):
     d = os.path.dirname(path)

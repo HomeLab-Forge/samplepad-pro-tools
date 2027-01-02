@@ -1,8 +1,8 @@
 """A hit: its velocity through the curve, its tile, its tempo or its place on the metronome's grid."""
 from .asm import mov32, table, udiv
 from .stock import (
-    EVSLOT, IRQTICK, KITP, KIT_LOAD, LAYERS, LAYER_B, LAYER_BAD, LAYER_ON, LAYER_REC, METRO, MIDICH, NIN, PADP,
-    PAD_NOW, SECS, TEMPO, TICK, VEL)
+    EVSLOT, FREETICK, KITP, KIT_LOAD, LAYERS, LAYER_B, LAYER_BAD, LAYER_ON, LAYER_REC, METRO, MIDICH, NIN, PADP,
+    PAD_NOW, TEMPO, VEL)
 from .state import (
     CHK, EXM, EXT, EXTV, H_CLICK, H_FLAGS, H_ZONE, MBEAT, RIMV, TR, VC, VS, VS2, V_HAT, V_LAYERB, V_PADS, V_TILES,
     X10, X_OVR)
@@ -259,16 +259,10 @@ pg_own:
 
 HIT_TEMPO = f"""
 now:
-    @ () -> timer ticks since power-on, 0.5 ms each: SECS x 2000 + TICK
-    {mov32('r1', SECS)}
-    ldr r1, [r1]
-    {mov32('r0', TICK)}
+    @ () -> timer ticks since power-on, 0.5 ms each, mod 2^32. Only r0 changes. The stock's other count (SECS x 2000 + TICK
+    @ + IRQTICK) loses the ticks past 2000 each time TICK goes back to 0
+    {mov32('r0', FREETICK)}
     ldr r0, [r0]
-    movw r2, #2000
-    mla r0, r1, r2, r0
-    {mov32('r1', IRQTICK)}
-    ldr r1, [r1]
-    add r0, r1
     bx lr
 
 hitbpm:

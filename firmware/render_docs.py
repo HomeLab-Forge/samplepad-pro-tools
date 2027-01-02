@@ -337,7 +337,7 @@ if Image:
     anims = []
     # 1. kit loading: the loader's cursor, layer and file progress set by hand (the stock loader is not emulated);
     #    the patch draws the waiting dots, the per-pad A / B progress and the kit bar from them
-    m = demo(); m.mu.mem_write(B.IRQTICK, bytes(4)); t = 10000; fr = []
+    m = demo(); T.setirq(m, 0); t = 10000; fr = []
     def lstep(cur, layer, done, state=4, ms=60):
         global t
         T.loading(m, cur, layer, done, 10, state=state); T.at(m, t); T.draw(m); fr.append((frame(m), ms)); t += ms * 2
@@ -349,7 +349,7 @@ if Image:
     anims.append(('anim-loading', fr))
 
     # 2. hits: steady 120 BPM on Kick and Snare, a few others; the bars fall back over about a second
-    m = demo(); m.mu.mem_write(B.IRQTICK, bytes(4)); t0 = 10000; T.at(m, t0); T.loop(m, 1)
+    m = demo(); T.setirq(m, 0); t0 = 10000; T.at(m, t0); T.loop(m, 1)
     hs = [(t0 + 200 + 1000 * n, 11, 120) for n in range(4)] + [(t0 + 700 + 1000 * n, 2, 100 - 6 * n) for n in range(4)]
     hs += [(t0 + 200, 0, 118), (t0 + 2200, 0, 110), (t0 + 1450, 6, 70), (t0 + 3200, 5, 90), (t0 + 3450, 8, 85)]
     anims.append(('anim-hits', run(m, t0, 4200 + 2400, hits(m, *hs), every=120)))
@@ -358,7 +358,7 @@ if Image:
     #    are set by hand on each beat; hits show their count and surplus, out of time (past the limit) invert the cell
     #    for ~150 ms.
     #    Then Up held through the key scanner: the patch's repeat steps the tempo (the stock +1 routine stubbed).
-    m = demo(metro=1, bpm=96); m.mu.mem_write(B.PAGE, b'\0'); m.mu.mem_write(B.IRQTICK, bytes(4))
+    m = demo(metro=1, bpm=96); m.mu.mem_write(B.PAGE, b'\0'); T.setirq(m, 0)
     t0 = 20000; T.at(m, t0); T.loop(m, 1)
     clk = [(t0 + 1250 * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
            for n in range(8)]
@@ -370,7 +370,7 @@ if Image:
 
     # 4. hi-hat pedal on VARIABLE: the stock pedal routine 0x2724C run for real on each raw reading, the main loop
     #    samples it every fade step; a first press calibrates the travel, the second is recorded
-    m = demo(); m.mu.mem_write(B.HHSET, bytes([100, 20])); m.mu.mem_write(B.IRQTICK, bytes(4)); T.at(m, 10000); T.loop(m, 1)
+    m = demo(); m.mu.mem_write(B.HHSET, bytes([100, 20])); T.setirq(m, 0); T.at(m, 10000); T.loop(m, 1)
     jit = [214, 216, 215, 217, 215, 216]
     sweep = jit + [200, 180, 160, 140, 120, 100, 85, 70, 55, 40, 28, 16, 8, 3, 0] + [0] * 8 + \
             [5, 14, 26, 40, 56, 72, 90, 110, 130, 150, 170, 190, 205, 214] + jit * 2
@@ -382,7 +382,7 @@ if Image:
 
     # 5. kit switch: Left / Right through the patch's key hook (it passes the click on); the stock kit handler is
     #    stubbed, so the new kit is set by hand. The arrows go at the first and the last card kit.
-    m = demo(num=2, name=b'ROCK'); m.mu.mem_write(B.IRQTICK, bytes(4)); fr = []
+    m = demo(num=2, name=b'ROCK'); T.setirq(m, 0); fr = []
     NAMES = {0: b'ACOUSTIC', 1: b'JAZZ', 2: b'ROCK', 17: b'TR808', 18: b'TR909', 19: b'HIPHOP'}
     def kit(num, k=None):
         if k is not None: assert T.key(m, 1, k, 5) == bytes([1, k])
@@ -449,7 +449,7 @@ if Image:
                 m.run(0x2724C, regs={0: REST, 1: 16})        # the stock pedal routine at rest, as in run()
                 T.draw(m); out.append((trframe(m), every // 2))
         return out
-    m = trdemo(LESSONS); m.mu.mem_write(B.IRQTICK, bytes(4)); t0 = 30000
+    m = trdemo(LESSONS); T.setirq(m, 0); t0 = 30000
     hold = lambda *ks: (lambda tt: T.keys(m, *ks))
     tap = lambda *ks: (lambda tt: press(m, *ks))
     ev = [(t0 + 400, hold(LEFT)), (t0 + 440, hold(LEFT, DOWN)), (t0 + 440 + B.LKLONG + 200, hold(LEFT)), (t0 + 440 + B.LKLONG + 240, hold())]
@@ -463,7 +463,7 @@ if Image:
     #    level (GUIDE_PCT) a step ahead, a hit lights its pad full and fades (the stock LED routine, as a hit calls it);
     #    the hi-hat tile flashes the state each hi-hat note needs, pad 8 pulses for the open one, the Kick tile
     #    flashes for the pedal; the kit cell shows the bar's result
-    m = trdemo({'19OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, RIGHT)
+    m = trdemo({'19OPENHH': OHH}); T.setirq(m, 0); T.thold(m); press(m, RIGHT, RIGHT)
     m.mu.mem_write(B.METRO, b'\1')
     bt = 120000 // 60; s16 = bt // 4; t0 = 100000
     clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
@@ -484,7 +484,7 @@ if Image:
 
     # 8b. 0.9A free play, the same bar: no guide; each hit's label shows its verdict (G in time, E early, L late,
     #     X wrong: a tom 1 hit where the lesson has none), the kit cell the bar's result
-    m = trdemo({'19OPENHH': OHH}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, RIGHT)
+    m = trdemo({'19OPENHH': OHH}); T.setirq(m, 0); T.thold(m); press(m, RIGHT, DOWN, DOWN, DOWN, RIGHT)
     m.mu.mem_write(B.METRO, b'\1')
     clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
            for n in range(14)]
@@ -497,7 +497,7 @@ if Image:
     anims.append(('anim-train-free', trrun(m, t0 + 3 * bt, 7 * bt, clk + hs, every=100)))
 
     # 9. wait for me: no clock, each step waits for its pads; a wrong pad (tom 1) is counted and nothing moves
-    m = trdemo({'12ROCK': ROCK}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.thold(m)
+    m = trdemo({'12ROCK': ROCK}); T.setirq(m, 0); T.thold(m)
     press(m, RIGHT, DOWN, RIGHT); m.mu.mem_write(B.METRO, b'\1'); t0 = 120000
     seq = [5, 7, 7, 2, 6, 7, 7, 5, 7, 7, 6, 7]          # step 0 kick + hat, 2 hat, a wrong tom 1, 4 snare + hat ...
     hs = [(t0 + 600 + 700 * n, hp(m, i, i)) for n, i in enumerate(seq)]
@@ -506,7 +506,7 @@ if Image:
     # 10. 0.11 metronome help: lesson 13 guided at 60 BPM, the window EASY, the pulse on: the count-in's beats big in the
     #     kit cell, every pad pulsing on the beat (brighter on 1) where nothing else lights it, one bar played a little
     #     late, then the bar's result and its drift (dragging, in ms) in the kit cell
-    m = trdemo({'13KICK3A': KICK3}); m.mu.mem_write(B.IRQTICK, bytes(4)); T.sets(m, win=0, pulse=1)
+    m = trdemo({'13KICK3A': KICK3}); T.setirq(m, 0); T.sets(m, win=0, pulse=1)
     T.thold(m); press(m, RIGHT, RIGHT); m.mu.mem_write(B.METRO, b'\1')
     bt = 120000 // 60; t0 = 100000; b1 = t0 + 4 * bt
     clk = [(t0 + bt * n, lambda tt, n=n: (m.mu.mem_write(B.VS2 + 56, struct.pack('<I', tt)), m.mu.mem_write(B.MBEAT, bytes([n % 4]))))
